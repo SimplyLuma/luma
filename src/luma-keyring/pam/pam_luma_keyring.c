@@ -18,7 +18,7 @@
  * - Accounts without a sealed keyring key are left alone without starting
  *   anything.
  *
- * It always returns PAM_IGNORE: it can never fail, or succeed, a password
+ * It returns PAM_IGNORE: it can never fail, or succeed, a password
  * change. The helper is bounded in time and is killed past the bound.
  *
  *     -auth    optional pam_luma_keyring.so
@@ -56,7 +56,9 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <time.h>
@@ -84,9 +86,20 @@
 #define UNIX_CHKPWD "/usr/sbin/unix_chkpwd"
 #endif
 
+#ifndef RUNTIME_ROOT
+#define RUNTIME_ROOT "/run/user"
+#endif
+#define UNLOCK_SOCKET "luma-keyring/unlock"
+#define UNLOCK_WANTED "luma-keyring/wants-password"
+#define KEYRING_FILE ".local/share/keyrings/login.keyring"
+#define KEYRING_CONTROL "keyring/control"
+#define UNLOCK_TIMEOUT_MS 1000
+
 struct options {
 	const char *helper;
 	const char *autologin_config;
+	const char *runtime_root;
+	bool before_keyring;
 	bool debug;
 };
 
@@ -94,14 +107,20 @@ static void parse_options(pam_handle_t *pamh, int argc, const char **argv, struc
 {
 	options->helper = LUMA_KEYRING_HELPER;
 	options->autologin_config = GDM_CONFIG;
+	options->runtime_root = RUNTIME_ROOT;
+	options->before_keyring = false;
 	options->debug = false;
 	for (int i = 0; i < argc; i++) {
 		if (strcmp(argv[i], "debug") == 0)
 			options->debug = true;
+		else if (strcmp(argv[i], "before_keyring") == 0)
+			options->before_keyring = true;
 		else if (strncmp(argv[i], "helper=", 7) == 0 && argv[i][7] == '/')
 			options->helper = argv[i] + 7;
 		else if (strncmp(argv[i], "autologin_config=", 17) == 0 && argv[i][17] == '/')
 			options->autologin_config = argv[i] + 17;
+		else if (strncmp(argv[i], "runtime_root=", 13) == 0 && argv[i][13] == '/')
+			options->runtime_root = argv[i] + 13;
 		else
 			pam_syslog(pamh, LOG_ERR, "unknown option: %s", argv[i]);
 	}
@@ -123,6 +142,62 @@ static bool has_slots(const struct passwd *account)
 			return true;
 	}
 	return false;
+}
+
+/* The kind of file at DIRECTORY/NAME, owned by the account; 0 when there is
+ * none (or it is another account's). lstat only: nothing is opened. */
+static mode_t account_file(const struct passwd *account, const char *directory, const char *name)
+{
+	char path[BUFFER_SIZE];
+	struct stat st;
+	int n = snprintf(path, sizeof(path), "%s/%s", directory, name);
+
+	if (n < 0 || (size_t)n >= sizeof(path) || lstat(path, &st) < 0 || st.st_uid != account->pw_uid)
+		return 0;
+	return st.st_mode & S_IFMT;
+}
+
+/* The account's runtime directory, by its number: XDG_RUNTIME_DIR is not in
+ * the PAM environment when a session that is already running is unlocked. */
+static bool runtime_directory(const struct options *options, const struct passwd *account,
+                              char *path, size_t size)
+{
+	int n = snprintf(path, size, "%s/%lu", options->runtime_root, (unsigned long)account->pw_uid);
+
+	return n > 0 && (size_t)n < size;
+}
+
+static bool lookup_account(pam_handle_t *pamh, struct passwd *account, char *buffer, size_t size)
+{
+	const void *user = NULL;
+	struct passwd *found = NULL;
+
+	return pam_get_item(pamh, PAM_USER, &user) == PAM_SUCCESS && user != NULL &&
+	       ((const char *)user)[0] != '\0' &&
+	       getpwnam_r(user, account, buffer, size, &found) == 0 && found != NULL;
+}
+
+/*
+ * Whether pam_gnome_keyring must be kept from what was typed: the account's
+ * keyring daemon is running (the session is only being unlocked) and there
+ * is no login keyring. The daemon would make one on that password, and it is
+ * told before anything says the password is right: a mistyped PIN would lock
+ * the saved passwords for good.
+ */
+static bool would_make_keyring(pam_handle_t *pamh, const struct options *options)
+{
+	char buffer[BUFFER_SIZE], runtime[BUFFER_SIZE], path[BUFFER_SIZE];
+	struct passwd account;
+	struct stat st;
+	int n;
+
+	if (!lookup_account(pamh, &account, buffer, sizeof(buffer)) ||
+	    !runtime_directory(options, &account, runtime, sizeof(runtime)) ||
+	    account_file(&account, runtime, KEYRING_CONTROL) != S_IFSOCK)
+		return false;
+	n = snprintf(path, sizeof(path), "%s/" KEYRING_FILE, account.pw_dir);
+	/* Only a file that is certainly not there counts. */
+	return n > 0 && (size_t)n < sizeof(path) && lstat(path, &st) < 0 && errno == ENOENT;
 }
 
 static bool config_true(const char *value)
@@ -501,6 +576,12 @@ pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char **argv)
  * session phase: there pam_selinux has already set the session's SELinux
  * context for whatever runs next, and unix_chkpwd cannot start in it.
  */
+/*
+ * With before_keyring, on a line of its own right before pam_gnome_keyring's
+ * (`[success=1 default=ignore]`): PAM_SUCCESS steps over that one line.
+ * It lets nobody in: password-auth, before it, has already passed or failed
+ * the sign-in, and a later success does not change a failure.
+ */
 PAM_EXTERN __attribute__((visibility("default"))) int
 pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
@@ -511,6 +592,12 @@ pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 
 	(void)flags;
 	parse_options(pamh, argc, argv, &options);
+	if (options.before_keyring) {
+		if (!would_make_keyring(pamh, &options))
+			return PAM_IGNORE;
+		pam_syslog(pamh, LOG_INFO, "no login keyring yet: none is made from what was typed");
+		return PAM_SUCCESS;
+	}
 	token = authtok(pamh);
 	if (!account_and_password(pamh, &options, token, true, true, &account, buffer, sizeof(buffer), &user))
 		return PAM_IGNORE;
@@ -522,13 +609,81 @@ pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	return PAM_IGNORE;
 }
 
+/* Hands TOKEN to the account's own session (luma-keyring-unlock.socket) and
+ * does not wait for it: an unlock is never slowed by this. */
+static bool tell_session(pam_handle_t *pamh, const struct passwd *account, const char *runtime,
+                         const char *token)
+{
+	struct sockaddr_un address = { .sun_family = AF_UNIX };
+	struct timeval bound = { UNLOCK_TIMEOUT_MS / 1000, (UNLOCK_TIMEOUT_MS % 1000) * 1000 };
+	struct ucred peer;
+	socklen_t peer_size = sizeof(peer);
+	size_t length = strlen(token) + 1, sent = 0;
+	int fd, n = snprintf(address.sun_path, sizeof(address.sun_path), "%s/" UNLOCK_SOCKET, runtime);
+
+	if (n < 0 || (size_t)n >= sizeof(address.sun_path) ||
+	    account_file(account, runtime, UNLOCK_SOCKET) != S_IFSOCK)
+		return false;
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return false;
+	if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &bound, sizeof(bound)) < 0 ||
+	    connect(fd, (const struct sockaddr *)&address, sizeof(address)) < 0 ||
+	    getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) < 0 ||
+	    peer.uid != account->pw_uid) {
+		pam_syslog(pamh, LOG_NOTICE, "the session's saved passwords did not answer");
+		close(fd);
+		return false;
+	}
+	while (sent < length) {
+		ssize_t done = send(fd, token + sent, length - sent, MSG_NOSIGNAL);
+		if (done < 0 && errno == EINTR)
+			continue;
+		if (done <= 0)
+			break;
+		sent += (size_t)done;
+	}
+	close(fd);
+	return sent == length;
+}
+
+/*
+ * A running session was unlocked: gdm refreshes the credentials, and only
+ * once the password was accepted. No session is opened, so this is where the
+ * password reaches the login keyring that waits for one: a keyring still on
+ * the password, a seal that stopped opening, a recovery copy to write. The
+ * session leaves wants-password in its runtime directory when it does;
+ * otherwise nothing is sent. At a sign-in the session phase does the work.
+ */
 PAM_EXTERN __attribute__((visibility("default"))) int
 pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
-	(void)pamh;
-	(void)flags;
-	(void)argc;
-	(void)argv;
+	const void *stashed = NULL;
+	struct passwd account;
+	char buffer[BUFFER_SIZE], runtime[BUFFER_SIZE];
+	struct options options;
+
+	if (!(flags & (PAM_REINITIALIZE_CRED | PAM_REFRESH_CRED)))
+		return PAM_IGNORE;
+	parse_options(pamh, argc, argv, &options);
+	/* Only a password that verified in the auth phase was kept. */
+	if (options.before_keyring || pam_get_data(pamh, STASH_NAME, &stashed) != PAM_SUCCESS ||
+	    stashed == NULL) {
+		if (options.debug)
+			pam_syslog(pamh, LOG_DEBUG, "screen unlocked; no password was kept here");
+		return PAM_IGNORE;
+	}
+	if (!lookup_account(pamh, &account, buffer, sizeof(buffer)) ||
+	    !runtime_directory(&options, &account, runtime, sizeof(runtime)) ||
+	    account_file(&account, runtime, UNLOCK_WANTED) != S_IFREG) {
+		if (options.debug)
+			pam_syslog(pamh, LOG_DEBUG, "screen unlocked; the session wants no password");
+	} else {
+		bool told = tell_session(pamh, &account, runtime, stashed);
+		if (options.debug)
+			pam_syslog(pamh, LOG_DEBUG, "screen unlocked; the session was %stold", told ? "" : "not ");
+	}
+	pam_set_data(pamh, STASH_NAME, NULL, NULL);
 	return PAM_IGNORE;
 }
 

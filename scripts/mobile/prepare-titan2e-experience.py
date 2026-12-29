@@ -45,7 +45,7 @@ def prepare(srpm, output, repository):
                            cwd=source, stdout=log, stderr=subprocess.STDOUT, check=True)
         # The pinned phone cohort has output-fit, call/audio, cached-shadow and
         # gesture changes after the common baseline. Preserve all of those.
-        expected = {44: 0, 45: 0, 46: 0, 47: 1, 48: 0, 49: 1, 50: 1, 51: 1}
+        expected = {44: 0, 45: 0, 46: 0, 47: 1, 48: 0, 49: 1, 50: 1, 51: 1, 52: 0, 53: 0}
         for number, status in expected.items():
             patch = next((repository / "patches/phosh").glob(f"{number:04d}-*.patch"))
             result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch)],

@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 08:10:00 -0600
+Subject: [PATCH] Settings: removing a person keeps their files
+
+The question before a person is removed had "Keep their files" under it,
+switched off, so Remove alone deleted their home folder. GNOME's own page
+keeps the files unless asked to delete them; so does this one now.
+
+A password reset says what happens (the person picks a new one when they
+sign in). A locked account type gets its lock: it was drawn as a button and
+logged criticals. Names and longer words wrap on a phone, and three errors
+are short enough for one line there.
+---
+diff --git a/shell/cc-luma-live-users.c b/shell/cc-luma-live-users.c
+index 2bfe928..48e2f58 100644
+--- a/shell/cc-luma-live-users.c
++++ b/shell/cc-luma-live-users.c
+@@ -431,7 +431,7 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       if (!valid_username (user))
+         {
+           g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+-                               _("A username uses lower-case letters, digits, “_”, “-” and “.”, and doesn’t start with a digit"));
++                               _("Only a-z, 0-9, “_”, “-”, “.”, letter first"));
+           return FALSE;
+         }
+       as_admin (p, create_user, change_new (user, FALSE, name), change_free);
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index d532bf7..1288efc 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -88,6 +88,12 @@ static void lock_row (GtkWidget *row, const char *why)
+   if (!control) return;
+   gtk_widget_set_sensitive (control, FALSE);
+   gtk_widget_set_tooltip_text (control, why);
++  /* A mode switch is no button: its lock stands after it (a phone looks for the switch first in its box). */
++  if (LUMA_IS_MODE_SWITCH (control))
++    {
++      gtk_box_append (GTK_BOX (gtk_widget_get_parent (control)), luma_ui_icon_new ("lock"));
++      return;
++    }
+   /* The picker's content is its own box (caption, chevron); a text button gets the kit's glyph line. */
+   if (gtk_widget_has_css_class (control, "cf-pk"))
+     gtk_box_prepend (GTK_BOX (gtk_button_get_child (GTK_BUTTON (control))), luma_ui_icon_new ("lock"));
+@@ -309,7 +315,7 @@ static void live_password_clicked (GtkButton *button, View *v)
+ {
+   if (!gtk_widget_activate_action (v->root, "luma-settings-native.password", NULL))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Password changes are not available in this Settings session"));
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("The password can’t be changed right now"));
+       cc_luma_view_report_error (v, error);
+     }
+ }
+@@ -318,7 +324,7 @@ static void live_fingerprint_clicked (GtkButton *button, View *v)
+ {
+   if (!gtk_widget_activate_action (v->root, "luma-settings-native.fingerprint", NULL))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Fingerprint setup is not available in this Settings session"));
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Fingerprints can’t be set up right now"));
+       cc_luma_view_report_error (v, error);
+     }
+ }
+@@ -642,7 +648,7 @@ static void live_add_clicked (GtkButton *button, GtkWidget *root)
+   View *v = view_of (root);
+   if (!v) return;
+   LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new (_("Add someone"), "user-plus"));
+-  luma_action_editor_set_summary (editor, _("They get their own files, settings and apps."), NULL);
++  luma_action_editor_set_summary (editor, _("Own files, settings and apps"), NULL);
+   luma_action_editor_set_body (editor, gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+   g_signal_connect_object (editor, "discarded", G_CALLBACK (editor_discarded), v->root, 0);
+   luma_action_center_set_editor (v->center, editor);
+@@ -711,7 +717,8 @@ static void live_removed (LumaDestructiveDialog *dialog, gboolean checked, GtkWi
+   guint64 *generation = g_object_get_data (G_OBJECT (dialog), "cf-remove-generation");
+   if (!v || !generation || *generation != v->generation || !g_str_equal (v->page, "user-priya") ||
+       g_strcmp0 (cc_luma_view_text (v, "pUser"), user) != 0) return;
+-  g_autoptr (JsonNode) keep = json_node_init_boolean (json_node_alloc (), checked);
++  /* Their files go only when that was asked for. */
++  g_autoptr (JsonNode) keep = json_node_init_boolean (json_node_alloc (), !checked);
+   if (live_write (v, "users.remove", keep)) cc_luma_view_navigate (v, "users");
+ }
+ 
+@@ -721,7 +728,7 @@ static void live_remove_clicked (GtkButton *button, View *v)
+   if (!o) return;
+   g_autofree char *title = g_strdup_printf (_("Remove %s?"), json_object_get_string_member_with_default (o, "name", ""));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    _("Their account goes. Choose whether their files stay in /home."), _("Remove"), "user-minus", _("Keep their files"));
++    _("Their account goes. Their files stay in /home unless you delete them too."), _("Remove"), "user-minus", _("Delete their files too"));
+   g_object_set_data_full (G_OBJECT (dialog), "cf-remove-user", g_strdup (cc_luma_view_text (v, "pUser")), g_free);
+   guint64 *generation = g_new (guint64, 1);
+   *generation = v->generation;
+@@ -735,7 +742,7 @@ static void live_reset_clicked (GtkButton *button, View *v)
+   g_autoptr (JsonNode) go = json_node_init_boolean (json_node_alloc (), TRUE);
+   if (!o || !live_write (v, "users.reset", go)) return;
+   g_autofree char *first = first_name (json_object_get_string_member_with_default (o, "name", ""));
+-  g_autofree char *message = g_strdup_printf (_("Requesting a password reset for %s…"), first);
++  g_autofree char *message = g_strdup_printf (_("Password reset for %s…"), first);
+   toast (v, message, "done");
+ }
+ 
+@@ -757,7 +764,6 @@ static void live_user (View *v)
+   gboolean admin = g_str_equal (cc_luma_view_text (v, "pType"), "admin");
+   g_autofree char *asset = g_strconcat ("user:", user, NULL), *line = person_line (o);
+   g_autofree char *first = first_name (who), *remove = g_strdup_printf (C_("User", "Remove %s"), first);
+-  g_autofree char *reset = g_strdup_printf (_("Set a new one for %s"), first);
+   const char *types[] = { "std", C_("Account type", "Standard"), "admin", _("Administrator"), NULL };
+   cf_header (v, who, admin ? _("Administrator account") : _("Standard account"), NULL);
+   cf_hero (v, identity (v, live_avatar (v, who, asset, 64), "cf-id", id_words (who, line, NULL), NULL), "cf-user-id");
+@@ -769,13 +775,14 @@ static void live_user (View *v)
+     cf_sw (v, g, "pAuto", _("Sign in automatically"), NULL, NULL);
+   g_autofree char *malcontent = g_find_program_in_path ("malcontent-control");
+   if (malcontent && !admin)
+-    bt_lead (v, g, NULL, _("Parental controls"), _("Apps, web and screen time for this person"), _("Open…"), FALSE,
+-             G_CALLBACK (live_parental_clicked), "cf-parental");
++    cf_bt_wrap (bt_lead (v, g, NULL, _("Parental controls"), _("Apps, web and screen time for this person"), _("Open…"), FALSE,
++                         G_CALLBACK (live_parental_clicked), "cf-parental"));
+   if (mine)
+-    bt_lead (v, g, NULL, _("Password"), reset, _("Reset…"), FALSE, G_CALLBACK (live_reset_clicked), "cf-pwreset");
++    cf_bt_wrap (bt_lead (v, g, NULL, _("Password"), _("They choose a new one at their next sign-in"), _("Reset…"), FALSE,
++                         G_CALLBACK (live_reset_clicked), "cf-pwreset"));
+   if (!mine) return;
+   g = cf_group (v, NULL, NULL);
+-  bt_lead (v, g, NULL, remove, _("Choose whether their files stay"), _("Remove…"), TRUE, G_CALLBACK (live_remove_clicked), "cf-rmuser");
++  cf_bt_wrap (bt_lead (v, g, NULL, remove, _("Choose whether their files stay"), _("Remove…"), TRUE, G_CALLBACK (live_remove_clicked), "cf-rmuser"));
+ }
+ 
+ static void live_ssh (View *v)
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index bbf73f1..7d87583 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2750,6 +2750,59 @@ static void live_refused_switch (void)
+     gtk_window_destroy (GTK_WINDOW (window)); drain ();
+   }
+ }
++typedef struct { guint removals; gboolean keep; } Removal;
++static gboolean removal_write (CcLumaFixture *model, const char *key, JsonNode *value, gpointer data, GError **error)
++{
++  Removal *r = data;
++  if (g_str_equal (key, "users.remove")) { r->removals++; r->keep = json_node_get_boolean (value); }
++  return TRUE;
++}
++/* Removing a person keeps their files, unless the question's option asks to delete them too. */
++static void live_remove_person (void)
++{
++  for (guint i = 0; i < 2; i++) {
++    g_autoptr (JsonParser) parser = json_parser_new ();
++    g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++    g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++    Removal r = { 0 };
++    cc_luma_fixture_set_writer (model, removal_write, &r);
++    cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++    g_autoptr (JsonNode) people = json_from_string ("[{\"user\":\"mira\",\"name\":\"Mira Sandoval\",\"admin\":false,\"local\":true,\"last\":0}]", NULL);
++    cc_luma_fixture_publish_data (model, "LIVEUSERS", people);
++    cc_luma_fixture_publish_string (model, "pUser", "mira");
++    cc_luma_fixture_publish_boolean (model, "me.admin", TRUE);
++    const char *keys[] = { "users.remove", "pUser", "pType", "pAuto", "me.admin", "myName" };
++    for (guint k = 0; k < G_N_ELEMENTS (keys); k++) { cc_luma_fixture_own_key (model, keys[k]); cc_luma_fixture_verify_key (model, keys[k]); }
++    GtkWidget *view, *window = system_window (model, "user-priya", &view);
++    wait_ms (100);
++    g_signal_emit_by_name (find_name (view, "cf-rmuser"), "clicked"); wait_ms (100);
++    g_assert_cmpuint (r.removals, ==, 0);
++    GtkWidget *dialog = find_type (window, LUMA_TYPE_DESTRUCTIVE_DIALOG); g_assert_nonnull (dialog);
++    GtkWidget *option = find_type (dialog, GTK_TYPE_CHECK_BUTTON); g_assert_nonnull (option);
++    g_assert_false (gtk_check_button_get_active (GTK_CHECK_BUTTON (option)));
++    g_assert_true (has_text (dialog, "Delete their files too"));
++    if (i) gtk_check_button_set_active (GTK_CHECK_BUTTON (option), TRUE);
++    g_signal_emit_by_name (find_button_caption (dialog, "Remove"), "clicked"); wait_dialog_closed (window);
++    g_assert_cmpuint (r.removals, ==, 1);
++    g_assert_true (r.keep == (i == 0));
++    gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  }
++  /* Somebody who isn't an administrator sees the account type with a lock (it was taken for a button). */
++  {
++    g_autoptr (JsonParser) parser = json_parser_new ();
++    g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++    g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++    cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++    g_autoptr (JsonNode) people = json_from_string ("[{\"user\":\"mira\",\"name\":\"Mira Sandoval\",\"admin\":false,\"local\":true,\"last\":0}]", NULL);
++    cc_luma_fixture_publish_data (model, "LIVEUSERS", people);
++    cc_luma_fixture_publish_string (model, "pUser", "mira");
++    cc_luma_fixture_publish_boolean (model, "me.admin", FALSE);
++    GtkWidget *view, *window = system_window (model, "user-priya", &view);
++    g_assert_false (gtk_widget_get_sensitive (find_name (view, "cf-pType")));
++    g_assert_null (find_name (view, "cf-rmuser")); g_assert_null (find_name (view, "cf-pwreset"));
++    gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  }
++}
+ /* A time that was set elsewhere and isn't in the menu keeps its unit. */
+ static void live_unlisted_times (void)
+ {
+@@ -2781,6 +2834,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/live-failure-keeps-pane", live_failure_keeps_pane);
+   g_test_add_func ("/settings/view/live-refused-switch", live_refused_switch);
+   g_test_add_func ("/settings/view/live-unlisted-times", live_unlisted_times);
++  g_test_add_func ("/settings/view/live-remove-person", live_remove_person);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);

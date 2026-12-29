@@ -588,7 +588,7 @@ index 0000000..76fd4f0
 +  if (g_str_equal (op, "folder"))
 +    {
 +      const char *folder = string_member (o, "folder");
-+      if (!folder || !*folder || strchr (folder, '/') || folder[0] == '.')
++      if (!folder || !*folder || folder[0] == '.')
 +        {
 +          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A folder is one of the folders in your home folder");
 +          return FALSE;
@@ -1028,7 +1028,7 @@ index 0000000..be49100
 +folder_chip (View *v, const char *key, const char *folder)
 +{
 +  GtkWidget *chip = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-+  GtkWidget *glyph = luma_ui_icon_new ("folder"), *name = gtk_label_new (folder);
++  GtkWidget *glyph = luma_ui_icon_new ("folder"), *name = gtk_label_new (g_str_has_prefix (folder, "/run/media/") && !strchr (folder + 11, '/') ? _("Drives") : folder);
 +  GtkWidget *x = gtk_button_new ();
 +  gtk_widget_add_css_class (chip, "ap-fld");
 +  gtk_widget_add_css_class (glyph, "ap-fld-glyph");

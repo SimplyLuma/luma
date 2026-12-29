@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma saved passwords (put the login keyring right after an unlock)
+Documentation=https://projectluma.org/saved-passwords
+CollectMode=inactive-or-failed
+
+[Service]
+# Reads one password from the socket (root's only), puts the login keyring on the key or
+# password it belongs on, exits. Nothing is shown and nothing waits for it.
+ExecStart=/usr/libexec/luma-keyring --screen-unlocked
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=60
+Slice=session.slice
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+LimitCORE=0
+# The recovery copy derives a key with Argon2id (64 MiB).
+MemoryHigh=256M

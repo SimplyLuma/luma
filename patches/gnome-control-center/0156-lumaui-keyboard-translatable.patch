@@ -1,0 +1,263 @@
+From a8fe35fb39515fed45fbb567e8184ad62a08e5a6 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 21:53:19 +0100
+Subject: [PATCH] Settings: mark Keyboard
+
+---
+ shell/cc-luma-keyboard.c      |  4 ++--
+ shell/cc-luma-live-keyboard.c | 31 ++++++++++++------------
+ shell/cc-luma-view-keyboard.c | 45 ++++++++++++++++++-----------------
+ 3 files changed, 41 insertions(+), 39 deletions(-)
+
+diff --git a/shell/cc-luma-keyboard.c b/shell/cc-luma-keyboard.c
+index b5d0800..8138cf5 100644
+--- a/shell/cc-luma-keyboard.c
++++ b/shell/cc-luma-keyboard.c
+@@ -14,7 +14,7 @@ static gboolean layout_known (CcLumaFixture *model, const char *layout)
+   JsonNode *layouts = json_object_get_member (json_node_get_object (keyboard), "L");
+   if (!layouts || !JSON_NODE_HOLDS_OBJECT (layouts)) return FALSE;
+   if (json_object_has_member (json_node_get_object (layouts), layout)) return TRUE;
+-  const char *more[] = { "Español", "Italiano", "日本語", "한국어" };
++  const char *more[] = { "Español", "Italiano", "日本語", "한국어" }; /* i18n: ignore */
+   for (guint i = 0; i < G_N_ELEMENTS (more); i++) if (g_str_equal (layout, more[i])) return TRUE;
+   return FALSE;
+ }
+@@ -57,7 +57,7 @@ gboolean cc_luma_keyboard_validate (CcLumaFixture *model)
+ }
+ static gboolean invalid (GError **error)
+ {
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings keyboard action"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings keyboard action"); return FALSE; /* i18n: ignore */
+ }
+ static gboolean replace_sources (CcLumaFixture *model, JsonNode *node, GError **error)
+ {
+diff --git a/shell/cc-luma-live-keyboard.c b/shell/cc-luma-live-keyboard.c
+index 2b5d822..758c9b7 100644
+--- a/shell/cc-luma-live-keyboard.c
++++ b/shell/cc-luma-live-keyboard.c
+@@ -11,6 +11,7 @@
+ #include <libgnome-desktop/gnome-xkb-info.h>
+ #include <xkbcommon/xkbcommon.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define SOURCES "org.gnome.desktop.input-sources"
+ 
+@@ -29,14 +30,14 @@ static const char *compose_options[] = { "compose:menu", "ContextMenu", "compose
+ 
+ /* Web key codes (the page's CFKB.codes) → evdev. */
+ static const struct { const char *code; guint evdev; } codes[] = {
+-  { "Backquote", 41 }, { "Digit1", 2 }, { "Digit2", 3 }, { "Digit3", 4 }, { "Digit4", 5 }, { "Digit5", 6 }, { "Digit6", 7 },
+-  { "Digit7", 8 }, { "Digit8", 9 }, { "Digit9", 10 }, { "Digit0", 11 }, { "Minus", 12 }, { "Equal", 13 },
++  { "Backquote", 41 }, { "Digit1", 2 }, { "Digit2", 3 }, { "Digit3", 4 }, { "Digit4", 5 }, { "Digit5", 6 }, { "Digit6", 7 }, /* i18n: ignore */
++  { "Digit7", 8 }, { "Digit8", 9 }, { "Digit9", 10 }, { "Digit0", 11 }, { "Minus", 12 }, { "Equal", 13 }, /* i18n: ignore */
+   { "KeyQ", 16 }, { "KeyW", 17 }, { "KeyE", 18 }, { "KeyR", 19 }, { "KeyT", 20 }, { "KeyY", 21 }, { "KeyU", 22 },
+-  { "KeyI", 23 }, { "KeyO", 24 }, { "KeyP", 25 }, { "BracketLeft", 26 }, { "BracketRight", 27 }, { "Backslash", 43 },
++  { "KeyI", 23 }, { "KeyO", 24 }, { "KeyP", 25 }, { "BracketLeft", 26 }, { "BracketRight", 27 }, { "Backslash", 43 }, /* i18n: ignore */
+   { "KeyA", 30 }, { "KeyS", 31 }, { "KeyD", 32 }, { "KeyF", 33 }, { "KeyG", 34 }, { "KeyH", 35 }, { "KeyJ", 36 },
+-  { "KeyK", 37 }, { "KeyL", 38 }, { "Semicolon", 39 }, { "Quote", 40 },
++  { "KeyK", 37 }, { "KeyL", 38 }, { "Semicolon", 39 }, { "Quote", 40 }, /* i18n: ignore */
+   { "KeyZ", 44 }, { "KeyX", 45 }, { "KeyC", 46 }, { "KeyV", 47 }, { "KeyB", 48 }, { "KeyN", 49 }, { "KeyM", 50 },
+-  { "Comma", 51 }, { "Period", 52 }, { "Slash", 53 },
++  { "Comma", 51 }, { "Period", 52 }, { "Slash", 53 }, /* i18n: ignore */
+ };
+ static const struct { xkb_keysym_t sym; const char *cap; } dead[] = {
+   { XKB_KEY_dead_grave, "`" }, { XKB_KEY_dead_acute, "´" }, { XKB_KEY_dead_circumflex, "^" }, { XKB_KEY_dead_tilde, "~" },
+@@ -204,10 +205,10 @@ static gboolean resolve_source (Keyboard *self, const char *name, char **type, c
+ static gboolean write_sources (Keyboard *self, JsonNode *value, GError **error)
+ {
+   if (!value || !JSON_NODE_HOLDS_ARRAY (value) || !json_array_get_length (json_node_get_array (value))) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "At least one valid keyboard layout is required"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("At least one valid keyboard layout is required")); return FALSE;
+   }
+   if (!g_settings_is_writable (self->settings, "sources")) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Keyboard layouts are locked by policy"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Keyboard layouts are locked by policy")); return FALSE;
+   }
+   GVariantBuilder sources; g_variant_builder_init (&sources, G_VARIANT_TYPE ("a(ss)"));
+   g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+@@ -218,17 +219,17 @@ static gboolean write_sources (Keyboard *self, JsonNode *value, GError **error)
+     g_autofree char *type = NULL, *id = NULL;
+     if (!name || !g_hash_table_add (seen, g_strdup (name)) || !resolve_source (self, name, &type, &id)) {
+       g_variant_builder_clear (&sources);
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown or duplicate keyboard layout"); return FALSE;
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Unknown or duplicate keyboard layout")); return FALSE;
+     }
+     g_variant_builder_add (&sources, "(ss)", type, id);
+   }
+   g_autoptr (GVariant) next = g_variant_ref_sink (g_variant_builder_end (&sources));
+   if (!g_settings_set_value (self->settings, "sources", next)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Keyboard layouts could not be saved"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Keyboard layouts could not be saved")); return FALSE;
+   }
+   g_autoptr (GVariant) saved = g_settings_get_value (self->settings, "sources");
+   if (!g_variant_equal (saved, next)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Keyboard layouts did not remain saved"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Keyboard layouts did not remain saved")); return FALSE;
+   }
+   publish (self); return TRUE;
+ }
+@@ -243,7 +244,7 @@ keyboard_write (gpointer state, const char *key, JsonNode *value, GError **error
+     const char *name = value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING ? json_node_get_string (value) : NULL;
+     g_autofree char *type = NULL, *id = NULL;
+     if (!name || !resolve_source (self, name, &type, &id)) {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown keyboard layout"); return FALSE;
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Unknown keyboard layout")); return FALSE;
+     }
+     g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, error);
+     if (!bus) return FALSE;
+@@ -253,7 +254,7 @@ keyboard_write (gpointer state, const char *key, JsonNode *value, GError **error
+     if (!reply) return FALSE;
+     gboolean selected = FALSE; g_variant_get (reply, "(b)", &selected);
+     if (!selected) {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "The keyboard layout could not be selected"); return FALSE;
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("The keyboard layout could not be selected")); return FALSE;
+     }
+     publish (self); return TRUE;
+   }
+@@ -266,11 +267,11 @@ keyboard_write (gpointer state, const char *key, JsonNode *value, GError **error
+     if (g_str_equal (table[t + 1], choice)) option = table[t];
+   if (!self->settings || !choice || (!option && !g_str_equal (choice, "off")))
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown key choice");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown key choice"); /* i18n: ignore */
+       return FALSE;
+     }
+   if (!g_settings_is_writable (self->settings, "xkb-options")) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Special keyboard keys are locked by policy"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Special keyboard keys are locked by policy")); return FALSE;
+   }
+   g_auto (GStrv) current = g_settings_get_strv (self->settings, "xkb-options");
+   g_autoptr (GStrvBuilder) next = g_strv_builder_new ();
+@@ -283,7 +284,7 @@ keyboard_write (gpointer state, const char *key, JsonNode *value, GError **error
+   if (option) g_strv_builder_add (next, option);
+   g_auto (GStrv) options = g_strv_builder_end (next);
+   if (!g_settings_set_strv (self->settings, "xkb-options", (const char * const *) options)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Special keyboard keys could not be saved"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Special keyboard keys could not be saved")); return FALSE;
+   }
+   publish (self); return TRUE;
+ }
+diff --git a/shell/cc-luma-view-keyboard.c b/shell/cc-luma-view-keyboard.c
+index 2695a38..6764913 100644
+--- a/shell/cc-luma-view-keyboard.c
++++ b/shell/cc-luma-view-keyboard.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-view-devices.h"
+ #include "cc-luma-keyboard.h"
++#include <glib/gi18n.h>
+ static void layout_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+@@ -13,10 +14,10 @@ static void layout_clicked (GtkButton *button, GtkWidget *root)
+ }
+ static GtkWidget *layout_button (View *v, const char *layout, gboolean remove)
+ {
+-  GtkWidget *button = remove ? gtk_button_new () : cf_button ("Use", "fill", TRUE);
++  GtkWidget *button = remove ? gtk_button_new () : cf_button (_("Use"), "fill", TRUE);
+   if (remove) { gtk_button_set_child (GTK_BUTTON (button), luma_ui_icon_new ("x")); gtk_widget_add_css_class (button, "cf-ib"); }
+   gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+-  g_autofree char *caption = g_strdup_printf ("%s %s", remove ? "Remove" : "Use", layout);
++  g_autofree char *caption = g_strdup_printf (remove ? _("Remove %s") : _("Use %s"), layout);
+   g_autofree char *name = g_strconcat (remove ? "cf-src-remove-" : "cf-src-use-", layout, NULL);
+   gtk_widget_set_name (button, name);
+   gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, caption, -1);
+@@ -37,11 +38,11 @@ static void add_layout (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+-  GtkWidget *menu = luma_floating_menu_new ("Add a layout");
+-  luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), "Search layouts");
++  GtkWidget *menu = luma_floating_menu_new (_("Add a layout"));
++  luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), _("Search layouts"));
+   JsonObject *catalog = json_object_get_object_member (json_object_get_object_member (cc_luma_fixture_get_data (v->model), "CFKB"), "L");
+   g_autoptr(GList) labels = json_object_get_members (catalog);
+-  const char *more[] = { "Español", "Italiano", "日本語", "한국어" };
++  const char *more[] = { "Español", "Italiano", "日本語", "한국어" }; /* i18n: ignore */
+   JsonObject *kb = json_object_get_object_member (cc_luma_fixture_get_data (v->model), "CFKB");
+   if (cc_luma_fixture_is_live (v->model) && json_object_has_member (kb, "available")) {
+     catalog = json_object_get_object_member (kb, "available");
+@@ -140,7 +141,7 @@ static GtkWidget *keyboard_hero (View *v)
+       gtk_widget_add_css_class (swatch, "cf-k1");
+       gtk_widget_set_valign (swatch, GTK_ALIGN_CENTER);
+       gtk_box_append (GTK_BOX (hint), swatch);
+-      gtk_box_append (GTK_BOX (hint), cf_text ("Hold for accents and symbols", NULL));
++      gtk_box_append (GTK_BOX (hint), cf_text (_("Hold for accents and symbols"), NULL));
+     }
+   if (*compose && !g_str_equal (compose, "off"))
+     {
+@@ -149,9 +150,9 @@ static GtkWidget *keyboard_hero (View *v)
+       gtk_widget_set_valign (swatch, GTK_ALIGN_CENTER);
+       if (gtk_widget_get_first_child (hint)) gtk_widget_set_margin_start (swatch, 8);
+       gtk_box_append (GTK_BOX (hint), swatch);
+-      gtk_box_append (GTK_BOX (hint), cf_text ("Compose", NULL));
++      gtk_box_append (GTK_BOX (hint), cf_text (C_("keyboard key", "Compose"), NULL));
+     }
+-  GtkWidget *try = cf_text ("Press a key to try it", "cf-hint-faint");
++  GtkWidget *try = cf_text (_("Press a key to try it"), "cf-hint-faint");
+   gtk_label_set_ellipsize (GTK_LABEL (try), PANGO_ELLIPSIZE_END);
+   if (gtk_widget_get_first_child (hint)) gtk_widget_set_margin_start (try, 8);
+   gtk_box_append (GTK_BOX (hint), try);
+@@ -163,16 +164,16 @@ void cc_luma_view_keyboard_render (View *v)
+ {
+   JsonArray *sources = json_node_get_array (cc_luma_fixture_get (v->model, "srcs"));
+   guint count = json_array_get_length (sources);
+-  g_autofree char *subtitle = count == 1 ? g_strdup_printf ("%s · one layout", cc_luma_view_text (v, "src")) :
+-    g_strdup_printf ("%s · %u layouts", cc_luma_view_text (v, "src"), count);
+-  cf_header (v, "Keyboard", subtitle, NULL);
++  g_autofree char *subtitle = count == 1 ? g_strdup_printf (_("%s · one layout"), cc_luma_view_text (v, "src")) :
++    g_strdup_printf (ngettext ("%s · %u layout", "%s · %u layouts", count), cc_luma_view_text (v, "src"), count);
++  cf_header (v, _("Keyboard"), subtitle, NULL);
+   if (!g_action_map_lookup_action (G_ACTION_MAP (v->actions), "keyboard-add")) {
+     g_autoptr(GSimpleAction) action = g_simple_action_new ("keyboard-add", G_VARIANT_TYPE_STRING);
+     g_signal_connect_object (action, "activate", G_CALLBACK (add_selected), v->root, 0);
+     g_action_map_add_action (G_ACTION_MAP (v->actions), G_ACTION (action));
+   }
+   cf_hero (v, keyboard_hero (v), "cf-keyboard");
+-  GtkBox *card = cf_group (v, "Layouts", NULL);
++  GtkBox *card = cf_group (v, _("Layouts"), NULL);
+   for (guint i = 0; i < count; i++) {
+     const char *layout = json_array_get_string_element (sources, i);
+     gboolean current = g_str_equal (layout, cc_luma_view_text (v, "src"));
+@@ -186,7 +187,7 @@ void cc_luma_view_keyboard_render (View *v)
+     gtk_widget_set_valign (grip, GTK_ALIGN_CENTER);
+     gtk_widget_set_hexpand (grip_icon, TRUE);
+     gtk_box_append (GTK_BOX (grip), grip_icon);
+-    GtkWidget *row = cf_row (card, grip, layout, current ? "In use" : NULL, gtk_widget_get_first_child (trail) ? trail : NULL, FALSE);
++    GtkWidget *row = cf_row (card, grip, layout, current ? _("In use") : NULL, gtk_widget_get_first_child (trail) ? trail : NULL, FALSE);
+     g_autofree char *row_name = g_strconcat ("cf-src-", layout, NULL); gtk_widget_set_name (row, row_name);
+     GtkDragSource *drag = gtk_drag_source_new (); gtk_drag_source_set_actions (drag, GDK_ACTION_MOVE);
+     g_object_set_data_full (G_OBJECT (drag), "cf-layout", g_strdup (layout), g_free);
+@@ -196,7 +197,7 @@ void cc_luma_view_keyboard_render (View *v)
+     g_signal_connect_object (drop, "drop", G_CALLBACK (dropped), v->root, 0); gtk_widget_add_controller (row, GTK_EVENT_CONTROLLER (drop));
+   }
+   GtkWidget *wrap = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+-  GtkWidget *add = luma_add_row_new ("Add a layout", "plus", NULL);
++  GtkWidget *add = luma_add_row_new (_("Add a layout"), "plus", NULL);
+   gtk_widget_add_css_class (wrap, "cf-row");
+   gtk_widget_add_css_class (wrap, "cf-addwrap");
+   gtk_widget_set_hexpand (add, TRUE);
+@@ -205,14 +206,14 @@ void cc_luma_view_keyboard_render (View *v)
+   gtk_box_append (GTK_BOX (wrap), add);
+   gtk_box_append (card, wrap);
+   if (count > 1) {
+-    cc_luma_dev_rd (v, card, "perWin", "all", "Same layout in every window", NULL, keyboard_set);
+-    cc_luma_dev_rd (v, card, "perWin", "win", "Each window remembers its layout", NULL, keyboard_set);
++    cc_luma_dev_rd (v, card, "perWin", "all", _("Same layout in every window"), NULL, keyboard_set);
++    cc_luma_dev_rd (v, card, "perWin", "win", _("Each window remembers its layout"), NULL, keyboard_set);
+   }
+-  card = cf_group (v, "Typing special characters", NULL);
+-  const char * const accents[] = { "off", "None", "AltRight", "Right Alt", "AltLeft", "Left Alt", "ContextMenu", "Menu", NULL };
+-  const char * const compose[] = { "off", "None", "ContextMenu", "Menu", "CapsLock", "Caps Lock", "ControlRight", "Right Ctrl", NULL };
+-  cc_luma_dev_pk (v, card, "altKey", "Accents and symbols key", "Hold it and type a letter", accents);
+-  cc_luma_dev_pk (v, card, "compose", "Compose key", "Press it, then two characters: o then e makes œ", compose);
++  card = cf_group (v, _("Typing special characters"), NULL);
++  const char * const accents[] = { "off", C_("keyboard key", "None"), "AltRight", C_("keyboard key", "Right Alt"), "AltLeft", C_("keyboard key", "Left Alt"), "ContextMenu", C_("keyboard key", "Menu"), NULL };
++  const char * const compose[] = { "off", C_("keyboard key", "None"), "ContextMenu", C_("keyboard key", "Menu"), "CapsLock", C_("keyboard key", "Caps Lock"), "ControlRight", C_("keyboard key", "Right Ctrl"), NULL };
++  cc_luma_dev_pk (v, card, "altKey", _("Accents and symbols key"), _("Hold it and type a letter"), accents);
++  cc_luma_dev_pk (v, card, "compose", _("Compose key"), _("Press it, then two characters: o then e makes œ"), compose);
+   card = cf_group (v, NULL, NULL);
+-  cf_nv (v, card, "shortcuts", "Keyboard shortcuts", "See and change them", NULL, cf_lead_icon ("keyboard"));
++  cf_nv (v, card, "shortcuts", _("Keyboard shortcuts"), _("See and change them"), NULL, cf_lead_icon ("keyboard"));
+ }

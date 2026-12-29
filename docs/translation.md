@@ -23,10 +23,11 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | First-time setup (`src/luma-setup`) | `luma-setup` | pl, pt_BR (draft, unreviewed) |
 | Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pl, pt_BR (draft, unreviewed) |
 | Background activity (`src/luma-background`) | `luma-background` | pl |
+| Nearby sharing service (`src/luma-nearby-hand`) | `luma-nearby-hand` | pl, pt_BR (both draft, unreviewed) |
 | Home widgets (`src/luma-home-widgets`) | `luma-home-widgets` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
-| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Wi‑Fi, Network, Appearance, Displays, Sound, Power, Mouse & Touchpad, Accessibility, Windows & Workspaces) |
+| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Wi‑Fi, Network, Bluetooth, Nearby, Appearance, Home Screen, Dash, Notifications, Search, Displays, Beam, Sound, Power, Mouse & Touchpad, Keyboard, Printers, Apps, Default apps, Removable media, app permissions, Privacy & Security, Users, Sharing, Remote Desktop, Secure Shell, Region & Language, Date & Time, About, Online Accounts, Wellbeing, Sync, Accessibility, Windows & Workspaces) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.
@@ -98,8 +99,8 @@ language at once. Its template: from `src/luma-installer-atlas`,
 `xgettext --from-code=UTF-8 -L JavaScript --keyword=_ --keyword=N_ --keyword=C_:1c,2 --keyword=ngettext:1,2 -f po/POTFILES.in -o po/luma-installer-atlas.pot`.
 
 Other catalogs are compiled and installed by the component's meson build
-(`i18n.gettext()`), or by the spec for `luma-background`, which has no build
-system, and packaged through `%find_lang`.
+(`i18n.gettext()`), or by the spec for `luma-background` and
+`luma-nearby-hand`, which have no build system, and packaged through `%find_lang`.
 
 ## Using Luma in another language
 

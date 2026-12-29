@@ -27,31 +27,27 @@ and nothing else. Every word is in lumaBorrowStrings.js.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
  data/theme/luma-borrow.css           |  83 +++
- js/js-resources.gresource.xml        |   4 +
+ js/js-resources.gresource.xml        |   5 +
  js/ui/accessDialog.js                |   2 +
  js/ui/boxpointer.js                  |   6 +
  js/ui/components/keyring.js          |   5 +-
  js/ui/components/polkitAgent.js      |   1 +
- js/ui/dash.js                        |   5 +-
- js/ui/lumaBorrow.js                  | 887 +++++++++++++++++++++++++++
- js/ui/lumaBorrowEdge.js              | 740 ++++++++++++++++++++++
- js/ui/lumaBorrowStrings.js           |  66 ++
+ js/ui/dash.js                        |   4 +-
+ js/ui/lumaBorrow.js                  | 935 +++++++++++++++++++++++++++++++++
+ js/ui/lumaBorrowDoor.js              |  93 ++++
+ js/ui/lumaBorrowEdge.js              | 740 ++++++++++++++++++++++++++
+ js/ui/lumaBorrowStrings.js           |  67 +++
  js/ui/lumaGrid.js                    |   9 +
  js/ui/lumaShare.js                   |   1 +
  js/ui/lumaWindowCorners.js           |  27 +-
- js/ui/lumaWindowRing.js              | 151 +++++
+ js/ui/lumaWindowRing.js              | 151 ++++++
  js/ui/main.js                        |  12 +
  js/ui/status/location.js             |   1 +
  js/ui/windowMenu.js                  |   2 +
- 18 files changed, 1998 insertions(+), 5 deletions(-)
- create mode 100644 data/theme/luma-borrow.css
- create mode 100644 js/ui/lumaBorrow.js
- create mode 100644 js/ui/lumaBorrowEdge.js
- create mode 100644 js/ui/lumaBorrowStrings.js
- create mode 100644 js/ui/lumaWindowRing.js
+ 19 files changed, 2140 insertions(+), 5 deletions(-)
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index be3a069..248e152 100644
+index be3a069a61..248e152cd5 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
 @@ -12,6 +12,7 @@
@@ -64,7 +60,7 @@ index be3a069..248e152 100644
      <file>luma-beam.css</file>
 diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
 new file mode 100644
-index 0000000..412e553
+index 0000000000..412e553642
 --- /dev/null
 +++ b/data/theme/luma-borrow.css
 @@ -0,0 +1,83 @@
@@ -152,7 +148,7 @@ index 0000000..412e553
 +.luma-borrow-card-edge { border: 3px solid #ff8f31; border-radius: 12px; box-shadow: 0 0 14px rgba(255, 143, 49, 0.5); }
 +.luma-borrow-card-edge-light { border-color: #f16a00; box-shadow: 0 0 14px rgba(241, 106, 0, 0.5); }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index c0cd0d9..424fac8 100644
+index deb04f1a88..df4c607de4 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
 @@ -93,6 +93,7 @@
@@ -163,18 +159,19 @@ index c0cd0d9..424fac8 100644
      <file>ui/lumaWindowWatch.js</file>
      <file>ui/lumaSession.js</file>
      <file>ui/lumaContinue.js</file>
-@@ -135,6 +136,9 @@
-     <file>ui/lumaSealCopy.js</file>
+@@ -138,6 +139,10 @@
      <file>ui/lumaSealGlyph.js</file>
      <file>ui/lumaShare.js</file>
+     <file>ui/lumaShield.js</file>
 +    <file>ui/lumaBorrow.js</file>
++    <file>ui/lumaBorrowDoor.js</file>
 +    <file>ui/lumaBorrowEdge.js</file>
 +    <file>ui/lumaBorrowStrings.js</file>
      <file>ui/lumaGlide.js</file>
      <file>ui/lumaNearby.js</file>
      <file>ui/lumaConnectSync.js</file>
 diff --git a/js/ui/accessDialog.js b/js/ui/accessDialog.js
-index 069d719..0602b20 100644
+index 069d71910c..0602b20ccc 100644
 --- a/js/ui/accessDialog.js
 +++ b/js/ui/accessDialog.js
 @@ -8,6 +8,7 @@ import St from 'gi://St';
@@ -194,7 +191,7 @@ index 069d719..0602b20 100644
          dialog.connect('closed', () => (this._accessDialog = null));
  
 diff --git a/js/ui/boxpointer.js b/js/ui/boxpointer.js
-index 8d4f426..5829f75 100644
+index 8d4f426ca2..5829f75583 100644
 --- a/js/ui/boxpointer.js
 +++ b/js/ui/boxpointer.js
 @@ -277,6 +277,12 @@ export const BoxPointer = GObject.registerClass({
@@ -211,7 +208,7 @@ index 8d4f426..5829f75 100644
  
      _drawBorder(area) {
 diff --git a/js/ui/components/keyring.js b/js/ui/components/keyring.js
-index e34dd56..ed8b6f4 100644
+index e34dd5629e..ed8b6f40fa 100644
 --- a/js/ui/components/keyring.js
 +++ b/js/ui/components/keyring.js
 @@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
@@ -235,10 +232,10 @@ index e34dd56..ed8b6f4 100644
          // The above fail if e.g. unable to get input grab
          //
 diff --git a/js/ui/components/polkitAgent.js b/js/ui/components/polkitAgent.js
-index 0b89897..207ec84 100644
+index a3bc4d1038..1e25331258 100644
 --- a/js/ui/components/polkitAgent.js
 +++ b/js/ui/components/polkitAgent.js
-@@ -544,6 +544,7 @@ const AuthenticationDialog = GObject.registerClass({
+@@ -545,6 +545,7 @@ const AuthenticationDialog = GObject.registerClass({
              this._emitDone(true);
              return;
          }
@@ -247,18 +244,10 @@ index 0b89897..207ec84 100644
          this._entry.grab_key_focus();
          this._syncFocus();
 diff --git a/js/ui/dash.js b/js/ui/dash.js
-index 355502d..dd28c86 100644
+index 355502de1d..f4f5b3f39a 100644
 --- a/js/ui/dash.js
 +++ b/js/ui/dash.js
-@@ -11,6 +11,7 @@ import * as AppFavorites from './appFavorites.js';
- import * as DND from './dnd.js';
- import * as IconGrid from './iconGrid.js';
- import * as DockBadges from './lumaDockBadges.js';
-+import {attachBadge as attachBorrowBadge} from './lumaBorrow.js';
- import {badgeAccessibleName} from './lumaDockBadgeModel.js';
- import * as DockWindows from './lumaDockWindows.js';
- import * as Main from './main.js';
-@@ -51,11 +52,13 @@ class DashIcon extends AppDisplay.AppIcon {
+@@ -51,11 +51,13 @@ class DashIcon extends AppDisplay.AppIcon {
          const frame = new St.Widget({x_align: artworkBin.x_align});
          baseIcon._box.replace_child(artworkBin, frame);
          frame.add_child(artworkBin);
@@ -268,17 +257,17 @@ index 355502d..dd28c86 100644
              isHovered: () => this.hover,
              onChanged: () => this._syncBadgeName(),
          });
-+        attachBorrowBadge(frame, this.app.get_id());
++        Main.lumaBorrow?.addIcon(frame, this.app.get_id());
 +        return badge;
      }
  
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000..af3ef34
+index 0000000000..ca1f28be81
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,887 @@
+@@ -0,0 +1,935 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -291,8 +280,9 @@ index 0000000..af3ef34
 +//   last picture in the window's place with Bring back, the same badge.
 +// - The other computer's password, once for each pair.
 +//
-+// Without org.projectluma.Borrow1 on the bus, or while it says Available is
-+// false, one name watch is all there is: no actors, no signals, no menu item.
++// Read by lumaBorrowDoor.js when it is needed. Without org.projectluma.Borrow1
++// on the bus there are no actors and no signals here, only the menu item, and
++// opening that starts it.
 +
 +import Atk from 'gi://Atk';
 +import Clutter from 'gi://Clutter';
@@ -329,6 +319,9 @@ index 0000000..af3ef34
 +</node>`;
 +const SEAL_STYLESHEET = 'resource:///org/gnome/shell/theme/luma-seal.css';
 +
++// A computer that has just been told to listen needs this long to say where.
++const LOOKING_S = 15;
++
 +const log = message => console.log(`Luma Borrow: ${message}`);
 +
 +export class Borrow extends Signals.EventEmitter {
@@ -341,6 +334,7 @@ index 0000000..af3ef34
 +        this._edges = new Map();         // MetaWindow -> BorrowEdge
 +        this._places = new Map();        // session id -> Placeholder
 +        this._pictures = new Map();      // window id -> Picture taken before ShowOn
++        this._lookingUntil = 0;
 +        this._requests = new Map();      // request -> {device, lend}
 +        this._questions = new Map();     // a dialog of this Shell -> the app it asks for
 +        this._asked = new Set();         // window ids luma-borrowd knows to be waiting for an answer here
@@ -387,8 +381,10 @@ index 0000000..af3ef34
 +    }
 +
 +    _take({Available, Devices, Sessions}) {
-+        if (Devices)
++        if (Devices) {
 +            this.devices = Devices;
++            this.emit('devices-changed');
++        }
 +        if (Sessions)
 +            this.sessions = new Map(Sessions.map(s => [s.session, s]));
 +        if (Available !== undefined)
@@ -768,28 +764,55 @@ index 0000000..af3ef34
 +
 +    // ── The window menu ──────────────────────────────────────────────────
 +
-+    extendWindowMenu(menu, window) {
-+        if (!this.available)
-+            return;
++    // COMPUTERS: the account's, while luma-borrowd doesn't run.
++    extendWindowMenu(menu, window, computers = null, position = undefined) {
 +        const session = this.sessionOf(window);
 +        if (session) {
 +            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 +            menu.addAction(Strings.giveBackTo(session.name), () => this.giveBack(session.session));
 +            return;
 +        }
-+        if (!this.devices.length || window.get_transient_for() || window.is_skip_taskbar())
++        const devices = this.available ? this.devices : computers ?? [];
++        if (!devices.length || window.get_transient_for() || window.is_skip_taskbar())
 +            return;
 +        loadStylesheet();
-+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
++        const note = id => {
++            if (this.device(id)?.reachable)
++                return {note: Strings.nearby(), sensitive: true};
++            const looking = GLib.get_monotonic_time() / 1e6 < this._lookingUntil;
++            return {note: looking ? Strings.looking() : Strings.away(), sensitive: false};
++        };
 +        const near = d => d.reachable ? 0 : 1;
-+        const devices = [...this.devices].sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name));
-+        menu.addMenuItem(new FlyoutMenuItem(menu, Strings.showOn(), devices.map(device => ({
-+            label: device.name,
-+            icon: GLYPHS[device.class] ?? GLYPHS.computer,
-+            note: device.reachable ? Strings.nearby() : Strings.away(),
-+            sensitive: !!device.reachable,
-+            activate: () => this.showOn(device, window),
-+        }))));
++        const entries = [...devices].sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name)).map(d => ({
++            label: d.name,
++            icon: GLYPHS[d.class] ?? GLYPHS.computer,
++            state: () => note(d.id),
++            activate: () => this.showOn(this.device(d.id) ?? d, window),
++        }));
++        const item = new FlyoutMenuItem(menu, Strings.showOn(), entries, () => this._look());
++        this.connectObject('devices-changed', () => item.sync(), item);
++        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(), position);
++        menu.addMenuItem(item, position === undefined ? undefined : position + 1);
++    }
++
++    // The person wants to see where a window can go: luma-borrowd has to run,
++    // and the other computers hear of it through the account.
++    _look() {
++        if (this.available && this.devices.some(d => d.reachable))
++            return;
++        this._lookingUntil = GLib.get_monotonic_time() / 1e6 + LOOKING_S;
++        this.emit('devices-changed');
++        GLib.timeout_add_seconds(GLib.PRIORITY_LOW, LOOKING_S + 1, () => {
++            this.emit('devices-changed');
++            return GLib.SOURCE_REMOVE;
++        });
++        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
++            'StartServiceByName', new GLib.Variant('(su)', [NAME, 0]), null, Gio.DBusCallFlags.NONE, 10000, null)
++            .catch(e => {
++                log(`it can't be started: ${e.message}`);
++                this._lookingUntil = 0;
++                this.emit('devices-changed');
++            });
 +    }
 +}
 +
@@ -797,7 +820,7 @@ index 0000000..af3ef34
 +
 +const Badge = GObject.registerClass(
 +class BorrowBadge extends St.Bin {
-+    _init(desktopId) {
++    _init(borrow, desktopId) {
 +        super._init({
 +            style_class: 'luma-borrow-badge', reactive: false, visible: false,
 +            x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END,
@@ -809,12 +832,13 @@ index 0000000..af3ef34
 +        // It hangs a little below the artwork.
 +        this.translation_y = 4 * stageScale();
 +        this._desktopId = desktopId;
-+        Main.lumaBorrow.connectObject('badges-changed', () => this._sync(true), this);
++        this._borrow = borrow;
++        borrow.connectObject('badges-changed', () => this._sync(true), this);
 +        this._sync(false);
 +    }
 +
 +    _sync(animate) {
-+        const show = !!Main.lumaBorrow.badgeFor(this._desktopId);
++        const show = !!this._borrow.badgeFor(this._desktopId);
 +        if (show === this.visible)
 +            return;
 +        if (show) {
@@ -831,9 +855,8 @@ index 0000000..af3ef34
 +});
 +
 +/** Puts the badge at the lower right of an icon's artwork, inside its frame. */
-+export function attachBadge(frame, desktopId) {
-+    if (Main.lumaBorrow)
-+        frame.add_child(new Badge(desktopId));
++export function attachBadge(borrow, frame, desktopId) {
++    frame.add_child(new Badge(borrow, desktopId));
 +}
 +
 +// Over the wallpaper, under every window. Mutter puts what it does not know on
@@ -894,7 +917,7 @@ index 0000000..af3ef34
 +
 +const DeviceItem = GObject.registerClass(
 +class BorrowDeviceItem extends PopupMenu.PopupBaseMenuItem {
-+    _init({label, icon, note, sensitive}) {
++    _init({label, icon, state}) {
 +        super._init({style_class: 'luma-borrow-device'});
 +        this.setOrnament(PopupMenu.Ornament.HIDDEN);
 +        this.add_child(new St.Icon({
@@ -902,16 +925,24 @@ index 0000000..af3ef34
 +        }));
 +        this.label = new St.Label({text: label, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
 +        this.add_child(this.label);
-+        this.add_child(new St.Label({text: note, style_class: 'luma-borrow-device-note', y_align: Clutter.ActorAlign.CENTER}));
++        this._note = new St.Label({style_class: 'luma-borrow-device-note', y_align: Clutter.ActorAlign.CENTER});
++        this.add_child(this._note);
 +        this.label_actor = this.label;
-+        this.accessible_name = `${label}, ${note}`;
++        this._state = state;
++        this.sync();
++    }
++
++    sync() {
++        const {note, sensitive} = this._state();
++        this._note.text = note;
++        this.accessible_name = `${this.label.text}, ${note}`;
 +        this.setSensitive(sensitive);
 +    }
 +});
 +
 +const FlyoutMenuItem = GObject.registerClass(
 +class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
-+    _init(menu, label, entries) {
++    _init(menu, label, entries, opened) {
 +        super._init({activate: false, hover: true, style_class: 'luma-borrow-flyout-item'});
 +        this.setOrnament(PopupMenu.Ornament.HIDDEN);
 +        this.label = new St.Label({text: label, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
@@ -922,6 +953,7 @@ index 0000000..af3ef34
 +        }));
 +        this.label_actor = this.label;
 +        this._parentMenu = menu;
++        this._opened = opened;
 +        this._closeId = 0;
 +
 +        // It lives in the first menu's actor: one grab, one Escape, one click
@@ -963,6 +995,10 @@ index 0000000..af3ef34
 +        });
 +    }
 +
++    sync() {
++        this._list._getMenuItems().forEach(i => i.sync());
++    }
++
 +    get _inside() {
 +        return this._panel.hover || this._list._getMenuItems().some(i => i.active);
 +    }
@@ -989,6 +1025,7 @@ index 0000000..af3ef34
 +    _open() {
 +        if (this._panel.visible || !this.has_allocation())
 +            return;
++        this._opened();
 +        this._panel.visible = true;
 +        const {actor, box} = this._parentMenu;
 +        const scale = stageScale();
@@ -1166,9 +1203,108 @@ index 0000000..af3ef34
 +        return super.vfunc_key_press_event(event);
 +    }
 +});
+diff --git a/js/ui/lumaBorrowDoor.js b/js/ui/lumaBorrowDoor.js
+new file mode 100644
+index 0000000000..62c7f23b47
+--- /dev/null
++++ b/js/ui/lumaBorrowDoor.js
+@@ -0,0 +1,93 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// All of Luma Borrow (docs/borrow) that runs for everybody: one name watch,
++// and the names the rest of the Shell calls. lumaBorrow.js and what it needs
++// are read when luma-borrowd is on the bus, or when the person opens a
++// window's menu and has another computer in the account.
++
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import Meta from 'gi://Meta';
++
++const NAME = 'org.projectluma.Borrow1';
++const SERVICE_FILE = '/usr/share/dbus-1/services/org.projectluma.Borrow1.service';
++const SYNC_NAME = 'org.projectluma.ConnectSync1';
++const SYNC_PATH = '/org/projectluma/ConnectSync1';
++const COMPUTERS_AGE_S = 60;
++
++export class BorrowDoor {
++    constructor() {
++        this._borrow = null;
++        this._icons = new Map();     // an app icon's frame -> its desktop id
++        this._computers = null;      // the account's other computers, when asked last
++        this._askedAt = -Infinity;
++        this._installed = GLib.file_test(SERVICE_FILE, GLib.FileTest.EXISTS);
++        if (this._installed) {
++            Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
++                () => this._open().catch(logError), null);
++        }
++    }
++
++    _open() {
++        this._opening ??= import('./lumaBorrow.js').then(({Borrow, attachBadge}) => {
++            this._borrow = new Borrow();
++            this._attachBadge = attachBadge;
++            this._icons.forEach((id, frame) => attachBadge(this._borrow, frame, id));
++        });
++        return this._opening;
++    }
++
++    /** FRAME holds the artwork of an app's icon: the badge goes there. */
++    addIcon(frame, desktopId) {
++        if (!this._installed)
++            return;
++        this._icons.set(frame, desktopId);
++        frame.connect('destroy', () => this._icons.delete(frame));
++        this._attachBadge?.(this._borrow, frame, desktopId);
++    }
++
++    /** A dialog of the Shell asks somebody at this computer something for an app. */
++    asks(dialog, appId = null) {
++        this._borrow?.asks(dialog, appId);
++    }
++
++    /** The orange edge around a card with a window's picture, or null. */
++    cardEdge(window) {
++        return this._borrow?.cardEdge(window) ?? null;
++    }
++
++    /** "Show on", or "Give back", in a window's menu. */
++    extendWindowMenu(menu, window) {
++        if (this._borrow?.available) {
++            this._borrow.extendWindowMenu(menu, window);
++            return;
++        }
++        if (!this._installed || window.get_client_type() !== Meta.WindowClientType.WAYLAND ||
++            window.get_transient_for() || window.is_skip_taskbar())
++            return;
++        // The item belongs here, also when the answer comes after the rest.
++        const position = menu.numMenuItems;
++        if (this._borrow && this._computers && GLib.get_monotonic_time() / 1e6 - this._askedAt < COMPUTERS_AGE_S) {
++            this._borrow.extendWindowMenu(menu, window, this._computers, position);
++            return;
++        }
++        let gone = false;
++        const id = menu.connect('destroy', () => (gone = true));
++        this._others().then(async computers => {
++            if (!computers.length)
++                return;
++            await this._open();
++            if (!gone)
++                this._borrow.extendWindowMenu(menu, window, computers, position);
++        }).catch(e => console.log(`Luma Borrow: ${e.message}`)).finally(() => !gone && menu.disconnect(id));
++    }
++
++    async _others() {
++        const reply = await Gio.DBus.session.call(SYNC_NAME, SYNC_PATH, SYNC_NAME, 'ListDevices', null,
++            new GLib.VariantType('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 1500, null);
++        this._computers = JSON.parse(reply.deepUnpack()[0])
++            .filter(d => d.state === 'member' && !d.this_device && d.class === 'computer')
++            .map(d => ({id: d.device, name: d.name, class: d.class, reachable: false, granted: false}));
++        this._askedAt = GLib.get_monotonic_time() / 1e6;
++        return this._computers;
++    }
++}
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
 new file mode 100644
-index 0000000..23c7f66
+index 0000000000..23c7f66932
 --- /dev/null
 +++ b/js/ui/lumaBorrowEdge.js
 @@ -0,0 +1,740 @@
@@ -1914,10 +2050,10 @@ index 0000000..23c7f66
 +});
 diff --git a/js/ui/lumaBorrowStrings.js b/js/ui/lumaBorrowStrings.js
 new file mode 100644
-index 0000000..02e84cd
+index 0000000000..85c27d6129
 --- /dev/null
 +++ b/js/ui/lumaBorrowStrings.js
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,67 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Every word the Shell shows for a window from another of the person's
 +// computers. The feature's internal name is "borrow"; its public name is not
@@ -1954,13 +2090,14 @@ index 0000000..02e84cd
 +    // The window menu.
 +    showOn: () => _('Show on'),
 +    nearby: () => C_('close to this device', 'Nearby'),
++    looking: () => C_('finding out whether a device can be reached', 'Looking…'),
 +    away: () => C_('a device that cannot be reached', 'Away'),
 +
 +    // The password, once for each pair of devices.
 +    passwordTitle: device => fill(_('Use windows from %s?'), device),
-+    passwordBody: device => fill(_('Enter the password of %s. You only do this once.'), device),
++    passwordBody: device => fill(_('Enter the password of %s. You only do this once. Sound still plays there.'), device),
 +    passwordTitleLend: device => fill(_('Show windows on %s?'), device),
-+    passwordBodyLend: device => fill(_('Enter your password once. After that, %s can show windows of this computer.'), device),
++    passwordBodyLend: device => fill(_('Enter your password once. After that, %s can show windows of this computer. Sound still plays here.'), device),
 +    passwordHint: () => _('Password'),
 +    wrongPassword: () => _('That didn’t work. Try again.'),
 +    lockedOut: () => _('Too many tries. Wait a moment, then try again.'),
@@ -1985,7 +2122,7 @@ index 0000000..02e84cd
 +    },
 +};
 diff --git a/js/ui/lumaGrid.js b/js/ui/lumaGrid.js
-index b40e253..81a4e6e 100644
+index b40e2536ea..81a4e6eb6c 100644
 --- a/js/ui/lumaGrid.js
 +++ b/js/ui/lumaGrid.js
 @@ -245,6 +245,9 @@ class GridCard extends St.Widget {
@@ -2019,7 +2156,7 @@ index b40e253..81a4e6e 100644
              26 * scale, 26 * scale);
          this._rounded.setShape(natural.width, natural.height,
 diff --git a/js/ui/lumaShare.js b/js/ui/lumaShare.js
-index 193023a..6ad0302 100644
+index 193023a274..6ad0302d53 100644
 --- a/js/ui/lumaShare.js
 +++ b/js/ui/lumaShare.js
 @@ -1176,6 +1176,7 @@ export const SharePicker = GObject.registerClass({
@@ -2031,7 +2168,7 @@ index 193023a..6ad0302 100644
          this._tiles[0]?.grab_key_focus();
          this._scrim.ease({
 diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
-index ea1450b..18d77ff 100644
+index ea1450ba37..18d77ff6f7 100644
 --- a/js/ui/lumaWindowCorners.js
 +++ b/js/ui/lumaWindowCorners.js
 @@ -170,6 +170,11 @@ class WindowCornerMask extends Shell.GLSLEffect {
@@ -2096,7 +2233,7 @@ index ea1450b..18d77ff 100644
                  // is how it drew before; it must never fail to draw.
 diff --git a/js/ui/lumaWindowRing.js b/js/ui/lumaWindowRing.js
 new file mode 100644
-index 0000000..f1516de
+index 0000000000..f1516de115
 --- /dev/null
 +++ b/js/ui/lumaWindowRing.js
 @@ -0,0 +1,151 @@
@@ -2252,18 +2389,18 @@ index 0000000..f1516de
 +    }
 +});
 diff --git a/js/ui/main.js b/js/ui/main.js
-index 622c52c..2cb07cf 100644
+index bd156e4512..a9b3c3a301 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -46,6 +46,7 @@ import * as LumaShare from './lumaShare.js';
- import * as LumaAppPermissions from './lumaAppPermissions.js';
+@@ -47,6 +47,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
  import * as LumaLayerShell from './lumaLayerShell.js';
+ import {CalendarIcon} from './lumaCalendarIcon.js';
  import * as LumaConnectSync from './lumaConnectSync.js';
-+import * as LumaBorrow from './lumaBorrow.js';
++import {BorrowDoor} from './lumaBorrowDoor.js';
  import * as LumaGlide from './lumaGlide.js';
  import * as LumaBeam from './lumaBeamApproval.js';
  import * as NotificationDaemon from './notificationDaemon.js';
-@@ -88,6 +89,7 @@ export let lumaSession = null;
+@@ -90,6 +91,7 @@ export let lumaSession = null;
  export let lumaNearby = null;
  export let lumaShare = null;
  export let lumaConnectSync = null;
@@ -2271,15 +2408,15 @@ index 622c52c..2cb07cf 100644
  export let lumaGlide = null;
  export let lumaBeam = null;
  export let runDialog = null;
-@@ -413,6 +415,16 @@ async function _initializeUI() {
+@@ -424,6 +426,16 @@ async function _initializeUI() {
          }
      }
  
 +    // Windows from and on the person's other computers (docs/borrow). One
-+    // name watch until luma-borrowd is on the bus.
++    // name watch until somebody uses it.
 +    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
 +        try {
-+            lumaBorrow = new LumaBorrow.Borrow();
++            lumaBorrow = new BorrowDoor();
 +        } catch (e) {
 +            logError(e, 'Luma Borrow could not be started');
 +        }
@@ -2289,7 +2426,7 @@ index 622c52c..2cb07cf 100644
      // and mouse across the person's own devices. Idle until luma-glide is on
      // the bus.
 diff --git a/js/ui/status/location.js b/js/ui/status/location.js
-index 91e53bb..6b049ff 100644
+index 91e53bb397..6b049ff9a9 100644
 --- a/js/ui/status/location.js
 +++ b/js/ui/status/location.js
 @@ -308,6 +308,7 @@ class AppAuthorizer {
@@ -2301,7 +2438,7 @@ index 91e53bb..6b049ff 100644
      }
  
 diff --git a/js/ui/windowMenu.js b/js/ui/windowMenu.js
-index 35b1cd3..74327c8 100644
+index 35b1cd3344..74327c8b3f 100644
 --- a/js/ui/windowMenu.js
 +++ b/js/ui/windowMenu.js
 @@ -185,6 +185,8 @@ export class WindowMenu extends PopupMenu.PopupMenu {

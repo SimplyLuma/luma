@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma saved passwords (the password that unlocked the screen)
+Documentation=https://projectluma.org/saved-passwords
+ConditionUser=!@system
+
+[Socket]
+# pam_luma_keyring.so, as root, connects here when the lock screen accepted a password and
+# the session said that it needs one (luma-keyring/wants-password). Private to the account.
+ListenStream=%t/luma-keyring/unlock
+SocketMode=0600
+DirectoryMode=0700
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

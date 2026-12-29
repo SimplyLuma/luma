@@ -6,10 +6,17 @@ Documentation=file:///usr/lib/luma-update/luma-greenboot-counter
 # deployment is staged; stopped at shutdown before it finalizes the deployment,
 # when ostree admin status still shows the deployment as staged. Stopped after
 # greenboot-set-rollback-trigger.service, so these values are the last word.
+#
+# Conflicts= is what stops it at shutdown. Without default dependencies only a
+# /boot file system of its own being unmounted would, and where /boot is part
+# of the root file system nothing would: no counter, no rollback. final.target
+# is the one ostree-finalize-staged.service uses, so both stop in one shutdown,
+# in this order, before file systems are unmounted.
 DefaultDependencies=no
 ConditionPathExists=/run/ostree-booted
+Conflicts=final.target
 After=ostree-finalize-staged.service
-Before=greenboot-set-rollback-trigger.service
+Before=greenboot-set-rollback-trigger.service final.target
 RequiresMountsFor=/boot
 
 [Service]

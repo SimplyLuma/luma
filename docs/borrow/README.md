@@ -20,7 +20,7 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
     src/luma-borrow/view         luma-borrow-view, C and GTK (stream B); pixels and video in view/lanes (stream E)
     src/luma-borrow/protocols    Wayland protocols; Mutter, GTK and LumaUI builds copy them, pinned by checksum
     src/luma-borrow/dbus, fakes  D-Bus interface and the service fake
-    patches/mutter               0071 compositor side (stream A)
+    patches/mutter               0076 compositor side (stream A)
     patches/gtk4                 scene encoder (stream B)
     patches/gnome-shell          edge, tab, placeholder, menu (stream D)
 
@@ -28,18 +28,27 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 
 | Package | From | Notes |
 |---|---|---|
-| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, no members), `/usr/libexec/luma-borrow-view`, user unit, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
+| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, no members), `/usr/libexec/luma-borrow-view`, user units, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
 | `mutter`, `gtk4`, `gnome-shell`, `gnome-control-center` | patches as today | Must work with `luma-borrow` absent |
 
 `luma-borrow-proto` builds nowhere on its own; `%check` of `luma-borrow` runs its tests and fuzz.
 
-## Switch
+## When it runs
 
-`/usr/lib/luma/features.d/borrow` exists: the feature is released. Until then nothing is offered: the user
-unit has `ConditionPathExists=` on it, so `luma-borrowd` does not run, `org.projectluma.Borrow1` has no
-owner, and Shell, Hop, Glide, Settings and Depot show nothing when the name has no owner or `Available` is
-false. For development: `/etc/luma/features.d/borrow` counts as well. A person's own switch, "Allow my
-devices to borrow", is `luma-borrowd`'s setting and comes after it.
+There is no switch to find. The package is in the image or it isn't, and `luma-borrowd` runs only while somebody uses it:
+
+| Starts it | Where |
+|---|---|
+| The person opens "Show on" in a window's menu, or looks at another computer in Hop | here, through `org.projectluma.Borrow1` (D-Bus activation) |
+| Another computer of the account offers itself in the `borrow` zone: somebody did one of these there | here, by Connect Sync |
+| The sign-in, when a window of or for this computer was shown in the last 30 days | here, `luma-borrow-login.service` |
+
+It ends after ten minutes in which nobody asked for anything and nothing was shown, except after the third of these. A
+computer whose person never does any of it has the files on its disk and one name watch in the Shell.
+
+The first time, the person is asked once, where they met it: the password of the computer the app runs on
+(`need-password`), with what it is good for. A no costs nothing and is not remembered. "Allow my devices to borrow"
+(`Allowed`) is for a computer that must never lend a window.
 
 ## Working alone
 

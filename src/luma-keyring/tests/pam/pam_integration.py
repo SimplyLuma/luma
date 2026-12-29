@@ -21,6 +21,7 @@ import json
 import os
 import pwd
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -44,7 +45,8 @@ NEWEST = "Newest-Pass-for-tests-5807"
 PAM_D = Path("/etc/pam.d")
 NO_SUBIDS = ("-K", "SUB_UID_COUNT=0", "-K", "SUB_GID_COUNT=0")
 SERVICES = ("luma-kt-passwd", "luma-kt-passwd-plain", "luma-kt-passwd-fail",
-            "luma-kt-passwd-fail-plain", "luma-kt-auth-fail", "luma-kt-session")
+            "luma-kt-passwd-fail-plain", "luma-kt-auth-fail", "luma-kt-session",
+            "luma-kt-unlock", "luma-kt-unlock-unix")
 
 
 def run(*args, **kwargs):
@@ -85,6 +87,12 @@ class PamTests(unittest.TestCase):
             "    json.dump({'argv': sys.argv[1:], 'env': dict(os.environ),\n"
             "               'length': len(sys.stdin.read()), 'uid': os.getuid()}, out)\n")
         cls.stub.chmod(0o755)
+        cls.runtime = cls.work / "run-user"
+        cls.runtime.mkdir()
+        cls.reached = cls.work / "reached"
+        cls.reached_by = cls.work / "pam-gnome-keyring-stub"
+        cls.reached_by.write_text(f"#!/bin/sh\ntouch {cls.reached}\n")
+        cls.reached_by.chmod(0o755)
         line = f"-password   optional\t{cls.module} helper={cls.helper} debug\n"
         stacks = {
             # Fedora's /etc/pam.d/passwd, with and without the module.
@@ -101,6 +109,14 @@ class PamTests(unittest.TestCase):
             # gdm-password's session phase, after pam_gnome_keyring.
             # pam_unix sets PAM_AUTHTOK from the prompt whether or not it is
             # right, and is optional here, so the module's own check is tested.
+            # gdm-password's auth phase around pam_gnome_keyring's line, which
+            # pam_exec stands in for: it records that it was reached.
+            "luma-kt-unlock-unix": ("auth sufficient pam_unix.so\nauth required pam_deny.so\n"),
+            "luma-kt-unlock": (
+                "auth substack luma-kt-unlock-unix\n"
+                f"-auth [success=1 default=ignore] {cls.module} before_keyring runtime_root={cls.runtime} debug\n"
+                f"auth optional pam_exec.so quiet {cls.reached_by}\n"
+                f"-auth optional {cls.module} autologin_config={cls.gdm_conf} runtime_root={cls.runtime} debug\n"),
             "luma-kt-session": ("auth optional pam_unix.so\nauth required pam_permit.so\n"
                                 f"-auth optional {cls.module} autologin_config={cls.gdm_conf} debug\n"
                                 "session required pam_permit.so\n"
@@ -303,7 +319,9 @@ class PamTests(unittest.TestCase):
             run("sh", str(setup), "add", str(passwd), str(gdm))
         self.assert_add_is_quiet_once_done(setup, passwd, gdm)
         lines = gdm.read_text().splitlines()
-        self.assertEqual(sum("pam_luma_keyring.so" in l for l in lines), 2)
+        self.assertEqual(sum("pam_luma_keyring.so" in l for l in lines), 3)
+        self.assertEqual(lines.index("-auth [success=1 default=ignore] pam_luma_keyring.so before_keyring"),
+                         lines.index("auth        optional      pam_gnome_keyring.so") - 1)
         self.assertEqual(lines.index("-auth       optional      pam_luma_keyring.so"),
                          lines.index("auth        optional      pam_gnome_keyring.so") + 1)
         self.assertEqual(lines.index("-session    optional      pam_luma_keyring.so"),
@@ -311,6 +329,11 @@ class PamTests(unittest.TestCase):
         passwd_lines = passwd.read_text().splitlines()
         self.assertEqual(passwd_lines.index("-password   optional\tpam_luma_keyring.so"),
                          passwd_lines.index("password   substack\tpostlogin") - 1)
+        # A stack that has the two lines of an earlier build gets the third.
+        whole = gdm.read_text()
+        gdm.write_text("".join(l + "\n" for l in lines if "before_keyring" not in l))
+        run("sh", str(setup), "add", str(passwd), str(gdm))
+        self.assertEqual(gdm.read_text(), whole)
         run("sh", str(setup), "remove", str(passwd), str(gdm))
         self.assertNotIn("luma", gdm.read_text() + passwd.read_text())
 
@@ -328,6 +351,10 @@ class PamTests(unittest.TestCase):
         self.assertNotIn("prompt:", done.stdout)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return json.loads(self.record.read_text()) if self.record.exists() else None
+
+    def put_back(self, aside, credential):
+        shutil.move(aside, credential)  # a copy, root's, where /tmp is its own file system
+        os.chown(credential, self.account.pw_uid, self.account.pw_gid)
 
     def test_9b_password_sign_in_runs_the_helper_only_with_the_right_password(self):
         current = NEWER  # set by test 8
@@ -353,7 +380,7 @@ class PamTests(unittest.TestCase):
         try:
             self.assertIsNone(self.sign_in(NEWER))
         finally:
-            shutil.move(aside, credential)
+            self.put_back(aside, credential)
 
     def test_9e_an_automatic_sign_in_without_slots_runs_the_helper(self):
         """Automatic sign-in turned on, never sealed: the next password sign-in seals it."""
@@ -372,7 +399,94 @@ class PamTests(unittest.TestCase):
             self.assertIsNone(self.sign_in(OLD))  # still only the account's own password
         finally:
             self.gdm_conf.write_text("")
-            shutil.move(aside, credential)
+            self.put_back(aside, credential)
+
+    # -- the lock screen -------------------------------------------------------
+    def unlock_screen(self, password):
+        """gdm's reauthentication: (accepted, whether pam_gnome_keyring's line was reached)."""
+        self.reached.unlink(missing_ok=True)
+        done = subprocess.run([str(BUILD / "open-session"), "luma-kt-unlock", USER, "-", "unlock"],
+                              input=password + "\n", capture_output=True, text=True, timeout=60)
+        self.assertNotIn("prompt:", done.stdout)
+        return done.returncode == 0, self.reached.exists()
+
+    def running_session(self):
+        """The account's runtime directory, its keyring daemon's socket in it."""
+        base = self.runtime / str(self.account.pw_uid)
+        shutil.rmtree(base, ignore_errors=True)
+        sockets = []
+        for name in ("keyring", "luma-keyring"):
+            (base / name).mkdir(parents=True)
+            os.chown(base / name, self.account.pw_uid, self.account.pw_gid)
+        for name in ("keyring/control",):
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(str(base / name))
+            os.chown(base / name, self.account.pw_uid, self.account.pw_gid)
+            sockets.append(listener)
+        self.addCleanup(lambda: [s.close() for s in sockets] and shutil.rmtree(base, ignore_errors=True))
+        return base
+
+    def test_9f_the_lock_screen_never_makes_a_keyring(self):
+        keyring = self.home / ".local/share/keyrings/login.keyring"
+        self.assertFalse(keyring.exists())
+        # No session: a sign-in, where pam_gnome_keyring keeps the password for its session phase.
+        shutil.rmtree(self.runtime / str(self.account.pw_uid), ignore_errors=True)
+        self.assertEqual(self.unlock_screen(NEWER), (True, True))
+        self.assertEqual(self.unlock_screen(OLD), (False, True))
+        # A session with its keyring daemon and no login keyring: the line is stepped over,
+        # and what the step returns changes nothing about who gets in.
+        self.running_session()
+        self.assertEqual(self.unlock_screen(NEWER), (True, False))
+        self.assertEqual(self.unlock_screen(OLD), (False, False))
+        self.assertEqual(self.unlock_screen(""), (False, False))
+        # With a login keyring, pam_gnome_keyring opens it as always.
+        run("install", "-d", "-o", USER, str(keyring.parent))
+        keyring.write_text("a keyring")
+        try:
+            self.assertEqual(self.unlock_screen(NEWER), (True, True))
+        finally:
+            keyring.unlink()
+
+    def test_9g_an_accepted_password_reaches_the_session_that_wants_it(self):
+        base = self.running_session()
+        listener = (
+            "import os, socket, sys\n"
+            "s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(1); s.settimeout(float(sys.argv[2]))\n"
+            "print('ready', flush=True)\n"
+            "try:\n    c, _ = s.accept()\nexcept TimeoutError:\n    print('nothing'); raise SystemExit\n"
+            "import struct\n"
+            "print(struct.unpack('3i', c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1], "
+            "len(c.makefile('rb').read()))\n")
+
+        def heard(password, as_user=USER, seconds="2"):
+            path = base / "luma-keyring" / "unlock"
+            path.unlink(missing_ok=True)
+            if as_user != USER:
+                os.chmod(base / "luma-keyring", 0o777)
+            child = subprocess.Popen(["runuser", "-u", as_user, "--", "python3", "-c", listener, str(path), seconds],
+                                     stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(child.stdout.readline(), "ready\n")
+                started = time.monotonic()
+                self.unlock_screen(password)
+                self.assertLess(time.monotonic() - started, 10)
+                return child.communicate(timeout=20)[0].strip()
+            finally:
+                child.kill()
+
+        def module_log():
+            done = subprocess.run(["journalctl", "--no-pager", "-n", "15", "-g", "pam_luma_keyring"],
+                                  capture_output=True, text=True)
+            return done.stdout + done.stderr
+
+        wants = base / "luma-keyring" / "wants-password"
+        self.assertEqual(heard(NEWER), "nothing")          # the session did not say it wants one
+        wants.touch()
+        self.assertEqual(heard(NEWER), "nothing")          # nor did the account (root's file)
+        os.chown(wants, self.account.pw_uid, self.account.pw_gid)
+        self.assertEqual(heard(NEWER), f"0 {len(NEWER) + 1}", module_log())  # from root, with its NUL
+        self.assertEqual(heard(OLD), "nothing")            # a password that was refused
+        self.assertEqual(heard(NEWER, as_user="nobody"), "nothing")  # another account's socket
 
     def test_9d_the_real_helper_without_a_session_bus_changes_nothing(self):
         before = sorted(p.name for p in self.state.iterdir())

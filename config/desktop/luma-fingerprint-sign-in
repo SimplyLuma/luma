@@ -1,0 +1,91 @@
+#!/usr/bin/bash
+# A finger that somebody enrolls answers the login screen, the lock screen and
+# administrator prompts.
+#
+# Settings enrolls a finger with fprintd, but PAM asks the reader only when
+# authselect's with-fingerprint feature is on. An installation by hand turns it
+# on (Anaconda does); a disk image, a card for a small computer or an unattended
+# installation keeps authselect's own default, where the finger does nothing.
+#
+# Not the image's default in /etc: an update would give the changed files to a
+# computer whose owner turned the feature off, and mix them with the files of
+# one who turned on another feature. So this turns it on once, on the computer,
+# and only when
+#   - a finger is enrolled: without one nothing changes, no prompt ever waits;
+#   - authselect manages PAM and finds its files unchanged: a stack somebody
+#     wrote or edited is never touched;
+#   - it was not on before. The record in /etc/luma stays with the /etc it
+#     describes, also after going back to an older system, and keeps a later
+#     `authselect disable-feature with-fingerprint` as it is.
+#
+# EARLIER_FINGERS=no (in the unit) leaves fingers alone that were enrolled
+# before this was first started: only a newer one turns the feature on.
+set -euo pipefail
+
+prints=${LUMA_FPRINT_DIR:-/var/lib/fprint}
+state=${LUMA_STATE_DIR:-/etc/luma}
+module=${LUMA_FPRINT_MODULE:-/usr/lib64/security/pam_fprintd.so}
+etc=${LUMA_AUTHSELECT_DIR:-/etc/authselect}
+record=$state/fingerprint-sign-in
+since=$state/fingerprint-sign-in.since
+feature=with-fingerprint
+
+[ ! -e "$record" ] || exit 0
+[ -e "$module" ] || exit 0
+
+# "local with-silent-lastlog with-mdns4"; fails where authselect is not used.
+current=$(authselect current --raw 2>/dev/null) || exit 0
+read -r profile features <<<"$current"
+keep() {
+  install -d -m 0755 "$state"
+  printf '%s\n' "$1" >"$record"
+  rm -f "$since"
+}
+case " $features " in
+  *" $feature "*) keep 'on: it was on already'; exit 0 ;;
+esac
+
+newer=()
+if [ "${EARLIER_FINGERS:-yes}" = no ]; then
+  if [ ! -e "$since" ]; then
+    install -d -m 0755 "$state"
+    : >"$since"
+  fi
+  newer=(-newer "$since")
+fi
+enrolled() {
+  [ -d "$prints" ] && [ -n "$(find "$prints" -mindepth 2 -type f "${newer[@]}" -print -quit)" ]
+}
+# The path unit starts this when fprintd makes the person's folder, a moment
+# before it writes the finger.
+tries=1
+[ -z "${TRIGGER_PATH:-}" ] || tries=${LUMA_TRIES:-20}
+until enrolled; do
+  tries=$((tries - 1))
+  [ "$tries" -gt 0 ] || exit 0
+  sleep 0.5
+done
+
+# `authselect check` misses an edited file (it answers for the links and the
+# choice): compare the files with what authselect writes for this choice.
+lines() { grep -vE '^(#|File /|[[:space:]]*$)' || :; }
+untouched() {
+  local file option
+  authselect check >/dev/null 2>&1 || return 1
+  for file in system-auth:s password-auth:p fingerprint-auth:f smartcard-auth:c postlogin:o; do
+    option=${file#*:} file=${file%:*}
+    # shellcheck disable=SC2086 # the features are words
+    cmp -s <(lines <"$etc/$file") <(authselect test "-$option" "$profile" $features | lines) || return 1
+  done
+}
+if ! untouched; then
+  echo "PAM's files were changed by hand: fingerprints stay as they are there"
+  exit 0
+fi
+if ! authselect list-features "$profile" | grep -qxF "$feature"; then
+  echo "the authselect profile $profile has no fingerprint feature"
+  exit 0
+fi
+authselect enable-feature "$feature" >/dev/null
+keep 'on: a finger was enrolled'
+echo "an enrolled finger now signs in and answers administrator prompts"

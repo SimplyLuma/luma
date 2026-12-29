@@ -91,6 +91,8 @@ FRIENDLY = {
     "stale-graph": "The update information from Luma is out of date. Check this computer's date and time.",
     "busy": "Another software change is in progress. Luma will try again when it finishes.",
     "transaction": "The update couldn't be prepared.",
+    "boot-entries": "This update was held back because this computer couldn't start with it. Restart, and Luma "
+                    "tries again.",
     "disk-space": "There isn't enough free space to prepare the update.",
     "added-packages-unreachable": "Software you added with dnf couldn't be refreshed because its package "
                                   "servers can't be reached. Luma will try again later.",
@@ -1463,6 +1465,7 @@ class Engine:
         transferred = False
         kargs_added: list[str] = []
         try:
+            self._require_boot_entries()
             try:
                 try:
                     stage_from_any_repository(kind == "rollback")
@@ -1577,6 +1580,20 @@ class Engine:
             except Exception as error:  # noqa: BLE001 - the apps never cost the system update
                 log.warning("app updates were not started for %s: %s", release.version, error)
         return True
+
+    def _require_boot_entries(self) -> None:
+        """Never stage what GRUB can't start: finalizing it rewrites the boot
+        entry of the release before it as well, and leaves neither (bootmenu.py)."""
+        if not self.backend.boot_entries_unprepared():
+            return
+        log.warning("/boot is part of the root file system and sysroot.bootprefix is not set; setting it first")
+        detail = "luma-boot-hidden-menu.service did not set it"
+        try:
+            self.backend.prepare_boot_entries()
+        except Exception as error:
+            detail = str(error)
+        if self.backend.boot_entries_unprepared():
+            raise UpdateError(f"sysroot.bootprefix is not set: {detail}", "boot-entries")
 
     def _refresh_boot_menu(self, view: SystemView, release) -> None:
         """Let the staged release bring GRUB's hidden menu up to date before the

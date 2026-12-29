@@ -93,7 +93,7 @@ def automatic_label(noun: str) -> str:
 class _KitView:
     """Desktop dialog and phone drawer: the same LumaUI parts, laid out per posture."""
 
-    def __init__(self, phone: bool, noun: str, on_primary, on_cancel, on_toggle) -> None:
+    def __init__(self, phone: bool, noun: str, on_primary, on_cancel, on_toggle, on_fresh=None) -> None:
         self.phone = phone
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.body.add_css_class("luma-keyring-body")
@@ -117,15 +117,19 @@ class _KitView:
         size = "touch" if phone else "regular"
         self.primary = TextButton("Unlock", style="key", size=size, on_click=on_primary)
         self.cancel = TextButton("Cancel", size=size, on_click=on_cancel)
+        # In Cancel's place where the password may be forgotten (Use.FIRST, ask_password_only).
+        self.fresh = TextButton("Start Fresh", size=size, on_click=on_fresh or on_cancel)
+        self.fresh.set_visible(False)
         if phone:
             # Phone: actions full width, the primary on top, within the thumb's reach.
             self.buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=6)
-            for button in (self.primary, self.cancel):
+            for button in (self.primary, self.fresh, self.cancel):
                 button.set_hexpand(True)
                 self.buttons.append(button)
         else:
             self.buttons = Gtk.Box(spacing=10, homogeneous=True, halign=Gtk.Align.END, margin_top=6)
             self.buttons.append(self.cancel)
+            self.buttons.append(self.fresh)
             self.buttons.append(self.primary)
         for part in (self.title_label, self.line, self.field, self.message, self.switch_row, self.buttons):
             self.body.append(part)
@@ -164,7 +168,7 @@ class _KitView:
         return self.message.label.has_css_class("error")
 
     def set_busy(self, busy: bool, label: str) -> None:
-        for widget in (self.field, self.switch, self.primary, self.cancel):
+        for widget in (self.field, self.switch, self.primary, self.cancel, self.fresh):
             widget.set_sensitive(not busy)
         self.primary.label_widget.set_label(label)
 
@@ -174,6 +178,11 @@ class _KitView:
         self.buttons.set_visible(buttons)
         self.cancel.set_visible(cancel)
         self.primary.label_widget.set_label(primary)
+
+    def offer_fresh(self) -> None:
+        """Start Fresh in Cancel's place."""
+        self.cancel.set_visible(False)
+        self.fresh.set_visible(True)
 
     def shown(self) -> dict:
         return {"field": self.field.get_visible(), "switch": self.switch_row.get_visible(),
@@ -254,6 +263,8 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._finished = False
         self._modal = None
         self._keyring_password: str | None = None   # step two only: what opened the keyring
+        self._fresh_work: Callable[[], Result] | None = None   # Start Fresh, where offered
+        self._fresh_line = ""
 
         if self.presentation is Posture.TV:
             from .sheet_tv import KeyringTV
@@ -264,7 +275,7 @@ class UnlockSheet(Adw.ApplicationWindow):
         else:
             phone = self.presentation is Posture.PHONE
             self.view = _KitView(phone, self._noun, self._on_primary, self._on_cancel,
-                                 self._on_switch_toggled)
+                                 self._on_switch_toggled, self._on_fresh)
             if phone:
                 self._build_phone()
             else:
@@ -323,15 +334,27 @@ class UnlockSheet(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     # -- gnome-keyring's own questions ---------------------------------------
-    def ask_password_only(self, line: str) -> None:
+    def ask_password_only(self, line: str, fresh_line: str = "",
+                          fresh_work: Callable[[], Result] | None = None, fresh_now: bool = False) -> None:
         """The question asked when something needs a saved password: the password alone.
 
         Nothing about devices or keys: whatever opens them is also made to
-        open them by itself from then on (repair.unlock_when_used).
+        open them by itself from then on (repair.unlock_when_used). A new set,
+        with the old one kept, is offered with `fresh_line` once a password
+        did not open them, or at once when that is known (`fresh_now`).
         """
         self.view.set_texts(FIRST_TITLE, line)
         self.view.set_shown(field=True, switch=False, buttons=True, cancel=True, primary="Unlock")
+        if hasattr(self.view, "offer_fresh"):
+            self._fresh_work, self._fresh_line = fresh_work, fresh_line
+            if fresh_now:
+                self._offer_fresh()
         self.view.focus_field()
+
+    def _offer_fresh(self) -> None:
+        if self._fresh_work is not None:
+            self.view.set_texts(FIRST_TITLE, self._fresh_line)
+            self.view.offer_fresh()
 
     def prompt_again(self, request) -> None:
         """Show (again) what gnome-keyring asks: its words, its choice, its warning."""
@@ -452,6 +475,13 @@ class UnlockSheet(Adw.ApplicationWindow):
             work = lambda: first_unlock.unlock(password, automatic, self._keyring)  # noqa: E731
         else:
             work = lambda: first_unlock.set_automatic(automatic, password, self._keyring)  # noqa: E731
+        self._run(work, password)
+
+    def _on_fresh(self) -> None:
+        if not self._busy and self._fresh_work is not None:
+            self._run(self._fresh_work, None)
+
+    def _run(self, work: Callable[[], Result], password: str | None) -> None:
         self.view.say("", False)
         self._set_busy(True)
 
@@ -482,6 +512,8 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._result = result
         if result.kind in (Kind.WRONG_PASSWORD, Kind.UNAVAILABLE, Kind.NOT_CHANGED):
             self.view.say(result.message, True)
+            if result.kind is Kind.WRONG_PASSWORD:
+                self._offer_fresh()
             self.view.focus_field()
         elif self._use is Use.MANAGE:
             self._show_state()

@@ -85,7 +85,7 @@ def test_control_stream_not_closed_under_its_reader(tmp_path, monkeypatch):
 
 
 def test_block_then_refused(tmp_path):
-    _, rtr, recv, asked, _ = node(tmp_path, "r", answer="block")
+    rst, rtr, recv, asked, _ = node(tmp_path, "r", answer="block")
     st, str_, _, _, _ = node(tmp_path, "s", serve=False)
     f = tmp_path / "f.txt"
     f.write_text("x")
@@ -94,6 +94,30 @@ def test_block_then_refused(tmp_path):
     with pytest.raises(ConnectionError):
         s.send(("127.0.0.1", rtr.port), None, [str(f)])
     assert len(asked) == 1
+    # Settings lists it by the name it gave and can let it in again: then it asks like anyone.
+    assert rst.trusted() == [{"id": str_.ident.id, "name": "s", "kind": "computer", "trust": "blocked"}]
+    assert rst.unblock(str_.ident.id) and not rst.unblock(str_.ident.id)
+    assert rst.trusted() == []
+    assert s.send(("127.0.0.1", rtr.port), None, [str(f)])["outcome"] == "declined"
+    assert len(asked) == 2
+
+
+def test_a_contact_asks_while_everyone_can_send_and_can_be_forgotten(tmp_path):
+    rst, rtr, recv, asked, _ = node(tmp_path, "r", reach="contacts")
+    st, str_, _, _, _ = node(tmp_path, "s", serve=False)
+    f = tmp_path / "f.txt"
+    f.write_text("x")
+    s = Sender(st, str_)
+    s.send(("127.0.0.1", rtr.port), None, code=recv.show_code(), save="contact")
+    rst.d["ask_first"] = False
+    assert s.send(("127.0.0.1", rtr.port), None, [str(f)])["outcome"] == "sent" and not asked
+    rst.set_reach("everyone")  # ask first is always on here, for contacts too
+    assert s.send(("127.0.0.1", rtr.port), None, [str(f)])["outcome"] == "sent" and len(asked) == 1
+    rst.set_reach("contacts")
+    assert [d["trust"] for d in rst.trusted()] == ["contact"]
+    assert rst.forget(str_.ident.id) and rst.trusted() == []
+    with pytest.raises(ConnectionError):
+        s.send(("127.0.0.1", rtr.port), None, [str(f)])
 
 
 def test_reach_my_devices_refuses_stranger_then_code_pairs(tmp_path):

@@ -12,6 +12,7 @@ gi.require_version('Gio', '2.0')
 from gi.repository import Gio, GLib
 import json
 from .app_data_migration import CHOICES, PATHS, MigrationError, ReviewRequired, migrate, review
+from . import library_access
 from .native_app_roles import APPS
 
 BUS = 'org.projectluma.AppData1'
@@ -384,13 +385,14 @@ class Broker:
         self.loop = GLib.MainLoop()
         self.bus = None
         self.jobs = {}
+        self.later = 0
         self.turn = threading.Lock()
         self.idle = GLib.timeout_add_seconds(60, self._idle)
         self.owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS, Gio.BusNameOwnerFlags.NONE,
                                     self._acquired, None, lambda *_: self.loop.quit())
 
     def _idle(self):
-        if self.jobs: return GLib.SOURCE_CONTINUE
+        if self.jobs or self.later: return GLib.SOURCE_CONTINUE
         self.loop.quit(); return GLib.SOURCE_REMOVE
 
     def _acquired(self, connection, *_):
@@ -444,6 +446,7 @@ class Broker:
             try:
                 with self.turn:
                     migrate(app, cancelled=job['cancelled'].is_set)
+                    library_access.prepared(app)
                 GLib.idle_add(finish, '')
             except ReviewRequired as error:
                 # The app's startup screen offers luma-depot://app-data/<app>.
@@ -457,6 +460,15 @@ class Broker:
                 if error: invocation.return_dbus_error(name, error)
                 else: invocation.return_value(GLib.Variant('(s)', ('ready',)))
             job['waiters'].clear()
+            if not error and app in library_access.LIBRARIES:
+                # What it was opened with is in its library by then; before this service leaves (_idle).
+                self.later += 1
+                GLib.timeout_add_seconds(20, look_again)
+            return GLib.SOURCE_REMOVE
+        def look_again():
+            threading.Thread(target=library_access.look_again, args=(app,), daemon=False,
+                             name='luma-library-access').start()
+            self.later -= 1
             return GLib.SOURCE_REMOVE
         threading.Thread(target=work, daemon=False, name='luma-native-data-migration').start()
 

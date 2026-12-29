@@ -540,6 +540,24 @@ def _key_in_use(password: str, keyring: Keyring, unseal) -> str | None:
     return None
 
 
+def device_key(keyring: Keyring | None = None, unseal=None) -> str | None:
+    """The key sealed to this device, when the login keyring is on it."""
+    keyring = keyring or Keyring()
+    unseal = unseal or autounlock.unseal_key
+    credential = autounlock.credential_path()
+    for path in (credential, autounlock.pending(credential)):
+        if not path.exists():
+            continue
+        try:
+            key = unseal(path)
+            keyring.change_password(key, key)
+            keyring.unlock_with(key)
+        except KeyringError:
+            continue
+        return key
+    return None
+
+
 def unlock_when_used(password: str, keyring: Keyring | None = None, unseal=None,
                      seal=None, verify=None) -> str | None:
     """The one question left, asked when something needs a saved password.

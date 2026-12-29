@@ -209,19 +209,35 @@ async function quickOptions(nearby) {
     const rows = toggle._reachItems;
     check('page: four choices', rows.length === 4, rows.map(r => r._titleLabel.text).join(' | '));
     check('page: current is Contacts', rows.filter(r => r.current).map(r => r.reach).join() === 'contacts');
-    check('page: Ask before receiving on', toggle._ask.state === true && toggle._askNote.text === 'From contacts',
-        toggle._askNote.text);
+    check('page: Ask before receiving on', toggle._ask.state === true && toggle._askNote.text ===
+        'From contacts. Your own devices never ask, strangers always do.', toggle._askNote.text);
+    check('page: names the device', toggle._heading.text === (posture === 'phone' ? 'Who can see this phone'
+        : 'Who can see Dell XPS 14'), toggle._heading.text);
+    check('page: only saved devices count', rows.slice(1, 3).map(r => r._stateLabel.text).join('|') ===
+        'Only devices you saved as yours|Only devices you saved, yours and other people’s',
+    rows.map(r => r._stateLabel.text).join('|'));
+    const texts = () => measure(qs.menu.box).map(part => part.text).filter(Boolean);
+    check('page: no code while none can be typed', !texts().includes('Use a code'), texts().join('|'));
+    check('page: no note', !toggle._notes.visible, toggle._note.text);
+    // Nothing is cut off: every line is as wide and tall as its text needs.
+    const whole = (what, labels) => {
+        for (const label of labels) {
+            const layout = label.clutter_text.get_layout();
+            check(`${what}: "${label.text}" is whole`, !layout.is_ellipsized() &&
+                layout.get_pixel_size()[1] <= label.clutter_text.height + 1, `${label.width}x${label.height}`);
+        }
+    };
+    whole('page', [...rows.map(r => r._stateLabel), toggle._askNote]);
     await capture('qo', qs.menu.box, 16, 'qo', qs.menu.box, qs.menu.actor);
 
     rows[3].activate(null);
     await waitFor('page: Everyone chosen', () => toggle.title === 'Nearby' && /^Everyone · 9:4\d$/.test(toggle.subtitle));
     check('page: SetReach everyone', calls('SetReach').at(-1)?.args[0] === 'everyone');
-    check('page: countdown line', /^9:4\d left · then back to Contacts$/.test(rows[3]._stateLabel.text),
+    check('page: countdown line', /^9:4\d left · then it goes back$/.test(rows[3]._stateLabel.text),
         rows[3]._stateLabel.text);
     toggle._ask.toggle();
     await new Promise(r => GLib.idle_add(GLib.PRIORITY_DEFAULT, () => r() ?? GLib.SOURCE_REMOVE));
-    check('page: ask is always on for everyone', toggle._ask.state === true &&
-        toggle._askNote.text === 'Always on for everyone' && calls('SetAskFirst').length === 0, toggle._askNote.text);
+    check('page: ask is always on for everyone', toggle._ask.state === true && calls('SetAskFirst').length === 0);
     await capture('qo-everyone', qs.menu.box, 16, 'qo-everyone', qs.menu.box, qs.menu.actor);
 
     rows[2].activate(null);
@@ -229,9 +245,25 @@ async function quickOptions(nearby) {
     toggle._ask.toggle();
     await waitFor('page: SetAskFirst false', () => calls('SetAskFirst').at(-1)?.args[0] === false);
     toggle._ask.toggle();
-    toggle._code.activate(null);
-    await waitFor('page: the code shows', () => toggle._code._stateLabel.text.startsWith('482 913'));
-    check('page: ShowCode called', calls('ShowCode').length === 1);
+    await waitFor('page: SetAskFirst true', () => calls('SetAskFirst').at(-1)?.args[0] === true);
+
+    // Nobody, with Beam opened on its own page and no device saved: both are said.
+    rows[0].activate(null);
+    await waitFor('page: Nobody chosen', () => toggle.subtitle === 'Nobody' && !toggle.checked);
+    check('page: Nobody', rows[0]._stateLabel.text === (posture === 'phone' ? 'This phone can’t be seen'
+        : 'Dell XPS 14 can’t be seen'), rows[0]._stateLabel.text);
+    await capture('qo-nobody', qs.menu.box, 16);
+    await mock('MockSet', '(s)', ['{"BeamOpen": true, "Saved": 0}']);
+    await waitFor('page: the notes', () => toggle._notes.visible);
+    check('page: Beam is said', rows[0]._stateLabel.text === 'Nobody can send you anything' && toggle._note.text ===
+        'It can still be found with Beam. Change that in Displays, under Beam.\n' +
+        'For now, others can send you something only with Everyone', toggle._note.text);
+    await sleep(300);
+    whole('notes', [rows[0]._stateLabel, toggle._note]);
+    await capture('qo-notes', qs.menu.box, 16);
+    await mock('MockSet', '(s)', ['{"BeamOpen": false, "Saved": 2}']);
+    rows[2].activate(null);
+    await waitFor('page: Contacts again', () => toggle.subtitle === 'Contacts');
     qs.menu.close();
     await sleep(500);
 }
@@ -250,7 +282,7 @@ async function receive(nearby) {
     const card = nearby.card;
     await sleep(500);
     check('card: title', card.title === 'Priya Raman wants to send 3 photos', card.title);
-    check('card: verified line', card.trust.ok && card.trust.text === 'In your contacts · Pixel 9', card.trust.text);
+    check('card: verified line', card.trust.ok && card.trust.text === 'A device you saved · Pixel 9', card.trust.text);
     check('card: Block names them', card.block.accessible_name === 'Block Priya', card.block.accessible_name);
     const [d, a] = card.buttons;
     check('card: Decline and Accept equal width', d.width === a.width && d.label === 'Decline' && a.label === 'Accept',
