@@ -1143,7 +1143,7 @@ index 0000000000..4c292ac7ff
 +    return {x, y, width, height};
 +};
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
-index 23c7f66932..3dc8c0f0b5 100644
+index 09af80e1e1..e99ee6ea5c 100644
 --- a/js/ui/lumaBorrowEdge.js
 +++ b/js/ui/lumaBorrowEdge.js
 @@ -29,7 +29,7 @@ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
@@ -1182,7 +1182,7 @@ index 23c7f66932..3dc8c0f0b5 100644
      Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}},
  }, class BorrowTab extends St.Widget {
      _init({device, quiet = false}) {
-@@ -217,9 +217,9 @@ const Tab = GObject.registerClass({
+@@ -220,9 +220,9 @@ const Tab = GObject.registerClass({
  
  /** The edge, the glow, the tab and the cover of one borrowed window. */
  export const BorrowEdge = GObject.registerClass({
@@ -1194,7 +1194,7 @@ index 23c7f66932..3dc8c0f0b5 100644
          super._init({reactive: false});
          loadStylesheet();
          this._window = window;
-@@ -261,15 +261,15 @@ export const BorrowEdge = GObject.registerClass({
+@@ -264,15 +264,15 @@ export const BorrowEdge = GObject.registerClass({
          St.ThemeContext.get_for_stage(global.stage).connectObject('changed', () => this._restyle(), this);
          this.connect('destroy', () => this._onDestroy());
          this._restyle();
@@ -1213,7 +1213,7 @@ index 23c7f66932..3dc8c0f0b5 100644
          if (this._placeId)
              global.compositor.get_laters().remove(this._placeId);
          this._placeId = 0;
-@@ -277,9 +277,11 @@ export const BorrowEdge = GObject.registerClass({
+@@ -280,9 +280,11 @@ export const BorrowEdge = GObject.registerClass({
      }
  
      // It lights up, and calms down after two seconds.
@@ -1228,7 +1228,7 @@ index 23c7f66932..3dc8c0f0b5 100644
          if (reduceMotion() || St.Settings.get().high_contrast) {
              this._settle(false);
              return;
-@@ -347,6 +349,7 @@ export const BorrowEdge = GObject.registerClass({
+@@ -350,6 +352,7 @@ export const BorrowEdge = GObject.registerClass({
          this._scale = scale;
          this._holdScreen(this._window.is_fullscreen());
          this._syncFold();
@@ -1236,7 +1236,7 @@ index 23c7f66932..3dc8c0f0b5 100644
      }
  
      // Mutter can put a full screen window on the display without drawing the
-@@ -568,12 +571,13 @@ const COVER_CODE = `
+@@ -571,12 +574,13 @@ const COVER_CODE = `
  vec2 half_size = size * 0.5;
  vec2 q = abs(origin + cogl_tex_coord_in[0].st * extent - half_size) - (half_size - vec2(radius));
  float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
