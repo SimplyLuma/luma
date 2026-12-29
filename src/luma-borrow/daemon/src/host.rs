@@ -260,8 +260,17 @@ impl Host {
                 if let Some(s) = self.sessions.get(&session).filter(|s| s.conn == Some(conn) && !s.waiting) { s.output.frame_done(); }
             }
             ToHost::Wait { conn, why } => {
-                let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn) && s.waiting != why.is_some()).map(|(id, _)| *id).collect();
-                ids.iter().for_each(|id| if let Some(why) = why { self.pause(id, why) } else { self.wake(id) });
+                let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn) && !(s.waiting && why.is_some())).map(|(id, s)| (*id, s.waiting)).collect();
+                for (id, waits) in ids {
+                    let Some(why) = why else {
+                        // Awake already, because this computer woke up before the line was back: what it drew until now
+                        // went nowhere, and it has to draw everything again.
+                        if !waits { self.pause(&id, wire::Why::Line); }
+                        self.wake(&id);
+                        continue;
+                    };
+                    self.pause(&id, why);
+                }
             }
             ToHost::Sleep(None) => for id in self.sessions.iter().filter(|(_, s)| s.conn.is_some() && s.why == wire::Why::Asleep).map(|(id, _)| *id).collect::<Vec<_>>() { self.wake(&id); },
             ToHost::Sleep(Some(told)) => {
