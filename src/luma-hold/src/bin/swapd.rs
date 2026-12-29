@@ -219,6 +219,30 @@ fn peer(s: &UnixStream) -> (i32, u32) {
     (c.pid, c.uid)
 }
 /// How a program ended, from its pidfd (the kernel tells it once somebody has collected the program, since 6.15): the status as wait() gives it.
+/// One of the few conversations a person can have with this program at a time.
+struct Place(u32);
+static TALKING: std::sync::Mutex<BTreeMap<u32, usize>> = std::sync::Mutex::new(BTreeMap::new());
+impl Place {
+    fn take(uid: u32) -> Option<Place> {
+        let mut m = TALKING.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.entry(uid).or_default();
+        (*n < 24).then(|| {
+            *n += 1;
+            Place(uid)
+        })
+    }
+}
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut m = TALKING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
 /// While it lives this thread touches files with the person's rights and no others: what lies below /run/user or in their home is theirs, links included.
 struct AsPerson;
 impl AsPerson {
@@ -1021,6 +1045,9 @@ impl Seat {
             let t = Instant::now();
             who.finish(&d);
             done.store(true, SeqCst);
+            if !Path::new("/run/luma-swap/debug").exists() {
+                let _ = fs::remove_file(format!("/run/luma-swap/{}.log", d.unit)); // memory; it ended because it was asked to
+            }
             eprintln!("{} is gone after {} ms", d.name, t.elapsed().as_millis());
             let _ = tx.send(Msg::Ended);
         });
@@ -2360,8 +2387,11 @@ fn main() {
     std::thread::spawn(move || {
         for (id, s) in l.incoming().flatten().enumerate() {
             let (tx, id) = (t2.clone(), id as u64 + 1);
+            let uid = peer(&s).1;
+            // anybody on this computer may knock: not so often that nobody else gets in
+            let Some(place) = Place::take(uid) else { continue };
             std::thread::spawn(move || {
-                let uid = peer(&s).1;
+                let _place = place;
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut leader = false;
                 loop {
@@ -2484,7 +2514,7 @@ fn main() {
                                     seat = Some(n)
                                 }
                                 Err(e) => {
-                                    if b != "prairie" {
+                                    if b != "prairie" && conf(b).is_ok() {
                                         tell(uid, b)
                                     }
                                     say(&mut s, &format!("error {e}"));
@@ -2670,6 +2700,14 @@ mod tests {
         let own = |e: &str| ["/usr/bin/Hyprland", "/usr/bin/waybar"].contains(&e);
         assert_eq!(families(&l, &[3, 5, 6, 7, 77], 1, &own), [vec![4, 5, 6], vec![7, 8, 9, 10]]);
         assert!(families(&l, &[], 1, &own).is_empty());
+    }
+    #[test]
+    fn one_person_cannot_take_every_place() {
+        let v: Vec<Place> = std::iter::from_fn(|| Place::take(4_000_001)).take(100).collect();
+        assert_eq!(v.len(), 24);
+        assert!(Place::take(4_000_002).is_some());
+        drop(v);
+        assert!(Place::take(4_000_001).is_some());
     }
     #[test]
     fn super_ends_the_keys_for_the_app() {
