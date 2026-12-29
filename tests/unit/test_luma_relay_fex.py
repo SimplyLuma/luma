@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import base, dotnet, fex, look, prefix
+from luma_relay import base, display, dotnet, fex, look, prefix
 from luma_relay.config import RelayConfig
 from luma_relay.engine import WineEngine
 from luma_relay.errors import CODES, RelayError
@@ -66,6 +66,31 @@ class Processors(unittest.TestCase):
                 WineEngine(RelayConfig())._supported(package("arm64"))
         self.assertEqual(caught.exception.code, "wrong-processor")
         self.assertIn(caught.exception.code, CODES)
+
+
+class Scale(unittest.TestCase):
+    def state(self, *scales):
+        gio = mock.Mock()
+        gio.bus_get_sync.return_value.call_sync.return_value.unpack.return_value = (
+            1, [], [(0, 0, scale, 0, index == 0, [], {}) for index, scale in enumerate(scales)], {})
+        repository = mock.Mock(Gio=gio)
+        return mock.patch.dict("sys.modules", {"gi": mock.Mock(repository=repository), "gi.repository": repository})
+
+    def test_programs_draw_at_the_largest_scale_rounded_up(self):
+        with mock.patch.object(display, "_library", return_value=Path("/x/libluma-x11-scale.so")):
+            for scales, expected in (((1.0,), 1), ((1.25,), 2), ((1.0, 2.0), 2), ((2.0104,), 2), ((2.5,), 3)):
+                with self.state(*scales):
+                    self.assertEqual(display.display_scale(), expected, scales)
+
+    def test_without_the_desktops_part_everything_stays_as_it_was(self):
+        with mock.patch.object(display, "_library", return_value=None), self.state(2.0):
+            self.assertEqual(display.display_scale(), 1)
+            self.assertEqual(display.environment(2), {})
+
+    def test_a_program_is_told_the_scale_it_draws_at(self):
+        with mock.patch.object(display, "_library", return_value=Path("/x/libluma-x11-scale.so")):
+            self.assertEqual(display.environment(1), {})
+            self.assertEqual(display.environment(2), {"LUMA_X11_SCALE": "2", "LD_PRELOAD": "/x/libluma-x11-scale.so"})
 
 
 class Environments(unittest.TestCase):
@@ -182,3 +207,27 @@ class DotNet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_an_environment_made_for_another_wine_is_not_taken(self):
+        with mock.patch.object(base, "SHIPPED", self.template), mock.patch.object(base, "version", return_value="now"):
+            self.assertTrue(base._shipped(), "luma-wine's says nothing, and belongs to it")
+            self.template.chmod(0o755)
+            (self.template / base.MADE_FOR).write_text("now\n")
+            self.assertTrue(base._shipped())
+            (self.template / base.MADE_FOR).write_text("earlier\n")
+            self.assertFalse(base._shipped())
+
+    def test_copies_of_the_systems_files_become_links(self):
+        wine, data = self.root / "wine/x86_64-windows", self.root / "data"
+        for folder in (wine, data / "nls"):
+            folder.mkdir(parents=True)
+        (wine / "comctl32_v6.dll").write_bytes(b"side by side")
+        side = self.root / "drive_c/windows/winsxs/part"
+        side.mkdir(parents=True)
+        (side / "comctl32.dll").write_bytes(b"side by side")
+        (side / "msvcr90.dll").write_bytes(b"a program's.")
+        with mock.patch.object(base, "_wine_tree", return_value=self.root / "wine"), \
+             mock.patch.object(base, "WINE_DATA", data):
+            base.link_copies(self.root / "drive_c/windows")
+        self.assertEqual((side / "comctl32.dll").readlink(), wine / "comctl32_v6.dll")
+        self.assertFalse((side / "msvcr90.dll").is_symlink())

@@ -31,7 +31,7 @@ from .wine_integration import wine_runtime_root
 
 WINE_DATA = Path("/usr/share/wine")
 #: Raise it when the way a base is made changes.
-BASE_FORMAT = "5"
+BASE_FORMAT = "6"
 #: Folder in the environment -> folders of the Wine tree it links to, first one wins.
 SYSTEM_FOLDERS = {
     "system32": ("aarch64-windows", "x86_64-windows"),
@@ -51,8 +51,9 @@ BROUGHT_ALONG = re.compile(
 
 SYSTEM_PLACES = tuple(Path(place) for place in ("/usr", "/etc", "/sys", "/proc", "/dev", "/relay", "/source"))
 SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
-#: luma-wine brings an environment that was made when it was built.
+#: An environment that came with the system: with luma-wine on ARM, made for the image on x86 (ready_made.py).
 SHIPPED = Path("/usr/share/luma-relay/windows-template")
+MADE_FOR = ".luma-wine-version"
 
 
 def _wine_tree() -> Path | None:
@@ -143,6 +144,26 @@ def _link_unchanged(own: Path, folder: str, *, builtin: bool = False) -> None:
             if same.is_file() and (filecmp.cmp(same, path, shallow=False) or (builtin and _is_builtin_copy(path))):
                 _link(own, path.name, same)
                 break
+
+
+def link_copies(windows: Path) -> None:
+    """Link the system's files that Wine copied elsewhere or under other names: 160 MB of side-by-side
+    libraries, printer drivers, the theme."""
+    installed: dict[int, list[Path]] = {}
+    tree = _wine_tree()
+    for folder in (*(tree / name for names in SYSTEM_FOLDERS.values() for name in names if tree), WINE_DATA / "nls"):
+        if folder.is_dir():
+            for entry in os.scandir(folder):
+                if entry.is_file():
+                    installed.setdefault(entry.stat().st_size, []).append(Path(entry.path))
+    for place in (windows, windows.parent / "Program Files", windows.parent / "Program Files (x86)"):
+        for path in sorted(place.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            for same in installed.get(path.stat().st_size, ()):
+                if filecmp.cmp(same, path, shallow=False):
+                    _link(path.parent, path.name, same)
+                    break
 
 
 def layered(root: Path) -> bool:
@@ -252,7 +273,13 @@ def takes_longer(root: Path) -> bool:
 
 
 def _shipped() -> bool:
-    return (SHIPPED / "system.reg").is_file()
+    """Whether there is one, for the Wine that is installed; luma-wine's always is."""
+    if not (SHIPPED / "system.reg").is_file():
+        return False
+    try:
+        return (SHIPPED / MADE_FOR).read_text(encoding="utf-8").strip() == version()
+    except FileNotFoundError:
+        return True
 
 
 def _take_shipped(making: Path) -> None:
@@ -301,6 +328,7 @@ def _make(making: Path, stamp: str) -> None:
         _link_unchanged(windows / folder, folder)
         if _sources(folder):
             _link_all(windows / folder, folder)
+    link_copies(windows)
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
     (making / "complete").write_text("", encoding="utf-8")
@@ -369,7 +397,9 @@ def refresh(root: Path) -> None:
                 if item.name == "manifests":
                     continue
                 if item.is_dir():
-                    shutil.copytree(item, target / item.name, dirs_exist_ok=True, symlinks=True)
+                    if (target / item.name).is_dir():
+                        shutil.rmtree(target / item.name)
+                    shutil.copytree(item, target / item.name, symlinks=True)
                 else:
                     shutil.copyfile(item, target / item.name)
     marker.write_text(base.name + "\n", encoding="utf-8")

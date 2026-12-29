@@ -7,7 +7,7 @@ from typing import Any
 
 from . import dotnet
 from .errors import RelayError
-from . import base, fonts
+from . import base, display, fonts
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -164,4 +164,5 @@ def sandbox_command(
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER"):
         if os.environ.get(name):
             environment[name] = os.environ[name]
+    environment.update(display.environment(display.display_scale()))
     return arguments, environment
