@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Connect Sync
-packages: [luma-connect-sync]
+packages: [luma-connect-sync, gnome-shell]
 highlight: false
 ---
 Summary: Sync frees earlier app data, and a full account no longer stops the rest

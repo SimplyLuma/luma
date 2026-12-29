@@ -250,3 +250,5 @@ user-icon poster-avatar
 user-icon prairie-login-avatar
 uses an opaque light fallback for translucent inaccessible paths
 your other device
+Luma Connect has no room right now
+What’s new stays on this device and goes out by itself later.

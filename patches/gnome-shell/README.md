@@ -1539,3 +1539,7 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0483-connect-sync-a-full-server-is-not-offline.patch`: GetState's `paused`
+with reason `server_full` says "Luma Connect has no room right now" and that
+what's new goes out by itself later, instead of "Offline" and Sync now.
