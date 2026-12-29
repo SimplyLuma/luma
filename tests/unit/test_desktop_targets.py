@@ -28,7 +28,8 @@ class DesktopTargets(unittest.TestCase):
         self.assertEqual(target.packages(ROOT, 'x86_64'),
                          [p for p in target.lines(ROOT / 'config/desktop/packages.txt') if target.package_name(p) not in owned])
         self.assertFalse(any(p.endswith('.aarch64') for p in target.packages(ROOT, 'x86_64')))
-        self.assertEqual(target.packages(ROOT, 'x86_64', fedora=True), target.lines(ROOT / 'config/os/fedora-packages.txt'))
+        self.assertEqual(target.packages(ROOT, 'x86_64', fedora=True),
+                         target.lines(ROOT / 'config/os/fedora-packages.txt') + target.fedora_kernel(ROOT, 'x86_64'))
         old = dict(line.split('=', 1) for line in target.lines(ROOT / 'config/os/release.env'))
         # New installations use the arch URL; every other x86 contract field stays identical.
         old['LUMA_OS_GRAPH_PREFIX'] += '/x86_64'
@@ -50,6 +51,22 @@ class DesktopTargets(unittest.TestCase):
         values = target.packages(ROOT, 'aarch64', fedora=True)
         self.assertIn('gstreamer1-1.28.7-1.fc44.aarch64', values)
         self.assertIn('greenboot', values)
+
+    def test_image_and_installer_share_one_fedora_kernel(self):
+        releases = set()
+        for architecture, name in (('x86_64', 'runtime-kernel.env'), ('aarch64', 'runtime-kernel-aarch64.env')):
+            pin = dict(line.split('=', 1) for line in target.lines(ROOT / 'config/install/atlas' / name) if '=' in line)
+            release = pin['ATLAS_RUNTIME_KERNEL_NVR']
+            values = [p for p in target.packages(ROOT, architecture, fedora=True)
+                      if target.package_name(p) in target.KERNEL_PACKAGES]
+            self.assertEqual(values, [f'{p}-{release}.{architecture}' for p in target.KERNEL_PACKAGES])
+            self.assertIn(f'/{release.replace("-", "/", 1)}/{architecture}', pin['ATLAS_RUNTIME_KERNEL_BASE_URL'])
+            releases.add(release)
+        self.assertEqual(len(releases), 1)
+
+    def test_a_device_kernel_replaces_the_fedora_kernel(self):
+        values = target.packages(ROOT, 'aarch64', fedora=True, hardware_target='raspberrypi,rpi5')
+        self.assertFalse([p for p in values if target.package_name(p) in target.KERNEL_PACKAGES])
 
     def test_every_desktop_has_the_controller_rules(self):
         """Steam, Wine and emulators cannot bring these themselves; without them they report it or find no pad."""

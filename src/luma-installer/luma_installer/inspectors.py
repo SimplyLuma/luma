@@ -6,10 +6,12 @@ import re
 import struct
 import subprocess
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 from .errors import InstallerError
 from .model import PackageReport, kind_for_path
+from .package_signature import check_rpm, safe_name
 from .safety import fingerprint
 
 TOOL_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -41,18 +43,7 @@ def _rpm(path: Path, size: int, digest: str) -> PackageReport:
     if query.returncode != 0:
         raise InstallerError("This is not a valid RPM package.")
     values = query.stdout.splitlines() + [""] * 5
-    signature = _run(["rpm", "-Kv", str(path)])
-    signature_text = signature.stdout + signature.stderr
-    verified = (signature.returncode == 0 and "NOT OK" not in signature_text
-                and "NOKEY" not in signature_text and "SIGNATURE" in signature_text.upper())
-    signature_lines = [
-        line.strip() for line in signature_text.splitlines()
-        if line.strip() and not line.strip().endswith(":")
-    ]
-    identity = next(
-        (line for line in signature_lines if "signature" in line.lower()),
-        "No publisher signature; RPM payload integrity digests were checked",
-    )
+    signature = check_rpm(path)
     scriptlets = _run(["rpm", "-qp", "--scripts", str(path)])
     files = _run(["rpm", "-qpl", str(path)])
     is_application = any(
@@ -82,14 +73,14 @@ def _rpm(path: Path, size: int, digest: str) -> PackageReport:
         path, "rpm", values[0] or path.stem,
         values[1] or "Fedora software package",
         size, digest, values[2] or "unknown",
-        identity,
+        "Signature: " + signature.words,
         "Private Fedora application capsule" if is_application else "Luma's system image",
         (("Use network while resolving declared Fedora dependencies", "Keep private application data")
          if is_application else ("Install system files", "Add to Luma's system image")),
         tuple(warnings),
         {"Package name": values[0], "Vendor": values[3] or "Not declared", "License": values[4] or "Not declared",
-         "RPM role": "Application" if is_application else "System component"},
-        not is_application, not is_application, verified,
+         "RPM role": "Application" if is_application else "System component", "Signature": signature.words},
+        not is_application, not is_application, signature,
     )
 
 
@@ -219,7 +210,8 @@ def _flatpak_keyfile(path: Path, kind: str, size: int, digest: str) -> PackageRe
         "Per-user Flatpak installation",
         ("Use Flatpak's declared sandbox permissions", "Use network to retrieve signed repository content"),
         (() if has_key else ("The reference does not embed a GPG key; review the remote carefully.",)),
-        {"Repository": remote, "Application ID": name}, verified=False,
+        {"Repository": remote, "Application ID": name,
+         "Signature": "Downloads are checked against the key in this file" if has_key else "Downloads aren’t checked: this file has no key"},
     )
 
 
@@ -263,7 +255,7 @@ def _snap(path: Path, size: int, digest: str) -> PackageReport:
             "Local Snap installation requires snapd's --dangerous mode, which skips assertion verification.",
             "Only continue if you independently trust this exact fingerprint.",
         ),
-        {"Package name": name, "Confinement": confinement, "Grade": grade}, True, False, False,
+        {"Package name": name, "Confinement": confinement, "Grade": grade}, True, False,
     )
 
 
@@ -286,6 +278,10 @@ def inspect_package(path: Path) -> PackageReport:
         inspector = {"rpm": _rpm, "deb": _deb, "appimage": _appimage, "snap": _snap, "portable": _portable}.get(kind)
         if inspector is None: raise InstallerError("The package format has no inspector.")
         report = enrich(inspector(path, size, digest))
+    report = replace(report, title=safe_name(report.title, 120) or safe_name(path.stem, 120) or "Application",
+                     summary=safe_name(report.summary, 240))
+    if report.signature.broken:
+        return report  # described from its headers, not installed
     if kind in {"deb", "rpm"}:
         # Without a launcher, the classifier places it (placement.py); with one, today's route.
         from . import placement

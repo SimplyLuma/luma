@@ -1,0 +1,8 @@
+# Strings in luma-nearby-hand left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+Failed
+Finished
+Host
+Progress
+luma-nearby-hand daemon
+the code didn't match

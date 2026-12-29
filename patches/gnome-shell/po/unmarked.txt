@@ -173,6 +173,7 @@ Your old words stopped working
 [gnome-shell] additional notification timeout
 [gnome-shell] lumaLiveExtensionTooltip
 after a rejected password
+allowed beside the reader
 answerQuery message queue
 app waits
 apps wait

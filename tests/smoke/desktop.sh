@@ -112,6 +112,8 @@ check 'update agent never asks rpm-ostree to reboot or apply live' \
 # luma-selinux-run.conf, luma-selinux-homedirs.service).
 check 'SELinux refused no service the journal, default-hostname or /var/home this boot' bash -c \
   "! journalctl -b -q --no-pager _TRANSPORT=audit | grep -F 'avc:  denied' | grep -Eq 'path=\"/run/systemd/journal/socket\"|:systemd_hostnamed_t:.* tcontext=[^ ]*:init_var_run_t:|:systemd_homed_t:.* tcontext=[^ ]*:var_t:'"
+# A finger enrolled later turns PAM's fingerprint feature on; without one the stack is authselect's own.
+check 'an enrolled finger would be noticed' systemctl is-enabled luma-fingerprint-sign-in.path
 # Luma Cast (ADR-034): one session service and its backends, started only by
 # D-Bus activation when something asks for them, never at login.
 if capability_enabled casting && [ -n "${LUMA_CAST_NEVRA:-}" ]; then

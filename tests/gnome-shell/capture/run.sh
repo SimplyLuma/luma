@@ -49,7 +49,6 @@ printf '[Desktop Entry]\nType=Application\nName=Opener\nExec=/oracle/capture/har
 printf '[Default Applications]\nimage/png=oracle-opener.desktop\nvideo/webm=oracle-opener.desktop\nvideo/mp4=oracle-opener.desktop\n' > $HOME/.config/mimeapps.list
 export GSETTINGS_SCHEMA_DIR=${C_SCHEMAS:-/oracle/capture/schemas}
 [ "${C_OVERLAY:-}" = none ] && unset GSETTINGS_SCHEMA_DIR
-[ -n "${C_DRAG_HELPER:-}" ] && export LUMA_CAPTURE_DRAG_HELPER=$C_DRAG_HELPER LUMA_CAPTURE_DEBUG=${C_DEBUG:-1}
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1
 export ORACLE_OUT=/oracle/capture/out-${C_TAG:-a} ORACLE_EVAL=${C_EVAL:-/oracle/capture/harness/eval.js} ORACLE_SETTLE=${ORACLE_SETTLE:-9000}
 [ "${C_OVERLAY:-}" != none ] && export G_RESOURCE_OVERLAYS="/org/gnome/shell/ui=${C_OVERLAY:-/oracle/capture/overlay}/js/ui:/org/gnome/shell/theme=${C_OVERLAY:-/oracle/capture/overlay}/data/theme"

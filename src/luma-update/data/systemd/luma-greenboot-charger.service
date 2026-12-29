@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Take a charger boot off greenboot's boot counter
+Documentation=file:///usr/lib/luma-update/luma-greenboot-counter
+# Wanted by luma-charger.target alone (luma-vitals): the phone's bootloader
+# started it to charge, and nothing in that boot judges an update. Its
+# initramfs has counted it as a try already.
+DefaultDependencies=no
+ConditionPathExists=/run/ostree-booted
+After=sysinit.target
+Before=luma-charger.service shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/boot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/luma-update/luma-greenboot-counter charger
+PrivateMounts=yes
+
+[Install]
+WantedBy=luma-charger.target

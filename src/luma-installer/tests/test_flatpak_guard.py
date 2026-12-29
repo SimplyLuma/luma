@@ -126,7 +126,14 @@ class GlobalOverride(unittest.TestCase):
         service = (data / "luma-flatpak-guard.service").read_text()
         path = (data / "luma-flatpak-guard.path").read_text()
         self.assertIn("ExecStart=/usr/libexec/luma-flatpak-guard", service)
-        self.assertIn("WantedBy=default.target", service)
+        # Before the desktop only when something changed, else two minutes into the session.
+        signin = (data / "luma-flatpak-guard-signin.service").read_text()
+        self.assertIn("ExecStart=/usr/libexec/luma-flatpak-guard-signin signin", signin)
+        self.assertIn("Before=graphical-session-pre.target", signin)
+        self.assertIn("WantedBy=default.target", signin)
+        self.assertNotIn("\nBefore=", service)
+        self.assertIn("ExecStartPre=-/usr/libexec/luma-flatpak-guard-signin note", service)
+        self.assertIn("ExecStartPost=-/usr/libexec/luma-flatpak-guard-signin keep", service)
         # Every Flatpak transaction triggers it: no start rate limit can fail it (or the path unit).
         self.assertIn("StartLimitIntervalSec=0", service.split("[Service]")[0])
         self.assertIn("PathChanged=%h/.local/share/flatpak/overrides/global", path)
@@ -134,15 +141,75 @@ class GlobalOverride(unittest.TestCase):
                         "/var/lib/flatpak/app", "/var/lib/flatpak/overrides"):
             self.assertIn(f"PathChanged={watched}", path)
         timer = (data / "luma-flatpak-guard.timer").read_text()
+        self.assertIn("OnStartupSec=2min", timer)
         self.assertIn("OnUnitActiveSec=15min", timer)
         self.assertIn("WantedBy=default.target", path)
         spec_path = Path(__file__).resolve().parents[3] / "packaging/rpm/luma-application-installer.spec"
         if not spec_path.is_file():
             self.skipTest("the spec is not beside this source tree (package build)")
         spec = spec_path.read_text()
-        for line in ("default.target.wants/luma-flatpak-guard.service", "default.target.wants/luma-flatpak-guard.path",
+        for line in ("default.target.wants/luma-flatpak-guard-signin.service", "default.target.wants/luma-flatpak-guard.path",
                      "timers.target.wants/luma-flatpak-guard.timer"):
             self.assertIn(line, spec)
+
+
+    def test_sign_in_waits_only_for_a_change(self):
+        """The shell helper itself, with a pretend systemctl: a run is noted, an unchanged
+        computer signs in without the guard, and every kind of change brings it back."""
+        helper = Path(__file__).resolve().parent.parent / "bin/luma-flatpak-guard-signin"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            flatpak = root / "data/flatpak"
+            (flatpak / "overrides").mkdir(parents=True)
+            (flatpak / "app/org.example.One").mkdir(parents=True)
+            (flatpak / "overrides/global").write_text("[Context]\n")
+            (root / "config/autostart").mkdir(parents=True)
+            (root / "config/user-dirs.dirs").write_text("XDG_MUSIC_DIR=\"$HOME/Music\"\n")
+            (root / "bin").mkdir()
+            (root / "bin/systemctl").write_text(f'#!/bin/sh\necho "$@" >>{root}/asked\n')
+            (root / "bin/systemctl").chmod(0o755)
+            environment = {"PATH": f"{root}/bin:/usr/bin:/bin", "HOME": temporary,
+                           "XDG_DATA_HOME": str(root / "data"), "XDG_CONFIG_HOME": str(root / "config")}
+
+            def run(what):
+                (root / "asked").unlink(missing_ok=True)
+                subprocess.run(["sh", str(helper), what], env=environment, check=True)
+                return (root / "asked").exists()
+
+            def guarded():
+                run("note")
+                run("keep")
+
+            self.assertTrue(run("signin"), "never guarded")
+            run("note")
+            self.assertTrue(run("signin"), "a run that did not finish counts for nothing")
+            guarded()
+            self.assertFalse(run("signin"))
+            self.assertFalse(run("signin"))
+            changes = {
+                "a rule rewritten in place": lambda: (flatpak / "overrides/global").write_text("[Context]\nx=1\n"),
+                "an application's rules": lambda: (flatpak / "overrides/org.example.One").write_text("[Context]\n"),
+                "rules taken away": lambda: (flatpak / "overrides/org.example.One").unlink(),
+                "an application": lambda: (flatpak / "app/org.example.Two").mkdir(),
+                "an update": lambda: (flatpak / ".changed").write_text(""),
+                "a folder no application may make": lambda: (root / "config/autostart").rmdir(),
+                "the folders": lambda: (root / "config/user-dirs.dirs").write_text("XDG_MUSIC_DIR=\"$HOME/M\"\n"),
+            }
+            for name, change in changes.items():
+                change()
+                self.assertTrue(run("signin"), name)
+                guarded()
+                self.assertFalse(run("signin"), name)
+            # Written again with the same text, as bootc does with /etc/fstab at every start.
+            folders = root / "config/user-dirs.dirs"
+            (root / "config/new").write_text(folders.read_text())
+            (root / "config/new").replace(folders)
+            self.assertFalse(run("signin"))
+            # What changed while the guard ran was perhaps not seen by it.
+            run("note")
+            (flatpak / "overrides/org.example.Two").write_text("[Context]\n")
+            run("keep")
+            self.assertTrue(run("signin"))
 
 
 class FakeFlatpak:
@@ -971,7 +1038,7 @@ class RealImage(unittest.TestCase):
             self.assertEqual(tier(owner, name)[0], 1, name)
             self.assertTrue(tier(owner, name)[1][0].startswith(flatpak_guard.TIER1_PREFIX), name)
         for name, owner in (("org.projectluma.ClockHost1", "org.projectluma.Clock"), ("org.projectluma.MailHost1", "org.projectluma.Charlie"),
-                            ("org.projectluma.ViolaHost1", "com.rhyme.viola")):
+                            ("org.projectluma.ViolaHost1", "com.rhyme.viola"), ("org.projectluma.ApplicationUpdates1", "org.gnome.Nautilus")):
             self.assertEqual(tier("org.example.Other", name), (0, []), name)
             self.assertEqual(tier(owner, name), (0, []), name)
         # A name no service binds stays full control, and Terminal is tier 1 for anyone.

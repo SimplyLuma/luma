@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,6 +107,20 @@ class OstreeDefault(unittest.TestCase):
         self.assertEqual(self.run_boot()["index"], "0")
         self.assertEqual(self.env(), {"boot_counter": "2", "boot_success": "0",
                                       "greenboot_next_deployment_id": "x"})
+
+    def test_the_count_is_on_the_disk_before_the_deployment_starts(self):
+        # No other write follows it: the slot link already points at the entry.
+        self.deployment("1", 2)
+        self.deployment("2", 1)
+        self.run_boot()
+        env = self.grubenv(boot_counter=3, boot_success=0)
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "sync").write_text(f'#!/bin/sh\nsed -n "s/^boot_counter=//p" "{env}" >>"{self.root}/synced"\n')
+        (tools / "sync").chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"):
+            self.run_boot()
+        self.assertEqual((self.root / "synced").read_text(), "2\n")
 
     def test_counter_exhausted_boots_previous_until_greenboot_acts(self):
         self.deployment("1", 1)

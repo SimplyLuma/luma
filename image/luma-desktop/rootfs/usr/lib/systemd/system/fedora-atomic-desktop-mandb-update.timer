@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Rebuild the manual page index a while after the start
+
+[Timer]
+OnBootSec=5min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

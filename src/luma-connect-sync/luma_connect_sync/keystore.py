@@ -5,8 +5,12 @@ Three secrets, each tied to this device's Connect device id:
 
 * ``device-keys``: the Ed25519 and X25519 private keys;
 * ``bundle``: the account key bundle of the current epoch;
-* ``recovery``: the 24 words, only on the device that made the current
-  recovery key, so Settings can show them behind a password check.
+* ``recovery``: the 24 words, on the devices where the person made or typed
+  the recovery key, so Settings can show them behind a password check.
+
+They stay after a sign-out: the same account finds them again when it signs
+in on this computer (``Account.come_back``). ``luma-sync forget`` deletes
+those of sign-ins that are over.
 
 They are *not* in the Secret Service: any app allowed to talk to it could
 read them. Each is a file in ``~/.local/share/luma/sync/keys`` sealed with
@@ -61,6 +65,29 @@ class FileKeystore:
 
     def delete(self, device: str, kind: str) -> None:
         self._path(device, kind).unlink(missing_ok=True)
+
+    def devices(self) -> list[str]:
+        """The device ids this computer had, one for each sign-in that joined Sync, the last one first."""
+        return _devices(self.root, ".bundle")
+
+
+def _devices(root: Path, suffix: str) -> list[str]:
+    found = []
+    for path in root.glob("*" + suffix):
+        try:
+            found.append((path.stat().st_mtime_ns, path.name.removesuffix(suffix)))
+        except OSError:
+            continue
+    return [device for _when, device in sorted(found, reverse=True)]
+
+
+def forget_earlier(keystore, now: str) -> int:
+    """Delete the sealed keys of this computer's sign-ins that are over: the account asks for its recovery key next time."""
+    earlier = [device for device in keystore.devices() if device != now]
+    for device in earlier:
+        for kind in ("recovery", "recovery-next", "bundle", "device-keys"):
+            keystore.delete(device, kind)
+    return len(earlier)
 
 
 class SecretServiceKeystore:
@@ -156,6 +183,9 @@ class CredsKeystore:
 
     def delete(self, device: str, kind: str) -> None:
         self._path(device, kind).unlink(missing_ok=True)
+
+    def devices(self) -> list[str]:
+        return _devices(self.root, ".bundle.cred")
 
     def _migrate(self, device: str, kind: str) -> bytes | None:
         try:

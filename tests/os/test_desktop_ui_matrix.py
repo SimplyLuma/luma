@@ -20,6 +20,10 @@ class SelectionTests(unittest.TestCase):
         for path in ['config/desktop/inputs.env', 'src/luma-platform/foo.c', 'scripts/packages/build-gtk4.sh', 'scripts/os/build-desktop-ui.sh']:
             with self.subTest(path=path):
                 self.assertEqual(m.select([path]), m.COMPONENTS)
+    def test_who_can_send(self):
+        # Both hold their Nearby switch to this service while they are built.
+        self.assertEqual(m.select(['src/luma-nearby-hand/luma_nearby_hand/hand.py']), ['gnome-control-center', 'gnome-shell'])
+        self.assertEqual(m.select(['src/luma-shell-presentation/nearbyModel.js']), ['gnome-shell'])
     def test_unrelated(self):
         self.assertEqual(m.select(['BUILDING.md', 'scripts/os/build-staff-media.sh', 'scripts/packages/build-luma-messages-bridges.sh']), [])
     def test_selector_only(self):

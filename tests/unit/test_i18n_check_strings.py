@@ -120,6 +120,10 @@ class CheckStrings(unittest.TestCase):
         self.assertEqual(sorted((text, marked) for _line, text, marked in found),
                          [("Open Depot", False), ("Quick Options", True)])
 
+    def test_numeric_property_name_is_not_a_label(self):
+        found = check.c_strings('prop_double (display, "Energy"); gtk_label_new ("Energy");')
+        self.assertEqual([(text, marked) for _, _, text, marked in found], [("Energy", False)])
+
     def test_c_strings(self):
         found = check.c_strings(C_SOURCE)
         self.assertEqual([text for _f, _l, text, marked in found if marked],

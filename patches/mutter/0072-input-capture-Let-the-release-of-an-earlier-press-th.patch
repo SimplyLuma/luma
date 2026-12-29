@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 19:12:21 -0600
+Subject: [PATCH] input-capture: Let the release of an earlier press through
+
+A button that is held while the pointer crosses a barrier went down on this
+computer. Its release was captured with everything else, so a window that was
+moved over the edge stayed attached to the pointer when that came back, and an
+application kept its implicit grab. Such a release goes to whoever has the
+press; presses and releases after the crossing are captured as before.
+---
+ src/backends/meta-input-capture-session.c | 34 +++++++++
+ src/tests/input-capture-tests.c           | 93 ++++++++++++++++++++++-
+ 2 files changed, 126 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/meta-input-capture-session.c b/src/backends/meta-input-capture-session.c
+index d359ef1..fb027ef 100644
+--- a/src/backends/meta-input-capture-session.c
++++ b/src/backends/meta-input-capture-session.c
+@@ -20,6 +20,7 @@
+ 
+ #include "backends/meta-input-capture-session.h"
+ 
++#include <linux/input-event-codes.h>
+ #include <gio/gunixfdlist.h>
+ #include <libeis.h>
+ #include <stdint.h>
+@@ -103,6 +104,7 @@ struct _MetaInputCaptureSession
+ 
+   gboolean cancel_requested;
+   unsigned int buttons_pressed;
++  uint32_t captured_buttons; /* pressed since the activation, 1 << (code - BTN_MOUSE) */
+   unsigned int keys_pressed;
+ };
+ 
+@@ -471,6 +473,7 @@ on_barrier_hit (MetaBarrier             *barrier,
+     }
+ 
+   session->state = INPUT_CAPTURE_STATE_ACTIVATED;
++  session->captured_buttons = 0;
+ 
+   barrier_id = GPOINTER_TO_UINT (g_object_get_qdata (G_OBJECT (barrier),
+                                                      quark_barrier_id));
+@@ -1447,12 +1450,43 @@ update_buttons_pressed (MetaInputCaptureSession *session,
+   maybe_disable_cancelled_session (session);
+ }
+ 
++/* A button that was held when the pointer left went down here, so it goes up
++ * here: whoever has the press, a window drag or an application, waits for the
++ * release. */
++static gboolean
++is_release_of_earlier_press (MetaInputCaptureSession *session,
++                             const ClutterEvent      *event)
++{
++  ClutterEventType type = clutter_event_type (event);
++  uint32_t code, bit;
++
++  if (type != CLUTTER_BUTTON_PRESS && type != CLUTTER_BUTTON_RELEASE)
++    return FALSE;
++  code = clutter_event_get_event_code (event);
++  if (code < BTN_MOUSE || code >= BTN_MOUSE + 32)
++    return FALSE;
++
++  bit = 1u << (code - BTN_MOUSE);
++  if (type == CLUTTER_BUTTON_PRESS)
++    {
++      session->captured_buttons |= bit;
++      return FALSE;
++    }
++  if (!(session->captured_buttons & bit))
++    return TRUE;
++  session->captured_buttons &= ~bit;
++  return FALSE;
++}
++
+ gboolean
+ meta_input_capture_session_process_event (MetaInputCaptureSession *session,
+                                           const ClutterEvent      *event)
+ {
+   double dx, dy, dx_constrained, dy_constrained;
+ 
++  if (is_release_of_earlier_press (session, event))
++    return FALSE;
++
+   switch (clutter_event_type (event))
+     {
+     case CLUTTER_MOTION:
+diff --git a/src/tests/input-capture-tests.c b/src/tests/input-capture-tests.c
+index 3ff1bed..a2d0d3b 100644
+--- a/src/tests/input-capture-tests.c
++++ b/src/tests/input-capture-tests.c
+@@ -464,6 +464,94 @@ meta_test_input_capture_events (void)
+   input_capture_test_client_finish (test_client);
+ }
+ 
++/* A window that is moved over the edge: the release of the button ends the move,
++ * wherever the pointer is. Everything else after the crossing is captured. */
++static void
++meta_test_input_capture_held_button (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaDisplay *display = meta_context_get_display (test_context);
++  ClutterSeat *seat = meta_backend_get_default_seat (backend);
++  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
++  g_autoptr (MetaVirtualMonitor) virtual_monitor = NULL;
++  g_autoptr (ClutterVirtualInputDevice) virtual_pointer = NULL;
++  g_autoptr (GError) error = NULL;
++  InputCaptureTestClient *test_client;
++  MetaTestClient *window_client;
++  MetaWindow *window;
++  MtkRectangle rect, dropped;
++
++  virtual_monitor = meta_create_test_monitor (test_context, 800, 600, 20.0);
++  virtual_pointer = clutter_seat_create_virtual_device (seat,
++                                                        CLUTTER_POINTER_DEVICE);
++  window_client = meta_test_client_new (test_context, "1",
++                                        META_WINDOW_CLIENT_TYPE_WAYLAND, &error);
++  g_assert_no_error (error);
++  meta_test_client_run (window_client, "create 1\nresize 1 200 100\nshow 1\n");
++  window = meta_test_client_find_window (window_client, "1", &error);
++  g_assert_no_error (error);
++  meta_wait_for_effects (window);
++  meta_window_get_frame_rect (window, &rect);
++  clutter_virtual_input_device_notify_absolute_motion (virtual_pointer,
++                                                       g_get_monotonic_time (),
++                                                       rect.x + 20, rect.y + 20);
++  test_client = input_capture_test_client_new ("cancel-keybinding");
++  input_capture_test_client_wait_for_state (test_client, "1");
++
++  clutter_virtual_input_device_notify_button (virtual_pointer,
++                                              g_get_monotonic_time (),
++                                              CLUTTER_BUTTON_PRIMARY,
++                                              CLUTTER_BUTTON_STATE_PRESSED);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  g_assert_true (meta_window_begin_grab_op (window, META_GRAB_OP_MOVING,
++                                            clutter_backend_get_pointer_sprite (
++                                              meta_backend_get_clutter_backend (backend),
++                                              stage),
++                                            META_CURRENT_TIME, NULL));
++  clutter_virtual_input_device_notify_relative_motion (virtual_pointer,
++                                                       g_get_monotonic_time (),
++                                                       -rect.x - 40, 0.0);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  assert_pointer_position (backend, 0.0, rect.y + 20);
++
++  click_button (virtual_pointer, CLUTTER_BUTTON_SECONDARY);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  g_assert_true (meta_display_is_grabbed (display));
++
++  clutter_virtual_input_device_notify_button (virtual_pointer,
++                                              g_get_monotonic_time (),
++                                              CLUTTER_BUTTON_PRIMARY,
++                                              CLUTTER_BUTTON_STATE_RELEASED);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  g_assert_false (meta_display_is_grabbed (display));
++
++  /* The pointer is still over there. */
++  meta_window_get_frame_rect (window, &dropped);
++  clutter_virtual_input_device_notify_relative_motion (virtual_pointer,
++                                                       g_get_monotonic_time (),
++                                                       100.0, 50.0);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  assert_pointer_position (backend, 0.0, rect.y + 20);
++
++  input_capture_test_client_write_state (test_client, "1");
++  input_capture_test_client_finish (test_client);
++
++  clutter_virtual_input_device_notify_relative_motion (virtual_pointer,
++                                                       g_get_monotonic_time (),
++                                                       100.0, 50.0);
++  meta_flush_input (test_context);
++  meta_wait_for_presented (test_context);
++  meta_window_get_frame_rect (window, &rect);
++  g_assert_true (mtk_rectangle_equal (&rect, &dropped));
++
++  meta_test_client_destroy (window_client);
++}
++
+ static void
+ on_a11y_timeout_started (ClutterSeat                   *seat,
+                          ClutterInputDevice            *device,
+@@ -614,6 +702,8 @@ init_tests (void)
+                    meta_test_input_capture_clear_barriers);
+   g_test_add_func ("/backends/native/input-capture/cancel-keybinding",
+                    meta_test_input_capture_cancel_keybinding);
++  g_test_add_func ("/backends/native/input-capture/held-button",
++                   meta_test_input_capture_held_button);
+   g_test_add_func ("/backends/native/input-capture/events",
+                    meta_test_input_capture_events);
+   g_test_add_func ("/backends/native/input-capture/a11y",
+@@ -630,7 +720,8 @@ main (int    argc,
+ 
+   context = test_context =
+     meta_create_test_context (META_CONTEXT_TEST_TYPE_HEADLESS,
+-                              META_CONTEXT_TEST_FLAG_NO_X11);
++                              META_CONTEXT_TEST_FLAG_NO_X11 |
++                              META_CONTEXT_TEST_FLAG_TEST_CLIENT);
+   g_assert_true (meta_context_configure (context, &argc, &argv, NULL));
+ 
+   init_tests ();

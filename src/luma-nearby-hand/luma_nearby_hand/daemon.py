@@ -27,7 +27,10 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from . import settle  # noqa: E402
+from .beam import Beam, open_to_more  # noqa: E402
 from .hand import REACHES, Receiver, Sender, State, safe_name, unique_path  # noqa: E402
+from .i18n import _  # noqa: E402
 from .transport import Identity, TlsTransport, recv_frame  # noqa: E402
 
 BUS_NAME = "org.projectluma.Nearby1.Hand"
@@ -407,9 +410,11 @@ class Host:
         self.state = State(state_dir, form_factor or detect_form_factor())
         if form_factor or fresh:
             self.state.d["kind"] = self.state.form_factor
-        if fresh:
-            self.state.d["name"] = os.environ.get("LUMA_NEARBY_NAME") or pretty_name()
-            self.state.save()
+        self._settle()  # before anybody is answered
+        # Others see the computer's name of today, not the one it had when Nearby first started.
+        self.state.d["name"] = os.environ.get("LUMA_NEARBY_NAME") or pretty_name()
+        self.state.save()
+        self.state.on_trust = lambda: GLib.idle_add(self._trusted_changed)
         self.ident = Identity(state_dir)
         self.transport = TlsTransport(self.ident, port)
         self.receiver = Receiver(self.state, self.transport, self._ask, notify=lambda t, b: None, dest=dest,
@@ -417,6 +422,7 @@ class Host:
                                  on_finished=self._recv_finished)
         self.sender = Sender(self.state, self.transport)
         self.conn: Gio.DBusConnection | None = None
+        self.beam: Beam | None = None
         self.code_until = 0.0
         self.session_codes: dict[str, str] = {}  # peer id -> code for the next send (EnterCode, save "")
         self.holds: dict[str, int] = {}  # D-Bus sender -> StartDiscovery count
@@ -427,15 +433,32 @@ class Host:
         self.devices: list[dict] = []
         self.alias: dict[str, dict] = {}
         self.props = self._props()
+        self.revert_timer = 0
+        self._arm_revert()
         bdir = Path(os.environ.get("LUMA_NEARBY_BRIDGE_DIR", "/usr/libexec"))
         self.bridges = [Bridge(self, n, str(bdir / f"luma-nearby-bridge-{n}")) for n in BRIDGES
                         if os.access(bdir / f"luma-nearby-bridge-{n}", os.X_OK)]
-        self.transport.serve(self.receiver.on_stream)
+        self.transport.serve(self.receiver.on_stream, self._answering)
         self.discovery = Discovery(self)
-        GLib.timeout_add_seconds(1, self._tick)
         GLib.idle_add(lambda: self.apply_bridges() and False)
 
     # ── state ──
+
+    def _settle(self):
+        """The older choices for Nearby and Beam, once (settle.py). The next save writes it down with its result."""
+        d = self.state.d
+        if d.get("settled"):
+            return
+        try:
+            beam = settle.read_beam(settle.beam_settings_path())
+        except (OSError, ValueError) as e:
+            log(f"the choice for Beam can't be read, asked again at the next start: {e}")
+            return
+        settle.settle(d, beam, used=self.state.used, again="settled" in d)
+
+    def _answering(self) -> bool:
+        """At Nobody not even a handshake: it would name this device. What was accepted before still arrives."""
+        return self.state.reach != "nobody" or self.code_shown() or bool(self.receiver.offers)
 
     def code_shown(self) -> bool:
         return time.time() < self.code_until
@@ -446,8 +469,10 @@ class Host:
     def _props(self) -> dict:
         return {"Version": GLib.Variant("u", 1), "Reach": _s(self.state.reach),
                 "ReachRevertsAt": GLib.Variant("x", int(self.state.d["reverts_at"] or 0)),
-                "AskFirst": GLib.Variant("b", bool(self.state.d["ask_first"])),
-                "DeviceName": _s(self.state.d["name"])}
+                "AskFirst": GLib.Variant("b", self.state.ask_first),
+                "DeviceName": _s(self.state.d["name"]),
+                "BeamOpen": GLib.Variant("b", open_to_more(self.state.reach, self.beam.reach if self.beam else "")),
+                "Saved": GLib.Variant("u", sum(t["trust"] != "blocked" for t in self.state.trusted()))}
 
     def sync_props(self):
         new = self._props()
@@ -458,10 +483,20 @@ class Host:
                                   GLib.Variant("(sa{sv}as)", (INTERFACE, changed, [])))
         if "Reach" in changed:
             self.apply_bridges()
+        self._arm_revert()
 
-    def _tick(self):
-        self.sync_props()  # Everyone reverts after 10 minutes
-        return True
+    def _arm_revert(self):
+        """Everyone reverts after 10 minutes: look again when it does. Nothing wakes the service otherwise."""
+        if self.revert_timer or not self.state.d["reverts_at"]:
+            return
+        left = self.state.d["reverts_at"] - time.time()
+        # Not in one go: the timer stands still while the computer sleeps, the ten minutes don't.
+        self.revert_timer = GLib.timeout_add_seconds(int(min(15, max(1, left + 1))), self._revert_due)
+
+    def _revert_due(self):
+        self.revert_timer = 0
+        self.sync_props()
+        return False
 
     def apply_bridges(self):
         reach, disc = self.state.reach, self.discovering()
@@ -510,7 +545,7 @@ class Host:
                 known = self.state.d["devices"].get(hid)
                 if known and known.get("name"):
                     d["name"] = known["name"]
-            d["name"] = d["name"] or "Unnamed device"
+            d["name"] = d["name"] or _("Unnamed device")
             devices.append(d)
             for p in d["members"].values():
                 alias[p["id"]] = d
@@ -656,6 +691,8 @@ class Host:
         if reach not in REACHES:
             raise ValueError(f"unknown reach {reach!r}")
         self.state.set_reach(reach)
+        if self.beam and reach != "everyone":
+            self.beam.want(reach)
         self.sync_props()
 
     def m_SetAskFirst(self, sender, on):
@@ -663,6 +700,57 @@ class Host:
             self.state.d["ask_first"] = bool(on)
             self.state.save()
         self.sync_props()
+
+    def _keep(self, key: str, value):
+        with self.state.lock:
+            if value:
+                self.state.d[key] = value
+            elif self.state.d.pop(key, None) is None:
+                return
+            self.state.save()
+
+    def _say_what_changed(self, conn, _name=None, _owner=None):
+        """After the step in settle.py: said once, and only when the person would find something changed."""
+        tell = self.state.d.get("tell")
+        if not tell:
+            return
+        title = {"nobody": _("Nobody can send you anything"), "my-devices": _("Only your own devices can send you something"),
+                 "contacts": _("Only devices you saved can send you something")}.get(tell.get("reach"))
+        if not title:
+            title = _("You’re asked before something is received") if tell.get("ask") else \
+                _("Fewer devices can find this one with Beam")
+        body = _("Settings and Quick Options had different choices. Now the stricter one counts everywhere. You can "
+                 "change it in Settings, under Nearby.")
+        hints = {"desktop-entry": _s("gnome-nearby-panel")}
+
+        def said(conn, result):
+            try:
+                conn.call_finish(result)
+            except GLib.Error as e:
+                log(f"notification: {e.message}")  # said at the next start
+                return
+            self._keep("tell", None)
+        conn.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                  "Notify", GLib.Variant("(susssasa{sv}i)", (_("Nearby"), 0, "network-wireless-symbolic", title, body, [],
+                                                             hints, -1)),
+                  None, Gio.DBusCallFlags.NONE, 10000, None, said)
+
+    def _trusted_changed(self):
+        self.sync_props()
+        self.emit("TrustedChanged", GLib.Variant.new_tuple())
+        self._recompute()
+        return False
+
+    def m_GetTrusted(self, sender):
+        return GLib.Variant("(aa{sv})", ([{k: _s(v) for k, v in d.items()} for d in self.state.trusted()],))
+
+    def m_Forget(self, sender, peer_id):
+        if not self.state.forget(peer_id):
+            raise LookupError(f"no saved device {peer_id!r}")
+
+    def m_Unblock(self, sender, peer_id):
+        if not self.state.unblock(peer_id):
+            raise LookupError(f"no blocked device {peer_id!r}")
 
     def m_StartDiscovery(self, sender):
         self.holds[sender] = self.holds.get(sender, 0) + 1
@@ -868,6 +956,11 @@ class Host:
         self.conn = conn
         node = Gio.DBusNodeInfo.new_for_xml(interface_xml())
         conn.register_object(OBJECT_PATH, node.lookup_interface(INTERFACE), self.method_call, self.get_property, None)
+        self.beam = Beam(conn, self.state.d.get("beam") or "", lambda reach: self._keep("beam", reach),
+                         self.sync_props, log)
+        if self.state.d.get("tell"):
+            Gio.bus_watch_name_on_connection(conn, "org.freedesktop.Notifications", Gio.BusNameWatcherFlags.NONE,
+                                             self._say_what_changed, None)
 
 
 def main(argv=None) -> int:

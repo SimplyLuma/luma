@@ -1,0 +1,327 @@
+From d828e08955686588dd308ac1757fb36adb162e3a Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 16:15:54 +0100
+Subject: [PATCH] Settings: mark the dialogs of Sync
+
+---
+ shell/cc-luma-view-sync.c | 115 +++++++++++++++++++-------------------
+ 1 file changed, 58 insertions(+), 57 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 746a9e9..b64951d 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -15,9 +15,9 @@
+ #define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
+ #define LOCK_LINE "Only your devices can read what syncs. Luma can’t."
+ #define KEEP_NOTE "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device."
+-#define KEY_WORDS_SHOW "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
+-#define KEY_WORDS_NEW "A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them."
+-#define KEY_WORDS "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
++#define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
++#define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
++#define KEY_WORDS N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them.")
+ 
+ /* ── Small readers ─────────────────────────────────────────────────── */
+ static const char *
+@@ -194,7 +194,7 @@ device_name (JsonObject *sync)
+   const char *name = str (this_device (sync), "name");
+   if (name && *name) return name;
+   name = str (cc_luma_sync_state (sync), "device_name");
+-  return name && *name ? name : "device";
++  return name && *name ? name : C_("Sync device", "device");
+ }
+ 
+ static const char *
+@@ -443,7 +443,7 @@ sync_call (const char *method, GVariant *args, const char *reply, GCancellable *
+       if (done)
+         {
+           g_autoptr (GTask) task = g_task_new (NULL, cancel, done, data);
+-          g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Luma Connect Sync isn’t running as itself.");
++          g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Luma Connect Sync isn’t running as itself."));
+         }
+       return;
+     }
+@@ -625,17 +625,18 @@ words_grid (char **words, gboolean phone)
+       gtk_box_append (GTK_BOX (cell), word);
+       gtk_grid_attach (GTK_GRID (grid), cell, i % columns, i / columns, 1, 1);
+     }
+-  gtk_accessible_update_property (GTK_ACCESSIBLE (grid), GTK_ACCESSIBLE_PROPERTY_LABEL, "Recovery key, 24 words", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (grid), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Recovery key, 24 words"), -1);
+   return grid;
+ }
+ 
+ static char *
+ words_text (char **words)
+ {
+-  GString *out = g_string_new ("Luma Connect recovery key\n\n");
++  GString *out = g_string_new (_("Luma Connect recovery key"));
++  g_string_append (out, "\n\n");
+   for (guint i = 0; words && words[i]; i++)
+     g_string_append_printf (out, "%2u  %-10s%s", i + 1, words[i], (i + 1) % 4 == 0 ? "\n" : "  ");
+-  g_string_append (out, "\nIf you ever lose all your devices, these 24 words are the only way to get your synced things back.\n");
++  g_string_append_printf (out, "\n%s\n", _("If you ever lose all your devices, these 24 words are the only way to get your synced things back."));
+   return g_string_free (out, FALSE);
+ }
+ 
+@@ -659,8 +660,8 @@ static void
+ save_clicked (GtkButton *b, Sheet *s)
+ {
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+-  gtk_file_dialog_set_title (dialog, "Save your recovery key");
+-  gtk_file_dialog_set_initial_name (dialog, "Luma recovery key.txt");
++  gtk_file_dialog_set_title (dialog, _("Save your recovery key"));
++  gtk_file_dialog_set_initial_name (dialog, _("Luma recovery key.txt"));
+   g_object_ref (s->root);
+   gtk_file_dialog_save (dialog, window_of (s->card), s->cancel, saved, s);
+ }
+@@ -685,7 +686,7 @@ print_clicked (GtkButton *b, Sheet *s)
+ {
+   g_autoptr (GtkPrintOperation) op = gtk_print_operation_new ();
+   gtk_print_operation_set_n_pages (op, 1);
+-  gtk_print_operation_set_job_name (op, "Luma recovery key");
++  gtk_print_operation_set_job_name (op, _("Luma recovery key"));
+   g_signal_connect (op, "draw-page", G_CALLBACK (draw_page), s);
+   gtk_print_operation_run (op, GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, window_of (s->card), NULL);
+ }
+@@ -809,16 +810,16 @@ draw_key (Sheet *s, gboolean phone)
+ {
+   gboolean show = s->step == SHEET_SHOW, fresh = s->step == SHEET_NEWKEY;
+   if (fresh)
+-    heading (s, NULL, "key-round", "Your new recovery key", KEY_WORDS_NEW);
++    heading (s, NULL, "key-round", _("Your new recovery key"), _(KEY_WORDS_NEW));
+   else
+-    heading (s, show ? NULL : "STEP 1 OF 2", "key-round", show ? "Your recovery key" : "Save your recovery key", show ? KEY_WORDS_SHOW : KEY_WORDS);
++    heading (s, show ? NULL : _("STEP 1 OF 2"), "key-round", show ? _("Your recovery key") : _("Save your recovery key"), show ? _(KEY_WORDS_SHOW) : _(KEY_WORDS));
+   gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone));
+   GtkWidget *tools = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (6));
+   gtk_widget_add_css_class (tools, "cs-tools");
+-  GtkWidget *save = luma_text_button_new ("Save as a file…", "download", "fill");
++  GtkWidget *save = luma_text_button_new (_("Save as a file…"), "download", "fill");
+   luma_text_button_set_small (GTK_BUTTON (save), TRUE);
+   g_signal_connect (save, "clicked", G_CALLBACK (save_clicked), s);
+-  GtkWidget *print = luma_text_button_new ("Print…", "printer", "fill");
++  GtkWidget *print = luma_text_button_new (_("Print…"), "printer", "fill");
+   luma_text_button_set_small (GTK_BUTTON (print), TRUE);
+   g_signal_connect (print, "clicked", G_CALLBACK (print_clicked), s);
+   gtk_box_append (GTK_BOX (tools), save);
+@@ -828,7 +829,7 @@ draw_key (Sheet *s, gboolean phone)
+   if (show)
+     {
+       row = actions (s);
+-      GtkWidget *done = sheet_button ("Done", "key", NULL, G_CALLBACK (cancel_clicked), s);
++      GtkWidget *done = sheet_button (_("Done"), "key", NULL, G_CALLBACK (cancel_clicked), s);
+       gtk_widget_set_hexpand (done, TRUE);
+       gtk_widget_set_halign (done, GTK_ALIGN_END);
+       gtk_box_append (GTK_BOX (row), done);
+@@ -843,7 +844,7 @@ draw_key (Sheet *s, gboolean phone)
+   gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
+   gtk_box_append (GTK_BOX (box), glyph ("check", NULL));
+   gtk_box_append (GTK_BOX (line), box);
+-  const char *tick = fresh ? "I’ve saved my new recovery key and thrown away the old one" : "I’ve saved my recovery key somewhere safe";
++  const char *tick = fresh ? _("I’ve saved my new recovery key and thrown away the old one") : _("I’ve saved my recovery key somewhere safe");
+   /* the new key's longer words wrap inside a phone's sheet (sheet.html ?posture=phone: two lines) */
+   GtkWidget *tick_label = label (tick, NULL);
+   gtk_label_set_wrap (GTK_LABEL (tick_label), TRUE);
+@@ -865,14 +866,14 @@ draw_key (Sheet *s, gboolean phone)
+   if (fresh)
+     {
+       /* S1: Later keeps the notice; Done (after the tick) tells the service the new words are kept. */
+-      act_left (row, sheet_button ("Later", "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
+-      s->cont = sheet_button ("Done", "key", NULL, G_CALLBACK (new_key_done_clicked), s);
++      act_left (row, sheet_button (_("Later"), "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
++      s->cont = sheet_button (_("Done"), "key", NULL, G_CALLBACK (new_key_done_clicked), s);
+       gtk_widget_set_sensitive (s->cont, s->ticked);
+       gtk_box_append (GTK_BOX (row), s->cont);
+       return;
+     }
+-  act_left (row, sheet_button ("Cancel", "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
+-  s->cont = sheet_button ("Continue", "key", NULL, G_CALLBACK (continue_clicked), s);
++  act_left (row, sheet_button (_("Cancel"), "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
++  s->cont = sheet_button (_("Continue"), "key", NULL, G_CALLBACK (continue_clicked), s);
+   gtk_widget_set_sensitive (s->cont, s->ticked);
+   gtk_box_append (GTK_BOX (row), s->cont);
+ }
+@@ -881,7 +882,7 @@ draw_key (Sheet *s, gboolean phone)
+ static void
+ draw_check (Sheet *s, gboolean phone)
+ {
+-  heading (s, "STEP 2 OF 2", NULL, "Check your recovery key", "Type these three words from your key, so we know it’s saved right.");
++  heading (s, _("STEP 2 OF 2"), NULL, _("Check your recovery key"), _("Type these three words from your key, so we know it’s saved right."));
+   GtkWidget *ask = gtk_grid_new ();
+   gtk_widget_add_css_class (ask, "cs-ask");
+   gtk_grid_set_column_homogeneous (GTK_GRID (ask), TRUE);
+@@ -891,7 +892,7 @@ draw_check (Sheet *s, gboolean phone)
+   for (guint i = 0; i < 3; i++)
+     {
+       GtkWidget *field = gtk_box_new (GTK_ORIENTATION_VERTICAL, phone ? 7 : TVPX (6));
+-      g_autofree char *caption = g_strdup_printf ("Word %d", s->check[i]);
++      g_autofree char *caption = g_strdup_printf (_("Word %d"), s->check[i]);
+       gtk_box_append (GTK_BOX (field), label (caption, "cs-lab"));
+       GtkWidget *entry = gtk_entry_new ();
+       gtk_widget_add_css_class (entry, "cs-in");
+@@ -906,8 +907,8 @@ draw_check (Sheet *s, gboolean phone)
+     }
+   gtk_box_append (GTK_BOX (s->card), ask);
+   GtkWidget *row = actions (s);
+-  act_left (row, sheet_button ("Back to the key", "plain", NULL, G_CALLBACK (back_clicked), s));
+-  s->turn_on = sheet_button ("Turn on Sync", "key", NULL, G_CALLBACK (turn_on_clicked), s);
++  act_left (row, sheet_button (_("Back to the key"), "plain", NULL, G_CALLBACK (back_clicked), s));
++  s->turn_on = sheet_button (_("Turn on Sync"), "key", NULL, G_CALLBACK (turn_on_clicked), s);
+   gtk_box_append (GTK_BOX (row), s->turn_on);
+   typed_changed (GTK_EDITABLE (s->fields[0]), s);
+ }
+@@ -1061,42 +1062,42 @@ draw_join (Sheet *s)
+   if (denied || expired)
+     {
+       /* review 1 (sheet.html?step=denied): a shield-x tile, the words, the recovery key or ask again. */
+-      g_autofree char *words = denied ? g_strdup_printf ("One of your devices chose Not me, so this %s wasn’t added.", s->name)
+-                                      : g_strdup_printf ("None of your devices answered, so this %s wasn’t added.", s->name);
+-      heading (s, NULL, "shield-x", "Not approved", words);
++      g_autofree char *words = denied ? g_strdup_printf (_("One of your devices chose Not me, so this %s wasn’t added."), s->name)
++                                      : g_strdup_printf (_("None of your devices answered, so this %s wasn’t added."), s->name);
++      heading (s, NULL, "shield-x", _("Not approved"), words);
+       GtkWidget *row = actions (s);
+-      act_left (row, sheet_button ("Use recovery key instead", "plain", NULL, G_CALLBACK (recovery_clicked), s));
+-      gtk_box_append (GTK_BOX (row), sheet_button ("Ask again", "key", NULL, G_CALLBACK (ask_again_clicked), s));
++      act_left (row, sheet_button (_("Use recovery key instead"), "plain", NULL, G_CALLBACK (recovery_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button (_("Ask again"), "key", NULL, G_CALLBACK (ask_again_clicked), s));
+       return;
+     }
+   if (g_strcmp0 (s->join_state, "tampered") == 0)
+     {
+       /* B3 (sheet.html?step=tampered): It doesn't match ended the join; nothing was shared. */
+-      g_autofree char *words = g_strdup_printf ("Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. "
+-                                                "If you didn’t start this, change your Luma password.", s->name);
+-      heading (s, NULL, "shield-x", "Stopped: the codes didn’t match", words);
++      g_autofree char *words = g_strdup_printf (_("Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. "
++                                                "If you didn’t start this, change your Luma password."), s->name);
++      heading (s, NULL, "shield-x", _("Stopped: the codes didn’t match"), words);
+       mark_tile (s, "cs-bad");
+       GtkWidget *row = actions (s);
+-      act_left (row, sheet_button ("Change password…", "plain", NULL, G_CALLBACK (change_password_clicked), s));
+-      gtk_box_append (GTK_BOX (row), sheet_button ("Start again", "key", NULL, G_CALLBACK (ask_again_clicked), s));
++      act_left (row, sheet_button (_("Change password…"), "plain", NULL, G_CALLBACK (change_password_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button (_("Start again"), "key", NULL, G_CALLBACK (ask_again_clicked), s));
+       return;
+     }
+   if (g_strcmp0 (s->join_state, "confirmed") == 0)
+     {
+       /* B3 (?step=wait): Same code was chosen; the approval on the other device finishes it. */
+-      g_autofree char *words = g_strdup_printf ("This %s joins as soon as you approve it there. Keep this open.", s->name);
+-      heading (s, NULL, "loader-circle", "Choose Approve on your other device", words);
++      g_autofree char *words = g_strdup_printf (_("This %s joins as soon as you approve it there. Keep this open."), s->name);
++      heading (s, NULL, "loader-circle", _("Choose Approve on your other device"), words);
+       mark_tile (s, "cs-spin");
+       s->code_box = code_wells (s->code, "cs-dim");
+       gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
+       gtk_box_append (GTK_BOX (s->card), s->code_box);
+       GtkWidget *row = actions (s);
+-      act_left (row, sheet_button ("Use recovery key instead", "plain", NULL, G_CALLBACK (recovery_clicked), s));
+-      gtk_box_append (GTK_BOX (row), sheet_button ("Cancel", "fill", NULL, G_CALLBACK (cancel_clicked), s));
++      act_left (row, sheet_button (_("Use recovery key instead"), "plain", NULL, G_CALLBACK (recovery_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button (_("Cancel"), "fill", NULL, G_CALLBACK (cancel_clicked), s));
+       return;
+     }
+-  g_autofree char *title = g_strdup_printf ("Approve this %s", s->name);
+-  heading (s, NULL, "refresh-cw", title, "Open Luma Connect on one of your other devices. It shows a code there too.");
++  g_autofree char *title = g_strdup_printf (_("Approve this %s"), s->name);
++  heading (s, NULL, "refresh-cw", title, _("Open Luma Connect on one of your other devices. It shows a code there too."));
+   s->code_box = code_wells (s->code, NULL);
+   gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
+   gtk_box_append (GTK_BOX (s->card), s->code_box);
+@@ -1114,15 +1115,15 @@ draw_join (Sheet *s)
+     }
+   gtk_box_append (GTK_BOX (s->card), devs);
+   /* B3: the person compares the codes; an approval is only taken after Same code (ConfirmJoin). */
+-  GtkWidget *q = wrap (label ("Does your other device show the same code?", "cs-q"));
++  GtkWidget *q = wrap (label (_("Does your other device show the same code?"), "cs-q"));
+   gtk_label_set_xalign (GTK_LABEL (q), 0.5);
+   gtk_label_set_justify (GTK_LABEL (q), GTK_JUSTIFY_CENTER);
+   gtk_box_append (GTK_BOX (s->card), q);
+   GtkWidget *row = actions (s);
+   gtk_widget_add_css_class (row, "cs-eq");
+   gtk_box_set_homogeneous (GTK_BOX (row), TRUE);
+-  GtkWidget *no = sheet_button ("It doesn’t match", "fill", NULL, G_CALLBACK (no_match_clicked), s);
+-  GtkWidget *yes = sheet_button ("Same code", "key", NULL, G_CALLBACK (same_code_clicked), s);
++  GtkWidget *no = sheet_button (_("It doesn’t match"), "fill", NULL, G_CALLBACK (no_match_clicked), s);
++  GtkWidget *yes = sheet_button (_("Same code"), "key", NULL, G_CALLBACK (same_code_clicked), s);
+   for (GtkWidget *b = no; b; b = b == no ? yes : NULL)
+     {
+       gtk_widget_set_hexpand (b, TRUE);
+@@ -1130,7 +1131,7 @@ draw_join (Sheet *s)
+       gtk_widget_set_sensitive (b, s->code != NULL || s->capture);
+       gtk_box_append (GTK_BOX (row), b);
+     }
+-  GtkWidget *link = gtk_button_new_with_label ("Use recovery key instead");
++  GtkWidget *link = gtk_button_new_with_label (_("Use recovery key instead"));
+   gtk_widget_add_css_class (link, "cs-link");
+   gtk_widget_set_halign (link, GTK_ALIGN_CENTER);
+   g_signal_connect (link, "clicked", G_CALLBACK (recovery_clicked), s);
+@@ -1178,7 +1179,7 @@ entered_changed (GtkTextBuffer *buffer, Sheet *s)
+   g_free (s->entered);
+   s->entered = gtk_text_buffer_get_text (buffer, &a, &z, FALSE);
+   guint n = cc_luma_sync_count_words (s->entered);
+-  g_autofree char *count = g_strdup_printf ("%u of 24 words", n);
++  g_autofree char *count = g_strdup_printf (_("%u of 24 words"), n);
+   if (s->count) gtk_label_set_text (GTK_LABEL (s->count), count);
+   if (s->join_button) gtk_widget_set_sensitive (s->join_button, n == 24);
+   if (s->error_label) gtk_widget_set_visible (s->error_label, FALSE);
+@@ -1187,12 +1188,12 @@ entered_changed (GtkTextBuffer *buffer, Sheet *s)
+ static void
+ draw_enter (Sheet *s)
+ {
+-  heading (s, NULL, "key-round", "Use your recovery key", "Type or paste the 24 words. Spaces and capitals don’t matter.");
++  heading (s, NULL, "key-round", _("Use your recovery key"), _("Type or paste the 24 words. Spaces and capitals don’t matter."));
+   GtkWidget *paste = gtk_text_view_new ();
+   gtk_widget_add_css_class (paste, "cs-paste");
+   gtk_text_view_set_wrap_mode (GTK_TEXT_VIEW (paste), GTK_WRAP_WORD);
+   gtk_text_view_set_input_hints (GTK_TEXT_VIEW (paste), GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_LOWERCASE | GTK_INPUT_HINT_NO_EMOJI);
+-  gtk_accessible_update_property (GTK_ACCESSIBLE (paste), GTK_ACCESSIBLE_PROPERTY_LABEL, "Recovery key", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (paste), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Recovery key"), -1);
+   GtkTextBuffer *buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (paste));
+   if (s->entered) gtk_text_buffer_set_text (buffer, s->entered, -1);
+   g_signal_connect (buffer, "changed", G_CALLBACK (entered_changed), s);
+@@ -1208,11 +1209,11 @@ draw_enter (Sheet *s)
+   s->error_label = label (s->error ? s->error : "", "cs-err");
+   gtk_widget_set_visible (s->error_label, s->error != NULL);
+   gtk_box_append (GTK_BOX (s->card), s->error_label);
+-  s->count = label ("0 of 24 words", "cs-count");
++  s->count = label (NULL, "cs-count");
+   gtk_box_append (GTK_BOX (s->card), s->count);
+   GtkWidget *row = actions (s);
+-  act_left (row, sheet_button ("Approve on a device instead", "plain", NULL, G_CALLBACK (device_instead_clicked), s));
+-  s->join_button = sheet_button ("Join", "key", NULL, G_CALLBACK (join_clicked), s);
++  act_left (row, sheet_button (_("Approve on a device instead"), "plain", NULL, G_CALLBACK (device_instead_clicked), s));
++  s->join_button = sheet_button (C_("Sync", "Join"), "key", NULL, G_CALLBACK (join_clicked), s);
+   gtk_box_append (GTK_BOX (row), s->join_button);
+   entered_changed (buffer, s);
+   g_object_set_data (G_OBJECT (s->card), "cs-focus", paste);
+@@ -1542,9 +1543,9 @@ main_switch_clicked (GtkButton *button, gpointer data)
+       turn_on (v);
+       return;
+     }
+-  g_autofree char *title = g_strdup_printf ("Stop syncing this %s?", device_name (sync));
++  g_autofree char *title = g_strdup_printf (_("Stop syncing this %s?"), device_name (sync));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "Everything on it stays. Your other devices keep syncing.", "Stop syncing", "cloud-off", NULL);
++    _("Everything on it stays. Your other devices keep syncing."), _("Stop syncing"), "cloud-off", NULL);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (stop_confirmed), v->root, 0);
+   (void) st;
+ }
+@@ -2066,11 +2067,11 @@ replace_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *r
+ static void
+ replace_key_clicked (GtkButton *button, View *v)
+ {
+-  const char *title = "Replace your recovery key?";
+-  const char *body = "Your devices keep syncing. The old words stop working, so write down the new ones.";
++  const char *title = _("Replace your recovery key?");
++  const char *body = _("Your devices keep syncing. The old words stop working, so write down the new ones.");
+   LumaActionCenter *center = luma_action_center_find (v->root);
+-  LumaDestructiveDialog *dialog = center ? luma_destructive_dialog_in_bar (center, title, body, "Replace", "key-round", NULL) : NULL;
+-  if (!dialog) dialog = luma_destructive_dialog_ask (v->root, title, body, "Replace", "key-round", NULL);
++  LumaDestructiveDialog *dialog = center ? luma_destructive_dialog_in_bar (center, title, body, _("Replace"), "key-round", NULL) : NULL;
++  if (!dialog) dialog = luma_destructive_dialog_ask (v->root, title, body, _("Replace"), "key-round", NULL);
+   if (dialog) g_signal_connect_object (dialog, "confirmed", G_CALLBACK (replace_confirmed), v->root, 0);
+ }
+ 

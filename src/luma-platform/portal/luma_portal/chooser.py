@@ -14,6 +14,8 @@ design and is not a detail to tidy up later.
 
 from __future__ import annotations
 
+import time
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -36,6 +38,8 @@ SEARCH_WIDTH = 178
 FILE_TILE = 34
 APP_TILE = 26
 SEARCH_FOCUS_DELAY_MS = 50
+#: How long pictures may be read before the window gets its turn again.
+ICON_SLICE_SECONDS = 0.012
 
 
 def _tile(icon, size: int, css: str) -> Gtk.Widget:
@@ -56,7 +60,9 @@ class AppRow(Gtk.ListBoxRow):
         self.application = application
         self.add_css_class("ow-row")
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
-        box.append(_tile(application.icon, APP_TILE, "ow-app-tile"))
+        self._image = Gtk.Image(pixel_size=APP_TILE)
+        self._image.add_css_class("ow-app-tile")
+        box.append(self._image)
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         name = Gtk.Label(label=application.name, xalign=0,
@@ -80,6 +86,19 @@ class AppRow(Gtk.ListBoxRow):
         self.set_child(box)
         self.update_property([Gtk.AccessibleProperty.LABEL],
                              [application.accessible_name])
+
+    def show_icon(self) -> None:
+        """Read the icon and put it in its place.
+
+        GTK reads an icon while it draws, so the first chooser of a session
+        appeared only after every icon in the list had been read.
+        """
+        icon = self.application.icon or Gio.ThemedIcon.new("application-x-executable")
+        theme = Gtk.IconTheme.get_for_display(self.get_display())
+        picture = theme.lookup_by_gicon(icon, APP_TILE, self.get_scale_factor(),
+                                        self.get_direction(), 0)
+        picture.snapshot(Gtk.Snapshot(), APP_TILE, APP_TILE)
+        self._image.set_from_gicon(icon)
 
     def matches(self, needle: str) -> bool:
         if not needle:
@@ -145,9 +164,23 @@ class OpenWithDialog(Adw.Window):
         self.set_content(root)
 
         self._install_keys()
+        # Closed from outside (Alt+F4, the Dock, the caller): that is an answer too.
+        self.connect("close-request", lambda *_a: self._finish(RESPONSE_CANCEL))
         self._select_initial(recommended, others)
         self.connect("map", lambda *_a: self._fit_to_monitor())
+        self._without_icon = [*self.recommended.rows, *self.others.rows]
+        self.connect("map", lambda *_a: GLib.idle_add(
+            self._show_icons, priority=GLib.PRIORITY_LOW))
         GLib.timeout_add(SEARCH_FOCUS_DELAY_MS, self._focus_search)
+
+    def _show_icons(self) -> bool:
+        """The window first, its icons after it, from the top."""
+        end = time.monotonic() + ICON_SLICE_SECONDS
+        while self._without_icon and not self._answered:
+            self._without_icon.pop(0).show_icon()
+            if time.monotonic() > end:
+                return GLib.SOURCE_CONTINUE
+        return GLib.SOURCE_REMOVE
 
     def _fit_to_monitor(self) -> None:
         """Never taller than most of the screen, never shorter than useful."""
@@ -192,6 +225,8 @@ class OpenWithDialog(Adw.Window):
         self.search.set_size_request(SEARCH_WIDTH, 32)
         self.search.connect("search-changed", lambda *_a: self._filter())
         self.search.connect("activate", lambda *_a: self._finish(RESPONSE_ONCE))
+        # The field keeps Escape for itself, and it has the focus from the start.
+        self.search.connect("stop-search", lambda *_a: self._finish(RESPONSE_CANCEL))
         head.append(self.search)
 
         close = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.CENTER)
@@ -259,6 +294,7 @@ class OpenWithDialog(Adw.Window):
         # should start.
         if self.recommended.rows:
             self.recommended.list.select_row(self.recommended.rows[0])
+        self._update_actions()
 
     def _row_selected(self, listbox, row) -> None:
         if row is None:

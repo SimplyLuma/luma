@@ -97,6 +97,32 @@ class StoreCase(unittest.TestCase):
         return self.installer.calls[-1]
 
 
+class Elsewhere(StoreCase):
+    """Updates the Dock or Filer asked for run in the same queue; Depot shows them, and that they ended."""
+
+    def test_an_update_from_the_dock_is_followed_to_its_end(self):
+        self.installer.records[CHESS] = installed(CHESS, "Chess", update=True)
+        self.store.reload()
+        self.store._updating_elsewhere({CHESS: ("queued", 0.0)})
+        self.assertTrue(self.store.work[CHESS].waiting)
+        self.store._updating_elsewhere({CHESS: ("updating", 0.4)})
+        self.assertEqual(rules.work_line(self.store.work[CHESS]), "Updating · 40%")
+        self.installer.records[CHESS] = installed(CHESS, "Chess")
+        self.store._updating_elsewhere({})
+        self.assertEqual(self.store.work, {})
+        self.assertFalse(self.store.installed[CHESS].has_update)
+
+    def test_depots_own_update_is_not_taken_over(self):
+        self.installer.records[CHESS] = installed(CHESS, "Chess", update=True)
+        self.store.reload()
+        self.store.update(self.item, ("here",), self.done)
+        self.store._updating_elsewhere({CHESS: ("updating", 0.4)})
+        self.store._updating_elsewhere({})
+        self.assertIn(CHESS, self.store.work)
+        self.installer.calls[-1].end(Result())
+        self.assertEqual(self.store.work, {})
+
+
 class Installing(StoreCase):
     def test_the_press_shows_at_once_and_steps_are_followed(self):
         call = self.install()

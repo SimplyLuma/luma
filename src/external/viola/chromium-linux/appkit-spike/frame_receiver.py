@@ -4,6 +4,7 @@ import array
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import tempfile
@@ -13,6 +14,27 @@ from shared_frame import copy_pixels, validate_layout
 import gi
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, GLib
+
+
+class _Wake:
+    """Lets a thread wait for its socket without a timeout, and still be stopped."""
+    def __init__(self):
+        self.descriptor = os.eventfd(0, os.EFD_CLOEXEC)
+
+    def set(self):
+        os.eventfd_write(self.descriptor, 1)
+
+    def wait(self, stream):
+        """Block until the stream has something (or ended); False once set."""
+        waiting = select.poll()
+        waiting.register(stream, select.POLLIN)
+        waiting.register(self.descriptor, select.POLLIN)
+        return all(ready != self.descriptor for ready, _events in waiting.poll())
+
+    def close(self):
+        if self.descriptor is not None:
+            os.close(self.descriptor)
+            self.descriptor = None
 
 
 class _FrameConnection:
@@ -26,6 +48,7 @@ class _FrameConnection:
         self.window_id = None
         self.disconnected = False
         self.stopped = threading.Event()
+        self.wake = _Wake()
         self.lock = threading.Lock()
         self.pending = set()
         self.imported = self.released = 0
@@ -120,8 +143,8 @@ class _FrameConnection:
                 socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
             if pid != engine_pid or uid != os.geteuid():
                 raise RuntimeError('Frame sender is not the owned Chromium child')
-            self.peer.settimeout(1)
-            while not self.stopped.is_set():
+            self.peer.settimeout(1)   # an acknowledgement never waits longer
+            while self.wake.wait(self.peer) and not self.stopped.is_set():
                 try:
                     data, ancillary, flags, _ = self.peer.recvmsg(4096,
                         socket.CMSG_SPACE(4 * array.array('i').itemsize), socket.MSG_CMSG_CLOEXEC)
@@ -227,6 +250,8 @@ class _FrameConnection:
 
     def stop(self):
         self.stopped.set()
+        if self.wake.descriptor is not None:
+            self.wake.set()
         if self.worker:
             self.worker.join(timeout=2)
         while GLib.MainContext.default().pending():
@@ -238,6 +263,8 @@ class _FrameConnection:
             raise RuntimeError('Release all GTK textures before closing their transport')
         if self.peer:
             self.peer.close()
+        if not (self.worker and self.worker.is_alive()):
+            self.wake.close()
 
 
 class FrameReceiver:
@@ -255,6 +282,7 @@ class FrameReceiver:
         self.listener.listen(16)
         self.listener.settimeout(1)
         self.stopped = threading.Event()
+        self.wake = _Wake()
         self.connections = []
         self.worker = None
 
@@ -291,7 +319,7 @@ class FrameReceiver:
         self.worker.start()
 
     def _accept(self, engine_pid):
-        while not self.stopped.is_set():
+        while self.wake.wait(self.listener) and not self.stopped.is_set():
             try:
                 peer, _ = self.listener.accept()
             except socket.timeout:
@@ -306,6 +334,8 @@ class FrameReceiver:
 
     def stop(self):
         self.stopped.set()
+        if self.wake.descriptor is not None:
+            self.wake.set()
         if self.worker:
             self.worker.join(timeout=2)
         for connection in self.connections:
@@ -316,5 +346,7 @@ class FrameReceiver:
         for connection in self.connections:
             connection.close()
         self.listener.close()
+        if not (self.worker and self.worker.is_alive()):
+            self.wake.close()
         self.directory.cleanup()
         return GLib.SOURCE_REMOVE

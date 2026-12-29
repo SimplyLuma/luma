@@ -185,6 +185,11 @@
           "line": "runs tools that change your settings, applications and programs",
           "why": "Every caller but the signed Ari (or a native program of the session) is refused. Ari itself drives tool servers over settings, processes, applications and installs."
         },
+        "org.projectluma.ApplicationUpdates1": {
+          "bound_to": "org.gnome.Nautilus",
+          "for_bound": "narrow",
+          "why": "Which installed applications have an update, and Update for one of them through Depot's own queue. Every sandbox but the signed Filer and Depot is refused. No repository, version or permission comes from the caller, and an update that asks for more is never approved here."
+        },
         "org.projectluma.DepotHost1": {
           "bound_to": "org.projectluma.Depot",
           "for_bound": "tier1",
