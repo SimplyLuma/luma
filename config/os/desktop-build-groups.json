@@ -206,6 +206,16 @@
         "scripts/packages/build-luma-glide-source.sh"
       ]
     },
+    "guards": {
+      "recipe": "scripts/packages/build-luma-guards.sh",
+      "paths": [
+        "src/luma-guards/",
+        "packaging/rpm/luma-guards.spec",
+        "scripts/packages/build-luma-guards-source.sh",
+        "tests/luma-vitals/fake_power_bus.py",
+        "tests/luma-vitals/test_power_guard.py"
+      ]
+    },
     "beam": {
       "recipe": "scripts/packages/build-luma-beam.sh",
       "paths": [

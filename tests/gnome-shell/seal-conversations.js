@@ -67,7 +67,7 @@ class FakeSession {
 }
 
 // The reader: one claim at a time, like fprintd.
-function makeWorld({reader = true, password = 'luma', autoAsk = true, actionId = '', heldByCaller = false} = {}) {
+function makeWorld({reader = true, password = 'luma', autoAsk = true, actionId = '', heldByCaller = false, noPassword = false} = {}) {
     const world = {
         sessions: [],
         events: [],
@@ -76,6 +76,9 @@ function makeWorld({reader = true, password = 'luma', autoAsk = true, actionId =
             if (reader && world.holder === null) {
                 world.holder = session;
                 session.emit('show-info', 'Place your right index finger on the fingerprint reader');
+            } else if (noPassword) {
+                // pam_unix's nullok lets the account in without a question.
+                session.emit('completed', true);
             } else if (autoAsk) {
                 session.emit('request', 'Password: ', false);
             }
@@ -357,6 +360,17 @@ for (const actionId of [
 
 // ── Copy ──────────────────────────────────────────────────────────────────
 const fakeDevice = () => ({size: 31_914_983_424, partition: false});
+// An account without a password and with an enrolled finger: Allow is enough,
+// the request doesn't wait for the reader to time out.
+for (const reader of [true, false]) {
+    const w = makeWorld({noPassword: true, reader});
+    w.conversations.confirm();
+    check(`no password, Allow, reader ${reader}: done at once`, names(w).at(-1) === 'success' && w.conversations.settled, names(w).join());
+    check(`no password, Allow, reader ${reader}: no more sessions than needed`, w.sessions.length === (reader ? 2 : 1), w.sessions.length);
+    check(`no password, Allow, reader ${reader}: the reader is free`, w.holder === null);
+    check(`no password, Allow, reader ${reader}: nothing was handed to PAM`, w.sessions.every(s => s.responses.length === 0));
+}
+
 {
     const d = Copy.describe({
         actionId: 'org.freedesktop.udisks2.open-device',

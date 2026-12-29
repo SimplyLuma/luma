@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Whether luma-flatpak-guard.service must finish before the desktop starts.
+#
+# The guard asks flatpak about every installed application, a second or more of
+# work, and nearly always finds what it left behind the last time. Its result
+# depends on files that can be compared in a few milliseconds:
+#   note    before a run: what those files look like now
+#   keep    after a run that succeeded: that note is what the result belongs to
+#   signin  nothing changed since: return at once, luma-flatpak-guard.timer runs
+#           the guard two minutes into the session anyway. Anything changed, or
+#           no note: run it now and wait, as at every sign-in before.
+# Inode and change time are compared for equality, not order: a clock that was
+# wrong at either moment makes a run more, never one less. The three small
+# settings files are compared by content: bootc writes /etc/fstab again at every
+# start of the computer, with the same text. The note lies in Luma's own folder,
+# which the guard keeps every Flatpak out of.
+set -u
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+seen=$data/luma/installer/flatpak-guard/seen
+
+look() {
+	# The version of the system and its packages: the guard's own rules.
+	cksum /usr/lib/os-release /etc/fstab "$config/user-dirs.dirs" "$config/user-dirs.locale" 2>/dev/null
+	stat -L -c '%n %i %s' /usr/lib/sysimage/rpm/rpmdb.sqlite
+	stat -c '%n %i %z %s' \
+		/etc/flatpak/installations.d /etc/flatpak/installations.d/* \
+		/var/lib/flatpak/.changed /var/lib/flatpak/app /var/lib/flatpak/app/* \
+		/var/lib/flatpak/overrides /var/lib/flatpak/overrides/* \
+		"$data/flatpak/.changed" "$data/flatpak/app" "$data/flatpak/app"/* \
+		"$data/flatpak/overrides" "$data/flatpak/overrides"/* 2>/dev/null
+	# What the guard makes when it is missing, so that no application can.
+	stat -c '%n %F' "$data/luma" "$config/autostart" "$config/systemd" "$config/environment.d" 2>/dev/null
+	stat -c '%n' "$config/mimeapps.list" "$config/gnome-mimeapps.list" \
+		"$data/applications/mimeapps.list" 2>/dev/null
+	# The drives that are there: the guard closes a second mount of the home
+	# folder's disk. Any other disk that the desktop itself mounted in
+	# /run/media, and that is there at one time and not at another, is nothing to it.
+	awk -v home="$(cd -P "$HOME" && pwd)/" '{
+		for (i = 7; i < NF && $i != "-"; i++);
+		if ($(i + 2) !~ "^/dev/") next
+		if (index(home, ($5 == "/" ? "" : $5) "/") == 1 && length($5) >= deep) { deep = length($5); disk = $3 }
+		on[NR] = $3; mount[NR] = $4 " " $5 " " $(i + 2)
+	} END { for (n in mount) if (on[n] == disk || mount[n] !~ " /run/media/") print mount[n] }' \
+		/proc/self/mountinfo | sort
+}
+
+case ${1:-} in
+note)
+	umask 077
+	mkdir -p "${seen%/*}" && look >"$seen.new"
+	;;
+keep)
+	# Installations the system adds elsewhere have their own list of changes.
+	for extra in /etc/flatpak/installations.d/*; do
+		[ -e "$extra" ] && rm -f "$seen" "$seen.new" && exit 0
+	done
+	[ ! -f "$seen.new" ] || mv -f "$seen.new" "$seen"
+	;;
+signin)
+	if [ -s "$seen" ] && [ "$(look)" = "$(cat "$seen")" ]; then
+		exit 0
+	fi
+	exec systemctl --user start luma-flatpak-guard.service
+	;;
+*)
+	echo "usage: luma-flatpak-guard-signin note|keep|signin" >&2
+	exit 2
+	;;
+esac

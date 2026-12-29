@@ -1437,7 +1437,7 @@ index 68ee8db..7c88776 100644
 +    _confirm() {
 +        // A password-less account: starting the conversation performs the
 +        // authentication, so it only starts once the person allows it.
-+        this._conversations.start();
++        this._conversations.confirm();
 +    }
  
 -        this._userAvatar.update();
@@ -1563,7 +1563,7 @@ new file mode 100644
 index 0000000..90fd22f
 --- /dev/null
 +++ b/js/ui/lumaSealAuth.js
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,401 @@
 +// Luma Seal: the conversations behind the administrator prompt.
 +//
 +// A password is always offered; a fingerprint is an addition. The PAM stack
@@ -1669,6 +1669,7 @@ index 0000000..90fd22f
 +        this._restarts = [];
 +        this._fingerprint = 'unknown';
 +        this._lastRejection = null;
++        this._confirmed = false;
 +        this._passwordOnly = PASSWORD_ONLY_ACTIONS.has(actionId);
 +    }
 +
@@ -1700,6 +1701,16 @@ index 0000000..90fd22f
 +        if (this._settled || this._sessions.length > 0)
 +            return;
 +        this._spawn('open');
++    }
++
++    /**
++     * The person allowed the request on an account without a password. PAM
++     * needs nothing more, but it asks the reader first when a finger is
++     * enrolled, so that session gets another one beside it, as a password does.
++     */
++    confirm() {
++        this._confirmed = true;
++        this.start();
 +    }
 +
 +    /**
@@ -1859,10 +1870,10 @@ index 0000000..90fd22f
 +                this._emit('fingerprint-listening', {text});
 +            }
 +
-+            if (this._pending !== null &&
++            if ((this._pending !== null || this._confirmed) &&
 +                !this._sessions.some(s => s !== entry &&
 +                    [Phase.STARTING, Phase.ASKING, Phase.CHECKING].includes(s.phase)))
-+                this._spawn('password beside the reader');
++                this._spawn(this._confirmed ? 'allowed beside the reader' : 'password beside the reader');
 +            return;
 +        }
 +        this._log(`session ${entry.id} info: ${JSON.stringify(text)}`);
