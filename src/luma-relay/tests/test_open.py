@@ -105,7 +105,7 @@ class Words(Files):
 
 
 class DoubleClick(Files):
-    def click(self, name, content, available=True, longer=False):
+    def click(self, name, content, available=True, longer=""):
         relay = mock.Mock(available=available)
         relay.takes_longer.return_value = longer
         relay.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
@@ -132,10 +132,26 @@ class DoubleClick(Files):
 
 
     def test_the_first_time_is_said_at_once_and_only_then(self):
-        for longer, said in ((True, 1), (False, 0)):
+        for longer, said in (("minute", 1), ("seconds", 1), ("", 0)):
             with mock.patch.object(opening, "say_it_takes_longer", return_value=7) as first:
                 self.click("tool.exe", program(), longer=longer)
                 self.assertEqual(first.call_count, said)
+
+    def test_the_first_time_says_so_until_there_is_a_window(self):
+        with mock.patch.object(opening.on_screen, "windows", return_value={1}):
+            now = opening.time.monotonic()
+            self.assertTrue(opening._still_opening({1}, now))
+            self.assertFalse(opening._still_opening({1}, now - opening.LONGEST_WAIT - 1), "not for ever")
+            self.assertFalse(opening._still_opening({2}, now), "a new one is there")
+            self.assertTrue(opening._still_opening(None, now), "nobody can tell: some seconds")
+
+    def test_an_error_takes_the_note_away(self):
+        with mock.patch.object(opening, "say_it_takes_longer", return_value=7), \
+                mock.patch.object(opening, "close_note") as close:
+            relay = mock.Mock(available=True); relay.open_program.side_effect = RelayError("no")
+            with mock.patch("luma_relay.engine.WineEngine", return_value=relay):
+                self.assertIsNone(opening.main_for_open([str(self.make("tool.exe", program()))]))
+            close.assert_called_once_with(7)
 
     def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
         for ready, begun in ((False, 1), (True, 0)):

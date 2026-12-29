@@ -13,6 +13,7 @@ environment starts as a small copy of it.
 from __future__ import annotations
 
 import fcntl
+import filecmp
 import hashlib
 import os
 import re
@@ -32,7 +33,7 @@ from .wine_integration import wine_runtime_root
 
 WINE_DATA = Path("/usr/share/wine")
 #: Raise it when the way a base is made changes.
-BASE_FORMAT = "5"
+BASE_FORMAT = "6"
 #: Folder in the environment -> folders of the Wine tree it links to, first one wins.
 SYSTEM_FOLDERS = {
     "system32": ("aarch64-windows", "x86_64-windows"),
@@ -53,8 +54,9 @@ BROUGHT_ALONG = re.compile(
 SYSTEM_PLACES = tuple(Path(place) for place in (
     "/usr", "/etc", "/sys", "/proc", "/dev", "/run/user", "/relay", "/source"))
 SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
-#: luma-wine brings an environment that was made when it was built.
+#: An environment that came with the system: luma-wine brings one, on x86 it is made with the image (ready_made.py).
 SHIPPED = Path("/usr/share/luma-relay/windows-template")
+MADE_FOR = ".luma-wine-version"
 
 
 def _wine_tree() -> Path | None:
@@ -162,6 +164,27 @@ def _system_folders(root: Path, *, make: bool = False) -> Iterator[tuple[str, Fo
                 yield folder, own
 
 
+def link_copies(windows: Path) -> None:
+    """Link the system's files that Wine copied elsewhere or under other names: 160 MB of side-by-side
+    libraries, printer drivers, the theme. Only for an environment no program has been in yet."""
+    installed: dict[int, list[Path]] = {}
+    tree = _wine_tree()
+    for folder in (*(tree / name for names in SYSTEM_FOLDERS.values() for name in names if tree), WINE_DATA / "nls"):
+        if folder.is_dir():
+            for entry in os.scandir(folder):
+                if entry.is_file():
+                    installed.setdefault(entry.stat().st_size, []).append(Path(entry.path))
+    for place in (windows, windows.parent / "Program Files", windows.parent / "Program Files (x86)"):
+        for path in sorted(place.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            for same in installed.get(path.stat().st_size, ()):
+                if filecmp.cmp(same, path, shallow=False):
+                    with inside.enter(path.parent) as folder:
+                        folder.link(path.name, same)
+                    break
+
+
 def layered(root: Path) -> bool:
     return inside.is_file(root, "prefix/.luma-base")
 
@@ -263,13 +286,21 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
-def takes_longer(root: Path) -> bool:
-    """Whether a start has more to do first than usual, and enough of it for a word."""
-    return available() and (outdated(root) or not ready() and not _shipped())
+def takes_longer(root: Path) -> str:
+    """How long a start gets ready first when that is worth a word: "seconds", "minute" or ""."""
+    if not available() or ready() and not outdated(root):
+        return ""
+    return "seconds" if ready() or _shipped() else "minute"
 
 
 def _shipped() -> bool:
-    return (SHIPPED / "system.reg").is_file()
+    """Whether there is one, for the Wine that is installed; luma-wine's always is."""
+    if not (SHIPPED / "system.reg").is_file():
+        return False
+    try:
+        return (SHIPPED / MADE_FOR).read_text(encoding="utf-8").strip() == version()
+    except FileNotFoundError:
+        return True
 
 
 def _take_shipped(making: Path) -> None:
@@ -303,7 +334,8 @@ def _make(making: Path, stamp: str) -> None:
         (making / name).mkdir(mode=0o700)
     copied = _registered()
     _short_inf(making / "wine.inf", stamp, copied)
-    if _shipped():
+    shipped = _shipped()
+    if shipped:
         _take_shipped(making)
     else:
         for folder, own in _system_folders(making, make=True):
@@ -314,6 +346,8 @@ def _make(making: Path, stamp: str) -> None:
     for folder, own in _system_folders(making, make=True):
         _link_unchanged(own, folder)
         _link_all(own, folder)
+    if not shipped:
+        link_copies(making / "prefix/drive_c/windows")
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
     (making / "complete").write_text("", encoding="utf-8")
@@ -415,10 +449,15 @@ def create(root: Path) -> bool:
     base = ensure()
     if base is None:
         return False
-    prefix = root / "prefix"
+    prefix, copying = root / "prefix", ".luma-copying"
+    if inside.is_file(root, f"prefix/{copying}"):
+        shutil.rmtree(prefix)  # the person had enough of waiting, or the power went
     if prefix.is_dir() and any(prefix.iterdir()):
         return False
+    prefix.mkdir(mode=0o700, exist_ok=True)
+    inside.write(root, f"prefix/{copying}", b"")
     shutil.copytree(base / "prefix", prefix, symlinks=True, dirs_exist_ok=True)
+    (prefix / copying).unlink()
     return True
 
 

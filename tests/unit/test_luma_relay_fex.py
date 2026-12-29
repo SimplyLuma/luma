@@ -142,6 +142,30 @@ def link(target, *, arguments=""):
         data += struct.pack("<H", len(arguments)) + arguments.encode("utf-16-le")
     return bytes(data)
 
+    def test_an_environment_made_for_another_wine_is_not_taken(self):
+        with mock.patch.object(base, "SHIPPED", self.template), mock.patch.object(base, "version", return_value="now"):
+            self.assertTrue(base._shipped(), "luma-wine's says nothing, and belongs to it")
+            self.template.chmod(0o755)
+            (self.template / base.MADE_FOR).write_text("now\n")
+            self.assertTrue(base._shipped())
+            (self.template / base.MADE_FOR).write_text("earlier\n")
+            self.assertFalse(base._shipped())
+
+    def test_copies_of_the_systems_files_become_links(self):
+        wine, data = self.root / "wine/x86_64-windows", self.root / "data"
+        for folder in (wine, data / "nls"):
+            folder.mkdir(parents=True)
+        (wine / "comctl32_v6.dll").write_bytes(b"side by side")
+        side = self.root / "drive_c/windows/winsxs/part"
+        side.mkdir(parents=True)
+        (side / "comctl32.dll").write_bytes(b"side by side")
+        (side / "msvcr90.dll").write_bytes(b"a program's.")
+        with mock.patch.object(base, "_wine_tree", return_value=self.root / "wine"), \
+             mock.patch.object(base, "WINE_DATA", data):
+            base.link_copies(self.root / "drive_c/windows")
+        self.assertEqual((side / "comctl32.dll").readlink(), wine / "comctl32_v6.dll")
+        self.assertFalse((side / "msvcr90.dll").is_symlink())
+
 
 class StartMenu(unittest.TestCase):
     def test_programs_are_found_and_uninstallers_are_not(self):
