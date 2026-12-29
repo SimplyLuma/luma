@@ -22,6 +22,307 @@ index d5f1c56..1b8786d 100644
      <key type="as" name="sidebar-cloud-order">
        <default>[]</default>
        <summary>Order of cloud entries</summary>
+diff --git a/po/pl.po b/po/pl.po
+index 767c84a..6dbdc3a 100644
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -5950,3 +5950,296 @@ msgstr "Wyświetlenie pomocy"
+ msgctxt "shortcuts dialog"
+ msgid "Quit"
+ msgstr "Zakończenie działania"
++
++#. My devices
++#, c-format
++msgid "%s didn’t answer"
++msgstr "%s nie odpowiada"
++
++#. My devices
++msgid "It didn’t answer. Try again."
++msgstr "Brak odpowiedzi. Spróbuj ponownie."
++
++#. My devices
++msgid "Too many wrong passwords. Try again in 15 minutes."
++msgstr "Za dużo błędnych haseł. Spróbuj ponownie za 15 minut."
++
++#. My devices
++msgid "That’s not the password there."
++msgstr "To nie jest hasło tamtego urządzenia."
++
++#. My devices
++#, c-format
++msgid "Enter the password you use on %s. You only need it once."
++msgstr "Wpisz hasło, którego używasz na urządzeniu %s. Wystarczy raz."
++
++#. My devices
++#, c-format
++msgid "Password for %s"
++msgstr "Hasło: %s"
++
++#. My devices
++msgid "Hop in"
++msgstr "Przejmij ekran"
++
++#. My devices
++msgid "Use one of its apps here"
++msgstr "Użyj tutaj jednej z jego aplikacji"
++
++#. My devices
++msgid "Show my screen on it"
++msgstr "Pokaż na nim mój ekran"
++
++#. My devices
++msgid "Send a file"
++msgstr "Wyślij plik"
++
++#. My devices
++msgid "Wake up"
++msgstr "Obudź"
++
++#. My devices
++msgid "Open files"
++msgstr "Otwórz pliki"
++
++#. My devices
++msgid "Information"
++msgstr "Informacje"
++
++#. My devices
++msgid "Stop sharing its files…"
++msgstr "Przestań udostępniać jego pliki…"
++
++#. My devices
++#, c-format
++msgid "Stop sharing the files on %s?"
++msgstr "Przestać udostępniać pliki urządzenia %s?"
++
++#. My devices
++#, c-format
++msgid "None of your devices can open them any more. To share them again, turn it on in Settings on %s."
++msgstr "Żadne z Twoich urządzeń nie będzie mogło ich otworzyć. Aby znów je udostępnić, włącz to w Ustawieniach na urządzeniu %s."
++
++#. My devices
++msgid "Stop Sharing"
++msgstr "Nie udostępniaj"
++
++#. My devices
++msgid "On this network"
++msgstr "W tej sieci"
++
++#. My devices
++msgid "Slow connection. Big files take longer."
++msgstr "Wolne połączenie. Duże pliki potrwają dłużej."
++
++#. My devices
++msgid "Over the internet"
++msgstr "Przez internet"
++
++#. My devices
++msgid "Close"
++msgstr "Zamknij"
++
++#. My devices
++msgid "Drives"
++msgstr "Dyski"
++
++#. My devices
++#, c-format
++msgid "%s’s folders"
++msgstr "Foldery: %s"
++
++#. My devices
++#, c-format
++msgid "%s went away while saving “%s”"
++msgstr "%s zniknęło podczas zapisywania „%s”"
++
++#. My devices
++msgid "Nothing is lost. The old version is still there, and saving goes on when it’s back."
++msgstr "Nic nie przepadło. Stara wersja nadal tam jest, a zapis ruszy dalej, gdy urządzenie wróci."
++
++#. My devices
++#, c-format
++msgid "%s was unplugged from %s"
++msgstr "Odłączono: %s (%s)"
++
++#. My devices
++msgid "Plug it back in and copying goes on."
++msgstr "Podłącz z powrotem, a kopiowanie ruszy dalej."
++
++#. My devices
++#, c-format
++msgid "%s is full"
++msgstr "Brak miejsca: %s"
++
++#. My devices
++#, c-format
++msgid "“%s” wasn’t saved there. The old version is still there."
++msgstr "„%s” nie zapisano. Stara wersja nadal tam jest."
++
++#. My devices
++#, c-format
++msgid "“%s” can only be changed on %s"
++msgstr "„%s” można zmienić tylko na urządzeniu %s"
++
++#. My devices
++msgid "It starts things when you sign in there."
++msgstr "Ten plik uruchamia coś przy logowaniu na tamtym urządzeniu."
++
++#. My devices
++#, c-format
++msgid "Too many files on %s changed at once"
++msgstr "Zbyt wiele plików zmieniono naraz: %s"
++
++#. My devices
++msgid "If that wasn’t you, put everything back there. Nothing has been lost."
++msgstr "Jeśli to nie Ty, przywróć je na tamtym urządzeniu. Nic nie przepadło."
++
++#. My devices
++msgid "Drive"
++msgstr "Dysk"
++
++#. My devices
++msgid "Unnamed device"
++msgstr "Urządzenie bez nazwy"
++
++#. My devices
++msgid "Locked. Unlock it on that device."
++msgstr "Zablokowany. Odblokuj go na tamtym urządzeniu."
++
++#. My devices
++msgid "Open it once on that device."
++msgstr "Otwórz go raz na tamtym urządzeniu."
++
++#. My devices
++msgid "Damaged. Repair it on that device."
++msgstr "Uszkodzony. Napraw go na tamtym urządzeniu."
++
++#. My devices
++msgid "Not plugged in"
++msgstr "Niepodłączony"
++
++#. My devices
++msgid "Wearing out. Copy what matters off it soon."
++msgstr "Zużywa się. Skopiuj z niego wkrótce to, co ważne."
++
++#. My devices
++msgid "Full"
++msgstr "Pełny"
++
++#. My devices
++msgid "Can only be read"
++msgstr "Tylko do odczytu"
++
++#. My devices
++#, c-format
++msgid "%s of %s free"
++msgstr "%s z %s wolne"
++
++#. My devices
++#, c-format
++msgid "Last here: %s"
++msgstr "Ostatnio tutaj: %s"
++
++#. My devices
++msgid "Turn it on to open its files."
++msgstr "Włącz je, aby otworzyć jego pliki."
++
++#. My devices
++#, c-format
++msgid "%s is asleep. Wake it?"
++msgstr "%s śpi. Obudzić?"
++
++#. My devices
++#, c-format
++msgid "%s is asleep"
++msgstr "%s śpi"
++
++#. My devices
++msgid "This can take a moment."
++msgstr "To może chwilę potrwać."
++
++#. My devices
++msgid "Its files are here as soon as it’s awake."
++msgstr "Pliki pojawią się, gdy tylko się obudzi."
++
++#. My devices
++#, c-format
++msgid "%s is off"
++msgstr "Wyłączone: %s"
++
++#. My devices
++msgid "Try again"
++msgstr "Spróbuj ponownie"
++
++#. My devices
++#, c-format
++msgid "Can’t reach %s from this network"
++msgstr "Z tej sieci nie można połączyć się z: %s"
++
++#. My devices
++msgid "This network blocks direct connections. Another Wi-Fi may work."
++msgstr "Ta sieć blokuje bezpośrednie połączenia. W innej sieci Wi-Fi może się udać."
++
++#. My devices
++#, c-format
++msgid "Can’t reach %s right now"
++msgstr "Nie można teraz połączyć się z: %s"
++
++#. My devices
++msgid "It may be off or asleep, or this network blocks direct connections."
++msgstr "Urządzenie może być wyłączone lub uśpione albo ta sieć blokuje bezpośrednie połączenia."
++
++#. My devices
++#, c-format
++msgid "%s is locked for a while"
++msgstr "Zablokowane na chwilę: %s"
++
++#. My devices
++msgid "The first time it needs the password you use there."
++msgstr "Za pierwszym razem potrzebne jest hasło, którego używasz na tamtym urządzeniu."
++
++#. My devices
++msgid "Confirm that it’s you."
++msgstr "Potwierdź, że to Ty."
++
++#. My devices
++#, c-format
++msgid "Opening %s"
++msgstr "Otwieranie: %s"
++
++#. My devices
++msgid "Looking for the shortest way to it."
++msgstr "Szukanie najkrótszej drogi."
++
++#. My devices
++msgid "Devices"
++msgstr "Urządzenia"
++
++#. My devices
++msgid "On this phone"
++msgstr "Na tym telefonie"
++
++#. My devices
++msgid "On this computer"
++msgstr "Na tym komputerze"
++
++#. My devices
++msgid "My devices"
++msgstr "Moje urządzenia"
++
++#. My devices
++msgid "Asleep"
++msgstr "Uśpione"
++
++#. My devices
++msgid "Off"
++msgstr "Wyłączone"
++
++#. My devices
++msgid "Can’t be reached"
++msgstr "Nieosiągalne"
++
++#. My devices
++msgid "On My Other Devices"
++msgstr "Na moich innych urządzeniach"
 diff --git a/src/meson.build b/src/meson.build
 index 4844676..5dd1d08 100644
 --- a/src/meson.build
@@ -136,7 +437,7 @@ index 787f42f..8ea7cae 100644
      return mount != NULL ? g_mount_get_name (mount) : NULL;
 diff --git a/src/nautilus-filer-devices-ui.c b/src/nautilus-filer-devices-ui.c
 new file mode 100644
-index 0000000..960f5dd
+index 0000000..367986d
 --- /dev/null
 +++ b/src/nautilus-filer-devices-ui.c
 @@ -0,0 +1,431 @@
@@ -244,7 +545,7 @@ index 0000000..960f5dd
 +ask_password (GtkWidget *over, FilerDevice *device)
 +{
 +    g_autofree char *title = g_strdup_printf (_("Open %s"), device->name);
-+    g_autofree char *body = g_strdup_printf (_("Enter the password you use on %s. After this, your fingerprint or PIN is enough."), device->name);
++    g_autofree char *body = g_strdup_printf (_("Enter the password you use on %s. You only need it once."), device->name);
 +    g_autofree char *label = g_strdup_printf (_("Password for %s"), device->name);
 +    AdwDialog *dialog = adw_alert_dialog_new (title, body);
 +    Ask *ask = g_new0 (Ask, 1);
