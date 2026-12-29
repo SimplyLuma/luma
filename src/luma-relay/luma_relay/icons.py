@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from . import identify
@@ -27,9 +28,21 @@ def behind(root: Path, executable: str, installer: Path) -> Path:
     return installer
 
 
-def save(app_id: str, program: Path) -> str:
-    """Take the icon out of the program; the name to use for it."""
-    found = identify.icon(program)
+def places(prefix: Path, named: str, program: Path) -> list[Path]:
+    """Where a program's icon may be: what its shortcut names, itself, or an .ico it brought, called like it."""
+    from .shortcuts import host_path
+    shortcut = host_path(prefix, re.sub(r",-?\d+$", "", named)) if named else None
+    try:
+        beside = [path for path in sorted(program.parent.glob("*.[iI][cC][oO]"))
+                  if path.stem.lower() in (program.stem.lower(), program.stem.lower().rstrip("0123456789"))]
+    except OSError:
+        beside = []
+    return [*([shortcut] if shortcut else []), program, *beside[:1]]
+
+
+def save(app_id: str, *programs: Path) -> str:
+    """Take the icon out of the first of these that has one; the name to use for it."""
+    found = next((icon for icon in map(identify.icon, programs) if icon), None)
     if found is None:
         return GENERIC
     size, picture = found

@@ -396,7 +396,8 @@ class WineEngine:
             number = str(len(entries) + 1)
             entries.append({
                 "id": number, "name": item["name"], "executable": item["executable"],
-                "arguments": item.get("arguments", ""), "icon": icons.save(f"{app_id}.{number}", program)})
+                "arguments": item.get("arguments", ""), "icon": icons.save(
+                    f"{app_id}.{number}", *icons.places(root / "prefix", item.get("icon", ""), program))})
         return entries[:12]
 
     def _write_launchers(self, manifest: dict[str, Any], former: Iterable[dict[str, Any]] = ()) -> None:
@@ -503,7 +504,8 @@ class WineEngine:
             "notifications": bool(former.get("notifications", self.config.notifications_default)),
             "grants": grants,
             "components": former.get("components", []),
-            "icon": icons.save(app_id, icons.behind(root, executable, staged)),
+            "icon": icons.save(app_id, *icons.places(
+                root / "prefix", program.get("icon", ""), icons.behind(root, executable, staged))),
         }
         write_manifest(app_id, manifest)
         self._write_launchers(manifest, former.get("entries", ()))

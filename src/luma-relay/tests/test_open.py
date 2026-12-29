@@ -351,6 +351,21 @@ class Install(Files):
         self.assertEqual(self.install([1, 1]), ["/S", "/source/setup.exe", "installer-stopped"])
 
 
+class IconFiles(Files):
+    def test_an_icon_beside_the_program_or_named_by_its_shortcut(self):
+        picture = identify._png(32, 32, [bytes(4 * 32)] * 32)
+        ico = b"\0\0\1\0\1\0" + struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(picture), 22) + picture
+        folder = self.folder / "prefix/drive_c/Ink"; folder.mkdir(parents=True)
+        (folder / "ink.exe").write_bytes(program()); (folder / "inkscape.ico").write_bytes(ico)
+        (folder / "other.ico").write_bytes(ico)
+        places = icons.places(self.folder / "prefix", "", folder / "ink.exe")
+        self.assertEqual([path.name for path in places], ["ink.exe"])
+        (folder / "ink.ico").write_bytes(ico)
+        places = icons.places(self.folder / "prefix", "C:\\Ink\\other.ico,0", folder / "ink.exe")
+        self.assertEqual([path.name for path in places], ["other.ico", "ink.exe", "ink.ico"])
+        self.assertEqual(identify.icon(places[0]), (32, picture))
+
+
 class Versions(Files):
     """One program in Applications, however many versions of it come after each other."""
     MENU = "ProgramData/Microsoft/Windows/Start Menu/Programs/"
@@ -494,7 +509,7 @@ class Installed(Files):
         self.put(menu + "7-Zip Help.lnk", shortcut("C:\\Program Files\\7-Zip\\7-zip.chm"))
         self.put(menu + "Uninstall.lnk", shortcut("C:\\Program Files\\7-Zip\\Uninstall.exe"))
         self.assertEqual(self.found(), {"name": "7-Zip File Manager", "arguments": '-a "b c"',
-                                        "executable": "C:\\Program Files\\7-Zip\\7zFM.exe", "others": []})
+                                        "executable": "C:\\Program Files\\7-Zip\\7zFM.exe", "icon": "", "others": []})
         self.assertEqual(session.split_arguments('-a "b c"'), ["-a", "b c"])
         # Wine writes the zero at the end of a shortcut's text as part of it; a command line can't have one.
         self.assertEqual(session.split_arguments("\0"), [])

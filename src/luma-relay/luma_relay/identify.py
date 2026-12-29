@@ -277,9 +277,31 @@ def _bitmap(data: bytes) -> bytes:
     return _png(width, height, rows)
 
 
+def _icon_file(path: Path) -> tuple[int, bytes] | None:
+    """The largest picture of an .ico, whose entries are those of a program with an offset for a number."""
+    with path.open("rb") as stream:
+        data = stream.read(4 << 20)
+    if data[:4] != b"\0\0\1\0":
+        return None
+    entries = []
+    for i in range(min(struct.unpack_from("<H", data, 4)[0], 64)):
+        width, _h, _c, _r, _p, bits, size, start = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
+        entries.append((width or 256, bits, data[start:start + size]))
+    for size, _bits, picture in sorted(entries, key=lambda entry: entry[:2], reverse=True):
+        try:
+            if picture.startswith(b"\x89PNG"):
+                return struct.unpack(">I", picture[16:20])[0], picture
+            return size, _bitmap(picture)
+        except (ValueError, struct.error, IndexError):
+            continue
+    return None
+
+
 def icon(path: Path) -> tuple[int, bytes] | None:
     """The program's largest icon as (size, PNG), or None."""
     try:
+        if path.suffix.lower() == ".ico":
+            return _icon_file(path)
         with path.open("rb") as stream:
             image = _Image(stream, path.stat().st_size)
             groups = image.resources(14)

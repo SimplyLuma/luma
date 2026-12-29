@@ -95,5 +95,6 @@ def start_menu_programs(prefix: Path) -> list[dict[str, Any]]:
                 "name": path.stem,
                 "executable": link["target"],
                 "arguments": link.get("arguments", ""),
+                "icon": link.get("icon", ""),
             })
     return list(found.values())
