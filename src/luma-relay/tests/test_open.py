@@ -1,5 +1,6 @@
 """What a Windows file is and what a double click does with it. Nothing is run."""
 import os
+import re
 import struct
 import tempfile
 import unittest
@@ -350,6 +351,74 @@ class Install(Files):
         self.assertEqual(self.install([1, 1]), ["/S", "/source/setup.exe", "installer-stopped"])
 
 
+class Versions(Files):
+    """One program in Applications, however many versions of it come after each other."""
+    MENU = "ProgramData/Microsoft/Windows/Start Menu/Programs/"
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.folder.resolve()
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HOME": str(self.folder), "XDG_DATA_HOME": str(self.folder / "data"), "XDG_CACHE_HOME": str(self.folder / "cache")}))
+        self.enterContext(mock.patch.object(engine.WineEngine, "version", return_value="x"))
+        self.enterContext(mock.patch.object(engine.WineEngine, "_supported"))
+        self.enterContext(mock.patch.object(engine.WineEngine, "prepare"))
+        self.enterContext(mock.patch.object(engine, "set_up"))
+        self.enterContext(mock.patch.object(engine.base, "person_grants", return_value=[]))
+        self.enterContext(mock.patch.object(engine.known, "plan", return_value=engine.known.Plan(("/S",), "https://ink.example")))
+        self.relay = engine.WineEngine(load_config(self.folder / "none"))
+
+    def install(self, version, programs, name="Ink"):
+        path = self.folder / f"ink-{version}-setup.exe"; path.write_bytes(program(body=version.encode()))
+        found = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install", name=name, publisher="Ada Ltd")
+
+        def run(_self, root, _command, *_more):
+            for title, file in programs.items():
+                for place, content in (("Program Files/Ink/" + file, program(subsystem=3 if file == "cli.exe" else 2)),
+                                       (self.MENU + title + ".lnk", shortcut("C:\\Program Files\\Ink\\" + file))):
+                    target = root / "prefix/drive_c" / place
+                    target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(content)
+            return 0
+        with mock.patch.object(engine.WineEngine, "_run_installer", run):
+            return self.relay.install(found)
+
+    def launchers(self):
+        return {re.search("^Name=(.*)$", text, re.M)[1]: re.search("^Exec=(.*)$", text, re.M)[1]
+                for text in (path.read_text() for path in (self.folder / "data/applications").glob("*.desktop"))}
+
+    def test_every_program_of_an_office_suite_is_there(self):
+        app = self.install("1", {"Ink": "ink.exe", "Ink Draw": "draw.exe", "Ink Shell": "cli.exe", "Uninstall Ink": "un.exe"})
+        launch = f"/usr/bin/luma-relay launch {app['app_id']}"
+        self.assertEqual(self.launchers(), {"Ink": launch, "Ink Draw": launch + " --entry 1"})
+        draw = session._entry(app, "1")
+        root = engine.capsule_root(app["app_id"])
+        session._write_start(root, draw, "entry1")
+        self.assertIn("draw.exe", (root / "run/start-entry1").read_text())
+        with self.assertRaises(RelayError):
+            session._entry(app, "7")
+        self.relay.remove(app["app_id"])
+        self.assertEqual(self.launchers(), {})
+
+    def test_a_new_version_takes_the_place_of_the_old(self):
+        old = self.install("1", {"Ink": "ink.exe", "Ink Draw": "draw.exe"})
+        self.relay.set_network(old["app_id"], False)
+        root = engine.capsule_root(old["app_id"])
+        (root / "prefix/drive_c" / (self.MENU + "Ink Draw.lnk")).unlink()
+        new = self.install("2", {"Ink": "ink.exe"})
+        self.assertEqual(new["app_id"], old["app_id"])
+        self.assertFalse(new["network"], "what the person set stays")
+        self.assertEqual(list(self.launchers()), ["Ink"])
+        self.assertNotEqual(self.install("3", {"Pen": "pen.exe"}, name="Pen")["app_id"], old["app_id"])
+
+    def test_not_while_the_old_version_is_open(self):
+        old = self.install("1", {"Ink": "ink.exe"})
+        lock = session._claim(engine.capsule_root(old["app_id"]))
+        with self.assertRaisesRegex(RelayError, "Ink is open"):
+            self.install("2", {"Ink": "ink.exe"})
+        lock.close()
+        self.install("2", {"Ink": "ink.exe"})
+
+
 def msi_file(subject, author):
     """The smallest .msi with a summary: header, table, directory, small table, small streams."""
     texts = {3: subject.encode() + b"\0", 4: author.encode() + b"\0"}
@@ -420,7 +489,7 @@ class Installed(Files):
         self.put(menu + "7-Zip Help.lnk", shortcut("C:\\Program Files\\7-Zip\\7-zip.chm"))
         self.put(menu + "Uninstall.lnk", shortcut("C:\\Program Files\\7-Zip\\Uninstall.exe"))
         self.assertEqual(self.found(), {"name": "7-Zip File Manager", "arguments": '-a "b c"',
-                                        "executable": "C:\\Program Files\\7-Zip\\7zFM.exe"})
+                                        "executable": "C:\\Program Files\\7-Zip\\7zFM.exe", "others": []})
         self.assertEqual(session.split_arguments('-a "b c"'), ["-a", "b c"])
         # Wine writes the zero at the end of a shortcut's text as part of it; a command line can't have one.
         self.assertEqual(session.split_arguments("\0"), [])
@@ -440,7 +509,9 @@ class Installed(Files):
         lock = session._claim(self.folder)
         reader = os.open(self.folder / "run/again", os.O_RDONLY | os.O_NONBLOCK)
         self.assertIsNone(session._claim(self.folder))
-        self.assertEqual(os.read(reader, 9), b"\n")
+        self.assertEqual(os.read(reader, 9), b"main\n")
+        self.assertIsNone(session._claim(self.folder, "entry2"), "another program of the same application")
+        self.assertEqual(os.read(reader, 9), b"entry2\n")
         os.close(reader); lock.close()
         session._claim(self.folder).close()
 

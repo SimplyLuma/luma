@@ -28,6 +28,7 @@ def parser() -> argparse.ArgumentParser:
     script.add_argument("file")
     launch = commands.add_parser("launch", help="launch one installed application")
     launch.add_argument("app_id")
+    launch.add_argument("--entry", default="", help="another program of the same application")
     network = commands.add_parser("network", help="change an application's network access")
     network.add_argument("app_id")
     network.add_argument("state", choices=("on", "off"))
@@ -81,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             package = inspect_windows_package(arguments.file, config.max_package_bytes)
             print(json.dumps(engine.install(package), indent=2, sort_keys=True))
         elif arguments.command == "launch":
-            engine.launch(arguments.app_id)
+            engine.launch(arguments.app_id, arguments.entry)
         elif arguments.command == "network":
             engine.set_network(arguments.app_id, arguments.state == "on")
         elif arguments.command == "notifications":

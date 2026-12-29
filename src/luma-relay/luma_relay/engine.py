@@ -13,7 +13,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
@@ -30,7 +30,7 @@ from .registry import (
 )
 from .sandbox import sandbox_command
 from .prefix import link_drives
-from .shortcuts import start_menu_programs
+from .shortcuts import host_path, start_menu_programs
 from .wine_integration import (
     WINE_RUNTIME_ROOTS,
     native_notification_files_available,
@@ -71,12 +71,45 @@ def _app_id(package: WindowsPackage) -> str:
     return f"{_slug(Path(package.filename).stem)}-{package.sha256[:12]}"
 
 
+def same_program(package: WindowsPackage) -> str:
+    """The environment of an earlier version of this program, or "".
+
+    A new version goes where the one before is, as it would in Windows: one
+    program in Applications, with its settings, and still in the Dock.
+    """
+    portable = package.suggested_action == "open"
+    name = known.called(package.name, package.publisher or package.maker or "-")
+    if not name or (capsule_root(_app_id(package)) / "manifest.json").exists():
+        return ""
+    for manifest in sorted(list_manifests(), key=lambda item: not item.get("kept", True)):
+        if (manifest.get("called") == name and manifest.get("processor") == package.processor
+                and bool(manifest.get("portable")) == portable):
+            return str(manifest["app_id"])
+    return ""
+
+
 def program_place(manifest: dict[str, Any]) -> str:
     """Where the program is: in Windows (C:\\...), in its environment (/relay/...), or the person's own file."""
     executable = str(manifest["executable"])
     if executable.startswith("/shared/"):  # 20261230 gave folders numbers
         return str(manifest.get("source_path") or executable)
     return executable
+
+
+def _launcher_path(app_id: str, entry: str = "") -> Path:
+    return applications_directory() / f"org.projectluma.Relay.Windows.{app_id}{'.' + entry if entry else ''}.desktop"
+
+
+def in_use(root: Path) -> bool:
+    """Whether a program of this environment is open."""
+    try:
+        with (root / "run/lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def _desktop_escape(value: str) -> str:
@@ -202,7 +235,7 @@ class WineEngine:
 
     def takes_longer(self, package: WindowsPackage) -> bool:
         """The first program of this account, or the first start after Wine was updated."""
-        root = windows_apps_root() / _app_id(package)
+        root = windows_apps_root() / (same_program(package) or _app_id(package))
         return base.takes_longer(root)
 
     def _run_installer(self, root: Path, command: list[str], source: Path, network: bool) -> int:
@@ -317,11 +350,12 @@ class WineEngine:
         wanted = set(_slug(f"{Path(package.filename).stem} {package.name}").split("-")) - set(INSTALLER_WORDS)
         menu = start_menu_programs(root / "prefix")
         if menu:
-            def rank(item: dict[str, Any]) -> tuple[int, int]:
+            def rank(item: dict[str, Any]) -> tuple[int, int, int]:
                 words = set(_slug(item["name"]).split("-")) | set(
                     _slug(item["executable"].rsplit("\\", 1)[-1].rsplit(".", 1)[0]).split("-"))
-                return len(words & wanted), -menu.index(item)
-            return max(menu, key=rank)
+                return len(words & wanted), -len(words - wanted), -menu.index(item)
+            best = max(menu, key=rank)
+            return {**best, "others": [item for item in menu if item is not best]}
         candidates: list[tuple[int, Path]] = []
         drive = root / "prefix" / "drive_c"
         for folder in (drive / "Program Files", drive / "Program Files (x86)",
@@ -351,10 +385,33 @@ class WineEngine:
         return {"name": identify.look(executable).name or _display_name(executable.name),
                 "executable": self._windows_path(root, executable)}
 
-    def _write_launcher(self, manifest: dict[str, Any]) -> Path:
+    @staticmethod
+    def _entries(app_id: str, root: Path, others: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """What else the installer put into the Start menu: the other programs of an office suite."""
+        entries: list[dict[str, str]] = []
+        for item in others[:20]:
+            program = host_path(root / "prefix", item["executable"])
+            if program is None or identify.look(program).console:
+                continue  # for the command line, where there is none
+            number = str(len(entries) + 1)
+            entries.append({
+                "id": number, "name": item["name"], "executable": item["executable"],
+                "arguments": item.get("arguments", ""), "icon": icons.save(f"{app_id}.{number}", program)})
+        return entries[:12]
+
+    def _write_launchers(self, manifest: dict[str, Any], former: Iterable[dict[str, Any]] = ()) -> None:
+        self._write_launcher(manifest)
+        entries = manifest.get("entries", [])
+        for entry in entries:
+            self._write_launcher({**manifest, **{key: entry[key] for key in ("name", "executable", "icon")}}, entry["id"])
+        for entry in former:
+            if entry["id"] not in {item["id"] for item in entries}:
+                _launcher_path(manifest["app_id"], entry["id"]).unlink(missing_ok=True)
+                icons.remove(f"{manifest['app_id']}.{entry['id']}")
+
+    def _write_launcher(self, manifest: dict[str, Any], entry: str = "") -> Path:
         app_id = manifest["app_id"]
-        desktop_id = f"org.projectluma.Relay.Windows.{app_id}.desktop"
-        path = applications_directory() / desktop_id
+        path = _launcher_path(app_id, entry)
         content = "\n".join(
             (
                 "[Desktop Entry]",
@@ -362,7 +419,7 @@ class WineEngine:
                 "Version=1.5",
                 f"Name={_desktop_escape(manifest['name'])}",
                 "Comment=Windows program",
-                f"Exec=/usr/bin/luma-relay launch {app_id}",
+                f"Exec=/usr/bin/luma-relay launch {app_id}" + (f" --entry {entry}" if entry else ""),
                 f"Icon={manifest.get('icon', 'application-x-executable')}",
                 "Terminal=false",
                 "StartupNotify=true",
@@ -388,10 +445,16 @@ class WineEngine:
         ``choose``: the person wants that window.
         """
         self._supported(package)
-        app_id = _app_id(package)
+        app_id = same_program(package) or _app_id(package)
+        try:
+            former = read_manifest(app_id)
+        except RelayError:
+            former = {}
         root = self._prepare_capsule(app_id)
+        if former and in_use(root):
+            raise RelayError(f"{former['name']} is open. Close it, then open this file again.", "still-open")
         staged = self._stage(package, root)
-        network = self.config.network_default
+        network = bool(former.get("network", self.config.network_default))
         self.prepare(root)
         grants = base.person_grants()
         if package.suggested_action == "open":
@@ -433,15 +496,17 @@ class WineEngine:
             "installed_at": datetime.now(timezone.utc).isoformat(),
             "executable": executable,
             "arguments": program.get("arguments", ""),
+            "called": known.called(package.name, package.publisher or package.maker or "-"),
+            "entries": self._entries(app_id, root, program.get("others", [])),
             "dotnet": package.dotnet_metadata_present,
             "network": network,
-            "notifications": self.config.notifications_default,
+            "notifications": bool(former.get("notifications", self.config.notifications_default)),
             "grants": grants,
-            "components": [],
+            "components": former.get("components", []),
             "icon": icons.save(app_id, icons.behind(root, executable, staged)),
         }
         write_manifest(app_id, manifest)
-        self._write_launcher(manifest)
+        self._write_launchers(manifest, former.get("entries", ()))
         if package.suggested_action == "open" and launch_portable:
             self.launch(app_id)
         return manifest
@@ -453,19 +518,23 @@ class WineEngine:
         again finds its settings again.
         """
         self._supported(package)
-        app_id = _app_id(package)
+        app_id = same_program(package) or _app_id(package)
         path = Path(package.path)
         try:
             manifest = read_manifest(app_id)
         except RelayError:
             manifest = {}
-        if manifest.get("kept") and str(manifest.get("executable", "")).startswith("/relay/"):
+        same_file = manifest.get("source_sha256") in (None, package.sha256)
+        if manifest.get("kept") and same_file and str(manifest.get("executable", "")).startswith("/relay/"):
             return manifest, self.launch(app_id)
         root = self._prepare_capsule(app_id)
         self.prepare(root)
-        if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
+        if not same_file or manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
             if base.may_share_program_folder(path.parent):
                 grants, executable = base.person_grants(path.parent), str(path.parent.resolve() / path.name)
+                if manifest.get("kept") and base.stands_alone(path):  # a new version of what is in Applications
+                    self._stage(package, root)
+                    grants, executable = base.person_grants(), f"/relay/payload/{package.filename}"
             else:
                 # It lies loose in the home folder, on a stick or among hidden
                 # things: it gets a folder of its own with only itself in it.
@@ -474,6 +543,7 @@ class WineEngine:
             manifest = {
                 "app_id": app_id, "name": package.name or _display_name(package.filename),
                 "platform": "windows", "engine": "wine", "processor": package.processor,
+                "called": known.called(package.name, package.publisher or package.maker or "-"),
                 "source_name": package.filename, "source_path": str(path), "source_sha256": package.sha256,
                 "source_authenticode_present": package.authenticode_present,
                 "installed_at": datetime.now(timezone.utc).isoformat(),
@@ -514,7 +584,7 @@ class WineEngine:
         self._write_launcher(manifest)
         return manifest
 
-    def launch(self, app_id: str) -> subprocess.Popen[str]:
+    def launch(self, app_id: str, entry: str = "") -> subprocess.Popen[str]:
         read_manifest(app_id)
         session = shutil.which("luma-relay-session")
         command = (
@@ -522,6 +592,8 @@ class WineEngine:
             if session
             else [sys.executable, "-m", "luma_relay.session", app_id]
         )
+        if entry:
+            command += ["--entry", entry]
         return subprocess.Popen(
             command,
             text=True,
@@ -625,7 +697,7 @@ class WineEngine:
         except (RelayError, OSError):
             # Removal must remain possible when Wine itself is damaged or absent.
             pass
-        launcher = applications_directory() / f"org.projectluma.Relay.Windows.{app_id}.desktop"
+        launchers = [("", app_id), *((entry["id"], f"{app_id}.{entry['id']}") for entry in manifest.get("entries", []))]
         # The owning runtime stops Wine before preserving the environment.
         # Rename on the same filesystem avoids a live, partial copy and retains
         # unknown Windows settings alongside the application's private files.
@@ -633,6 +705,7 @@ class WineEngine:
             root.rename(target)
         else:
             shutil.rmtree(root)
-        launcher.unlink(missing_ok=True)
-        icons.remove(app_id)
+        for entry, icon in launchers:
+            _launcher_path(app_id, entry).unlink(missing_ok=True)
+            icons.remove(icon)
         return str(manifest.get("name", "Windows Application"))

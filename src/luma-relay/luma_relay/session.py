@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -58,7 +59,7 @@ def _add_dotnet(root: Path) -> None:
     subprocess.run(argv, env=environment, check=False)
 
 
-def _claim(root: Path) -> object | None:
+def _claim(root: Path, start: str = "main") -> object | None:
     """Own this environment for one session, or ask the session that does to open the program again.
 
     Two Wine servers must never share an environment: the second would write
@@ -78,7 +79,7 @@ def _claim(root: Path) -> object | None:
             except OSError:  # the other session is only just starting, or ending
                 time.sleep(0.1)
                 continue
-            os.write(descriptor, b"\n")
+            os.write(descriptor, f"{start}\n".encode("ascii"))
             os.close(descriptor)
             return None
         again.unlink(missing_ok=True)
@@ -126,10 +127,41 @@ def _console_script(root: Path, executable: str, name: str) -> bool:
     return True
 
 
-def run(app_id: str) -> int:
-    manifest = read_manifest(app_id)
+def _write_start(root: Path, manifest: dict[str, Any], start: str) -> None:
+    """How this program is started, for the session that has the environment, which may be another one."""
+    executable = program_place(manifest)
+    folder = _working_folder(root, executable)
+    before = ordinary_user(executable)
+    if before:
+        executable = _in_windows(executable)
+    # A program made for the command line gets a console window that stays
+    # until the person has read it.
+    if manifest.get("console") and _console_script(root, executable, str(manifest["name"])):
+        command = ["/usr/bin/wineconsole", "cmd.exe", "/c", r"Z:\relay\run\console.cmd"]
+    else:
+        command = ["/usr/bin/wine", *before, executable, *split_arguments(str(manifest.get("arguments", "")))]
+    folder_of_starts = root / "run"
+    folder_of_starts.mkdir(mode=0o700, exist_ok=True)
+    temporary = folder_of_starts / f".start-{start}.{os.getpid()}"
+    temporary.write_text(f"cd {shlex.quote(folder)}\nexec {shlex.join(command)}\n", encoding="utf-8")
+    os.replace(temporary, folder_of_starts / f"start-{start}")
+
+
+def _entry(manifest: dict[str, Any], entry: str) -> dict[str, Any]:
+    if not entry:
+        return manifest
+    for item in manifest.get("entries", []):
+        if item["id"] == entry:
+            return {**manifest, "console": False, **item}
+    raise RelayError(f"This program of {manifest['name']} is no longer there.", "file-changed")
+
+
+def run(app_id: str, entry: str = "") -> int:
+    manifest = _entry(read_manifest(app_id), entry)
     root = capsule_root(app_id)
-    lock = _claim(root)
+    start = f"entry{entry}" if entry else "main"
+    _write_start(root, manifest, start)
+    lock = _claim(root, start)
     if lock is None:
         return 0
     waiting = 0
@@ -171,27 +203,15 @@ def run(app_id: str) -> int:
             if not socket_path.is_socket():
                 broker = None
 
-    # A program made for the command line gets a console window that stays
-    # until the person has read it.
-    program = '/usr/bin/wine "$@"'
-    folder = _working_folder(root, executable)
-    before = ordinary_user(executable)
-    if before:
-        executable = _in_windows(executable)
-    if manifest.get("console") and _console_script(root, executable, str(manifest["name"])):
-        program = r"/usr/bin/wineconsole cmd.exe /c 'Z:\relay\run\console.cmd'"
     command = [
         "/bin/sh",
         "-c",
-        # The loop opens the program again when it is started a second time.
-        'cd "$1"; shift; '
-        f'while read -r _ </relay/run/again; do {program} & done & '
-        f'{program}; status=$?; /usr/bin/wineserver -w; exit "$status"',
+        # The loop opens the program again when it is started a second time, or
+        # another one of the same application.
+        'cd /relay/run; while read -r start <again; do [ -f "start-$start" ] && /bin/sh "start-$start" & done & '
+        '/bin/sh "start-$1"; status=$?; /usr/bin/wineserver -w; exit "$status"',
         "luma-relay-session",
-        folder,
-        *before,
-        executable,
-        *split_arguments(str(manifest.get("arguments", ""))),
+        start,
     ]
     argv, environment = sandbox_command(
         root,
@@ -227,11 +247,12 @@ def run(app_id: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-relay-session")
     parser.add_argument("app_id")
+    parser.add_argument("--entry", default="")
     arguments = parser.parse_args(argv)
     try:
         if not WineEngine(load_config()).available:
             raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
-        return run(arguments.app_id)
+        return run(arguments.app_id, arguments.entry)
     except RelayError as error:
         try:
             _note(capsule_root(arguments.app_id), error.code, 1)
