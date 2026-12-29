@@ -468,6 +468,7 @@ msgstr "Wpisz ten kod na swoim urządzeniu"
 #: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
 #: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
 #: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaDeviceFiles.js:39
 #: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
 #: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
 #: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
@@ -969,6 +970,25 @@ msgstr "Kod się nie zgadza. Spróbuj ponownie."
 #: js/ui/lumaConnectSync.js:708
 msgid "Not you? Remove it from the quick panel."
 msgstr "To nie Ty? Usuń je z szybkiego panelu."
+
+#: js/ui/lumaDeviceFiles.js:31
+#, javascript-format
+msgid "%s is using files here"
+msgstr "%s używa plików tutaj"
+
+#: js/ui/lumaDeviceFiles.js:33
+#, javascript-format
+msgid "%s and %s are using files here"
+msgstr "%s i %s używają plików tutaj"
+
+#: js/ui/lumaDeviceFiles.js:34
+#, javascript-format
+msgid "%d of your devices are using files here"
+msgstr "Twoje urządzenia używające plików tutaj: %d"
+
+#: js/ui/lumaDeviceFiles.js:40
+msgid "Stop using files here"
+msgstr "Zatrzymaj używanie plików tutaj"
 
 #: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
 #: js/ui/overview.js:535 js/ui/overview.js:669

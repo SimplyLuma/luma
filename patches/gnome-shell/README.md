@@ -1580,3 +1580,9 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0490-my-devices-who-uses-files-here.patch`: while another device of the person
+uses files here (`org.projectluma.Files1`, luma-device-files), the lip says which
+one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes
+a tab after six seconds. Nothing is drawn without the service, and the Shell
+never starts it.
