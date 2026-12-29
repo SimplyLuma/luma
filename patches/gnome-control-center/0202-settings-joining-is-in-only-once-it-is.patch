@@ -1,0 +1,389 @@
+From ae88fbd5ccdfeb9567504b86e6869ddcfa680843 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 17:31:45 -0600
+Subject: [PATCH] Settings: joining a second computer never ends in "Up to
+ date" before it is in, and signing in has a button
+
+The code that both devices show has to be compared here too. Approved on the
+other device first and closed here, the page said "Up to date" for good; it
+now says that one step is left, and turning Sync on brings the same code back.
+A request that nobody answered says so. The signed-out page opens Luma Connect.
+Without motion a sheet is freed the moment it closes: the end of a join, one
+that was through before its sheet was up, and closing while Ask again waited
+read it afterwards (a crash). A test runs all three.
+"this %s" was written for a kind of device but gets its name.
+---
+ shell/cc-luma-view-sync.c      | 86 ++++++++++++++++++++++++----------
+ shell/test-luma-connect-sync.c | 66 ++++++++++++++++++++++++++
+ 2 files changed, 127 insertions(+), 25 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index f6d59d6..83b0d48 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -524,6 +524,7 @@ typedef struct {
+   int check[3];             /* 1-based positions to type back */
+   gboolean ticked, setup, finished, capture;
+   gboolean asked;           /* the new key: the person replaced it, no device was removed */
++  gboolean approved;        /* joining: the other device approved; the answer here is missing */
+   gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
+   char *typed[3];
+   char *name;               /* this device's name */
+@@ -985,24 +986,28 @@ device_instead_clicked (GtkButton *b, Sheet *s)
+   sheet_draw (s);
+ }
+ 
+-static void
++/* FALSE: the join is through and closing the sheet may have freed it. */
++static gboolean
+ take_join (Sheet *s, const char *json)
+ {
+   g_autoptr (JsonNode) node = json_from_string (json, NULL);
+   JsonObject *o = node && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
+-  if (!o) return;
++  if (!o) return TRUE;
+   g_free (s->join_state); s->join_state = g_strdup (str (o, "state"));
+-  g_free (s->code); s->code = g_strdup (str (o, "code"));
++  const char *code = str (o, "code");
++  g_free (s->code); s->code = code && *code ? g_strdup (code) : NULL;      /* no code yet: nothing to compare */
++  s->approved = flag (o, "approved", FALSE);
+   if (str (o, "join")) { g_free (s->join); s->join = g_strdup (str (o, "join")); }
+   JsonArray *approvers = arr (o, "approvers");
+   if (approvers) { g_clear_pointer (&s->approvers, json_array_unref); s->approvers = json_array_ref (approvers); }
+   if (g_strcmp0 (s->join_state, "approved") == 0)
+     {
++      refresh_root (s);       /* closing frees the sheet */
+       sheet_close (s);
+-      refresh_root (s);
+-      return;
++      return FALSE;
+     }
+   if (s->step == SHEET_JOIN) sheet_draw (s);
++  return TRUE;
+ }
+ 
+ static void
+@@ -1119,8 +1124,8 @@ draw_join (Sheet *s)
+   if (denied || expired)
+     {
+       /* review 1 (sheet.html?step=denied): a shield-x tile, the words, the recovery key or ask again. */
+-      g_autofree char *words = denied ? g_strdup_printf (_("One of your devices chose Not me, so this %s wasn’t added."), s->name)
+-                                      : g_strdup_printf (_("None of your devices answered, so this %s wasn’t added."), s->name);
++      g_autofree char *words = denied ? g_strdup_printf (_("One of your devices chose Not me, so %s wasn’t added."), s->name)
++                                      : g_strdup_printf (_("None of your devices answered, so %s wasn’t added."), s->name);
+       heading (s, NULL, "shield-x", _("Not approved"), words);
+       GtkWidget *row = actions (s);
+       act_left (row, sheet_button (_("Use recovery key instead"), "plain", NULL, G_CALLBACK (recovery_clicked), s));
+@@ -1130,7 +1135,7 @@ draw_join (Sheet *s)
+   if (g_strcmp0 (s->join_state, "tampered") == 0)
+     {
+       /* B3 (sheet.html?step=tampered): It doesn't match ended the join; nothing was shared. */
+-      g_autofree char *words = g_strdup_printf (_("Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. "
++      g_autofree char *words = g_strdup_printf (_("Someone may be trying to join your devices. %s wasn’t added and nothing was shared. "
+                                                 "If you didn’t start this, change your Luma password."), s->name);
+       heading (s, NULL, "shield-x", _("Stopped: the codes didn’t match"), words);
+       mark_tile (s, "cs-bad");
+@@ -1142,7 +1147,7 @@ draw_join (Sheet *s)
+   if (g_strcmp0 (s->join_state, "confirmed") == 0)
+     {
+       /* B3 (?step=wait): Same code was chosen; the approval on the other device finishes it. */
+-      g_autofree char *words = g_strdup_printf (_("This %s joins as soon as you approve it there. Keep this open."), s->name);
++      g_autofree char *words = g_strdup_printf (_("%s joins as soon as you approve it there. Keep this open."), s->name);
+       heading (s, NULL, "loader-circle", _("Choose Approve on your other device"), words);
+       mark_tile (s, "cs-spin");
+       s->code_box = code_wells (s->code, "cs-dim");
+@@ -1153,8 +1158,9 @@ draw_join (Sheet *s)
+       gtk_box_append (GTK_BOX (row), sheet_button (_("Cancel"), "fill", NULL, G_CALLBACK (cancel_clicked), s));
+       return;
+     }
+-  g_autofree char *title = g_strdup_printf (_("Approve this %s"), s->name);
+-  heading (s, NULL, "refresh-cw", title, _("Open Luma Connect on one of your other devices. It shows a code there too."));
++  g_autofree char *title = g_strdup_printf (_("Approve %s"), s->name);
++  heading (s, NULL, "refresh-cw", title, s->approved ? _("Your other device approved it. If it showed this code, Sync starts now.")
++                                           : _("Your other devices show a code now. Compare it with this one."));
+   s->code_box = code_wells (s->code, NULL);
+   gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
+   gtk_box_append (GTK_BOX (s->card), s->code_box);
+@@ -1172,7 +1178,7 @@ draw_join (Sheet *s)
+     }
+   gtk_box_append (GTK_BOX (s->card), devs);
+   /* B3: the person compares the codes; an approval is only taken after Same code (ConfirmJoin). */
+-  GtkWidget *q = wrap (label (_("Does your other device show the same code?"), "cs-q"));
++  GtkWidget *q = wrap (label (s->approved ? _("Did your other device show the same code?") : _("Does your other device show the same code?"), "cs-q"));
+   gtk_label_set_xalign (GTK_LABEL (q), 0.5);
+   gtk_label_set_justify (GTK_LABEL (q), GTK_JUSTIFY_CENTER);
+   gtk_box_append (GTK_BOX (s->card), q);
+@@ -1214,8 +1220,8 @@ recovered (GObject *source, GAsyncResult *result, gpointer data)
+       if (s->join_button) gtk_widget_set_sensitive (s->join_button, TRUE);
+       return;
+     }
++  refresh_root (s);       /* closing frees the sheet */
+   sheet_close (s);
+-  refresh_root (s);
+ }
+ 
+ static void
+@@ -1464,10 +1470,11 @@ join_begun (GObject *source, GAsyncResult *result, gpointer data)
+   Sheet *s = data;
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) reply = finish (source, result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;    /* closed after Ask again: the sheet is gone */
+   if (!reply)
+     {
+       View *v = s->root ? g_object_get_data (G_OBJECT (s->root), "cf-view") : NULL;
+-      if (v && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) cc_luma_view_report_error (v, error);
++      if (v) cc_luma_view_report_error (v, error);
+       if (!s->handle) sheet_free (s);
+       else sheet_draw (s);
+       return;
+@@ -1477,8 +1484,7 @@ join_begun (GObject *source, GAsyncResult *result, gpointer data)
+   if (s->handle)
+     {
+       /* Ask again: the same sheet, a new code. */
+-      take_join (s, json);
+-      sheet_draw (s);
++      if (take_join (s, json)) sheet_draw (s);
+       return;
+     }
+   g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+@@ -1486,7 +1492,7 @@ join_begun (GObject *source, GAsyncResult *result, gpointer data)
+     s->join_signal = g_dbus_connection_signal_subscribe (bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_IFACE, "JoinChanged", CC_LUMA_SYNC_PATH,
+                                                          NULL, G_DBUS_SIGNAL_FLAGS_NONE, join_changed, s, NULL);
+   sheet_present (s);
+-  take_join (s, json);
++  if (!take_join (s, json)) return;      /* let in before the sheet was up */
+   /* JoinChanged answers most changes; a slow look covers the rest (the Hub only reports them when asked). */
+   g_object_set_data_full (G_OBJECT (s->card), "cs-poll", GUINT_TO_POINTER (g_timeout_add_seconds (5, poll_join, s)),
+                           (GDestroyNotify) g_source_remove);
+@@ -1602,7 +1608,7 @@ main_switch_clicked (GtkButton *button, gpointer data)
+       turn_on (v);
+       return;
+     }
+-  g_autofree char *title = g_strdup_printf (_("Stop syncing this %s?"), device_name (sync));
++  g_autofree char *title = g_strdup_printf (_("Stop syncing %s?"), device_name (sync));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+     _("Everything on it stays. Your other devices keep syncing."), _("Stop syncing"), "cloud-off", NULL);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (stop_confirmed), v->root, 0);
+@@ -1669,6 +1675,26 @@ look_for (JsonObject *sync, gint64 now)
+                             : _("A device was removed, so your old words stopped working"));
+       return look;
+     }
++  const char *join = str (st, "join");
++  if (g_strcmp0 (join, "compare") == 0 && !member (st))
++    {
++      look.icon = "key-round"; look.cls = "cs-warn"; look.title = _("One step left");
++      look.line = g_strdup (_("Your other device approved this one. Turn on Sync here and compare the code."));
++      return look;
++    }
++  if ((g_strcmp0 (join, "denied") == 0 || g_strcmp0 (join, "expired") == 0) && !member (st))
++    {
++      look.icon = "cloud-off"; look.cls = "cs-dim"; look.title = C_("Sync", "Off");
++      look.line = g_strdup (join[0] == 'd' ? _("One of your devices chose Not me. Turn on Sync to ask again.")
++                                           : _("None of your devices answered. Turn on Sync to ask again."));
++      return look;
++    }
++  if (g_strcmp0 (join, "tampered") == 0 && !member (st))
++    {
++      look.icon = "shield-x"; look.cls = "cs-bad"; look.title = _("Stopped: the codes didn’t match");
++      look.line = g_strdup (_("Remove this device on your other one if it’s listed there, then turn on Sync."));
++      return look;
++    }
+   if (g_strcmp0 (state, "joining") == 0 && !member (st))
+     {
+       look.icon = "refresh-cw"; look.cls = "cs-dim"; look.title = _("Waiting for approval");
+@@ -2362,7 +2388,7 @@ continue_group (View *v, JsonObject *sync)
+   continue_switch_row (card, "offer", "square-stack", _("Offer windows from my other devices"),
+                        _("After you unlock, asks before anything opens"), continue_flag (v, "offer"));
+   JsonObject *me = this_device (sync);
+-  g_autofree char *share = g_strdup_printf (_("Let my other devices continue from this %s"), device_name (sync));
++  g_autofree char *share = g_strdup_printf (_("Let my other devices continue from %s"), device_name (sync));
+   continue_switch_row (card, "share", class_icon (me ? str (me, "class") : NULL), share,
+                        _("Its windows are kept for 72 hours, encrypted"), continue_flag (v, "share"));
+   guint windows = 0;
+@@ -2545,7 +2571,7 @@ hop_group (View *v, JsonObject *sync)
+   GtkWidget *button = switch_button (title, on, flip_hop, "cs-hop-allow");
+   GtkWidget *t = wrap (cf_text (title, "cf-title"));
+   luma_ui_apply_type (t, "row-title");
+-  g_autofree char *line = on ? g_strdup_printf (_("Your other devices can view and control this %s"), device_name (sync))
++  g_autofree char *line = on ? g_strdup_printf (_("Your other devices can view and control %s"), device_name (sync))
+                              : g_strdup (_("Off: no other device can reach this one"));
+   custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
+               button);
+@@ -2555,7 +2581,7 @@ hop_group (View *v, JsonObject *sync)
+   GtkWidget *ask_button = switch_button (ask_title, ask, flip_hop_ask, "cs-hop-ask");
+   GtkWidget *ask_t = wrap (cf_text (ask_title, "cf-title"));
+   luma_ui_apply_type (ask_t, "row-title");
+-  g_autofree char *ask_line = ask ? g_strdup_printf (_("When someone is using this %s, they allow or deny each one"),
++  g_autofree char *ask_line = ask ? g_strdup_printf (_("When someone is using %s, they allow or deny each one"),
+                                                      device_name (sync))
+                                   : g_strdup (_("Off: the right password is enough, even with nobody here"));
+   custom_row (card, cf_lead_icon ("hand"), ask_t, sub_label (ask_line),
+@@ -2652,8 +2678,18 @@ cc_luma_view_sync_render (View *v)
+   if (!st)
+     {
+       gboolean missing = g_strcmp0 (str (sync, "error"), "unavailable") == 0;
+-      cf_hero (v, cf_off_hero (v, "cloud-off", missing ? _("Sync isn’t available") : _("Sign in to Luma Connect"),
+-                               missing ? _("Luma Connect Sync isn’t installed on this device") : _("Sync keeps your devices in step once you’re signed in"), NULL, NULL), "cs-none");
++      GtkWidget *off = cf_off_hero (v, "cloud-off", missing ? _("Sync isn’t available") : _("Sign in to Luma Connect"),
++                                    missing ? _("Luma Connect Sync isn’t installed on this device") : _("Sync keeps your devices in step once you’re signed in"), NULL, NULL);
++      if (!missing)
++        {
++          GtkWidget *sign_in = cc_luma_view_command_style (v, _("Sign In…"), G_CALLBACK (sign_in_clicked), "key");
++          gtk_widget_add_css_class (sign_in, "cf-bt");
++          gtk_widget_add_css_class (sign_in, "cf-off-action");
++          gtk_widget_set_name (sign_in, "cs-sign-in");
++          gtk_widget_set_halign (sign_in, GTK_ALIGN_CENTER);
++          gtk_box_append (GTK_BOX (off), sign_in);
++        }
++      cf_hero (v, off, "cs-none");
+       return;
+     }
+   GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
+@@ -2868,7 +2904,7 @@ use_clicked (GtkButton *button, View *v)
+   const char *who = g_object_get_data (G_OBJECT (button), "cs-who");
+   g_autofree char *title = g_strcmp0 (who, device_name (sync_of (v))) == 0
+     ? g_strdup (_("Use the earlier copy?")) : g_strdup_printf (_("Use the copy from %s?"), who);
+-  g_autofree char *body = g_strdup_printf (_("This %s’s copy stays here for 30 days."), device_name (sync_of (v)));
++  g_autofree char *body = g_strdup_printf (_("%s’s copy stays here for 30 days."), device_name (sync_of (v)));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, _("Use this one"), "history", NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-app", g_strdup (g_object_get_data (G_OBJECT (button), "cs-app")), g_free);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-label", g_strdup (g_object_get_data (G_OBJECT (button), "cs-label")), g_free);
+@@ -2906,7 +2942,7 @@ cc_luma_view_sync_versions_render (View *v)
+       const char *who = str (k, "device") && *str (k, "device") ? str (k, "device") : C_("Sync device", "another device");
+       /* Using a copy keeps the one it replaces under this device's own name. */
+       gboolean own = g_strcmp0 (who, device_name (sync)) == 0;
+-      g_autofree char *from = own ? g_strdup_printf (_("Earlier on this %s"), who) : g_strdup_printf (_("From %s"), who);
++      g_autofree char *from = own ? g_strdup_printf (_("Earlier on %s"), who) : g_strdup_printf (_("From %s"), who);
+       g_autofree char *when = changed (num (k, "at", 0), now);
+       g_autoptr (GDateTime) until = g_date_time_new_from_unix_local (num (k, "kept_until", 0));
+       g_autofree char *until_day = g_date_time_format (until, "%-d %b");
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index e2eba89..de980ca 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -14,6 +14,7 @@
+ #include "cc-luma-sync.h"
+ #include "cc-luma-view.h"
+ #include <gio/gio.h>
++#include <luma-ui.h>
+ #include <gtk/gtk.h>
+ #include <adwaita.h>
+ #include <sys/prctl.h>
+@@ -98,6 +99,9 @@ typedef struct {
+   GPtrArray *calls;
+   gboolean enabled, set_up, wallpaper, member_off;
+   guint joins;
++  gboolean approve;                 /* Same code lets this device in at once: the other one had approved */
++  gboolean hold;                    /* RequestJoin isn't answered until the test does */
++  GDBusMethodInvocation *held;
+ } Service;
+ 
+ static void
+@@ -156,6 +160,7 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+     }
+   /* The first join is turned down; the next one gets its code (B3: compared, then ConfirmJoin). */
+   if (g_str_equal (method, "RequestJoin")) s->joins++;
++  if (g_str_equal (method, "RequestJoin") && s->hold) { s->held = invocation; return; }
+   if (g_str_equal (method, "RequestJoin") || g_str_equal (method, "GetJoin"))
+     {
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", s->joins < 2
+@@ -167,6 +172,15 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+     {
+       gboolean matched;
+       g_variant_get (parameters, "(b)", &matched);
++      if (matched && s->approve)
++        {
++          /* As the service does it: the signal first, then the answer, which finds the sheet closed. */
++          const char *in = "{\"state\":\"approved\",\"code\":\"\",\"join\":\"j2\",\"approvers\":[]}";
++          s->member_off = FALSE; s->enabled = TRUE;
++          g_dbus_connection_emit_signal (bus, NULL, path, iface, "JoinChanged", g_variant_new ("(s)", in), NULL);
++          g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", in));
++          return;
++        }
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", matched
+         ? "{\"state\":\"confirmed\",\"code\":\"418207\",\"join\":\"j2\",\"approvers\":[]}"
+         : "{\"state\":\"tampered\",\"code\":\"\",\"join\":\"j2\",\"approvers\":[]}"));
+@@ -282,6 +296,15 @@ sheet (GtkWidget *window)
+   return named (window, "cs-sheet");
+ }
+ 
++/* As Esc and the scrim do. */
++static void
++close_sheet (GtkWidget *window)
++{
++  LumaModalHandle *open = luma_layer_host_get_modal (luma_layer_host_window_host (window));
++  g_assert_nonnull (open);
++  luma_modal_handle_cancel (open);
++}
++
+ static void
+ click (GtkWidget *b)
+ {
+@@ -529,6 +552,44 @@ test_live (void)
+   WAIT_FOR (says (card, "That key doesn't match this account"));
+   g_assert_true (says (card, "That key doesn't match this account"));
+   g_assert_false (says (card, "GDBus"));
++  close_sheet (window);
++  WAIT_FOR (!named (window, "cs-sheet"));
++
++  /* Without motion a sheet is freed the moment it closes. The end of a join, and closing while Ask again waits, must not
++   * read it afterwards (MALLOC_PERTURB_ makes that a crash). */
++  g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
++  s.approve = TRUE;
++  g_ptr_array_set_size (s.calls, 0);
++  CLICK_UNTIL (named (view, "cs-main"), called (&s, "RequestJoin"));
++  card = sheet (window);
++  g_assert_nonnull (card);
++  WAIT_FOR (button (card, "Same code"));
++  click (button (card, "Same code"));
++  wait_call (&s, "ConfirmJoin (true,)");
++  WAIT_FOR (!named (window, "cs-sheet"));
++  g_assert_null (named (window, "cs-sheet"));
++  g_dbus_connection_emit_signal (s.bus, NULL, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "StateChanged", NULL, NULL);
++  WAIT_FOR (main_on (view));
++  g_assert_true (main_on (view));
++
++  s.enabled = FALSE; s.member_off = TRUE; s.joins = 0;
++  g_dbus_connection_emit_signal (s.bus, NULL, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "StateChanged", NULL, NULL);
++  WAIT_FOR (!main_on (view));
++  spin (300);
++  g_ptr_array_set_size (s.calls, 0);
++  CLICK_UNTIL (named (view, "cs-main"), called (&s, "RequestJoin"));
++  card = sheet (window);
++  g_assert_nonnull (button (card, "Ask again"));
++  s.hold = TRUE;
++  click (button (card, "Ask again"));
++  WAIT_FOR (s.held);
++  g_assert_nonnull (s.held);
++  close_sheet (window);
++  WAIT_FOR (!named (window, "cs-sheet"));
++  g_dbus_method_invocation_return_value (g_steal_pointer (&s.held), g_variant_new ("(s)", "{\"state\":\"code\",\"code\":\"418207\",\"join\":\"j3\",\"approvers\":[]}"));
++  spin (400);
++  g_assert_null (named (window, "cs-sheet"));
++  g_object_set (gtk_settings_get_default (), "gtk-enable-animations", TRUE, NULL);
+ 
+   gtk_window_destroy (GTK_WINDOW (window));
+   spin (100);
+@@ -559,6 +620,7 @@ test_no_state (void)
+       gtk_window_present (GTK_WINDOW (window));
+       WAIT_FOR (says (view, pages[i].title));
+       g_assert_true (says (view, pages[i].title));
++      g_assert_true (!!named (view, "cs-sign-in") == g_str_equal (pages[i].title, "Sign in to Luma Connect"));
+       gtk_window_destroy (GTK_WINDOW (window));
+       spin (100);
+     }
+@@ -572,7 +634,11 @@ test_states (void)
+   #define RECENT(more) ",\"conflicts\":{\"recent\":[{\"app\":\"k\",\"name\":\"Kiln\",\"from\":\"Atlas\",\"at\":1795200000" more "}]}"
+   #define CONFLICT "{\"reason\":\"conflict\",\"app\":\"k\",\"from\":\"Atlas\",\"at\":1795200000}"
+   #define TAIL ",\"now\":1795292580}"
++  #define ASKED(state, join) "{\"state\":{\"enabled\":true,\"member\":false,\"set_up\":true,\"state\":\"" state "\",\"join\":\"" join "\"},\"now\":1795292580}"
+   const struct { const char *sync, *says, *also, *never; } pages[] = {
++    { ASKED ("joining", "waiting"), "Waiting for approval", "Choose Approve on one of your other devices", "Up to date" },
++    { ASKED ("joining", "compare"), "One step left", "compare the code", "Up to date" },
++    { ASKED ("off", "expired"), "Off", "None of your devices answered.", "Up to date" },
+     { STATE ("\"state\":\"up_to_date\"", "null") TAIL, "Up to date", "Viola’s browsing doesn’t sync yet.", "Sync has stopped" },
+     { STATE ("\"state\":\"attention\"", "{\"reason\":\"app_data\",\"detail\":\"Kiln couldn’t sync.\"}") TAIL, "Some app data isn’t synced", "Kiln couldn’t sync.", "Up to date" },
+     { STATE ("\"state\":\"attention\"", "{\"reason\":\"keys_unreadable\",\"detail\":\"The keyring is locked or not running.\"}") TAIL, "Sync has stopped", "The keyring is locked", "Up to date" },
+-- 
+2.54.0 (Apple Git-157)
+

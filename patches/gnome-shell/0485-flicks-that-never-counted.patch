@@ -1,0 +1,94 @@
+From: Project Luma <builds@project-luma.local>
+Date: Mon, 28 Dec 2026 20:10:00 -0500
+Subject: [PATCH] luma: flicks that never counted
+
+Clutter.PanGesture gives its speed in pixels per millisecond. The Continue
+drawer asked for more than 600, meaning pixels per second, so a flick down
+never put it away and only the distance did: 80 px. The cards of the window
+switcher (lumaPresentation/switcherDrag.js) had the same mistake upwards.
+
+Both ask lumaFlick.js now, through FlickAway: thrown is what momentum
+carries mostly off the screen or further than its own size, in its one
+direction. A hand that stopped before letting go doesn't throw.
+---
+ js/ui/lumaContinue.js | 11 ++++++++++-
+ js/ui/lumaFlick.js    | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
+index ee5006b..72e01ad 100644
+--- a/js/ui/lumaContinue.js
++++ b/js/ui/lumaContinue.js
+@@ -18,6 +18,7 @@ import St from 'gi://St';
+ import * as Main from './main.js';
+ import * as MessageTray from './messageTray.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {FlickAway} from './lumaFlick.js';
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-continue.css';
+@@ -757,11 +758,19 @@ export class ContinueDrawer {
+         this._shade.add_action(tap);
+         // A downward swipe on the sheet puts it away.
+         const swipe = new Clutter.PanGesture({min_n_points: 1, max_n_points: 1, pan_axis: Clutter.PanAxis.Y});
++        const flick = new FlickAway({way: 1, screens: () => Main.layoutManager.monitors, scale});
++        swipe.connect('recognize', g => {
++            const [x, y] = sheet.get_transformed_position();
++            const [width, height] = sheet.get_transformed_size();
++            flick.begin(g.get_point_event(0), {x, y, width, height});
++        });
+         swipe.connect('pan-update', g => {
++            flick.move(g.get_point_event(0));
+             sheet.translation_y = Math.max(0, g.get_accumulated_delta().get_y());
+         });
+         swipe.connect('end', g => {
+-            if (sheet.translation_y > 80 * scale || g.get_velocity().get_y() > 600)
++            const thrown = flick.end(g.get_point_event(0));
++            if (thrown || sheet.translation_y > 80 * scale)
+                 this._finish();
+             else
+                 sheet.ease({translation_y: 0, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+diff --git a/js/ui/lumaFlick.js b/js/ui/lumaFlick.js
+index 5ef91ee..92ca12f 100644
+--- a/js/ui/lumaFlick.js
++++ b/js/ui/lumaFlick.js
+@@ -295,6 +295,36 @@ export class FlickHand {
+     }
+ }
+ 
++// The same rule for something that leaves one way only and is moved by a
++// Clutter.PanGesture along that axis: a card upwards, a drawer downwards. What
++// the hand does across doesn't count. `way` is -1 (up) or 1 (down). The
++// events are the gesture's own; its get_velocity() is pixels per millisecond
++// as well, but it knows neither the thing's size nor a hand that stopped.
++export class FlickAway {
++    constructor({way, screens, scale = 1}) {
++        this._way = way;
++        this._hand = new FlickHand({screens, scale});
++    }
++
++    // The gesture has begun, with the thing at `rect` on the stage.
++    begin(event, rect) {
++        const [x, y] = event.get_coords();
++        this._x = x;
++        this._hand.press({t: event.get_time_us() / 1000, x, y, rect, caught: true});
++    }
++
++    move(event) {
++        this._hand.move({t: event.get_time_us() / 1000, x: this._x, y: event.get_coords()[1]});
++    }
++
++    // Whether the hand threw it that way.
++    end(event) {
++        const {outcome, velocity} = this._hand.release({
++            t: event.get_time_us() / 1000, x: this._x, y: event.get_coords()[1]});
++        return outcome === 'away' && velocity.y * this._way > 0;
++    }
++}
++
+ // Which way it leaves: the way it was thrown, or, when it was only let go
+ // over an edge, straight out over that edge.
+ function wayOut(rect, velocity, screens) {
+-- 
+2.52.0
+

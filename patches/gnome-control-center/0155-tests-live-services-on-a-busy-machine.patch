@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 22:10:00 +0000
+Subject: [PATCH] tests: two live tests no longer depend on a free machine
+
+The network test gave its test service half a second to start; on a busy
+build machine the first call came before the service had its name. It now
+waits for the name. The Bluetooth test takes about 17 s and was stopped at
+45 s near its end on a machine with a load of 100; the limit is now 180 s.
+---
+diff --git a/shell/meson.build b/shell/meson.build
+index ea9262a..b6315f2 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -467,7 +467,8 @@ test('luma-settings-live-nearby', live_nearby_test, timeout: 60,
+   env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
+ 
+ live_bluetooth_test = executable('test-luma-live-bluetooth', ['test-luma-live-bluetooth.c', 'cc-luma-live-bluetooth.c'] + fixture_view_sources, dependencies: fixture_view_deps)
+-test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
++# About 17 s when the machine is free, more than 45 s on a busy one.
++test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 180,
+   env: ['GTK_A11Y=none', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+     'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ 
+diff --git a/shell/test-luma-live-network.c b/shell/test-luma-live-network.c
+index bc31784..e51b527 100644
+--- a/shell/test-luma-live-network.c
++++ b/shell/test-luma-live-network.c
+@@ -76,9 +76,14 @@ int main(int argc,char **argv) {
+     g_autofree char *address=g_data_input_stream_read_line(stream,NULL,NULL,NULL);g_assert_nonnull(address);
+     g_setenv("DBUS_SYSTEM_BUS_ADDRESS",address,TRUE);g_setenv("DBUS_SESSION_BUS_ADDRESS",address,TRUE);
+     service=g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE,NULL,"python3",TEST_NM_SERVICE,NULL);g_assert_nonnull(service);
+-    spin(500);
+   }
+   g_autoptr(GError) error=NULL;g_autoptr(GDBusConnection) bus=g_bus_get_sync(G_BUS_TYPE_SYSTEM,NULL,&error);g_assert_no_error(error);
++  /* The test service exports its objects, then takes the name: wait for that, not for a set time. */
++  for(guint i=0;!real&&i<500;i++) {
++    g_autoptr(GVariant) owned=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner",
++      g_variant_new("(s)","org.freedesktop.NetworkManager"),G_VARIANT_TYPE("(b)"),G_DBUS_CALL_FLAGS_NONE,5000,NULL,&error);g_assert_no_error(error);
++    gboolean up;g_variant_get(owned,"(b)",&up);if(up)break;spin(20);
++  }
+   const char *ssid=real?"VirtWifi":"Luma audit network";
+   if(!real) {
+     g_autoptr(GVariant) dev=call(bus,NM_DBUS_PATH,"org.freedesktop.NetworkManager.LibnmGlibTest","AddWifiDevice",g_variant_new("(s)","audit-wifi"));

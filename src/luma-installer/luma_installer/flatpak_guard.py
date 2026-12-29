@@ -54,6 +54,9 @@ the cover where it is for one that may write the home folder.
 Drives. An application that may use ``/run/media``, ``/mnt`` or ``/media``
 also gets the drives ``/etc/fstab`` mounts elsewhere (``drives``), as its own
 removable line in its override; one the person takes away stays away.
+
+Libraries. Luma's own apps that keep a library of files (Leaf, Tide, Photos) get
+the folders it lies in, read-only, the same way (``library_access``).
 """
 from __future__ import annotations
 
@@ -856,13 +859,15 @@ def drives(filesystems: list[str]) -> list[str]:
 
 
 def given_places(app: str, data_home: Path | None = None) -> set[str]:
-    """The lines the guard itself gave this application (``anchors``, ``drives``)."""
+    """The lines the guard itself gave this application (``anchors``, ``drives``, ``library_access``)."""
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     return set(_read_added(data_home, app)["given"])
 
 
-def _give(app: str, data_home: Path, wanted: list[str], *, before: dict[str, dict], redundant: list[str] = ()) -> dict[str, dict]:
-    """The guard's own grants as they should be now: {"given": ..., "declined": ...}."""
+def _give(app: str, data_home: Path, wanted: list[str], *, before: dict[str, dict], redundant: list[str] = (),
+          library: list[str] = ()) -> dict[str, dict]:
+    """The guard's own grants as they should be now: {"given": ..., "declined": ...}. One of
+    ``library`` (``library_access``) that is gone from the override was taken away by the person."""
     from .flatpak_permissions import _items, _read, _replace, _with
     override = data_home / "flatpak" / "overrides" / app
     given, declined = dict(before["given"]), dict(before["declined"])
@@ -871,6 +876,7 @@ def _give(app: str, data_home: Path, wanted: list[str], *, before: dict[str, dic
         items = _items(text, "filesystems")
         if any(item.startswith("!") for item in items) or "=none" in text:  # (else: the override was reset)
             declined.update({item: True for item in given if item not in items and not item.startswith("~/.")})
+        declined.update({item: True for item in given if item not in items and item in library})
         declined = {item: True for item in declined if item in wanted}
         bases = {_base(item.lstrip("!")) for item in items}
         adding = [item for item in wanted if item not in declined and _base(item) not in bases]
@@ -1269,9 +1275,18 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     for point, _place in home_again():
         if point in places:  # also one written with the person's own change (_planned_override): gone with its mount
             added["places"].setdefault(point, [])
-    added.update(_give(app, data_home, list(dict.fromkeys([*anchors(effective), *drives(effective)])),
-                       before=held, redundant=redundant))
+    from . import library_access
+    from .first_party import is_first_party
+    of_luma = [*anchors(effective), *drives(effective)]
+    library: list[str] = []
+    if app in library_access.LIBRARIES and is_first_party(app, data_home=data_home):
+        found = library_access.wanted(app, declared)
+        library = [item for item in held["given"] if item not in of_luma] if found is None else found
+    added.update(_give(app, data_home, list(dict.fromkeys([*of_luma, *library])), before=held, redundant=redundant,
+                       library=library))
     _write_added(data_home, app, added)
+    if library:
+        library_access.refresh(app)
     _tell_closed(app, {place for place in written if any(_base(item) == place for item in mine)},
                  bool(spoken & set(written)))
     return written

@@ -140,7 +140,7 @@ class Bump(unittest.TestCase):
         cases = {'1.luma.30%{?dist}': '1.luma.31%{?dist}', '1.luma.4.creator20261004.1%{?dist}': '1.luma.5%{?dist}',
                  '2.luma1%{?dist}': '2.luma2%{?dist}', '%autorelease -e luma.4': '%autorelease -e luma.5',
                  '1.20251002gitcdf61dc.luma.1%{?dist}': '1.20251002gitcdf61dc.luma.2%{?dist}',
-                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': None, '31%{?dist}': '32%{?dist}', '7': '8',
+                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': '0.69.experiment%{?dist}', '31%{?dist}': '32%{?dist}', '7': '8',
                  '15.viola%{viola_build}.native%{native_release}%{?dist}': None}
         for old, new in cases.items():
             self.assertEqual(pr.bump(old), new, old)
@@ -176,6 +176,14 @@ class Pending(unittest.TestCase):
     def test_derived_sources(self):
         self.repo.commit('code', {'src/luma-foo/foo.py': 'two\n'})
         self.assertEqual(list(pr.pending(self.repo.root, self.base, 'HEAD')), ['luma-foo'])
+
+    def test_a_single_file_the_recipe_copies_is_source(self):
+        script = 'scripts/packages/build-luma-foo.sh'
+        self.repo.write({'config/boot/helper': 'one\n', script: self.repo.read(script) + 'cp "$repo_root/config/boot/helper" z\n'})
+        base = self.repo.commit('helper')
+        self.repo.commit('repair', {'config/boot/helper': 'two\n'})
+        self.assertEqual(list(pr.pending(self.repo.root, base, 'HEAD')), ['luma-foo'])
+        self.assertIn('config/boot/luma-boot-hidden-menu', pr.packages(pr.Tree(ROOT))['luma-boot-theme'].paths)
 
     def test_hand_release_and_new_version_need_none(self):
         self.repo.commit('hand', {'src/luma-foo/foo.py': 'two\n',
@@ -328,6 +336,14 @@ class PinOwners(unittest.TestCase):
                                {'luma-hop': '1.luma.4', 'luma-hop-viewer': '1.luma.4'})
         self.assertEqual(both, text.replace('1.luma.4', '1.luma.5'))
 
+    def test_the_python_part_of_ibus_moves_with_it(self):
+        found = pr.packages(pr.Tree(ROOT, 'HEAD'))
+        text = 'ibus-1.5.34-4.luma.3.fc44.x86_64\nibus-libs-1.5.34-4.luma.3.fc44.x86_64\npython3-ibus-1.5.34-4.luma.3.fc44.x86_64\n'
+        out = pr.rewrite_pins(text, {'ibus': '4.luma.4%{?dist}'}, found, {'ibus': '4.luma.3'})
+        self.assertEqual(out, text.replace('luma.3', 'luma.4'))
+        pins = (ROOT / 'config/desktop/packages.txt').read_text().splitlines()
+        self.assertEqual(len({p.split('-1.5.34-', 1)[1].split('.fc44')[0] for p in pins if '-1.5.34-4.luma.' in p and 'ibus' in p}), 1)
+
     def test_a_plain_integer_release_is_counted(self):
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))
         name = 'luma-desktop-launcher-policy'
@@ -437,6 +453,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(ram.builders(found['gnome-shell'], flows), ['ci/workflows/desktop-ui.yml'])
         self.assertIn('ci/workflows/desktop-toolkit.yml', ram.builders(found['luma-developer-platform'], flows))
         self.assertIn('ci/workflows/desktop-components.yml', ram.builders(found['mutter'], flows))
+
+    def test_folders_their_scripts_do_not_name_by_path(self):
+        tree = pr.Tree(ROOT, 'HEAD')
+        found = pr.packages(tree)
+        for name, source in (('luma-mods', 'src/luma-mods/data/luma-mod-recover.service'),
+                             ('luma-continuity', 'src/luma-continuity/luma_continuity/connect_pages.py')):
+            self.assertEqual(pr.sources_changed(found[name], tree, tree, [source]), [source])
 
     def test_a_lumaui_glyph_releases_the_platform(self):
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))

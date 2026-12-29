@@ -10,7 +10,7 @@ Restart=on-failure
 RestartSec=5
 Nice=10
 CPUWeight=10
-MemoryMax=64M
+MemoryMax=16M
 # The person's choice on mains power, which the profile service does not keep.
 StateDirectory=luma-vitals-power-guard
 StateDirectoryMode=0700
@@ -36,8 +36,11 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 
 [Install]

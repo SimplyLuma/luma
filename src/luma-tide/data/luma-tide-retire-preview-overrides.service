@@ -2,6 +2,9 @@
 Description=Retire a stale Tide dev-preview launch override, if any
 Documentation=file:///usr/share/doc/luma-tide/README.md
 Before=dbus.service graphical-session-pre.target
+# Only where there is one of the two files it retires.
+ConditionPathExists=|%h/.local/share/dbus-1/services/org.projectluma.Tide.service
+ConditionPathExists=|%h/.local/share/applications/org.projectluma.Tide.desktop
 
 [Service]
 Type=oneshot

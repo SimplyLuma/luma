@@ -41,3 +41,8 @@ luma-glide 0.1.0-1.luma.7.fc44 Rebuilt unchanged: only the URL field of the pack
 luma-hop 0.1.0-1.luma.13.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
 luma-hop-viewer 0.1.0-1.luma.3.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
 luma-nearbyd 0.1.0-1.luma.13.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
+kernel 7.3.11-200.fc44 Fedora's kernel, pinned; described by changes/20261227-kernel-7.3.11.md.
+kernel-core 7.3.11-200.fc44 Fedora's kernel, pinned; described by changes/20261227-kernel-7.3.11.md.
+kernel-modules 7.3.11-200.fc44 Fedora's kernel, pinned; described by changes/20261227-kernel-7.3.11.md.
+kernel-modules-core 7.3.11-200.fc44 Fedora's kernel, pinned; described by changes/20261227-kernel-7.3.11.md.
+kernel-modules-extra 7.3.11-200.fc44 Fedora's kernel, pinned; described by changes/20261227-kernel-7.3.11.md.

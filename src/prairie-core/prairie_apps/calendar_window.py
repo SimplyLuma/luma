@@ -24,7 +24,7 @@ from .calendar_backup import ensure_backup
 from . import calendar_backend as backend
 from zoneinfo import ZoneInfo
 from .calendar_fixture import CalendarFixture, ParsedEvent, duration_text, events_on, free_gaps, minute_text, parse_event, resolve_calendar
-from .calendar_surface import CalendarSurface, CalendarCanvas, button, event_category, label, avatar
+from .calendar_surface import CalendarSurface, CalendarCanvas, button, event_category, event_count_label, label, avatar
 from luma_appkit import apply_type
 
 APP_ID = "org.projectluma.Calendar"
@@ -418,12 +418,12 @@ class CalendarWindow(AppWindow):
             title = self.anchor.strftime("%B %Y")
             count = sum(e.start.year == self.anchor.year and e.start.month == self.anchor.month
                         and e.source_uid not in self.hidden_sources for e in self.events)
-            subtitle = f"{count} events"
+            subtitle = event_count_label(count)
         elif self.view == "week":
             start = self.anchor - timedelta(days=self.anchor.weekday())
             title = start.strftime("%b %-d") + " – " + (start + timedelta(days=6)).strftime("%b %-d")
             count = sum(len(events_on(self.events, start + timedelta(days=i), self.hidden_sources)) for i in range(7))
-            subtitle = f"{count} events this week"
+            subtitle = f"{event_count_label(count)} this week"
         else:
             day = self.flow_at or self.anchor
             title = day.strftime("%A, %B %-d") + (" · Today" if day == self.today else "")
@@ -799,7 +799,7 @@ class CalendarWindow(AppWindow):
                 row.append(icons.image("check"))
             control.set_child(row)
             control.update_property([Gtk.AccessibleProperty.LABEL],
-                                    [f"{source.name}, {'shown' if visible else 'hidden'}, {count} events"])
+                                    [f"{source.name}, {'shown' if visible else 'hidden'}, {event_count_label(count)}"])
             control.connect("clicked", lambda _b, uid=source.uid: (close(), self.toggle_calendar(uid)))
             menu.buttons.append(control)
             contents.append(control)
@@ -859,7 +859,7 @@ class CalendarWindow(AppWindow):
             for month in range(1,13):
                 count=sum(e.start.year==year[0] and e.start.month==month and e.source_uid not in self.hidden_sources for e in self.events)
                 name=date(year[0],month,1).strftime("%b")
-                description = f"{date(year[0], month, 1).strftime('%B')}, " + (f"{count} event{'s' if count != 1 else ''}" if count else "nothing planned")
+                description = f"{date(year[0], month, 1).strftime('%B')}, " + (event_count_label(count) if count else "nothing planned")
                 selected = (year[0], month) == (self.anchor.year, self.anchor.month)
                 control = TextButton(name, style="key" if selected else "raised",
                                      on_click=lambda m=month: pick(date(year[0],m,1)))

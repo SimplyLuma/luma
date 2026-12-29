@@ -10,6 +10,7 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
 use std::sync::Arc;
 
+/// Hop's protocol. Another service with a node of its own sets `Config::alpn`; two that differ never connect.
 pub const ALPN: &[u8] = b"luma-hop/1";
 
 /// Decides whether a peer's transport key belongs to this account.
@@ -92,44 +93,45 @@ impl ClientCertVerifier for TrustedClients {
     }
 }
 
-pub fn transport() -> quinn::TransportConfig {
+fn transport(tune: fn(&mut quinn::TransportConfig)) -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     // Keepalives hold NAT mappings open (most UDP mappings last 30 s or more) and feed the RTT readout.
     t.keep_alive_interval(Some(std::time::Duration::from_secs(5)));
     t.max_idle_timeout(Some(std::time::Duration::from_secs(30).try_into().unwrap()));
     t.max_concurrent_bidi_streams(256u32.into());
     t.max_concurrent_uni_streams(64u32.into());
+    tune(&mut t);
     t
 }
 
-pub fn client(id: &Identity, peer: PeerKey) -> quinn::ClientConfig {
+pub fn client(id: &Identity, peer: PeerKey, cfg: &crate::Config) -> quinn::ClientConfig {
     let mut c = rustls::ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("tls13")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(ExpectKey(peer)))
         .with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(certified(id))));
-    c.alpn_protocols = vec![ALPN.to_vec()];
+    c.alpn_protocols = vec![cfg.alpn.clone()];
     let q = quinn::crypto::rustls::QuicClientConfig::try_from(c).expect("quic client config");
-    let mut cfg = quinn::ClientConfig::new(Arc::new(q));
-    cfg.transport_config(Arc::new(transport()));
-    cfg
+    let mut out = quinn::ClientConfig::new(Arc::new(q));
+    out.transport_config(Arc::new(transport(cfg.transport)));
+    out
 }
 
-pub fn server(id: &Identity, trust: Trust) -> quinn::ServerConfig {
+pub fn server(id: &Identity, trust: Trust, cfg: &crate::Config) -> quinn::ServerConfig {
     let mut s = rustls::ServerConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("tls13")
         .with_client_cert_verifier(Arc::new(TrustedClients(trust)))
         .with_cert_resolver(Arc::new(rustls::server::AlwaysResolvesServerRawPublicKeys::new(certified(id))));
-    s.alpn_protocols = vec![ALPN.to_vec()];
+    s.alpn_protocols = vec![cfg.alpn.clone()];
     s.max_early_data_size = 0;
     let q = quinn::crypto::rustls::QuicServerConfig::try_from(s).expect("quic server config");
-    let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(q));
-    cfg.transport_config(Arc::new(transport()));
+    let mut out = quinn::ServerConfig::with_crypto(Arc::new(q));
+    out.transport_config(Arc::new(transport(cfg.transport)));
     // Address validation is the candidate check that came before; a retry round trip would only add delay.
-    cfg.migration(true);
-    cfg
+    out.migration(true);
+    out
 }
 
 /// The transport key the peer presented on an established connection.
