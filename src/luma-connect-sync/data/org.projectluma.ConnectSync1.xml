@@ -247,6 +247,13 @@
     <method name="WithdrawBorrowOffer"/>
     <method name="BorrowPeers"><arg name="json" type="s" direction="out"/></method>
     <signal name="BorrowPeersChanged"/>
+    <!-- My devices: luma-device-files offers its port and transport key (Ed25519, 32 bytes) while it runs; shares: this
+         device's files can be opened. Refused to every other program. FilesPeers: the same shape as GlidePeers, from the
+         files zone, with shares (one byte, base64). -->
+    <method name="PublishFilesOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="shares" type="b" direction="in"/><arg name="status" type="s" direction="out"/></method>
+    <method name="WithdrawFilesOffer"/>
+    <method name="FilesPeers"><arg name="json" type="s" direction="out"/></method>
+    <signal name="FilesPeersChanged"/>
     <!-- Nearby (ADR-059/060), for luma-nearbyd: offer this device's QUIC port, Ed25519 transport public key and its
          "my devices" token key (32 bytes each), sealed to the account's other devices for ten minutes; renew every
          five. Returns published|unchanged|no_readers. -->

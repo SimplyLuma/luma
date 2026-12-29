@@ -57,6 +57,7 @@ class RefreshOffersTests(unittest.TestCase):
         s = sync_module.Sync.__new__(sync_module.Sync)
         s.glide, s.hop, s.nearby = (mock.Mock(ZONE=zone) for zone in ("glide", "hop", "nearby"))
         s.borrow = mock.Mock(ZONE="borrow", **{"republish.return_value": None})
+        s.files = mock.Mock(ZONE="files", **{"republish.return_value": None})
         for offers, outcome in ((s.glide, glide), (s.hop, hop), (s.nearby, nearby)):
             if isinstance(outcome, Exception):
                 offers.republish.side_effect = outcome
