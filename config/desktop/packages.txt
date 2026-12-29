@@ -41,6 +41,7 @@ gtk3-3.24.52-2.luma.12.fc44.x86_64
 gtk4-4.22.4-1.luma.25.fc44.x86_64
 libadwaita-1.9.3-1.luma.56.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
+xorg-x11-server-Xwayland-24.1.13-1.luma.1.fc44.x86_64
 
 # Software H.264: Luma's noopenh264 (replaces Fedora's) uses Cisco's OpenH264
 # binary once luma-openh264 has downloaded it from Cisco onto the device.

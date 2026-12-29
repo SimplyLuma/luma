@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,75 @@
+@@ -37,6 +37,76 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -82,10 +82,11 @@
 +Patch1072:     0073-monitor-config-manager-Restore-the-layout-saved-for-the-same-displays.patch
 +Patch1073:     0074-wayland-Find-the-window-under-a-fingers-compositor-drag.patch
 +Patch1074:     0075-place-Place-an-X11-window-that-left-its-position-open.patch
++Patch1075:     0076-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +239,14 @@
+@@ -170,6 +240,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -100,7 +101,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +257,47 @@
+@@ -180,6 +258,47 @@
  
  %find_lang %{name}
  
@@ -148,7 +149,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +319,7 @@
+@@ -201,6 +320,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
