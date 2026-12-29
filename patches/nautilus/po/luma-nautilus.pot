@@ -1090,7 +1090,7 @@ msgid "Too many files on %s changed at once"
 msgstr ""
 
 #: src/nautilus-filer-devices.c
-msgid "If that wasn’t you, put everything back there. Nothing has been lost."
+msgid "To go on, enter the password you use there again. The earlier versions are kept there."
 msgstr ""
 
 #: src/nautilus-window.c

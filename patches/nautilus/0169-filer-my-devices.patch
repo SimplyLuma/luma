@@ -182,7 +182,7 @@ index 767c84a..ac9832f 100644
 +msgstr "Zbyt wiele plików zmieniono naraz: %s"
 +
 +#. My devices
-+msgid "If that wasn’t you, put everything back there. Nothing has been lost."
++msgid "To go on, enter the password you use there again. The earlier versions are kept there."
 +msgstr "Jeśli to nie Ty, przywróć je na tamtym urządzeniu. Nic nie przepadło."
 +
 +#. My devices
@@ -1095,7 +1095,7 @@ index 0000000..caf0be3
 +    else if (g_str_equal (what, "starts-programs"))
 +        title = g_strdup_printf (_("“%s” can only be changed on %s"), file, device), line = g_strdup (_("It starts things when you sign in there."));
 +    else if (g_str_equal (what, "many-changes"))
-+        title = g_strdup_printf (_("Too many files on %s changed at once"), device), line = g_strdup (_("If that wasn’t you, put everything back there. Nothing has been lost."));
++        title = g_strdup_printf (_("Too many files on %s changed at once"), device), line = g_strdup (_("To go on, enter the password you use there again. The earlier versions are kept there."));
 +    else
 +        return NULL;
 +    GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
@@ -1762,7 +1762,7 @@ index 0000000..3faea36
 +++ b/src/nautilus-filer-devices.h
 @@ -0,0 +1,87 @@
 +/* My devices: the files of the person's other devices, by org.projectluma.Files1.
-+ * Filer watches the name and never starts it; without the service nothing of this is shown.
++ * Filer asks for it by its name; it only runs for who is signed in, and without it nothing of this is shown.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
 + */

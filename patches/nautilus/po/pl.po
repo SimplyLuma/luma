@@ -1098,8 +1098,8 @@ msgid "Too many files on %s changed at once"
 msgstr "Zbyt wiele plików na %s zmieniło się naraz"
 
 #: src/nautilus-filer-devices.c
-msgid "If that wasn’t you, put everything back there. Nothing has been lost."
-msgstr "Jeśli to nie Ty, przywróć tam wszystko. Nic nie zginęło."
+msgid "To go on, enter the password you use there again. The earlier versions are kept there."
+msgstr "Aby kontynuować, podaj ponownie hasło, którego tam używasz. Wcześniejsze wersje są tam zachowane."
 
 #: src/nautilus-window.c
 #, c-format
