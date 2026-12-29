@@ -218,7 +218,8 @@ class SignedCatalogue(unittest.TestCase):
              "permissions": [{"word": "Files", "reason": "Opens your pictures"}, {"word": "Sound", "reason": "x"}],
              "releases": [{"version": "2.0", "date": "Nov 7, 2026", "ref": "app/org.example.Paint/x86_64/stable",
                            "notes": ["Faster brushes"]}], "runs": ["desktop"]},
-            {"id": "ember", "kind": "look", "name": "Ember", "type": "Wallpaper", "developer": {"name": "Luma"}},
+            {"id": "ember", "kind": "look", "name": "Ember", "type": "Wallpaper", "first_party": True,
+             "developer": {"id": "luma", "name": "Luma"}},
             {"id": "battery-care", "kind": "tweak", "name": "Battery Care", "glyph": "power"},
             {"name": "no id"}]})
         self.assertEqual([a.app_id for a in apps], ["org.example.Paint"])

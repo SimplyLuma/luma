@@ -36,6 +36,7 @@ source_dir="$work_dir/luma-vitals"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir"
 cp -R "$repo_root/src/luma-vitals/." "$source_dir/"
 mkdir -p "$source_dir/tests" && cp -R "$repo_root/tests/luma-vitals/." "$source_dir/tests/"
+rm "$source_dir/tests/test_power_guard.py"  # runs in luma-guards, beside its program
 find "$source_dir" -type d -name __pycache__ -prune -exec rm -rf {} +
 source_date_epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct HEAD)}
 tar -C "$work_dir" --sort=name --mtime="@$source_date_epoch" --owner=0 --group=0 \

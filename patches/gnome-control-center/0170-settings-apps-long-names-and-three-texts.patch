@@ -1,0 +1,94 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Settings: an app's page keeps a long name on the screen
+
+A long app name wraps on the app's page; on a phone it pushed the page past
+the edge of the screen. The words of Clear cache and Uninstall wrap too,
+instead of ending in "…" beside their button. The Apps page's rows for apps
+over other apps and for all files can be translated like the rest of it.
+
+diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
+--- a/shell/cc-luma-view-app-permissions.c
++++ b/shell/cc-luma-view-app-permissions.c
+@@ -10,6 +10,7 @@
+ #include "cc-luma-app-permissions.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ /* On screen (layer permissions, gnome-control-center 0109): drawn here when
+  * that patch is in the build, which defines it; until then the slot is empty. */
+@@ -920,7 +921,7 @@
+   JsonArray *all = array_member (perm, "all");
+   if (!perm) return FALSE;
+   g_autofree char *count = g_strdup_printf ("%u", all ? json_array_get_length (all) : 0);
+-  GtkWidget *row = cf_nv (v, card, "all-files", "Apps that can use all your files", NULL, count, cf_lead_icon ("hard-drive"));
++  GtkWidget *row = cf_nv (v, card, "all-files", _("Apps that can use all your files"), NULL, count, cf_lead_icon ("hard-drive"));
+   gtk_widget_set_name (row, "ap-all-files-row");
+   return TRUE;
+ }
+diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
+--- a/shell/cc-luma-view-application-options.c
++++ b/shell/cc-luma-view-application-options.c
+@@ -754,6 +754,17 @@
+   g_object_set_data_full (G_OBJECT (dialog), "cf-app-generation", generation, g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (app_uninstall_confirmed), v->root, 0);
+ }
++/* cf_bt keeps its words on one line. Here they hold an app's name, or stand beside a wide button on a phone. */
++static void wrap_words (GtkWidget *row)
++{
++  for (GtkWidget *l = gtk_widget_get_first_child (gtk_widget_get_first_child (row)); l; l = gtk_widget_get_next_sibling (l))
++    if (GTK_IS_LABEL (l))
++      {
++        gtk_label_set_ellipsize (GTK_LABEL (l), PANGO_ELLIPSIZE_NONE);
++        gtk_label_set_wrap (GTK_LABEL (l), TRUE);
++        gtk_label_set_wrap_mode (GTK_LABEL (l), PANGO_WRAP_WORD_CHAR);
++      }
++}
+ void cc_luma_view_app_render (View *v)
+ {
+   const char *app = v->page + 4;
+@@ -785,6 +796,8 @@
+   GtkWidget *source = cf_text (about ? about : "", "cf-now-sub");
+   gtk_widget_set_visible (source, about != NULL);
+   luma_ui_apply_type (title, "hero-title");
++  gtk_label_set_wrap (GTK_LABEL (title), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (title), PANGO_WRAP_WORD_CHAR);
+   luma_ui_apply_type_full (source, "meta", TRUE);
+   gtk_label_set_wrap (GTK_LABEL (source), TRUE);
+   gtk_box_append (GTK_BOX (words), title);
+@@ -829,6 +842,7 @@
+         }
+       row = cf_bt (v, rows, _("Clear cache"), _("It fills up again as you use the app"), C_("Cache", "Clear"), FALSE, G_CALLBACK (app_clear_cache));
+       gtk_widget_set_name (row_button (row), "cf-app-clear-cache");
++      wrap_words (row);
+     }
+   rows = cf_group (v, NULL, NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (rows)), "cf-app-remove");
+@@ -843,6 +857,7 @@
+       row = cf_bt (v, rows, title, live ? _("Depot confirms removal and whether to keep its data") : "Keeps your documents unless you choose otherwise", /* i18n: ignore */
+                    live ? _("Open Depot…") : "Uninstall…", TRUE, G_CALLBACK (app_uninstall)); /* i18n: ignore */
+       gtk_widget_set_name (row_button (row), "cf-app-uninstall");
++      wrap_words (row);
+     }
+ }
+ 
+diff --git a/shell/cc-luma-view-layer-shell.c b/shell/cc-luma-view-layer-shell.c
+--- a/shell/cc-luma-view-layer-shell.c
++++ b/shell/cc-luma-view-layer-shell.c
+@@ -6,6 +6,7 @@
+  * SetCapability. Violet (LumaUI token "overlay") marks what is in use now. */
+ #include "cc-luma-rows.h"
+ #include "cc-luma-layer-shell.h"
++#include <glib/gi18n.h>
+ 
+ static const struct { guint cap; const char *name, *title, *subtitle, *icon; } caps[] = {
+   { CC_LUMA_LAYER_OVERLAY, "overlay", "Display over other apps", "Above games and full-screen apps", "layers-2" },
+@@ -174,7 +175,7 @@
+ cc_luma_view_overlay_apps_row (View *v, GtkBox *card)
+ {
+   if (!cc_luma_layer_data (cc_luma_fixture_get_data (v->model))) return FALSE;
+-  cf_nv (v, card, "overlay-apps", "Display over other apps", "Apps that can draw above everything", NULL, cf_lead_icon ("layers-2"));
++  cf_nv (v, card, "overlay-apps", _("Display over other apps"), _("Apps that can draw above everything"), NULL, cf_lead_icon ("layers-2"));
+   return TRUE;
+ }
+ 

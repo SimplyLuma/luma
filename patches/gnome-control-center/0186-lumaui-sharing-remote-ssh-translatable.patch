@@ -1,0 +1,283 @@
+From a9087271ddddcf85e30f7b1c3e48e3316f09f79d Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 23:27:58 +0100
+Subject: [PATCH] Settings: mark Sharing, Remote Desktop and Secure Shell
+
+---
+ shell/cc-luma-live-sharing.c |  9 ++--
+ shell/cc-luma-live-system.c  |  7 +--
+ shell/cc-luma-view-system.c  | 90 ++++++++++++++++++------------------
+ 3 files changed, 54 insertions(+), 52 deletions(-)
+
+diff --git a/shell/cc-luma-live-sharing.c b/shell/cc-luma-live-sharing.c
+index 17372fe..c6e3f7d 100644
+--- a/shell/cc-luma-live-sharing.c
++++ b/shell/cc-luma-live-sharing.c
+@@ -15,6 +15,7 @@
+  * the GNOME panels. */
+ #include "cc-luma-live-gsettings.h"
+ #include "panels/system/cc-systemd-service.h"
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "sharing"
+ static const char * const pages[] = { "sharing", "remote", NULL };
+@@ -220,7 +221,7 @@ share_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       if (type != G_TYPE_BOOLEAN) goto invalid;
+       if (!s->sharing || !*uuid)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "Sharing needs a network");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("Sharing needs a network"));
+           return FALSE;
+         }
+       if (json_node_get_boolean (value))
+@@ -235,7 +236,7 @@ share_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     {
+       if (type != G_TYPE_BOOLEAN || !s->files) goto invalid;
+       if (g_settings_set_string (s->files, "require-password", json_node_get_boolean (value) ? "always" : "never")) return TRUE;
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "The password rule is locked");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("The password rule is locked"));
+       return FALSE;
+     }
+   if (g_str_equal (key, "rdCtl"))
+@@ -243,14 +244,14 @@ share_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       /* cc-desktop-sharing-page.c binds view-only inverted. */
+       if (type != G_TYPE_BOOLEAN || !s->rdp) goto invalid;
+       if (g_settings_set_boolean (s->rdp, "view-only", !json_node_get_boolean (value))) return TRUE;
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Remote control is locked");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Remote control is locked"));
+       return FALSE;
+     }
+   /* Desktop sharing needs credentials and a certificate, remote sign-in an
+    * administrator: both change in GNOME's panel. */
+   return FALSE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-live-system.c b/shell/cc-luma-live-system.c
+index c6e6725..90b766e 100644
+--- a/shell/cc-luma-live-system.c
++++ b/shell/cc-luma-live-system.c
+@@ -11,6 +11,7 @@
+ #include "panels/common/cc-hostname.h"
+ #include "panels/system/cc-systemd-service.h"
+ #include <polkit/polkit.h>
++#include <glib/gi18n.h>
+ 
+ /* The about page's readers (panels/system/about/cc-system-details-window.c). */
+ char *get_cpu_info (void);
+@@ -245,14 +246,14 @@ about_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "devName")) return FALSE;
+   if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_STRING)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Type a name");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Type a name"));
+       return FALSE;
+     }
+   g_autofree char *name = g_strstrip (g_strdup (json_node_get_string (value)));
+   /* hostnamed takes at most 64 characters for the pretty name's host form. */
+   if (!*name || g_utf8_strlen (name, -1) > 64)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Use 1 to 64 characters");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Use 1 to 64 characters"));
+       return FALSE;
+     }
+   /* hostnamed asks for an administrator: unlock with its polkit action (as
+@@ -390,7 +391,7 @@ ssh_acquired (GObject *source, GAsyncResult *result, gpointer data)
+     }
+   else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+     {
+-      if (!error) g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Secure Shell permission was not granted");
++      if (!error) g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Secure Shell permission was not granted"));
+       cc_luma_fixture_report_write_error (c->s->model, error);
+       ssh_read (c->s); /* not authorised: show the unit's state again */
+     }
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 4f43e2a..d4b0761 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -602,11 +602,11 @@ static const char *zone_name (const char *zone, GDateTime *t)
+ static void connection_group (View *v)
+ {
+   gboolean shown = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (v->root), "cf-system-reveal"));
+-  GtkBox *g = cf_group (v, "How to connect", NULL);
+-  cf_vl (v, g, "Address", "nicks-thinkpad.local", NULL, TRUE, "nicks-thinkpad.local", NULL);
+-  cf_vl (v, g, "Username", "nick", NULL, TRUE, "nick", NULL);
+-  cf_vl (v, g, "Password", shown ? "tern-5ivy-quartz" : "••••••••••", NULL, TRUE, NULL, NULL);
+-  bt_lead (v, g, NULL, "Show password", NULL, shown ? "Hide" : "Show", FALSE, G_CALLBACK (reveal_clicked), "cf-reveal");
++  GtkBox *g = cf_group (v, "How to connect", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Address", "nicks-thinkpad.local", NULL, TRUE, "nicks-thinkpad.local", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Username", "nick", NULL, TRUE, "nick", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Password", shown ? "tern-5ivy-quartz" : "••••••••••", NULL, TRUE, NULL, NULL); /* i18n: ignore */
++  bt_lead (v, g, NULL, "Show password", NULL, shown ? "Hide" : "Show", FALSE, G_CALLBACK (reveal_clicked), "cf-reveal"); /* i18n: ignore */
+ }
+ 
+ /* The add row inside a card (v70 rCu(lAddRow(...))). */
+@@ -820,13 +820,13 @@ static void live_user (View *v)
+ static void live_ssh (View *v)
+ {
+   gboolean on = cc_luma_view_flag (v, "ssh");
+-  cf_header (v, "Secure Shell", on ? "Signing in from a terminal is allowed" : "Off", NULL);
++  cf_header (v, _("Secure Shell"), on ? _("Signing in from a terminal is allowed") : C_("Secure Shell", "Off"), NULL);
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  cf_sw (v, g, "ssh", "Secure Shell", "Sign in to this computer from a terminal elsewhere", NULL);
++  cf_sw (v, g, "ssh", _("Secure Shell"), _("Sign in to this computer from a terminal elsewhere"), NULL);
+   if (!on || !*cc_luma_view_text (v, "sys.host")) return;
+   g_autofree char *command = g_strdup_printf ("ssh %s@%s", cc_luma_view_text (v, "sys.user"), cc_luma_view_text (v, "sys.host"));
+-  g = cf_group (v, "Connect with", NULL);
+-  cf_vl (v, g, "Command", command, NULL, TRUE, command, NULL);
++  g = cf_group (v, _("Connect with"), NULL);
++  cf_vl (v, g, _("Command"), command, NULL, TRUE, command, NULL);
+ }
+ 
+ static void live_disks (GtkButton *b, View *v)
+@@ -913,26 +913,26 @@ static void live_about_system (View *v)
+ static void remote_tab_changed (LumaModeSwitch *seg, const char *id, GtkWidget *root);
+ static void live_sharing (View *v)
+ {
+-  g_autofree char *meta = g_strdup_printf ("Visible as “%s”", cc_luma_view_text (v, "devName"));
++  g_autofree char *meta = g_strdup_printf (_("Visible as “%s”"), cc_luma_view_text (v, "devName"));
+   gboolean remote = cc_luma_view_flag (v, "rdShare") || cc_luma_view_flag (v, "rdLogin");
+-  cf_header (v, "Sharing", meta, NULL);
++  cf_header (v, _("Sharing"), meta, NULL);
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  tx (v, g, "devName", "Computer name", "How it appears to other devices");
++  tx (v, g, "devName", _("Computer name"), _("How it appears to other devices"));
+   if (cc_luma_view_flag (v, "share.files") || cc_luma_view_flag (v, "share.media"))
+     {
+-      g = cf_group (v, "On this network", NULL);
++      g = cf_group (v, _("On this network"), NULL);
+       if (cc_luma_view_flag (v, "share.files"))
+         {
+-          cf_sw (v, g, "fileShare", "File sharing", "Your Public folder", NULL);
+-          if (cc_luma_view_flag (v, "fileShare")) cf_sw (v, g, "fsPass", "Ask for a password", NULL, NULL);
++          cf_sw (v, g, "fileShare", _("File sharing"), _("Your Public folder"), NULL);
++          if (cc_luma_view_flag (v, "fileShare")) cf_sw (v, g, "fsPass", _("Ask for a password"), NULL, NULL);
+         }
+       if (cc_luma_view_flag (v, "share.media"))
+-        cf_sw (v, g, "media2", "Media sharing", "Music, videos and photos, for TVs and speakers", NULL);
++        cf_sw (v, g, "media2", _("Media sharing"), _("Music, videos and photos, for TVs and speakers"), NULL);
+     }
+   g = cf_group (v, NULL, NULL);
+   if (cc_luma_view_flag (v, "rd.available") || cc_luma_view_flag (v, "rd.login"))
+-    cf_nv (v, g, "remote", "Remote desktop", "Use this computer from another one", remote ? "On" : "Off", lead ("monitor-up"));
+-  cf_nv (v, g, "ssh", "Secure Shell", "Sign in from a terminal", cc_luma_view_flag (v, "ssh") ? "On" : "Off", lead ("terminal"));
++    cf_nv (v, g, "remote", _("Remote desktop"), _("Use this computer from another one"), remote ? C_("Remote desktop", "On") : C_("Remote desktop", "Off"), lead ("monitor-up"));
++  cf_nv (v, g, "ssh", _("Secure Shell"), _("Sign in from a terminal"), cc_luma_view_flag (v, "ssh") ? C_("Secure Shell", "On") : C_("Secure Shell", "Off"), lead ("terminal"));
+ }
+ 
+ static void live_remote (View *v)
+@@ -944,24 +944,24 @@ static void live_remote (View *v)
+   GtkWidget *tabs = can_share && can_login ? cf_seg_new () : NULL;
+   if (tabs)
+     {
+-      cf_seg_add (tabs, "share", "Share this screen");
+-      cf_seg_add (tabs, "login", "Sign in remotely");
++      cf_seg_add (tabs, "share", _("Share this screen"));
++      cf_seg_add (tabs, "login", _("Sign in remotely"));
+       luma_mode_switch_set_current (LUMA_MODE_SWITCH (tabs), share_tab ? "share" : "login");
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (tabs), GTK_ACCESSIBLE_PROPERTY_LABEL, "Mode", -1);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (tabs), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Mode"), -1);
+       gtk_widget_set_name (tabs, "cf-rdTab");
+       g_signal_connect_object (tabs, "changed", G_CALLBACK (remote_tab_changed), v->root, 0);
+     }
+-  cf_header (v, "Remote Desktop", share ? "Others can see this screen" : login ? "Others can sign in remotely" : "Off", tabs);
++  cf_header (v, _("Remote Desktop"), share ? _("Others can see this screen") : login ? _("Others can sign in remotely") : C_("Remote desktop", "Off"), tabs);
+   GtkBox *g = cf_group (v, NULL, NULL);
+   /* How to connect (address, user, password) needs the credentials the
+    * GNOME panel reads behind its permission: not shown here. */
+   if (share_tab && cc_luma_view_flag (v, "rd.available"))
+     {
+-      cf_sw (v, g, "rdShare", "Desktop sharing", "Someone can see your screen while you’re signed in", NULL);
+-      if (share) cf_sw (v, g, "rdCtl", "Let them use the mouse and keyboard", NULL, NULL);
++      cf_sw (v, g, "rdShare", _("Desktop sharing"), _("Someone can see your screen while you’re signed in"), NULL);
++      if (share) cf_sw (v, g, "rdCtl", _("Let them use the mouse and keyboard"), NULL, NULL);
+     }
+   else if (!share_tab && cc_luma_view_flag (v, "rd.login"))
+-    cf_sw (v, g, "rdLogin", "Remote sign-in", "Sign in to this computer when nobody is using it", NULL);
++    cf_sw (v, g, "rdLogin", _("Remote sign-in"), _("Sign in to this computer when nobody is using it"), NULL);
+ }
+ 
+ /* ── Pages ──────────────────────────────────────────────────────────────── */
+@@ -996,18 +996,18 @@ static void me (View *v)
+ static void sharing (View *v)
+ {
+   if (live (v)) { live_sharing (v); return; }
+-  g_autofree char *meta = g_strdup_printf ("Visible as “%s” on Studio North", cc_luma_view_text (v, "devName"));
++  g_autofree char *meta = g_strdup_printf ("Visible as “%s” on Studio North", cc_luma_view_text (v, "devName")); /* i18n: ignore */
+   gboolean remote = cc_luma_view_flag (v, "rdShare") || cc_luma_view_flag (v, "rdLogin");
+-  cf_header (v, "Sharing", meta, NULL);
++  cf_header (v, "Sharing", meta, NULL); /* i18n: ignore */
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  tx (v, g, "devName", "Computer name", "How it appears to other devices");
+-  g = cf_group (v, "On this network", NULL);
+-  cf_sw (v, g, "fileShare", "File sharing", "Your Public folder", NULL);
+-  if (cc_luma_view_flag (v, "fileShare")) cf_sw (v, g, "fsPass", "Ask for a password", NULL, NULL);
+-  cf_sw (v, g, "media2", "Media sharing", "Music, videos and photos, for TVs and speakers", NULL);
++  tx (v, g, "devName", "Computer name", "How it appears to other devices"); /* i18n: ignore */
++  g = cf_group (v, "On this network", NULL); /* i18n: ignore */
++  cf_sw (v, g, "fileShare", "File sharing", "Your Public folder", NULL); /* i18n: ignore */
++  if (cc_luma_view_flag (v, "fileShare")) cf_sw (v, g, "fsPass", "Ask for a password", NULL, NULL); /* i18n: ignore */
++  cf_sw (v, g, "media2", "Media sharing", "Music, videos and photos, for TVs and speakers", NULL); /* i18n: ignore */
+   g = cf_group (v, NULL, NULL);
+-  cf_nv (v, g, "remote", "Remote desktop", "Use this computer from another one", remote ? "On" : "Off", lead ("monitor-up"));
+-  cf_nv (v, g, "ssh", "Secure Shell", "Sign in from a terminal", cc_luma_view_flag (v, "ssh") ? "On" : "Off", lead ("terminal"));
++  cf_nv (v, g, "remote", "Remote desktop", "Use this computer from another one", remote ? "On" : "Off", lead ("monitor-up")); /* i18n: ignore */
++  cf_nv (v, g, "ssh", "Secure Shell", "Sign in from a terminal", cc_luma_view_flag (v, "ssh") ? "On" : "Off", lead ("terminal")); /* i18n: ignore */
+ }
+ 
+ static void region (View *v)
+@@ -1166,13 +1166,13 @@ static void remote (View *v)
+   GtkWidget *tabs = cf_seg_new ();
+   /* v70 .cfhda .seg.cftabs: the header's tabs are the full-size switch. */
+   luma_mode_switch_set_compact (LUMA_MODE_SWITCH (tabs), FALSE);
+-  cf_seg_add (tabs, "share", "Share this screen");
+-  cf_seg_add (tabs, "login", "Sign in remotely");
++  cf_seg_add (tabs, "share", "Share this screen"); /* i18n: ignore */
++  cf_seg_add (tabs, "login", "Sign in remotely"); /* i18n: ignore */
+   luma_mode_switch_set_current (LUMA_MODE_SWITCH (tabs), share_tab ? "share" : "login");
+-  gtk_accessible_update_property (GTK_ACCESSIBLE (tabs), GTK_ACCESSIBLE_PROPERTY_LABEL, "Mode", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (tabs), GTK_ACCESSIBLE_PROPERTY_LABEL, "Mode", -1); /* i18n: ignore */
+   gtk_widget_set_name (tabs, "cf-rdTab");
+   g_signal_connect_object (tabs, "changed", G_CALLBACK (remote_tab_changed), v->root, 0);
+-  cf_header (v, "Remote Desktop", share ? "Others can see this screen" : login ? "Others can sign in remotely" : "Off", tabs);
++  cf_header (v, "Remote Desktop", share ? "Others can see this screen" : login ? "Others can sign in remotely" : "Off", tabs); /* i18n: ignore */
+   {
+     /* v70's tabs keep their width at phone size; the title wraps instead. */
+     int natural = 0;
+@@ -1182,13 +1182,13 @@ static void remote (View *v)
+   GtkBox *g = cf_group (v, NULL, NULL);
+   if (share_tab)
+     {
+-      cf_sw (v, g, "rdShare", "Desktop sharing", "Someone can see your screen while you’re signed in", NULL);
+-      if (share) cf_sw (v, g, "rdCtl", "Let them use the mouse and keyboard", NULL, NULL);
++      cf_sw (v, g, "rdShare", "Desktop sharing", "Someone can see your screen while you’re signed in", NULL); /* i18n: ignore */
++      if (share) cf_sw (v, g, "rdCtl", "Let them use the mouse and keyboard", NULL, NULL); /* i18n: ignore */
+       if (share) connection_group (v);
+     }
+   else
+     {
+-      cf_sw (v, g, "rdLogin", "Remote sign-in", "Sign in to this computer when nobody is using it", NULL);
++      cf_sw (v, g, "rdLogin", "Remote sign-in", "Sign in to this computer when nobody is using it", NULL); /* i18n: ignore */
+       if (login) connection_group (v);
+     }
+ }
+@@ -1197,12 +1197,12 @@ static void ssh (View *v)
+ {
+   if (live (v)) { live_ssh (v); return; }
+   gboolean on = cc_luma_view_flag (v, "ssh");
+-  cf_header (v, "Secure Shell", on ? "Signing in from a terminal is allowed" : "Off", NULL);
++  cf_header (v, "Secure Shell", on ? "Signing in from a terminal is allowed" : "Off", NULL); /* i18n: ignore */
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  cf_sw (v, g, "ssh", "Secure Shell", "Sign in to this computer from a terminal elsewhere", NULL);
++  cf_sw (v, g, "ssh", "Secure Shell", "Sign in to this computer from a terminal elsewhere", NULL); /* i18n: ignore */
+   if (!on) return;
+-  g = cf_group (v, "Connect with", NULL);
+-  cf_vl (v, g, "Command", "ssh nick@nicks-thinkpad.local", NULL, TRUE, "ssh nick@nicks-thinkpad.local", NULL);
++  g = cf_group (v, "Connect with", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Command", "ssh nick@nicks-thinkpad.local", NULL, TRUE, "ssh nick@nicks-thinkpad.local", NULL); /* i18n: ignore */
+ }
+ 
+ /* The Luma mark, when the fixture carries it; otherwise its 60 px place. */

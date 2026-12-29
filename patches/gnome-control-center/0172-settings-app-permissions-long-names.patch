@@ -1,0 +1,127 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Settings: an app's permissions fit a phone
+
+The words beside Restart and Remove wrap instead of ending in "…", and so do
+the app's name and its origin at the top. On a phone the button says Restart
+without the name: with a long name it was past the edge of the screen and
+could not be pressed.
+
+diff --git a/shell/cc-luma-rows.c b/shell/cc-luma-rows.c
+--- a/shell/cc-luma-rows.c
++++ b/shell/cc-luma-rows.c
+@@ -737,6 +737,19 @@
+   return row;
+ }
+ 
++/* cf_bt keeps its words on one line. For words that hold an app's name, or
++ * stand beside a wide button on a phone. */
++void cf_bt_wrap (GtkWidget *row)
++{
++  for (GtkWidget *l = gtk_widget_get_first_child (gtk_widget_get_first_child (row)); l; l = gtk_widget_get_next_sibling (l))
++    if (GTK_IS_LABEL (l))
++      {
++        gtk_label_set_ellipsize (GTK_LABEL (l), PANGO_ELLIPSIZE_NONE);
++        gtk_label_set_wrap (GTK_LABEL (l), TRUE);
++        gtk_label_set_wrap_mode (GTK_LABEL (l), PANGO_WRAP_WORD_CHAR);
++      }
++}
++
+ GtkWidget *cf_tx (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle, gboolean mono)
+ {
+   GtkWidget *field = cc_luma_view_entry (v, key, title);
+diff --git a/shell/cc-luma-rows.h b/shell/cc-luma-rows.h
+--- a/shell/cc-luma-rows.h
++++ b/shell/cc-luma-rows.h
+@@ -45,6 +45,7 @@
+ /* rBt: a small button; callback(GtkButton *, View *). */
+ GtkWidget *cf_bt (View *v, GtkBox *card, const char *title, const char *subtitle, const char *label,
+                   gboolean danger, GCallback callback);
++void cf_bt_wrap (GtkWidget *row); /* its words on as many lines as they need */
+ /* rTx: a text field bound to key. */
+ GtkWidget *cf_tx (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle, gboolean mono);
+ 
+diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
+--- a/shell/cc-luma-view-app-permissions.c
++++ b/shell/cc-luma-view-app-permissions.c
+@@ -294,8 +294,10 @@
+ {
+   g_autofree char *title = g_strdup_printf (_("%s is open"), name);
+   g_autofree char *label = g_strdup_printf (_("Restart %s"), name);
+-  GtkWidget *row = cf_bt (v, card, title, _("This change applies the next time it opens"), label, FALSE,
++  /* A phone has no room for the name twice: with a long one the button was past the edge. */
++  GtkWidget *row = cf_bt (v, card, title, _("This change applies the next time it opens"), v->phone ? C_("App", "Restart") : label, FALSE,
+                           G_CALLBACK (restart_clicked));
++  cf_bt_wrap (row);
+   gtk_widget_set_name (row, "ap-pending");
+   gtk_widget_add_css_class (row, "ap-pend");
+   GtkWidget *line = GTK_IS_BUTTON (row) ? gtk_button_get_child (GTK_BUTTON (row)) : row;
+@@ -306,6 +308,7 @@
+   if (button)
+     {
+       gtk_widget_set_name (button, "ap-restart");
++      gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+       g_object_set_data_full (G_OBJECT (button), "ap-key", g_strdup (key), g_free);
+     }
+ }
+@@ -776,6 +779,7 @@
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-remove");
+   g_autofree char *title = g_strdup_printf (C_("App", "Remove %s"), name);
+   GtkWidget *row = cf_bt (v, card, title, _("You choose whether to keep its data"), _("Remove…"), TRUE, G_CALLBACK (remove_clicked));
++  cf_bt_wrap (row);
+   GtkWidget *c = gtk_widget_get_last_child (row);
+   GtkWidget *button = c ? gtk_widget_get_first_child (c) : NULL;
+   if (button)
+@@ -880,9 +884,11 @@
+   gtk_widget_add_css_class (glyph, "ap-orig-glyph");
+   GtkWidget *where = cf_text (line, NULL);
+   luma_ui_apply_type_full (where, "meta", TRUE);
+-  /* A phone is narrower than the line: it ellipsizes instead of widening the page. */
+-  gtk_label_set_ellipsize (GTK_LABEL (where), PANGO_ELLIPSIZE_END);
+-  gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
++  /* A phone is narrower than the lines: they wrap instead of widening the page. */
++  gtk_label_set_wrap (GTK_LABEL (where), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (where), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_wrap (GTK_LABEL (title), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (title), PANGO_WRAP_WORD_CHAR);
+   gtk_box_append (GTK_BOX (origin), glyph);
+   gtk_box_append (GTK_BOX (origin), where);
+   gtk_box_append (GTK_BOX (words), origin);
+diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
+--- a/shell/cc-luma-view-application-options.c
++++ b/shell/cc-luma-view-application-options.c
+@@ -768,17 +768,6 @@
+   g_object_set_data_full (G_OBJECT (dialog), "cf-app-generation", generation, g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (app_uninstall_confirmed), v->root, 0);
+ }
+-/* cf_bt keeps its words on one line. Here they hold an app's name, or stand beside a wide button on a phone. */
+-static void wrap_words (GtkWidget *row)
+-{
+-  for (GtkWidget *l = gtk_widget_get_first_child (gtk_widget_get_first_child (row)); l; l = gtk_widget_get_next_sibling (l))
+-    if (GTK_IS_LABEL (l))
+-      {
+-        gtk_label_set_ellipsize (GTK_LABEL (l), PANGO_ELLIPSIZE_NONE);
+-        gtk_label_set_wrap (GTK_LABEL (l), TRUE);
+-        gtk_label_set_wrap_mode (GTK_LABEL (l), PANGO_WRAP_WORD_CHAR);
+-      }
+-}
+ void cc_luma_view_app_render (View *v)
+ {
+   const char *app = v->page + 4;
+@@ -856,7 +845,7 @@
+         }
+       row = cf_bt (v, rows, _("Clear cache"), _("It fills up again as you use the app"), C_("Cache", "Clear"), FALSE, G_CALLBACK (app_clear_cache));
+       gtk_widget_set_name (row_button (row), "cf-app-clear-cache");
+-      wrap_words (row);
++      cf_bt_wrap (row);
+     }
+   rows = cf_group (v, NULL, NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (rows)), "cf-app-remove");
+@@ -871,7 +860,7 @@
+       row = cf_bt (v, rows, title, live ? _("Depot confirms removal and whether to keep its data") : "Keeps your documents unless you choose otherwise", /* i18n: ignore */
+                    live ? _("Open Depot…") : "Uninstall…", TRUE, G_CALLBACK (app_uninstall)); /* i18n: ignore */
+       gtk_widget_set_name (row_button (row), "cf-app-uninstall");
+-      wrap_words (row);
++      cf_bt_wrap (row);
+     }
+ }
+ 

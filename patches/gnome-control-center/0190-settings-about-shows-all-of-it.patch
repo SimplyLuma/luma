@@ -1,0 +1,376 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 03:10:00 +0000
+Subject: [PATCH] Settings: About shows all of each value
+
+- A long model, processor or graphics name ended in "…", on System details
+  too, the page people read out to support. It goes on more lines now.
+- Copy all gives the sizes in English as well as the labels: "31.1 GiB", not
+  "31,1 GiB" or "31,1 Gio".
+- A new computer name that the system refuses after the password question was
+  only logged and stayed in the field. There's a message, and the name the
+  computer has comes back.
+- The computer's name shares no words with a person's any more: in Polish the
+  message asked for a first and last name.
+- A phone's title had the computer's and the system's name in one line, cut at
+  360 px. It has the computer's; the system's is right below.
+---
+ panels/system/about/cc-system-details-window.c | 17 +++++++++------
+ panels/system/about/cc-system-details-window.h |  1 +
+ shell/cc-luma-live-system.c                    | 52 +++++++++++++++++++++++++++++++++++++---------
+ shell/cc-luma-view-system.c                    | 49 ++++++++++++++++++++++++++-----------------
+ shell/test-luma-view.c                         | 52 ++++++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 136 insertions(+), 35 deletions(-)
+
+diff --git a/panels/system/about/cc-system-details-window.c b/panels/system/about/cc-system-details-window.c
+index 3d4a45a..10b0799 100644
+--- a/panels/system/about/cc-system-details-window.c
++++ b/panels/system/about/cc-system-details-window.c
+@@ -479,8 +479,8 @@ get_os_type (void)
+     return g_strdup_printf (_("32-bit"));
+ }
+ 
+-char *
+-get_primary_disk_info (void)
++guint64
++get_primary_disk_size (void)
+ {
+   g_autoptr(UDisksClient) client = NULL;
+   GDBusObjectManager *manager;
+@@ -496,7 +496,7 @@ get_primary_disk_info (void)
+     {
+       g_warning ("Unable to get UDisks client: %s. Disk information will not be available.",
+                  error->message);
+-      return NULL;
++      return 0;
+     }
+ 
+   manager = udisks_client_get_object_manager (client);
+@@ -518,10 +518,15 @@ get_primary_disk_info (void)
+       total_size += udisks_drive_get_size (drive);
+     }
+ 
+-  if (total_size > 0)
+-      return g_format_size (total_size);
++  return total_size;
++}
++
++char *
++get_primary_disk_info (void)
++{
++  guint64 total_size = get_primary_disk_size ();
+ 
+-  return NULL;
++  return total_size > 0 ? g_format_size (total_size) : NULL;
+ }
+ 
+ #ifdef HAVE_GMOBILE
+diff --git a/panels/system/about/cc-system-details-window.h b/panels/system/about/cc-system-details-window.h
+index d8dc90a..8734f4c 100644
+--- a/panels/system/about/cc-system-details-window.h
++++ b/panels/system/about/cc-system-details-window.h
+@@ -34,5 +34,6 @@ void                     luma_os_name_update_async      (GObject    *target,
+                                                          const char *property);
+ guint64                  get_ram_size_dmi               (void);
+ guint64                  get_ram_size_libgtop           (void);
++guint64                  get_primary_disk_size          (void);
+ char                    *get_primary_disk_info          (void);
+ G_END_DECLS
+diff --git a/shell/cc-luma-live-system.c b/shell/cc-luma-live-system.c
+index d55e48b..34bc39f 100644
+--- a/shell/cc-luma-live-system.c
++++ b/shell/cc-luma-live-system.c
+@@ -11,13 +11,14 @@
+ #include "panels/common/cc-hostname.h"
+ #include "panels/system/cc-systemd-service.h"
+ #include <glib/gi18n.h>
++#include <locale.h>
+ 
+ /* The about page's readers (panels/system/about/cc-system-details-window.c). */
+ char *get_cpu_info (void);
+ char *get_os_name (void);
+ guint64 get_ram_size_dmi (void);
+ guint64 get_ram_size_libgtop (void);
+-char *get_primary_disk_info (void);
++guint64 get_primary_disk_size (void);
+ char *info_cleanup (const char *input);
+ 
+ /* ── About: hostnamed + facts ──────────────────────────────────────────── */
+@@ -31,7 +32,7 @@ typedef struct {
+   gboolean ready;
+ } About;
+ 
+-typedef struct { char *cpu, *os, *disk, *build; guint64 ram, fs_size, fs_used; } Facts;
++typedef struct { char *cpu, *os, *build; guint64 ram, disk, fs_size, fs_used; } Facts;
+ 
+ static char *
+ prop (GDBusProxy *proxy, const char *name)
+@@ -150,7 +151,6 @@ facts_free (Facts *f)
+ {
+   g_free (f->cpu);
+   g_free (f->os);
+-  g_free (f->disk);
+   g_free (f->build);
+   g_free (f);
+ }
+@@ -163,7 +163,7 @@ facts_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+   f->os = get_os_name ();
+   f->ram = get_ram_size_dmi ();
+   if (!f->ram) f->ram = get_ram_size_libgtop ();
+-  f->disk = get_primary_disk_info ();
++  f->disk = get_primary_disk_size ();
+   /* get_os_image_version: IMAGE_VERSION, else BUILD_ID. */
+   f->build = g_get_os_info ("IMAGE_VERSION");
+   if (!f->build || !*f->build) { g_free (f->build); f->build = g_get_os_info ("BUILD_ID"); }
+@@ -178,6 +178,19 @@ facts_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+   g_task_return_pointer (task, f, (GDestroyNotify) facts_free);
+ }
+ 
++/* A size as the page shows it, and in English for Copy all: a bug report shouldn't say "31,1 GiB" or "512 Go". */
++static void
++publish_size (About *a, const char *key, const char *english_key, guint64 size, GFormatSizeFlags flags)
++{
++  g_autofree char *shown = size ? g_format_size_full (size, flags) : g_strdup ("");
++  locale_t c = newlocale (LC_ALL_MASK, "C", (locale_t) 0), before = uselocale (c);
++  g_autofree char *english = size ? g_format_size_full (size, flags) : g_strdup ("");
++  uselocale (before);
++  freelocale (c);
++  cc_luma_fixture_publish_string (a->model, english_key, english);
++  cc_luma_fixture_publish_string (a->model, key, shown);
++}
++
+ static void
+ facts_done (GObject *source, GAsyncResult *result, gpointer data)
+ {
+@@ -185,12 +198,11 @@ facts_done (GObject *source, GAsyncResult *result, gpointer data)
+   Facts *f = g_task_propagate_pointer (G_TASK (result), &error);
+   if (!f) return; /* cancelled */
+   About *a = data;
+-  g_autofree char *ram = f->ram ? g_format_size_full (f->ram, G_FORMAT_SIZE_IEC_UNITS) : g_strdup ("");
+   cc_luma_fixture_publish_string (a->model, "sys.cpu", f->cpu ? f->cpu : "");
+   cc_luma_fixture_publish_string (a->model, "sys.os", f->os ? f->os : "");
+   cc_luma_fixture_publish_string (a->model, "sys.build", f->build ? f->build : "");
+-  cc_luma_fixture_publish_string (a->model, "sys.mem", ram);
+-  cc_luma_fixture_publish_string (a->model, "sys.disk", f->disk ? f->disk : "");
++  publish_size (a, "sys.mem", "sys.en.mem", f->ram, G_FORMAT_SIZE_IEC_UNITS);
++  publish_size (a, "sys.disk", "sys.en.disk", f->disk, G_FORMAT_SIZE_DEFAULT);
+   if (f->fs_size)
+     {
+       g_autofree char *used = g_format_size (f->fs_used), *size = g_format_size (f->fs_size);
+@@ -207,7 +219,17 @@ static void
+ set_name_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+ {
+   cc_hostname_set_hostname (CC_HOSTNAME (source), data);
+-  g_task_return_boolean (task, TRUE);
++  /* A refusal only reaches the log there, so ask for the name the system has now. */
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, cancel, NULL);
++  g_autoptr (GVariant) reply = bus ? g_dbus_connection_call_sync (bus, "org.freedesktop.hostname1", "/org/freedesktop/hostname1",
++    "org.freedesktop.DBus.Properties", "Get", g_variant_new ("(ss)", "org.freedesktop.hostname1", "PrettyHostname"),
++    G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, -1, cancel, NULL) : NULL;
++  g_autoptr (GVariant) name = NULL;
++  if (reply) g_variant_get (reply, "(v)", &name);
++  if (name && g_variant_is_of_type (name, G_VARIANT_TYPE_STRING) && !g_str_equal (g_variant_get_string (name, NULL), data))
++    g_task_return_new_error_literal (task, G_IO_ERROR, G_IO_ERROR_FAILED, _("The name wasn’t changed"));
++  else
++    g_task_return_boolean (task, TRUE);
+ }
+ 
+ #define HOSTNAME_PERMISSION "org.freedesktop.hostname1.set-static-hostname"
+@@ -220,11 +242,21 @@ name_job_free (NameJob *job)
+   g_free (job);
+ }
+ 
++static void
++name_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  if (g_task_propagate_boolean (G_TASK (result), &error) || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  About *a = data;
++  cc_luma_fixture_report_write_error (a->model, error);
++  publish_host (a); /* show the name the system kept */
++}
++
+ static void
+ run_rename (gpointer data)
+ {
+   NameJob *job = data;
+-  g_autoptr (GTask) task = g_task_new (cc_hostname_get_default (), job->a->cancel, NULL, NULL);
++  g_autoptr (GTask) task = g_task_new (cc_hostname_get_default (), job->a->cancel, name_done, job->a);
+   g_task_set_task_data (task, g_strdup (job->name), g_free);
+   g_task_run_in_thread (task, set_name_thread);
+ }
+@@ -245,7 +277,7 @@ about_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "devName")) return FALSE;
+   if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_STRING)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Type a name"));
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, C_("Computer", "Type a name"));
+       return FALSE;
+     }
+   g_autofree char *name = g_strstrip (g_strdup (json_node_get_string (value)));
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 080a212..4c0f450 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -817,6 +817,23 @@ static void live_user (View *v)
+   cf_bt_wrap (bt_lead (v, g, NULL, remove, _("Choose whether their files stay"), _("Remove…"), TRUE, G_CALLBACK (live_remove_clicked), "cf-rmuser"));
+ }
+ 
++/* All of a row's value, on more lines if need be, rather than an end in … */
++static void whole_value (View *v, GtkWidget *row)
++{
++  GtkLabel *words = GTK_LABEL (gtk_widget_get_first_child (control_of (row)));
++  PangoAttrList *whole = pango_attr_list_new ();
++  pango_attr_list_insert (whole, pango_attr_insert_hyphens_new (FALSE));
++  gtk_label_set_attributes (words, whole);
++  pango_attr_list_unref (whole);
++  gtk_label_set_ellipsize (words, PANGO_ELLIPSIZE_NONE);
++  gtk_label_set_wrap (words, TRUE);
++  gtk_label_set_wrap_mode (words, PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_natural_wrap_mode (words, GTK_NATURAL_WRAP_NONE); /* one line where there's room for it */
++  /* On a phone a long value has its own line and starts it; beside the name it ends the row. */
++  gtk_label_set_xalign (words, v->phone ? 0 : 1);
++  if (!v->phone) gtk_label_set_justify (words, GTK_JUSTIFY_RIGHT);
++}
++
+ static void live_ssh (View *v)
+ {
+   gboolean on = cc_luma_view_flag (v, "ssh");
+@@ -829,17 +846,7 @@ static void live_ssh (View *v)
+   g_autofree char *command = g_strdup_printf ("ssh %s@%s%s", cc_luma_view_text (v, "sys.user"), host, strchr (host, '.') ? "" : ".local");
+   g = cf_group (v, _("Connect with"), NULL);
+   GtkWidget *row = cf_vl (v, g, _("Command"), command, NULL, TRUE, command, NULL);
+-  if (!v->phone) return;
+-  /* All of it, on two lines if need be: it's there to be typed. */
+-  GtkLabel *words = GTK_LABEL (gtk_widget_get_first_child (control_of (row)));
+-  PangoAttrList *whole = pango_attr_list_new ();
+-  pango_attr_list_insert (whole, pango_attr_insert_hyphens_new (FALSE));
+-  gtk_label_set_attributes (words, whole);
+-  pango_attr_list_unref (whole);
+-  gtk_label_set_ellipsize (words, PANGO_ELLIPSIZE_NONE);
+-  gtk_label_set_wrap (words, TRUE);
+-  gtk_label_set_wrap_mode (words, PANGO_WRAP_WORD_CHAR);
+-  gtk_label_set_xalign (words, 0);
++  if (v->phone) whole_value (v, row); /* it's there to be typed */
+ }
+ 
+ static void live_disks (GtkButton *b, View *v)
+@@ -852,13 +859,14 @@ static void live_disks (GtkButton *b, View *v)
+ static void live_vl (View *v, GtkBox *g, const char *title, const char *key, gboolean mono)
+ {
+   const char *value = cc_luma_view_text (v, key);
+-  if (*value) cf_vl (v, g, title, value, NULL, mono, NULL, NULL);
++  if (*value) whole_value (v, cf_vl (v, g, title, value, NULL, mono, NULL, NULL));
+ }
+ 
+ static void live_about (View *v)
+ {
+   const char *os = cc_luma_view_text (v, "sys.os"), *build = cc_luma_view_text (v, "sys.build");
+-  g_autofree char *meta = g_strdup_printf ("%s · %s", cc_luma_view_text (v, "devName"), os);
++  /* A phone's title has one short line under it; the system's name is right below. */
++  g_autofree char *meta = v->phone ? g_strdup (cc_luma_view_text (v, "devName")) : g_strdup_printf ("%s · %s", cc_luma_view_text (v, "devName"), os);
+   cf_header (v, _("About"), meta, NULL);
+   {
+     GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+@@ -897,19 +905,22 @@ static void live_about (View *v)
+ }
+ 
+ /* The facts panels/system/about's details window lists, in its order. */
+-static const struct { const char *label, *key; } live_facts[] = {
++static const struct { const char *label, *key, *english; /* for Copy all, where the page's words follow the language */ } live_facts[] = {
+   { N_("System"), "sys.os" }, { N_("Build"), "sys.build" }, { N_("Kernel"), "sys.kernel" }, { N_("Firmware"), "sys.fw" },
+-  { N_("Model"), "sys.model" }, { N_("Processor"), "sys.cpu" }, { N_("Memory"), "sys.mem" }, { N_("Graphics"), "sys.gpu" },
+-  { N_("Disk"), "sys.disk" },
++  { N_("Model"), "sys.model" }, { N_("Processor"), "sys.cpu" }, { N_("Memory"), "sys.mem", "sys.en.mem" }, { N_("Graphics"), "sys.gpu" },
++  { N_("Disk"), "sys.disk", "sys.en.disk" },
+ };
+ 
+ static void live_copy_clicked (GtkButton *b, View *v)
+ {
+-  /* The labels stay in English, as in GNOME's own report: the text goes into a bug report. */
++  /* All of it stays in English, as in GNOME's own report: the text goes into a bug report. */
+   g_autoptr (GString) text = g_string_new (NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (live_facts); i++)
+-    if (*cc_luma_view_text (v, live_facts[i].key))
+-      g_string_append_printf (text, "%s: %s\n", live_facts[i].label, cc_luma_view_text (v, live_facts[i].key));
++    {
++      const char *shown = cc_luma_view_text (v, live_facts[i].key);
++      const char *english = live_facts[i].english ? cc_luma_view_text (v, live_facts[i].english) : "";
++      if (*shown) g_string_append_printf (text, "%s: %s\n", live_facts[i].label, *english ? english : shown);
++    }
+   gdk_clipboard_set_text (gtk_widget_get_clipboard (v->root), text->str);
+   toast (v, _("System details copied"), "copied");
+ }
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index c821b31..5c65bc5 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2936,6 +2936,57 @@ static GtkWidget *find_class (GtkWidget *root, const char *name)
+   for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w)) { GtkWidget *found = find_class (w, name); if (found) return found; }
+   return NULL;
+ }
++static void copied (GObject *source, GAsyncResult *result, gpointer data)
++{
++  *(char **) data = gdk_clipboard_read_text_finish (GDK_CLIPBOARD (source), result, NULL);
++}
++static GtkWidget *label_with (GtkWidget *root, const char *text)
++{
++  if (GTK_IS_LABEL (root) && g_str_equal (gtk_label_get_text (GTK_LABEL (root)), text)) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w)) { GtkWidget *found = label_with (w, text); if (found) return found; }
++  return NULL;
++}
++/* About and System details: long names of parts are there to the end, and Copy all gives a report in English
++ * without the computer's name or the person's. */
++static void live_about (void)
++{
++  const char *gpus = "Mesa Intel® Graphics (RPL-P) · NVIDIA Corporation AD107M [GeForce RTX 4060 Max-Q / Mobile]";
++  const char *facts[][2] = { { "devName", "Studio computer" }, { "sys.host", "studio-computer" }, { "sys.user", "robin" },
++    { "sys.os", "Luma (Prairie, Nightly 20260923)" }, { "sys.build", "20260923.0" }, { "sys.kernel", "Linux 6.16.8" }, { "sys.fw", "" },
++    { "sys.model", "Example Notebook 14" }, { "sys.cpu", "Example Core 7 × 14" }, { "sys.mem", "31,1 GiB" }, { "sys.en.mem", "31.1 GiB" },
++    { "sys.gpu", gpus }, { "sys.disk", "512,1 GB" }, { "sys.en.disk", "512.1 GB" }, { "sys.storage", "215 GB used of 498 GB" } };
++  const char *pages[] = { "about", "about-sys" };
++  for (guint i = 0; i < 4; i++) {
++    int width = i & 1 ? 360 : 1180;
++    g_autoptr (JsonParser) parser = json_parser_new ();
++    g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++    g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++    cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++    for (guint n = 0; n < G_N_ELEMENTS (facts); n++) cc_luma_fixture_publish_string (model, facts[n][0], facts[n][1]);
++    g_autoptr (GError) error = NULL;
++    GtkWidget *window = gtk_window_new (), *view = cc_luma_view_new (model, pages[i / 2], &error);
++    g_assert_no_error (error);
++    gtk_window_set_child (GTK_WINDOW (window), view);
++    gtk_window_set_default_size (GTK_WINDOW (window), width, 900);
++    gtk_window_present (GTK_WINDOW (window)); wait_ms (200);
++    g_test_message ("%s, %d", pages[i / 2], width);
++    GtkWidget *value = label_with (view, gpus);
++    g_assert_nonnull (value);
++    g_assert_false (pango_layout_is_ellipsized (gtk_label_get_layout (GTK_LABEL (value))));
++    g_assert_cmpfloat (right_edge (value, window), <=, width);
++    if (i >= 2) {
++      g_autofree char *text = NULL;
++      g_assert_cmpint (pango_layout_get_line_count (gtk_label_get_layout (GTK_LABEL (label_with (view, "20260923.0")))), ==, 1);
++      g_signal_emit_by_name (find_name (view, "cf-copysys"), "clicked");
++      gdk_clipboard_read_text_async (gtk_widget_get_clipboard (view), NULL, copied, &text);
++      for (guint n = 0; n < 50 && !text; n++) wait_ms (20);
++      g_assert_cmpstr (text, ==, "System: Luma (Prairie, Nightly 20260923)\nBuild: 20260923.0\nKernel: Linux 6.16.8\n"
++        "Model: Example Notebook 14\nProcessor: Example Core 7 × 14\nMemory: 31.1 GiB\n"
++        "Graphics: Mesa Intel® Graphics (RPL-P) · NVIDIA Corporation AD107M [GeForce RTX 4060 Max-Q / Mobile]\nDisk: 512.1 GB\n");
++    }
++    gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  }
++}
+ /* Wellbeing: on a phone the whole week is on the page, today too; a very long day keeps to the chart; a limit and a
+  * break set elsewhere are words. */
+ static void live_wellbeing (void)
+@@ -3008,6 +3059,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/live-wellbeing", live_wellbeing);
+   g_test_add_func ("/settings/view/live-region-time", live_region_time);
+   g_test_add_func ("/settings/view/live-sharing", live_sharing);
++  g_test_add_func ("/settings/view/live-about", live_about);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);
+-- 
+2.51.0
+

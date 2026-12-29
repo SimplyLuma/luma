@@ -24,6 +24,8 @@ pub struct Peer {
     pub same_network: bool,
     /// The key came from the account's member bundle through Connect Sync (I-1), not from peers.json.
     pub member: bool,
+    /// It lets devices Hop in. False: it only told its key, to Hop from there to this one (offer with port 0).
+    pub hosts: bool,
 }
 
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
@@ -76,7 +78,7 @@ impl Directory {
     /// The sign-in ended: an answer still on its way changes nothing any more.
     pub fn close(&self) { self.now.lock().unwrap().over = true; }
     pub fn find(&self, device: &str) -> Option<Peer> {
-        self.list().into_iter().find(|p| p.device == device || p.name.eq_ignore_ascii_case(device))
+        self.list().into_iter().find(|p| p.hosts && (p.device == device || p.name.eq_ignore_ascii_case(device)))
     }
     pub fn by_key(&self, key: &[u8; 32]) -> Option<Peer> { self.list().into_iter().find(|p| &p.key == key) }
 
@@ -148,7 +150,7 @@ pub fn from_connect(json: &str) -> Result<Vec<Peer>, serde_json::Error> {
         let addrs: Vec<SocketAddr> = p.addresses.iter().filter_map(|a| a.parse::<std::net::IpAddr>().ok())
             .map(|ip| SocketAddr::new(ip, p.port)).collect();
         Some(Peer { device: p.device, name: p.name, class: if p.class.is_empty() { "computer".into() } else { p.class },
-                    addrs, key, same_network: p.same_network, member: true })
+                    addrs: if p.port == 0 { vec![] } else { addrs }, key, same_network: p.same_network, member: true, hosts: p.port != 0 })
     }).collect())
 }
 
@@ -161,7 +163,7 @@ pub fn from_file(text: &str) -> Vec<Peer> {
     let Ok(f) = serde_json::from_str::<F>(text) else { return vec![] };
     f.peers.into_iter().filter_map(|p| Some(Peer {
         addrs: vec![p.addr.parse().ok()?], key: unhex(&p.key)?.try_into().ok()?, device: p.device, name: p.name,
-        class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true, member: false,
+        class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true, member: false, hosts: true,
     })).collect()
 }
 
@@ -177,6 +179,12 @@ mod tests {
         assert_eq!(p[0].key.to_vec(), (0u8..32).collect::<Vec<_>>());
         assert_eq!(p[0].addrs[0].to_string(), "192.168.1.71:47130");
         assert!(!p[0].same_network);
+        // Its own incoming Hop is off: known by its key, never a place to Hop to.
+        let shown = super::from_connect(&j.replace("47130", "0")).unwrap();
+        assert!(!shown[0].hosts && shown[0].addrs.is_empty());
+        let d = super::Directory::default();
+        d.set(shown);
+        assert!(d.by_key(&p[0].key).is_some() && d.find("d1").is_none());
         let f = format!(r#"{{"peers":[{{"device":"d2","name":"Pi","addr":"192.168.1.228:47130","key":"{}"}},
                          {{"device":"bad","name":"x","addr":"nope","key":"00"}}]}}"#, super::hex(&[7u8; 32]));
         let p = super::from_file(&f);
@@ -195,7 +203,7 @@ mod tests {
         };
         let d = super::Directory::default();
         d.set(vec![super::Peer { device: "d1".into(), name: "Surface".into(), class: "computer".into(), addrs: vec![],
-                                 key: [1; 32], same_network: true, member: true }]);
+                                 key: [1; 32], same_network: true, member: true, hosts: true }]);
         let reload = Arc::new(tokio::sync::Notify::new());
         let admit = d.admit(reload.clone());
         assert!(admit(&[1; 32]));

@@ -172,8 +172,9 @@ def flatpak_bundle(path, size, digest):
         origin = bundle.get_origin()
         if origin: details["Update origin"] = origin
         details["Metadata source"] = "Flatpak bundle metadata"
+        details["Signature"] = "Not checked"
         return PackageReport(path, "flatpak", bundle.get_name(), "Flatpak application",
-            size, digest, bundle.get_arch(), "Signature verification occurs in the Flatpak transaction",
+            size, digest, bundle.get_arch(), "Signature: Not checked",
             "Per-user Flatpak installation", details=details)
     except (GLib.Error, ValueError, configparser.Error) as error:
         raise InstallerError(f"The Flatpak bundle could not be read: {error}") from error
@@ -199,7 +200,7 @@ def enrich(report):
             details["Packaged files"] = str(len(paths))
             details["System services in package"] = "\n".join(p for p in paths if p.endswith(".service")) or "None"
             launchers = [p for p in paths if p.startswith("/usr/share/applications/") and p.endswith(".desktop")]
-            if launchers:
+            if launchers and not report.signature.broken:
                 entry, icon = rpm_identity(report, launchers)
                 title = entry.get("name", title)
                 details["Embedded launchers"] = "\n".join(launchers)
@@ -209,6 +210,7 @@ def enrich(report):
         if value.returncode == 0: version = value.stdout.strip()
         publisher = details.get("Maintainer", "")
         details["Metadata source"] = "Debian control file"
+        details["Signature"] = "Not checked"
     elif report.kind == "snap":
         value = _run(["unsquashfs", "-cat", str(report.path), "meta/snap.yaml"])
         if value.returncode == 0:
@@ -225,6 +227,7 @@ def enrich(report):
                            if isinstance(item, dict) and item.get("daemon")]
                 details["Declared daemons"] = "\n".join(daemons) or "None"
             details["Metadata source"] = "meta/snap.yaml inside the package"
+            details["Signature"] = "Not checked"
     elif report.kind in {"flatpak", "flatpakref"}:
         runtime = details.get("Runtime")
         if runtime:
@@ -256,7 +259,7 @@ def enrich(report):
                     version = parser.get("Desktop Entry", "X-AppImage-Version", fallback="")
                     details["Embedded launcher"] = entry
         details["Metadata source"] = "ELF header and embedded desktop entry; package content was not executed"
-        details["Publisher signature"] = "Not verified by the installed inspector"
+        details["Signature"] = "Not checked"
         details["Embedded update information"] = "Not read by the installed inspector"
     return replace(report, title=title, version=version, publisher=publisher, icon=icon, details=details)
 
@@ -271,7 +274,7 @@ def compatibility_report(path, kind, size, digest):
             details = {"Metadata source": "Luma Android archive inspector", "Package kind": value.package_format,
                        "Native processors": ", ".join(value.native_abis) or "No native libraries declared",
                        "Processor compatibility": processor_summary(value.native_abis),
-                       "Signature": "Android verifies the signature during installation",
+                       "Signature": "Android checks it when it installs. It doesn’t say who made the app",
                        "Permissions": "Manifest permission details are unavailable from this inspector"}
             title, icon, version = value.display_name, "application-x-executable", ""
             notice = architecture_notice(value.native_abis)
@@ -303,8 +306,8 @@ def compatibility_report(path, kind, size, digest):
         supported, message = host_supports(value, platform.machine().lower(), fex_available=fex.available())
         if not supported: raise InstallerError(message)
         details = {"Metadata source": "Luma Relay PE/MSI inspector", "Processor": value.processor,
-                   "Signature": "Certificate table present; signer not verified" if value.authenticode_present
-                                else "No certificate table detected by the inspector",
+                   "Signature": "Has one, not checked" if value.authenticode_present
+                                else "None",
                    "Permissions": "Not declared — Windows programs do not say",
                    "Updates": "Not declared — the program may have its own updater"}
         return PackageReport(path, kind, path.stem, "Windows application", size, digest,

@@ -21,11 +21,10 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 HERE = Path(__file__).resolve().parent
-# The package's %check has tests/ beside power-guard/; the repository keeps it in src/.
-GUARD = Path(os.environ.get("LUMA_POWER_GUARD") or next(
-    (p for p in (HERE.parent / "power-guard" / "luma-vitals-power-guard",
-                 HERE.parents[1] / "src" / "luma-vitals" / "power-guard" / "luma-vitals-power-guard")
-     if p.is_file()), HERE.parent / "power-guard" / "luma-vitals-power-guard"))
+# The build names the program (LUMA_POWER_GUARD); by hand it is cargo's, linked under the name of the guard.
+GUARD = Path(os.environ.get("LUMA_POWER_GUARD") or HERE.parents[1] / "src/luma-guards/target/release/luma-vitals-power-guard")
+# The Python guard and the native one (src/luma-guards) are held to the same tests.
+RUN = [sys.executable] if GUARD.is_file() and GUARD.read_bytes()[:2] == b"#!" else []
 FAKE = HERE / "fake_power_bus.py"
 PPD = ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles")
 LEGACY = ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")
@@ -74,7 +73,7 @@ class PowerGuardTest(unittest.TestCase):
                    LUMA_VITALS_LOG="stderr", LUMA_POWER_GUARD_FLOOR_SECONDS="1",
                    LUMA_POWER_GUARD_SYSFS=str(self.tmp / "power_supply"))
         with open(self.guard_log, "a") as log:
-            self.guard = subprocess.Popen([sys.executable, str(GUARD)], env=env,
+            self.guard = subprocess.Popen([*RUN, str(GUARD)], env=env,
                                           stderr=log, stdout=subprocess.DEVNULL)
         self.wait_log("Checked (started)")
 

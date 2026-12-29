@@ -22,7 +22,7 @@
     },
     {
       "source": "artwork/icon-family-r42/calendar.svg",
-      "sha256": "8ad10af2947db3b384f96ec54d03b33666acac098b5b3739e963a449db0dfcbb",
+      "sha256": "e468897cf9699d85b4f526bbfce10cbed2de184d92866135af32d02b5c8ac610",
       "aliases": [
         "luma-v3-calendar",
         "org.projectluma.Calendar",

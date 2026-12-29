@@ -309,6 +309,22 @@ class DbusActivatedSettings(unittest.TestCase):
         self.assertEqual(callers.sandbox_reason(found), "")
         self.assertEqual(self.ask(":1.317"), ("", "", self.child.pid))
 
+    def test_usr_laid_over_while_it_runs(self) -> None:
+        """A Mod or Android added without a restart: the same program has another inode at its path. Other bytes there, or a
+        file somebody else could write, are still refused."""
+        moved = self.program.with_name("before")
+        self.program.rename(moved)
+        shutil.copy2(moved, self.program)
+        real = self.facts
+        self.facts = lambda pid, proc=callers.PROC: {**real(pid, proc), "exe": str(self.program)}
+        self.assertEqual(self.ask(":1.317"), ("", "", self.child.pid))
+        self.program.chmod(0o775)
+        self.assertNotEqual(self.ask(":1.317")[0], "")
+        self.program.chmod(0o755)
+        with self.program.open("r+b") as file:
+            file.write(b"other")
+        self.assertNotEqual(self.ask(":1.317")[0], "")
+
     def test_the_same_program_without_the_name_is_refused(self) -> None:
         self.assertEqual(self.ask(":1.99")[:2], ("not_trusted", "does not own org.gnome.Settings"))
         self.assertEqual(self.ask("")[:2], ("not_trusted", "does not own org.gnome.Settings"))

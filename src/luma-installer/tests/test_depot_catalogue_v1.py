@@ -221,6 +221,12 @@ class MergeTests(Base):
         self.assertIs(merged.find('com.example.Hello'), hello)
         self.assertTrue(merged.verified)
 
+    def test_only_a_developer_the_catalogue_verified_is_called_verified(self):
+        self.keep([app('com.example.Hello'),
+                   app('com.example.New', developer={'id': 'dev_new', 'name': 'Studio', 'verified': False})])
+        merged = v1.merge(base_catalog())
+        self.assertEqual([merged.find(name).tier for name in ('com.example.Hello', 'com.example.New')], ['verified', ''])
+
     def test_local_and_current_catalogue_carry_third_party_apps(self):
         self.keep([app('com.example.Hello')])
         with mock.patch.object(depot_catalog, '_local_first_party', return_value=base_catalog()):

@@ -23,12 +23,18 @@ PROVIDER_RECIPES = {
     for name in ('gtk4', 'libadwaita', 'luma-developer-platform', 'figtree-fonts')
 }
 
+# Held to the service that receives files in their own %check (tests/who_can_send.py there).
+ALSO = {
+    'gnome-control-center': ('src/luma-nearby-hand/',),
+    'gnome-shell': ('src/luma-nearby-hand/', 'src/luma-shell-presentation/nearbyModel.js'),
+}
+
 def select(paths):
     if any(p in SHARED_FILES or p in PROVIDER_RECIPES or p.startswith(SHARED_PREFIXES) for p in paths):
         return COMPONENTS.copy()
     return [component for component in COMPONENTS if any(
         p in {f'scripts/packages/build-{component}.sh', f'scripts/packages/check-{component}-rpm.sh'}
-        or p.startswith((f'patches/{component}/', f'tests/{component}/'))
+        or p.startswith((f'patches/{component}/', f'tests/{component}/', *ALSO.get(component, ())))
         for p in paths)]
 
 def main():
