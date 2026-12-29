@@ -52,6 +52,8 @@ python3 known/build-relay-known.py database known/installers.tsv.xz known.db
 # Runs inside Wine on x86; luma-wine (ARM) does this itself.
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
   windows/luma-start.c -o luma-start.exe -lkernel32 -ladvapi32
+x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
+  windows/powershell.c -o powershell.exe -lkernel32
 
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_relay
@@ -59,6 +61,7 @@ install -m 0644 luma_relay/*.py %{buildroot}%{python3_sitelib}/luma_relay/
 install -D -m 0644 -t %{buildroot}%{_datadir}/luma-relay/fonts faces/*.ttf
 install -D -m 0644 known.db %{buildroot}%{_datadir}/luma-relay/known.db
 install -D -m 0644 luma-start.exe %{buildroot}%{_datadir}/luma-relay/windows/luma-start.exe
+install -D -m 0644 powershell.exe %{buildroot}%{_datadir}/luma-relay/windows/powershell.exe
 install -D -m 0755 bin/luma-relay %{buildroot}%{_bindir}/luma-relay
 install -D -m 0755 bin/luma-relay-installer %{buildroot}%{_bindir}/luma-relay-installer
 install -D -m 0755 bin/luma-relay-settings %{buildroot}%{_bindir}/luma-relay-settings

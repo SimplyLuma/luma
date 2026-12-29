@@ -267,6 +267,8 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
+#: Answers installers that ask PowerShell something (windows/powershell.c). On ARM luma-wine's own does.
+POWERSHELL = Path("/usr/share/luma-relay/windows/powershell.exe")
 #: What Wine lists beside a file dialog and nobody looks for there: "/", its trash, its control panel.
 _NOT_LISTED = tuple(f"Explorer\\\\{place}\\\\Namespace\\\\{{{name}}}" for place, name in (
     ("Desktop", "9D20AAE8-0625-44B0-9CA7-71889C2254D9"), ("Desktop", "645FF040-5081-101B-9F08-00AA002F954E"),
@@ -278,6 +280,11 @@ def _tidy(prefix: Path) -> None:
     path = prefix / "system.reg"
     text = path.read_text(encoding="utf-8", errors="surrogateescape")
     path.write_text(without_sections(text, _NOT_LISTED), encoding="utf-8", errors="surrogateescape")
+    if POWERSHELL.is_file():
+        for folder in SYSTEM_FOLDERS:
+            place = prefix / "drive_c/windows" / folder / "WindowsPowerShell/v1.0"
+            if place.is_dir() and not place.is_symlink():
+                _link(place, "powershell.exe", POWERSHELL)
 
 
 def takes_longer(root: Path) -> bool:

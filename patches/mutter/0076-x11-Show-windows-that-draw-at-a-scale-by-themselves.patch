@@ -494,10 +494,18 @@ index 2e2f7ad..f62fbb4 100644
  meta_xwayland_get_x11_ui_scaling_factor (MetaXWaylandManager *manager)
  {
 diff --git a/src/wayland/meta-xwayland.h b/src/wayland/meta-xwayland.h
-index ed8540a..2c8a571 100644
+index ed8540a..c0d1590 100644
 --- a/src/wayland/meta-xwayland.h
 +++ b/src/wayland/meta-xwayland.h
-@@ -47,6 +47,13 @@ gboolean meta_xwayland_signal (MetaXWaylandManager  *manager,
+@@ -25,6 +25,7 @@
+ #include <glib.h>
+ 
+ #include "core/util-private.h"
++#include "meta/meta-x11-display.h"
+ #include "meta/types.h"
+ #include "wayland/meta-wayland-types.h"
+ 
+@@ -47,6 +48,13 @@ gboolean meta_xwayland_signal (MetaXWaylandManager  *manager,
  
  int meta_xwayland_get_effective_scale (MetaXWaylandManager *manager);
  

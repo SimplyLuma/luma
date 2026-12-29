@@ -368,9 +368,9 @@ class Versions(Files):
         self.enterContext(mock.patch.object(engine.known, "plan", return_value=engine.known.Plan(("/S",), "https://ink.example")))
         self.relay = engine.WineEngine(load_config(self.folder / "none"))
 
-    def install(self, version, programs, name="Ink"):
+    def install(self, version, programs, name="Ink", publisher="Ada Ltd"):
         path = self.folder / f"ink-{version}-setup.exe"; path.write_bytes(program(body=version.encode()))
-        found = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install", name=name, publisher="Ada Ltd")
+        found = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install", name=name, publisher=publisher)
 
         def run(_self, root, _command, *_more):
             for title, file in programs.items():
@@ -409,6 +409,11 @@ class Versions(Files):
         self.assertFalse(new["network"], "what the person set stays")
         self.assertEqual(list(self.launchers()), ["Ink"])
         self.assertNotEqual(self.install("3", {"Pen": "pen.exe"}, name="Pen")["app_id"], old["app_id"])
+
+    def test_a_maker_who_gives_no_name_is_nobody_else(self):
+        one, two = (self.install(version, {"Ink": "ink.exe"}, publisher="") for version in "12")
+        self.assertEqual(one["app_id"], two["app_id"])
+        self.assertNotEqual(self.install("3", {"Ink": "ink.exe"})["app_id"], one["app_id"])
 
     def test_not_while_the_old_version_is_open(self):
         old = self.install("1", {"Ink": "ink.exe"})

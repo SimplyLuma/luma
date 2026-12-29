@@ -78,7 +78,7 @@ def same_program(package: WindowsPackage) -> str:
     program in Applications, with its settings, and still in the Dock.
     """
     portable = package.suggested_action == "open"
-    name = known.called(package.name, package.publisher or package.maker or "-")
+    name = known.called(package.name, package.publisher or package.maker or "unnamed")
     if not name or (capsule_root(_app_id(package)) / "manifest.json").exists():
         return ""
     for manifest in sorted(list_manifests(), key=lambda item: not item.get("kept", True)):
@@ -496,7 +496,7 @@ class WineEngine:
             "installed_at": datetime.now(timezone.utc).isoformat(),
             "executable": executable,
             "arguments": program.get("arguments", ""),
-            "called": known.called(package.name, package.publisher or package.maker or "-"),
+            "called": known.called(package.name, package.publisher or package.maker or "unnamed"),
             "entries": self._entries(app_id, root, program.get("others", [])),
             "dotnet": package.dotnet_metadata_present,
             "network": network,
@@ -543,7 +543,7 @@ class WineEngine:
             manifest = {
                 "app_id": app_id, "name": package.name or _display_name(package.filename),
                 "platform": "windows", "engine": "wine", "processor": package.processor,
-                "called": known.called(package.name, package.publisher or package.maker or "-"),
+                "called": known.called(package.name, package.publisher or package.maker or "unnamed"),
                 "source_name": package.filename, "source_path": str(path), "source_sha256": package.sha256,
                 "source_authenticode_present": package.authenticode_present,
                 "installed_at": datetime.now(timezone.utc).isoformat(),
