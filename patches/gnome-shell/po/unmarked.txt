@@ -250,3 +250,6 @@ user-icon poster-avatar
 user-icon prairie-login-avatar
 uses an opaque light fallback for translucent inaccessible paths
 your other device
+Your Luma password changed
+Signed out here
+Sign in again with the new one. Everything on this device stays.

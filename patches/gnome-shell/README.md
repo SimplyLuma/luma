@@ -1539,3 +1539,7 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0485-connect-sync-a-changed-password-is-not-a-removal.patch`: a device that
+the Hub signed out because the account's password changed (attention
+`revoked`, `why` `password`) says that, instead of "Removed from Sync".
