@@ -153,10 +153,10 @@ class DesktopGallery(Gtk.Widget):
 
     def __init__(self, items: list[Item], current: str, *, live: bool, use: Callable[[str], None],
                  look: Callable[[str | None], None] = lambda _name: None,
-                 get: Callable[[str], None] = lambda _name: None, motion: M = M()) -> None:
+                 get: Callable[[str], None] = lambda _name: None, keep: Callable[[], None] = lambda: None, motion: M = M()) -> None:
         super().__init__(focusable=False, overflow=Gtk.Overflow.HIDDEN)
         self.items, self.live, self.m = items, live, motion
-        self._use, self._look, self._get = use, look, get
+        self._use, self._look, self._get, self._keep = use, look, get, keep
         self.here = self.front = next((i for i, item in enumerate(items) if item.name == current), 0)
         self.pictures: dict[str, Gdk.Texture] = {}
         self.soft: dict[str, Gdk.Texture] = {}
@@ -166,7 +166,8 @@ class DesktopGallery(Gtk.Widget):
         self.chosen: int | None = None
         self.chosen_at = self.ready_at = 0.0
         self.told_grown = False
-        self.once = False  # only the first change signs out: see _say
+        # only the first change signs out, and not even that one when it waits for the next sign-in
+        self.once = self.prepared = False
         self.progress: float | None = None
         self.trouble = ""
         self._looking: str | None = None
@@ -185,7 +186,7 @@ class DesktopGallery(Gtk.Widget):
         self.act = Gtk.Button(css_classes=["lg-act"], visible=False)
         self.act.connect("clicked", lambda _b: self._act())
         self.back = Gtk.Button(label="Not now", css_classes=["lg-back"], visible=False)
-        self.back.connect("clicked", lambda _b: self.browse(self.here))
+        self.back.connect("clicked", lambda _b: self._later())
         self.words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER)
         buttons = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, css_classes=["lg-buttons"])
         for child in (self.title, self.line, buttons):
@@ -277,6 +278,23 @@ class DesktopGallery(Gtk.Widget):
         elif self.front != index:
             self.browse(index)
             self.act.grab_focus()
+
+    def _can_wait(self) -> bool:
+        item = self.items[self.front]
+        return self.once and not self.prepared and item.state == READY and not item.signs_out
+
+    def _later(self) -> None:
+        if self._can_wait():
+            self._keep()
+        else:
+            self.browse(self.here)
+
+    def was_prepared(self, error: str = "") -> None:
+        """From the next sign-in on the apps stay open; `error` where that can't be."""
+        self.prepared, self.trouble = not error, error
+        if not error and self.front != self.here:
+            self.trouble = f"Ready. After your next sign-in, open this again and choose {self.items[self.front].title}: your apps stay open."
+        self._say()
 
     def _act(self) -> None:
         item = self.items[self.front]
@@ -403,9 +421,10 @@ class DesktopGallery(Gtk.Widget):
                 act = f"Use {item.title}"
             else:
                 act = "Sign out and switch"
-                line = f"To change to {item.title}, you sign out and in again. Your apps will close."
+                line = "You sign out and in again for this one. Your apps will close, so save your work first."
                 if self.once and not item.signs_out:
-                    line = "This first time you sign out and in again, and your apps will close. After that, they stay open."
+                    line = "From your next sign-in on, your apps stay open. To switch now they close: save your work first." \
+                        if self.prepared else "Now, your apps close: save your work first. From your next sign-in on, they stay open."
         elif not self.live and len(self.items) > 1:
             line = f"{here.line} You’re using it now."
         self.title.set_label(title)
@@ -414,6 +433,7 @@ class DesktopGallery(Gtk.Widget):
         self.act.set_visible(bool(act))
         self.act.set_label(act or " ")
         self.back.set_visible(back and bool(act))
+        self.back.set_label("Next sign-in" if self._can_wait() else "Not now")
         for i, card in enumerate(self.cards):
             state = "in use" if i == self.here else self.items[i].note if self.items[i].state != READY else ""
             card.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],

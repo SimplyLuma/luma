@@ -615,7 +615,9 @@ def session_desktops(scope_procs: Path) -> tuple[set[str], set[str]]:
             continue
         for entry in environment:
             key, _sep, value = entry.partition(b"=")
-            if key == b"XDG_SESSION_DESKTOP" and value:
+            if key == b"LUMA_DESK" and value:  # luma-hold runs it, under a name of its own
+                session.add("luma-hold/" + value.decode("utf-8", "replace").casefold())
+            elif key == b"XDG_SESSION_DESKTOP" and value:
                 session.add(value.decode("utf-8", "replace").casefold())
             elif key == b"XDG_CURRENT_DESKTOP" and value:
                 current |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
@@ -627,6 +629,8 @@ def desktop_sessions(manifest: dict) -> list[str]:
     stems, declared = desktop_keys(manifest)
     if not stems and not declared:
         return []
+    from . import sessions
+    stems = stems | {"luma-hold/" + sessions.HELD.get(str(manifest.get("name", "")), "-")}
     listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
     ids = [line.split()[0] for line in listed.splitlines() if line.split()]
     if not ids:

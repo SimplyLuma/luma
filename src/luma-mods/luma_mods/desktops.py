@@ -328,3 +328,7 @@ class DesktopsClient:
         """The next sign-in is NAME ("prairie" or a turned-on desktop), and this session ends."""
         from gi.repository import GLib
         self._call("UseDesktop", GLib.Variant("(s)", (name,)), reply, returns="()")
+
+    def keep_apps(self, reply: Reply) -> None:
+        """From the next sign-in on, desktops change under open apps. This session goes on as it is."""
+        self._call("KeepApps", None, reply, returns="()")
