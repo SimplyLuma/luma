@@ -1582,8 +1582,9 @@ screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
 
 `0492-the-dash-in-the-first-frame.patch`: the Dash is measured, placed and shown
-in one go when the start-up is complete (`shelf.js` `_presentAtOnce`), before
-the first frame. Before, its width was measured in an idle source and it was
+in one go before the first frame, while a thread reads the wallpaper (`layout.js`
+calls `shelf.js` `prepareFirstFrame`); `_presentAtOnce` makes good what changed
+until the start-up is complete. Before, its width was measured in an idle source and it was
 shown after four equal looks, a second after the desktop on a slow computer.
 Layouts asked for during the start-up wait for that one. Status icons that need
 a service (network, sound, battery, Bluetooth) keep an empty cell from the
