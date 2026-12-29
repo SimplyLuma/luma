@@ -6413,3 +6413,19 @@ msgstr "Zaloguj się…"
 #: shell/cc-luma-view-sync.c
 msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
 msgstr "Jeśli to urządzenie jest na liście na drugim urządzeniu, usuń je tam, a potem włącz synchronizację."
+
+#: shell/cc-luma-view-sync.c
+msgid "Not kept yet · the only way back if you lose every device"
+msgstr "Jeszcze niezachowany · jedyny sposób na odzyskanie danych, gdy stracisz wszystkie urządzenia"
+
+#: shell/cc-luma-view-sync.c
+msgid "You haven’t kept your recovery key yet. Without it, what you synced can’t come back once your devices are gone."
+msgstr "Nie masz jeszcze zachowanego klucza odzyskiwania. Bez niego zsynchronizowanych danych nie da się przywrócić, gdy zabraknie Twoich urządzeń."
+
+#: shell/cc-luma-said.c
+msgid "That key was replaced by a newer one. Show it again"
+msgstr "Ten klucz zastąpiono nowszym. Pokaż go ponownie"
+
+#: shell/cc-luma-view-sync.c
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away."
+msgstr "Jeśli stracisz wszystkie urządzenia, tylko te 24 słowa pozwolą odzyskać zsynchronizowane dane. Luma nigdy ich nie widzi. Jeśli wcześniej zapisano inne słowa, wyrzuć je."

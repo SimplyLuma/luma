@@ -176,9 +176,11 @@ class WatcherTest(unittest.TestCase):
         self.watcher.interval = 30                                  # only the monitor can make it look
         thread = threading.Thread(target=self.watcher.run, daemon=True)
         thread.start()
-        time.sleep(0.5)
+        ready = time.monotonic() + 30                               # a busy machine needs its time for the monitors
+        while time.monotonic() < ready and not (self.watcher._loop is not None and self.watcher._loop.is_running()):
+            time.sleep(0.05)
         self.instance("999", "org.example.Editor", alive=False)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline and "org.example.Editor" not in self.watcher.last_running:
             time.sleep(0.05)
         self.watcher.stop()

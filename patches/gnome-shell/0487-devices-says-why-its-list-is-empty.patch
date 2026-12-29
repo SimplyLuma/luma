@@ -1,0 +1,267 @@
+From 4fea3c6c18f756ce8fe8e7789b467cbba838aa44 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 18:14:20 -0600
+Subject: [PATCH] Devices says why its list is empty, and Turn On is right
+ there
+
+With Connect Sync off no other device is known, and the pill wasn't there at
+all. Now it is, and the page says so with Turn On (Luma Connect's page asks
+what should follow; on a system with an older Luma Connect, Settings opens).
+While this computer lets nobody in, a line over the list says that the other
+devices can't use it yet; Turn On asks for the administrator's password.
+Either line can be closed and stays closed on this device, in the file
+LumaUI's OffHere keeps for the apps.
+---
+ js/ui/lumaHop.js | 143 ++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 134 insertions(+), 9 deletions(-)
+
+diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
+index 6f56142..25829b9 100644
+--- a/js/ui/lumaHop.js
++++ b/js/ui/lumaHop.js
+@@ -48,6 +48,7 @@ const SYNC = {
+     name: 'org.projectluma.ConnectSync1', path: '/org/projectluma/ConnectSync1',
+     iface: 'org.projectluma.ConnectSync1',
+ };
++const HOP_AUTH = {name: 'org.projectluma.HopAuth1', path: '/org/projectluma/HopAuth1', iface: 'org.projectluma.HopAuth1'};
+ const BEAM = {name: 'org.projectluma.Beam1', path: '/org/projectluma/Beam1', iface: 'org.projectluma.Beam1'};
+ const CONNECT_ICON = 'org.projectluma.Connect';
+ // The host indicator outranks every other status in the lip.
+@@ -61,7 +62,7 @@ const GLYPHS = {
+     laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
+     smartphone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
+     hop: 'luma-hop-screen-share-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
+-    beam: 'luma-cast-symbolic', cloud: 'lumaui-cloud-symbolic', house: 'lumaui-house-symbolic',
++    beam: 'luma-cast-symbolic', cloud: 'lumaui-cloud-symbolic', off: 'lumaui-cloud-off-symbolic', house: 'lumaui-house-symbolic',
+     eye: 'lumaui-eye-symbolic', devices: 'lumaui-monitor-smartphone-symbolic',
+ };
+ const CLASS_GLYPH = {
+@@ -226,6 +227,44 @@ function syncNote(state) {
+     return null;
+ }
+ 
++// Lines a person closed, each kept closed on this device (LumaUI's OffHere writes the same file for the apps).
++const closedFile = () => GLib.build_filenamev([GLib.get_user_state_dir(), 'luma-off-here.json']);
++function closedLines() {
++    try {
++        const list = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(closedFile())[1]));
++        return Array.isArray(list) ? list : [];
++    } catch {
++        return [];
++    }
++}
++function closeLine(id) {
++    try {
++        GLib.mkdir_with_parents(GLib.get_user_state_dir(), 0o700);
++        GLib.file_set_contents(closedFile(), JSON.stringify([...new Set([...closedLines(), id])].sort()));
++    } catch (e) {
++        log(`could not keep the line closed: ${e.message}`);
++    }
++}
++
++// Why the list is empty, or what is missing on this side of it, with the button that changes it. Sync off: no device is
++// known at all. Hop off here: the others don't list this computer; it can only be turned on at the computer itself.
++// lets: this computer lets the person's other devices in (null where it can't, or nobody knows).
++export function devicesNote(state, lets, devices, where, closed) {
++    if (state?.state === 'joining') {
++        return {id: null, glyph: 'cloud', title: _('Say yes on another device'), line: _('This device isn’t syncing yet'),
++            verb: 'connect', label: _('Show Code')};
++    }
++    if (state?.state === 'off' && !closed.includes('devices')) {
++        return {id: 'devices', glyph: 'off', title: _('Sync is off'), line: _('Turn it on to see your other devices'),
++            verb: 'connect', label: _('Turn On')};
++    }
++    if (lets === false && devices.length && where !== 'phone' && where !== 'tv' && !closed.includes('hop')) {
++        return {id: 'hop', glyph: where === 'tablet' ? 'tablet' : 'laptop', title: where === 'tablet' ? _('This tablet') : _('This computer'),
++            line: _('Your other devices can’t use it yet'), verb: 'let-in', label: _('Turn On')};
++    }
++    return null;
++}
++
+ export class Hop extends Signals.EventEmitter {
+     constructor() {
+         super();
+@@ -238,6 +277,8 @@ export class Hop extends Signals.EventEmitter {
+         this._screens = new Map();
+         // Why Connect Sync waits ("Sync paused until 14:29", "Offline"), or null.
+         this.syncNote = null;
++        // Why the list is empty or short (devicesNote), or null.
++        this.note = null;
+         this._approvals = new Map();
+ 
+         this._sync = new Bus(SYNC, () => this._queue(), () => {
+@@ -312,7 +353,7 @@ export class Hop extends Signals.EventEmitter {
+ 
+     async _refresh() {
+         const serial = this._serial = (this._serial ?? 0) + 1;
+-        const [members, glidePeers, hopPeers, screens, state] = await Promise.all([
++        const [members, glidePeers, hopPeers, screens, state, lets] = await Promise.all([
+             this._sync.present ? this._sync.json('ListDevices').catch(e => {
+                 log(`ListDevices: ${e.message}`);
+                 return null;
+@@ -327,6 +368,7 @@ export class Hop extends Signals.EventEmitter {
+                 return [];
+             }) : [],
+             this._sync.present ? this._sync.json('GetState').catch(() => null) : null,
++            this._sync.present && this._hop.present ? this._letsIn() : null,
+         ]);
+         if (serial !== this._serial)
+             return;
+@@ -337,6 +379,8 @@ export class Hop extends Signals.EventEmitter {
+         if (glidePeers)
+             this._glidePeers = glidePeers;
+         this.syncNote = syncNote(state);
++        this._state = state;
++        this._lets = lets;
+         this._hopPeers = hopPeers;
+         this._screens = new Map((screens ?? [])
+             .filter(s => s.trust === 'mine' && s.verified && s.available !== false && s.id)
+@@ -376,9 +420,35 @@ export class Hop extends Signals.EventEmitter {
+             // Reachable first, then nearby, then the one seen most recently.
+             .sort((a, b) => (b.reachable - a.reachable) || (b.near - a.near) || (b.lastSync - a.lastSync) ||
+                 a.name.localeCompare(b.name));
++        this.note = this._sync.present ? devicesNote(this._state, this._lets, this.devices, posture(), closedLines()) : null;
+         this.emit('changed');
+     }
+ 
++    async _letsIn() {
++        try {
++            const reply = await Gio.DBus.system.call(HOP_AUTH.name, HOP_AUTH.path, 'org.freedesktop.DBus.Properties', 'Get',
++                new GLib.Variant('(ss)', [HOP_AUTH.iface, 'Enabled']), new GLib.VariantType('(v)'), Gio.DBusCallFlags.NONE, 5000, null);
++            return reply.recursiveUnpack()[0] === true;
++        } catch {
++            return null;
++        }
++    }
++
++    // The note's own button. Sync: Luma Connect's page, which asks what should follow. Hop: this computer's
++    // administrator password (polkit) and nothing else; cancelled, it stays off and the line stays.
++    async answerNote(answer, note = this.note) {
++        if (answer === 'close') {
++            closeLine(note.id);
++        } else if (note.verb === 'connect') {
++            const token = global.create_app_launch_context(global.get_current_time(), -1).get_startup_notify_id(null, []) ?? '';
++            await this._sync.call('OpenConnect', new GLib.Variant('(s)', [token])).catch(e => log(`Luma Connect: ${e.message}`));
++        } else {
++            await Gio.DBus.system.call(HOP_AUTH.name, HOP_AUTH.path, HOP_AUTH.iface, 'SetEnabled', new GLib.Variant('(b)', [true]), null,
++                Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 120000, null).catch(e => log(`Hop stays off: ${e.message}`));
++        }
++        this._queue();
++    }
++
+     get available() {
+         return this._hop.present;
+     }
+@@ -702,15 +772,61 @@ class DeviceItem extends QuickSheetRow {
+     }
+ });
+ 
++// The note over the list: a row of the list that is open, with its answers where a device has its verbs.
++const NoteItem = GObject.registerClass(
++class NoteItem extends QuickSheetRow {
++    constructor(toggle) {
++        super({style_class: 'luma-hop-device luma-hop-open luma-hop-note', reactive: false, can_focus: false});
++        this._toggle = toggle;
++        this._dot.hide();
++        this.verbs = new PopupMenu.PopupBaseMenuItem({style_class: 'luma-hop-verbs-item luma-hop-open', reactive: false, can_focus: false});
++        this._verbs = new St.BoxLayout({style_class: 'luma-hop-verbs', x_expand: true});
++        this._verbs.layout_manager.homogeneous = true;
++        this.verbs.add_child(this._verbs);
++    }
++
++    update(note) {
++        const said = JSON.stringify(note);
++        if (said === this._said)
++            return;
++        this._said = said;
++        this.setIcon(GLYPHS[note.glyph]);
++        this.setTitle(note.title);
++        this.setState(note.line);
++        this.accessible_name = `${note.title}, ${note.line}`;
++        this._verbs.destroy_all_children();
++        for (const [answer, words] of [['do', note.label], ...note.id ? [['close', _('Close')]] : []]) {
++            const button = new St.Button({
++                style_class: `luma-hop-verb${answer === 'do' ? ' luma-hop-key' : ''}`, label: words,
++                can_focus: true, x_expand: true, accessible_name: `${words}, ${note.title}`,
++            });
++            button.connect('clicked', () => this._toggle.answerNote(answer, note));
++            this._verbs.add_child(button);
++        }
++    }
++});
++
+ // One list of the devices: the Quick Options page's, or the phone drawer's.
+ class DeviceList {
+     constructor(toggle, section) {
+         this._toggle = toggle;
+         this.section = section;
+         this.items = new Map();
++        this._note = null;
+     }
+ 
+-    sync(devices, openDevice) {
++    sync(devices, openDevice, note) {
++        if (note && !this._note) {
++            this._note = new NoteItem(this._toggle);
++            this.section.addMenuItem(this._note, 0);
++            this.section.addMenuItem(this._note.verbs, 1);
++        } else if (!note && this._note) {
++            this._note.verbs.destroy();
++            this._note.destroy();
++            this._note = null;
++        }
++        this._note?.update(note);
++        const first = note ? 2 : 0;
+         const keep = new Set(devices.map(d => d.device));
+         for (const [device, item] of this.items) {
+             if (!keep.has(device)) {
+@@ -728,8 +844,8 @@ class DeviceList {
+                 this.section.addMenuItem(item.verbs);
+             }
+             // Keep the merged order: the row, then its verbs.
+-            this.section.moveMenuItem(item, 2 * i);
+-            this.section.moveMenuItem(item.verbs, 2 * i + 1);
++            this.section.moveMenuItem(item, first + 2 * i);
++            this.section.moveMenuItem(item.verbs, first + 2 * i + 1);
+             item.update(d, d.device === openDevice);
+             // The last row (or its open verbs) ends the list: no gap under it.
+             const last = i === devices.length - 1;
+@@ -867,6 +983,15 @@ class DevicesToggle extends QuickMenuToggle {
+         this._hop.act(verb, device);
+     }
+ 
++    answerNote(answer, note) {
++        // Luma Connect's page and the password question need the room; Close stays in the list.
++        if (answer === 'do') {
++            this._closeDrawer();
++            Main.panel.closeQuickSettings();
++        }
++        this._hop.answerNote(answer, note).catch(e => log(`the line over the devices: ${e.message}`));
++    }
++
+     _markSurface(open) {
+         let surface = this.menu.box.get_parent();
+         while (surface && !surface.has_style_class_name?.('luma-studio-options'))
+@@ -882,15 +1007,15 @@ class DevicesToggle extends QuickMenuToggle {
+         const devices = this._hop.devices;
+         // Only with luma-hop on the bus: without it nothing here can hop,
+         // and the Shell looks as it did.
+-        this.visible = this._hop.available && devices.length > 0;
++        this.visible = this._hop.available && (devices.length > 0 || !!this._hop.note);
+         const reachable = devices.filter(d => d.reachable);
+         const near = devices.filter(d => d.near).length;
+-        this.subtitle = this._hop.syncNote ??
++        this.subtitle = (!devices.length && this._hop.note?.title) || this._hop.syncNote ||
+             (near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null);
+         if (this._openDevice && !reachable.some(d => d.device === this._openDevice))
+             this._openDevice = null;
+-        this._list.sync(devices, this._openDevice);
+-        this._drawerList?.sync(devices, this._openDevice);
++        this._list.sync(devices, this._openDevice, this._hop.note);
++        this._drawerList?.sync(devices, this._openDevice, this._hop.note);
+     }
+ });
+ 
+-- 
+2.54.0 (Apple Git-157)
+

@@ -12,6 +12,7 @@ Source0:        luma-developer-platform.tar.gz
 Source1:        LICENSE.md
 
 BuildRequires:  gcc
+BuildRequires:  gettext
 BuildRequires:  meson
 BuildRequires:  ninja-build
 BuildRequires:  glib2-devel >= 2.80
@@ -102,6 +103,12 @@ install -d %{buildroot}%{python3_sitelib}/luma_sdk
 install -m 0644 sdk/luma_sdk/*.py %{buildroot}%{python3_sitelib}/luma_sdk/
 install -d %{buildroot}%{python3_sitelib}/luma_appkit
 install -m 0644 appkit/luma_appkit/*.py %{buildroot}%{python3_sitelib}/luma_appkit/
+# OffHere's sentences (gettext domain luma-appkit).
+for catalog in appkit/po/*.po; do
+  language=$(basename "$catalog" .po)
+  install -d %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES
+  msgfmt --check -o %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES/luma-appkit.mo "$catalog"
+done
 install -d %{buildroot}%{python3_sitelib}/luma_appkit/icons
 install -m 0644 appkit/luma_appkit/icons/lumaui-*.svg \
   %{buildroot}%{python3_sitelib}/luma_appkit/icons/
@@ -364,6 +371,7 @@ done
 %{_libexecdir}/luma-semantic-consent
 %{python3_sitelib}/luma_semantic_broker/
 %{python3_sitelib}/luma_appkit/
+%{_datadir}/locale/*/LC_MESSAGES/luma-appkit.mo
 %{_datadir}/luma-appkit/
 %{_datadir}/icons/hicolor/scalable/actions/luma-*.svg
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-*.svg

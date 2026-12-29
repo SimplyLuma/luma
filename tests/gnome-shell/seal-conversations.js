@@ -412,6 +412,21 @@ for (const reader of [true, false]) {
     check('unknown action, known app', known.title === 'Files wants administrator access', known.title);
     check('app name with %s is kept as it is', Copy.describe({actionId: 'a.b', message: 'x', appName: '%s App'}).title === '%s App wants administrator access');
 }
+{
+    const hop = Copy.describe({actionId: 'org.projectluma.hop.enable', message: 'Authentication is required', appName: 'Luma Connect', executable: '/usr/bin/python3'});
+    check('hop title', hop.title === 'Luma Connect wants to let your other devices use this computer', hop.title);
+    check('hop body', hop.body === 'They can then see its screen and control it.', hop.body);
+    const shell = Copy.describe({actionId: 'org.projectluma.hop.enable', message: 'x', executable: '/usr/bin/gnome-shell'});
+    check('asked from Quick Options, no app is named', shell.title === 'Let your other devices use this computer?', shell.title);
+    const unknown = Copy.describe({actionId: 'org.projectluma.hop.enable', message: 'x', executable: '/home/x/gnome-shell'});
+    check('an unknown program is not the Shell', unknown.title === 'An app wants to let your other devices use this computer', unknown.title);
+    const key = Copy.describe({actionId: 'org.projectluma.connect-sync.reveal-recovery-key', message: 'x', appName: 'Settings'});
+    check('recovery key title', key.title === 'Settings wants to show your recovery key', key.title);
+    const devices = Copy.describe({actionId: 'org.projectluma.connect-sync.manage', message: 'x', appName: 'Settings'});
+    check('devices title', devices.title === 'Settings wants to change which devices sync', devices.title);
+    const approve = Copy.describe({actionId: 'org.projectluma.connect-sync.manage', message: 'x', executable: '/usr/bin/gnome-shell'});
+    check('Approve on the Shell’s card, no app is named', approve.title === 'Let the new device sync with yours?', approve.title);
+}
 check('cgroup scope', Copy.appFromCgroup('0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-3021.scope\n')?.id === 'org.gnome.Settings');
 check('cgroup flatpak', JSON.stringify(Copy.appFromCgroup('0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-dev.lattice.Lattice-4121.scope')) === JSON.stringify({id: 'dev.lattice.Lattice', flatpak: true}));
 check('cgroup dbus service', Copy.appFromCgroup('0::/user.slice/user-1000.slice/user@1000.service/app.slice/dbus-:1.2-org.gnome.Settings@0.service')?.id === 'org.gnome.Settings');

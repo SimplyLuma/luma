@@ -12,10 +12,12 @@ na (doesn't apply to that kind of device) | new (on, not synced yet) | null (tha
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from . import device_data, profile, settings_sync
 from .files import FILE_ZONES
@@ -64,21 +66,32 @@ def _prairie_mark(row: dict | None) -> str | None:
     return "ok" if row.get("last_success_at") else "new"
 
 
+def _switches() -> int:
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    try:
+        return (data / "luma/connect/services.json").stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 class Overview:
     def __init__(self, sync, prairie=None) -> None:
         self.sync = sync
         self._prairie = prairie            # tests pass a callable returning the status dict
         self._prairie_cache: tuple[float, dict] = (0.0, {})
+        self._prairie_switches = 0              # services.json when that was asked: an app's line goes as its switch is on
         self._storage_cache: tuple[float, dict] = (0.0, {})
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ sources
     def prairie(self) -> dict:
-        """`luma-connect-sync status --json`, at most once a minute; {} when Prairie sync isn't here or fails."""
+        """`luma-connect-sync status --json`, at most once a minute and after a switch; {} when Prairie sync isn't here or
+        fails."""
         with self._lock:
-            at, value = self._prairie_cache
-            if time.monotonic() - at < PRAIRIE_TTL and at:
+            (at, value), switches = self._prairie_cache, _switches()
+            if time.monotonic() - at < PRAIRIE_TTL and at and switches == self._prairie_switches:
                 return value
+            self._prairie_switches = switches
             value = {}
             try:
                 if self._prairie is not None:

@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Desktop
-packages: [ibus]
+packages: [ibus, python3-ibus]
 highlight: false
 ---
 Summary: Less work right after you sign in

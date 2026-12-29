@@ -1,7 +1,7 @@
 ---
 type: security
 component: Luma Connect Sync
-packages: [luma-connect-sync]
+packages: [luma-connect-sync, luma-developer-platform]
 highlight: false
 ---
 Summary: Groundwork for encrypted photos

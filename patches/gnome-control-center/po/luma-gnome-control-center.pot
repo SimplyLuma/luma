@@ -7097,3 +7097,19 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
 msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Not kept yet · the only way back if you lose every device"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "You haven’t kept your recovery key yet. Without it, what you synced can’t come back once your devices are gone."
+msgstr ""
+
+#: shell/cc-luma-said.c
+msgid "That key was replaced by a newer one. Show it again"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away."
+msgstr ""

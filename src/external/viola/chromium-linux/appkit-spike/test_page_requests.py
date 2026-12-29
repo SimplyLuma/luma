@@ -72,6 +72,8 @@ class PageRequestsTest(unittest.TestCase):
         self.assertEqual(requests[-1][:2], ('Emulation.setDeviceMetricsOverride', 'old-session'))
         stalled = requests[-1][2]
         adapter.frame_changed({'tab_id': 'new-tab', 'target_id': 'new'})
+        # What the page behind says is no longer sent to the host.
+        self.assertIn(('Runtime.disable', 'old-session'), [request[:2] for request in requests])
         requests[-1][2].set_result({'sessionId': 'new-session'})
         self.drain()
         for method in ('Emulation.setDeviceMetricsOverride', 'Emulation.setVisibleSize'):
