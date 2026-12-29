@@ -19,4 +19,6 @@ pub mod tls;
 pub use gather::{CandKind, Candidate, RouteKind};
 pub use keys::{Identity, PeerKey};
 pub use node::{unreachable, Config, Conn, LocalInfo, Node, RouteInfo, Unreachable, DEFAULT_REFLECTOR};
+/// The version whose types `Conn` and `Config` show.
+pub use quinn;
 pub use tls::Trust;

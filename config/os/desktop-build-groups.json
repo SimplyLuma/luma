@@ -62,6 +62,12 @@
         "patches/wpa_supplicant/"
       ]
     },
+    "sqlite": {
+      "recipe": "scripts/packages/build-sqlite.sh",
+      "paths": [
+        "patches/sqlite/"
+      ]
+    },
     "pygobject3": {
       "recipe": "scripts/packages/build-pygobject3.sh",
       "paths": [
