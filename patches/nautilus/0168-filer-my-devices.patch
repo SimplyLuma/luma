@@ -541,7 +541,7 @@ index 0000000..97aebb3
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..a4f9bcc
+index 0000000..fdadc51
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
 @@ -0,0 +1,504 @@
@@ -760,7 +760,7 @@ index 0000000..a4f9bcc
 +    self->signal = g_dbus_connection_signal_subscribe (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_INTERFACE,
 +                                                       NULL, FILER_DEVICES_OBJECT_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
 +                                                       on_signal, self, NULL);
-+    self->watch = g_bus_watch_name_on_connection (self->connection, FILER_DEVICES_BUS_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE,
++    self->watch = g_bus_watch_name_on_connection (self->connection, FILER_DEVICES_BUS_NAME, G_BUS_NAME_WATCHER_FLAGS_AUTO_START,
 +                                                  appeared, vanished, self, NULL);
 +}
 +
