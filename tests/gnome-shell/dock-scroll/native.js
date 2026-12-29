@@ -112,6 +112,33 @@ async function work() {
         for (const window of app.get_windows()) window.delete(global.get_current_time());
         await until(() => app.get_windows().length === 0);
         check('activated fixture window closes normally', app.get_windows().length === 0);
+
+        // Open but not pinned: its icon comes after all the pinned ones.
+        const item = () => shelf._dash._box.get_children().find(c =>
+            c.child?._delegate?.app?.get_id() === targetId && !c.animatingOut);
+        const inSight = () => {
+            const tile = item() && bounds(item()), strip = bounds(scroll);
+            return !!tile && tile.width > 1 && tile.x >= strip.x - 1 &&
+                tile.x + tile.width <= strip.x + strip.width + 1;
+        };
+        global.settings.set_strv('favorite-apps', ids.filter(id => id !== targetId));
+        await until(() => !item());
+        scroll.hadjustment.value = 0;
+        pointer.notify_absolute_motion(GLib.get_monotonic_time(), viewport.x + viewport.width / 2,
+            viewport.y + viewport.height / 2);
+        await pause();
+        app.activate();
+        await until(() => item() && app.get_windows().length > 0);
+        await pause(1000);
+        check('nothing moves under the pointer', scroll.hadjustment.value === 0 && !inSight());
+        pointer.notify_absolute_motion(GLib.get_monotonic_time(), 5, 5);
+        await until(inSight);
+        check('an open app that is not pinned comes into sight', inSight());
+        scroll.hadjustment.value = 0;
+        await pause(1000);
+        check('the person may scroll away from it', scroll.hadjustment.value === 0);
+        for (const window of app.get_windows()) window.delete(global.get_current_time());
+        await until(() => app.get_windows().length === 0);
     } finally {
         reference?.destroy();
         global.settings.set_strv('favorite-apps', original);

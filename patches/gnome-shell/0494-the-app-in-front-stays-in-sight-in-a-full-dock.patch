@@ -1,0 +1,162 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: the app in front stays in sight in a full dock
+
+A dock with more apps than fit scrolls. Running apps that aren't pinned come
+after all the pinned ones, so on a narrow screen an app could be open and in
+front with its icon past the end of the dock, and nothing showed it.
+
+The dock scrolls to the app in front when it opens or comes to the front, clear
+of the faded ends. Once for each app and length: the person may scroll away
+from it. Nothing moves under the pointer or a finger; then it waits until they
+have left. No timer.
+
+scrollDockItemIntoView() measured an item inside its own box, not in the
+visible strip, and left it in the faded end.
+---
+ js/ui/shelf.js | 83 ++++++++++++++++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 71 insertions(+), 12 deletions(-)
+
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 071491f..b46fc03 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -139,6 +139,8 @@ const BEACON_MOTION_TIME = 200;
+ const BEACON_FADE_TIME = 150;
+ // Leaving is quicker than arriving (Luma motion: leave with a slight ease in).
+ const BEACON_LEAVE_TIME = 150;
++// How long the dock takes to bring the app in front into sight.
++const DOCK_REVEAL_TIME = 200;
+ // Luma motion for the Dash moving and the windows following it: groups
+ // sliding, and tiled windows re-fitted when the work area changes
+ // (Main.shelf.workAreaMotion), on one curve and one duration.
+@@ -799,8 +801,15 @@ export const Shelf = GObject.registerClass({
+         this._dockIsland.insert_child_below(this._dockIndicators, this._dockIsland._stroke);
+         for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment])
+             adjustment.connectObject('notify::value', () => this._queueIndicatorLayout(), this);
+-        this._dash._box.connectObject('notify::allocation', () => this._queueIndicatorLayout(), this);
+-        Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => this._queueIndicatorLayout(), this);
++        this._dash._box.connectObject('notify::allocation', () => {
++            this._queueIndicatorLayout();
++            this._queueRevealFocusedApp(true);
++        }, this);
++        Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => {
++            this._queueIndicatorLayout();
++            this._queueRevealFocusedApp();
++        }, this);
++        this._dockScroll.connect('notify::has-pointer', () => this._queueRevealFocusedApp(true));
+ 
+         // Dock folders. One rail, in whichever island the setting puts it:
+         // married it is a part of the dock, behind the same divider token the
+@@ -959,6 +968,8 @@ export const Shelf = GObject.registerClass({
+             this._destroyed = true;
+             this._clearAutoHide();
+             if (this._widthLaterId) GLib.source_remove(this._widthLaterId);
++            if (this._revealAppId) GLib.source_remove(this._revealAppId);
++            this._revealAppId = 0;
+             this._widthLaterId = 0;
+             this._focusVisible?.destroy();
+             this._focusVisible = null;
+@@ -2039,28 +2050,74 @@ export const Shelf = GObject.registerClass({
+             a.value = Math.clamp(this._dockPanStart - distance,
+                 a.lower, Math.max(a.lower, a.upper - a.page_size));
+         });
+-        const finish = () => { this._dockPanAdjustment = null; };
++        const finish = () => {
++            this._dockPanAdjustment = null;
++            this._queueRevealFocusedApp(true);
++        };
+         pan.connect('end', finish);
+         pan.connect('cancel', finish);
+         this._dockScroll.add_action_full('luma-dock-touch-pan', Clutter.EventPhase.CAPTURE, pan);
+         this._dockPan = pan;
+     }
+ 
+-    scrollDockItemIntoView(actor) {
++    scrollDockItemIntoView(actor, animate = false) {
+         if (!actor?.get_stage() || !this._dockScroll?.contains(actor))
+             return;
+         const adjustment = this._vertical
+             ? this._dockScroll.vadjustment : this._dockScroll.hadjustment;
+         if (!adjustment || adjustment.upper <= adjustment.page_size)
+             return;
+-        const box = actor.get_allocation_box();
+-        const start = this._vertical ? box.y1 : box.x1;
+-        const end = this._vertical ? box.y2 : box.x2;
+-        const value = adjustment.value;
+-        if (start < value)
+-            adjustment.value = start;
+-        else if (end > value + adjustment.page_size)
+-            adjustment.value = end - adjustment.page_size;
++        // Where the item is in the visible strip, whatever it sits in, and
++        // clear of the ends, where the strip fades out.
++        const [ax, ay] = actor.get_transformed_position();
++        const [sx, sy] = this._dockScroll.get_transformed_position();
++        const start = this._vertical ? ay - sy : ax - sx;
++        const end = start + (this._vertical ? actor.height : actor.width);
++        const clear = Math.min(this._dockFade ?? 0, Math.max(0, (adjustment.page_size - (end - start)) / 2));
++        let by = 0;
++        if (start < clear)
++            by = start - clear;
++        else if (end > adjustment.page_size - clear)
++            by = end - adjustment.page_size + clear;
++        if (!this._vertical && this._dockScroll.get_text_direction() === Clutter.TextDirection.RTL)
++            by *= -1;
++        const value = Math.clamp(adjustment.value + by, adjustment.lower,
++            Math.max(adjustment.lower, adjustment.upper - adjustment.page_size));
++        if (Math.abs(value - adjustment.value) < 1)
++            return;
++        adjustment.remove_transition('value');
++        if (animate)
++            adjustment.ease(value, {duration: DOCK_REVEAL_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        else
++            adjustment.value = value;
++    }
++
++    // The app in front is never out of sight in a dock that scrolls: running
++    // apps come after all the pinned ones, which can fill a narrow screen.
++    // Nothing moves under a pointer or a finger; it waits until they have left.
++    _queueRevealFocusedApp(waited = false) {
++        if (this._destroyed || this._revealAppId || (waited && !this._revealAppWaits))
++            return;
++        this._revealAppId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++            this._revealAppId = 0;
++            const app = Shell.WindowTracker.get_default().focus_app;
++            const item = app && this._dash._box.get_children().find(i =>
++                i.child?._delegate?.app === app && !i.animatingOut);
++            // An app that was just opened gets its icon later, and that grows
++            this._revealAppWaits = !!app && (!item?.has_allocation() || item.scale_x < 1 ||
++                this._dockScroll.has_pointer || !!this._dockPanAdjustment);
++            if (this._revealAppWaits)
++                return GLib.SOURCE_REMOVE;
++            // Once for this app in a dock of this length: the person may
++            // scroll away from it.
++            const {pageSize, upper} = this._vertical
++                ? this._dockScroll.vadjustment : this._dockScroll.hadjustment;
++            const revealed = `${app?.get_id()} ${pageSize} ${upper}`;
++            if (revealed !== this._revealedApp)
++                this.scrollDockItemIntoView(item, true);
++            this._revealedApp = revealed;
++            return GLib.SOURCE_REMOVE;
++        });
+     }
+ 
+     // The edge of the island an actor sits in: every surface opened from an
+@@ -3429,6 +3486,7 @@ export const Shelf = GObject.registerClass({
+     // The dock's viewport along its edge; `clip` when it is shorter than the
+     // dock and scrolls.
+     _setDockLength(length, clip) {
++        this._queueRevealFocusedApp();
+         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         // An unread badge on the first or last icon reaches a few pixels past
+         // the dock's content along the shelf. The viewport clips only a dock
+@@ -3443,6 +3501,7 @@ export const Shelf = GObject.registerClass({
+         // when setting that width did not emit notify::width.
+         this._dockMaterial.queue_relayout();
+         const fade = (clip ? DASH_TILE_SIZE : Math.min(this._padding, DASH_TILE_SIZE / 2)) * scale;
++        this._dockFade = fade;
+         this._dockScroll.update_fade_effect(new Clutter.Margin({
+             top: this._vertical ? fade : 0, bottom: this._vertical ? fade : 0,
+             left: this._vertical ? 0 : fade, right: this._vertical ? 0 : fade,
+-- 
+2.51.0

@@ -1580,3 +1580,9 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0494-the-app-in-front-stays-in-sight-in-a-full-dock.patch`: a dock with more
+apps than fit scrolls, and running apps come after all the pinned ones. The dock
+now scrolls to the app in front when it opens or comes to the front, once for
+each app and length, never under the pointer or a finger. Test:
+`tests/gnome-shell/dock-scroll/`.
