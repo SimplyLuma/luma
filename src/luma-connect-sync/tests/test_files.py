@@ -454,10 +454,29 @@ class MoveTests(FilesBase):
         items = {row["sha256"]: row for row in self.fa.listing(ZONE, -1)["items"]}
         self.assertEqual(set(items), {photo[0] for photo in photos + hidden})
         self.assertTrue(items[hidden[0][0]]["kept"])
+        self.assertEqual(state["brought"], [hidden[0][0]], "no device had it: it wants its album")
+        self.assertEqual(self.fa.in_album(ZONE, {hidden[0][0]})["brought"], [])
         self.assertEqual(items[photos[0][0]]["name"], META["n"])
         for photo in photos + hidden:
             self.loads(self.fa, photo)
         self.assertEqual([path.name for path in (self.a.local.path.parent).glob("moving-*")], [])
+
+    def test_in_the_trash_isnt_only_on_the_server(self) -> None:
+        trashed = self.readable(1, hidden=True)[0][0]
+        state = self.fa.move(ZONE, {}, set(), trashed={trashed})
+        self.assertEqual((state["state"], state["brought"]), ("sealed", []))
+        self.assertNotIn("kept", self.fa.listing(ZONE, -1)["items"][0])
+
+    def test_a_damaged_one_stops_nothing_and_stays(self) -> None:
+        photos = self.readable(6)
+        bad = sorted(sha for sha, _path, _data in photos)[1]
+        self.hub()["photos"][bad]["bytes"] = b"x" * 3000
+        state = self.fa.move(ZONE, {}, set())
+        self.assertEqual((state["state"], state["left"], state["damaged"]), ("moving", 1, 1))
+        self.assertEqual(list(self.hub()["photos"]), [bad])
+        self.assertEqual(self.fa.move(ZONE, {}, set())["damaged"], 1)
+        path = next(path for sha, path, _data in photos if sha == bad)
+        self.assertEqual(self.fa.move(ZONE, {bad: str(path)}, set())["state"], "sealed", "a device that has it mends it")
 
     def test_cut_at_every_request_and_never_neither(self) -> None:
         photos = self.readable(2, PIECE + 50)
@@ -505,8 +524,7 @@ class MoveTests(FilesBase):
     def test_a_damaged_readable_one_stays(self) -> None:
         photo = self.readable(1)[0]
         self.hub()["photos"][photo[0]]["bytes"] = b"x" * len(photo[2])
-        with self.assertRaises(SyncStateError):
-            self.fa.move(ZONE, {}, set())
+        self.assertEqual(self.fa.move(ZONE, {}, set())["state"], "moving")
         self.assertIn(photo[0], self.hub()["photos"])
         self.assertIsNone(self.fa.entry(ZONE, photo[0]))
 

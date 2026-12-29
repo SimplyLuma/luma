@@ -87,7 +87,10 @@ class FilesMethods:
     def m_FilesMove(self, sender, zone, what):
         files, given = self._files_for(sender, zone), _given(what)
         paths = {str(sha): str(_path(path)) for sha, path in dict(given.get("paths") or {}).items()}
-        return self._json(files.move(zone, paths, {str(sha) for sha in given.get("deleted") or []}, SECONDS, given.get("now") is True))
+        some = {name: {str(sha) for sha in given.get(name) or []} for name in ("deleted", "trashed", "in_album")}
+        if some["in_album"]:
+            return self._json(files.in_album(zone, some["in_album"]))
+        return self._json(files.move(zone, paths, some["deleted"], SECONDS, given.get("now") is True, some["trashed"]))
 
     def m_FilesLookAfter(self, sender, zone):
         return self._json(self._files_for(sender, zone).look_after(zone))

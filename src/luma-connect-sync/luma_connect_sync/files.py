@@ -541,7 +541,8 @@ class Files:
         """``closed``: nothing may be sent readable from this device any more. Once true it stays true, whatever the
         Hub says later."""
         if self._note(label, "closed") and self._note(label, "sealed"):
-            return {"closed": True, "offered": True, "state": "sealed", "left": 0, "moved": self._note(label, "moved", 0)}
+            return {"closed": True, "offered": True, "state": "sealed", "left": 0, "moved": self._note(label, "moved", 0),
+                    "brought": self._note(label, "brought", [])}
         try:
             view = self.hub.get("photos/state")
         except HubError as error:
@@ -570,6 +571,7 @@ class Files:
         if view["state"] == "open":
             view = self.hub.put("photos/ready", {}) or view
         return {"closed": closed, "offered": True, "state": view["state"], "left": left, "moved": self._note(label, "moved", 0),
+                "brought": self._note(label, "brought", []),
                 "waiting": [row.get("name", "") for row in view.get("waiting", [])], "bytes": view.get("bytes", 0), "quota": view.get("quota", 0)}
 
     def _key_later(self, label: str) -> bool:
@@ -585,9 +587,10 @@ class Files:
             self._save(label, KEY_LATER, there := None)
         return bool(there)
 
-    def move(self, label: str, paths: dict[str, str], deleted: set[str], seconds: float = 100, now: bool = False) -> dict:
-        """One round of the move. ``paths``: originals on this device; ``deleted``: what the person deleted. ``now``:
-        they asked not to wait for the other devices."""
+    def move(self, label: str, paths: dict[str, str], deleted: set[str], seconds: float = 100, now: bool = False,
+             trashed: set[str] = frozenset()) -> dict:
+        """One round of the move. ``paths``: originals on this device; ``deleted``: what the person deleted, ``trashed``: what
+        is in Recently Deleted. ``now``: they asked not to wait for the other devices."""
         until, state = time.monotonic() + seconds, self.move_state(label)
         if state["state"] == "sealed":
             return state
@@ -602,6 +605,7 @@ class Files:
         if not self._lease(label):
             return {**self.move_state(label), "elsewhere": True}
         after, done, begun = "", self._note(label, "moved", 0), False
+        damaged = {sha: at for sha, at in self._note(label, "damaged", {}).items() if 0 <= time.time() - at < 7 * DAY}
         while not begun or time.monotonic() < until:
             page = self.hub.get(f"photos/readable?after={after}&limit=200")
             for row in page["items"]:
@@ -612,16 +616,32 @@ class Files:
                 if sha in deleted:
                     self.hub.post("photos/drop", {"sha256": [sha]})
                     continue
-                if self._move_one(label, row, paths.get(sha), until):
-                    done += 1
-                    self._keep(label, "moved", done)
+                if sha in damaged and sha not in paths:
+                    continue
+                try:
+                    if self._move_one(label, row, paths.get(sha), until, trashed):
+                        done += 1
+                        self._keep(label, "moved", done)
+                except NotNow as error:
+                    if error.code != "broken":
+                        raise
+                    damaged[sha] = time.time()  # no original here; the others don't wait for it
+                    log.warning("The server's copy of a photo is damaged. It is left as it is.")
                 self._lease(label)
             if not page["more"]:
                 break
             begun = True
+        state = self.move_state(label)
+        if damaged or self._note(label, "damaged"):
+            self._keep(label, "damaged", damaged)
+        return {**state, "damaged": state["left"]} if 0 < state["left"] <= len(damaged) else state
+
+    def in_album(self, label: str, shas: set[str]) -> dict:
+        """Of ``brought`` (photos no device had, moved from here), those that are in their album now."""
+        self._keep(label, "brought", sorted(set(self._note(label, "brought", [])) - shas))
         return self.move_state(label)
 
-    def _move_one(self, label: str, row: dict, path: str | None, until: float) -> bool:
+    def _move_one(self, label: str, row: dict, path: str | None, until: float, trashed: set[str] = frozenset()) -> bool:
         sha, folder = str(row["sha256"]), self.local.path.parent
         fetched = folder / f"moving-{sha[:16]}"
         try:
@@ -633,11 +653,12 @@ class Files:
                         return False
                 meta = {"n": row.get("name", ""), "m": row.get("mime", ""), "t": row.get("taken_at", "")}
                 try:
-                    if not self.store(label, sha, source, meta, until=until, kept=bool(row.get("hidden")), verify=False)["stored"]:
+                    if not self.store(label, sha, source, meta, until=until,
+                                      kept=bool(row.get("hidden")) and not path and sha not in trashed, verify=False)["stored"]:
                         return False
                 except SyncStateError as error:
                     if error.code == "changed" and path:        # not the photo it was: the Hub's is
-                        return self._move_one(label, row, None, until)
+                        return self._move_one(label, row, None, until, trashed)
                     raise
             value = self.entry(label, sha)
             try:
@@ -650,6 +671,8 @@ class Files:
                 self._save(label, f"f:{sha}", None)
                 self._drop_pieces(self._zone(label), [part[0] for part in value["p"]])
                 return False
+            if value.get("kept") and sha not in (brought := self._note(label, "brought", [])):
+                self._keep(label, "brought", [*brought, sha])       # first, so that a cut here forgets none
             answer = self.hub.post("photos/moved", {"zone": self._zone(label), "items": [{"sha256": sha, "pieces": [part[0] for part in value["p"]]}]})
             fetched.unlink(missing_ok=True)
             return sha in answer["moved"]
