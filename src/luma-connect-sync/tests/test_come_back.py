@@ -12,6 +12,7 @@ from harness import enrol_fake, make_device
 
 from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
+from luma_connect_sync.hub import Offline
 from luma_connect_sync.keystore import forget_earlier
 from test_sync import Base
 
@@ -267,6 +268,88 @@ class ComeBack(Base):
         self.assertFalse(luma.sync.owed())
         with self.assertRaises(SyncStateError):
             self.device("Thief").account.join_with_recovery(self.words)
+
+    def test_a_lost_device_ends_the_old_words_at_once(self) -> None:
+        a, b, c = self.on("Desktop"), self.device("Laptop"), self.device("Phone")
+        self.joined(a, b)
+        self.joined(a, c)
+        settings = self.service(b)
+        shown = settings.m_RemoveDevice("s", c.hub.device, True).unpack()[0]     # it never knew them: a paper may lie beside it
+        self.assertEqual(len(shown), 24)
+        self.assertIsNotNone(b.local.get("recovery_replaced"), "said until the person has them")
+        self.assertEqual(b.account.recovery_words(), shown, "and shown again until then")
+        with self.assertRaises(SyncStateError):
+            self.device("Thief").account.join_with_recovery(self.words)
+        self.assertEqual(a.account.refresh(), "member")
+        fresh = self.device("New phone")
+        fresh.account.join_with_recovery(shown)
+        self.assertEqual(fresh.account.refresh(), "member")
+        settings.m_AcknowledgeRecoveryKey("s")
+        self.assertIsNone(b.local.get("recovery_replaced"))
+        self.assertEqual(b.account.recovery_words(), shown)
+
+    def test_lost_while_other_words_are_on_screen(self) -> None:
+        """Luma Connect shows words nobody has kept yet, then Settings says a device is lost: only what Settings shows counts."""
+        a, b = self.on("Desktop"), self.device("Laptop")
+        self.joined(a, b)
+        service = self.service(a)
+        a.local.put("recovery_made", service.sync._key_id())
+        self.assertTrue(service.sync.owed())
+        waiting = service.m_ReplaceRecoveryKey("connect").unpack()[0]
+        shown = service.m_RemoveDevice("settings", b.hub.device, True).unpack()[0]
+        for refused in (lambda: service.m_AcknowledgeRecoveryKey("connect"), lambda: service.m_RecoveryKeySaved("connect", waiting),
+                        lambda: service.m_RecoveryKeySaved("connect", self.words)):
+            with self.assertRaises(SyncStateError):
+                refused()
+        self.assertIsNotNone(a.local.get("recovery_replaced"), "still asked for")
+        self.assertEqual(a.account.recovery_words(), shown)
+        service.m_AcknowledgeRecoveryKey("settings")
+        self.assertIsNone(a.local.get("recovery_replaced"))
+        self.assertFalse(service.sync.owed())
+        self.assertEqual(a.account.recovery_words(), shown)
+        for words in (waiting, self.words):
+            with self.assertRaises(SyncStateError):
+                self.device("Thief").account.join_with_recovery(words)
+
+    def test_lost_and_the_answer_was_lost_too(self) -> None:
+        """The device is gone from the Hub, but the new key didn't get through: the next look makes it."""
+        for fail in ("before", "after"):
+            with self.subTest(fail=fail):
+                self.account = f"acct-lost-{fail}"
+                a, b = self.on(f"Desktop {fail}"), self.device(f"Laptop {fail}")
+                self.joined(a, b)
+                real, account = a.account.hub.post, a.account
+
+                def post(path, *args, **kwargs):
+                    if path != "keys/epoch":
+                        return real(path, *args, **kwargs)
+                    if fail == "after":
+                        real(path, *args, **kwargs)
+                    raise Offline("gone")
+                account.hub.post = post
+                with self.assertRaises(Offline):
+                    account.lost(b.hub.device)
+                account.hub.post = real
+                self.assertEqual(account.refresh(), "member")
+                self.assertIsNone(a.local.get("recovery_lost"))
+                self.assertIsNotNone(a.local.get("recovery_replaced"))
+                words = account.recovery_words()
+                self.assertNotEqual(words, self.words)
+                with self.assertRaises(SyncStateError):
+                    self.device(f"Thief {fail}").account.join_with_recovery(self.words)
+                self.device(f"New {fail}").account.join_with_recovery(words)
+
+    def test_lost_said_on_the_account_page(self) -> None:
+        """The page ends the device and can't make a key: the computers ask for a new one."""
+        self.need_fake()
+        a, b = self.on("Desktop"), self.device("Laptop")
+        b.account.join_with_recovery(self.words)
+        a.account.refresh()
+        self.sign_out(b)
+        self.fake.accounts[self.account]["devices"][b.hub.device]["lost"] = True
+        self.assertEqual(a.account.refresh(), "member")
+        self.assertEqual(a.account.recovery_due()["why"], "removed")
+        self.assertEqual(a.account.recovery_words(), self.words)
 
     def test_a_computer_that_typed_the_words_counts(self) -> None:
         a = self.on("Desktop")

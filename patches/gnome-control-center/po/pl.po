@@ -6429,3 +6429,11 @@ msgstr "Ten klucz zastąpiono nowszym. Pokaż go ponownie"
 #: shell/cc-luma-view-sync.c
 msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away."
 msgstr "Jeśli stracisz wszystkie urządzenia, tylko te 24 słowa pozwolą odzyskać zsynchronizowane dane. Luma nigdy ich nie widzi. Jeśli wcześniej zapisano inne słowa, wyrzuć je."
+
+#: shell/cc-luma-view-sync.c
+msgid "It’s lost or stolen: your recovery key changes now"
+msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
+
+#: shell/cc-luma-view-sync.c
+msgid "Change your Luma password too: it may be saved on the lost device."
+msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."
