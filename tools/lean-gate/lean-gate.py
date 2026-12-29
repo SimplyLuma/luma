@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Start, idle and memory of a nightly, measured the same way every time; a figure over its budget is a failure.
 
-    lean-gate.py measure --ssh "ssh -i KEY -p PORT root@127.0.0.1" [--starts 5] [--settle 240] [--idle 300] --out RESULT.json
+    lean-gate.py measure --ssh "ssh -i KEY -p PORT root@127.0.0.1" [--starts 5] [--settle 240] [--idle 300] [--apps 15] --out RESULT.json
     lean-gate.py check RESULT.json [--base LAST.json] [--budget config/os/lean-budget.json]
 
 The machine is part of the measurement: 4 GB, 2 processors, a drive held to eMMC speed, no GPU, no network, one person
@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+START_SETTLE = 30
 BUDGET = HERE.parents[1] / "config" / "os" / "lean-budget.json"
 
 
@@ -38,9 +39,15 @@ def boot_id(ssh):
     return ran.stdout.strip() if ran.returncode == 0 else ""
 
 
-def measure(ssh, starts, settle, idle):
+def finished(ssh):
+    ran = subprocess.run([*ssh, "journalctl", "-b", "-q", "-n1", "-o", "cat", "--grep", "'^Startup finished in'", "_PID=1"],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    return bool(ran.stdout.strip())
+
+
+def measure(ssh, starts, settle, idle, apps):
     seen = []
-    for _ in range(starts):
+    for one in range(starts):
         before = boot_id(ssh)
         if not before:
             raise SystemExit("lean-gate: the guest does not answer")
@@ -50,13 +57,25 @@ def measure(ssh, starts, settle, idle):
             if time.monotonic() > deadline:
                 raise SystemExit("lean-gate: the guest did not come back within 300 s")
             time.sleep(5)
-        time.sleep(settle)
+        while not finished(ssh):
+            if time.monotonic() > deadline:
+                raise SystemExit("lean-gate: the start did not end within 300 s")
+            time.sleep(5)
+        # The same moment in every start: some services begin a while after the desktop.
+        time.sleep(START_SETTLE)
         seen.append(guest(ssh, "start", timeout=60))
+        print(f"start {one + 1} of {starts}: {seen[-1]}", file=sys.stderr)
+    time.sleep(max(0, settle - START_SETTLE))
     rest = guest(ssh, "idle", str(idle), timeout=idle + 120)
+    code = guest(ssh, "caches", timeout=300)
+    opened = guest(ssh, "apps", str(apps), timeout=3600) if apps else {}
+    again = guest(ssh, "signin", timeout=300)
     if any(value is None for one in seen for value in one.values()):
         raise SystemExit(f"lean-gate: a start has no login, desktop or end: {seen}")
     result = {f"{name}_s": round(statistics.median(one[name] for one in seen), 2) for name in seen[0]}
-    return {**result, **{name: value for name, value in rest.items() if name != "processes"}, "starts": seen, "processes": rest["processes"]}
+    return {**result, **{name: value for name, value in rest.items() if name != "processes"}, **again,
+            "python_files_without_cache": code["python_files_without_cache"], "caches": code["worst"], **opened,
+            "starts": seen, "processes": rest["processes"]}
 
 
 def check(result, budgets, base):
@@ -82,11 +101,12 @@ def main(arguments=None):
     one = commands.add_parser("measure")
     one.add_argument("--ssh", required=True), one.add_argument("--out", type=Path, required=True)
     one.add_argument("--starts", type=int, default=5), one.add_argument("--settle", type=int, default=240), one.add_argument("--idle", type=int, default=300)
+    one.add_argument("--apps", type=int, default=15, help="idle seconds of each open app; 0 leaves them out")
     two = commands.add_parser("check")
     two.add_argument("result", type=Path), two.add_argument("--base", type=Path), two.add_argument("--budget", type=Path, default=BUDGET)
     given = parser.parse_args(arguments)
     if given.command == "measure":
-        given.out.write_text(json.dumps(measure(shlex.split(given.ssh), given.starts, given.settle, given.idle), indent=1) + "\n")
+        given.out.write_text(json.dumps(measure(shlex.split(given.ssh), given.starts, given.settle, given.idle, given.apps), indent=1) + "\n")
         return 0
     result = json.loads(given.result.read_text())
     rows = check(result, json.loads(given.budget.read_text())["figures"], json.loads(given.base.read_text()) if given.base else None)
