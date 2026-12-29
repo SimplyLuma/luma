@@ -1310,10 +1310,12 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
     def show_welcome(self,begin=None):
         """Also what every Turn On opens: the question, or this device's request to join while it goes on ("join"), or the
         recovery key that was left for later ("key")."""
-        from .connect_welcome import OPEN_JOINS,Welcome,hop_here
+        from .connect_welcome import OPEN_JOINS,Welcome,hop_here,older
         if self.paused_dialog is not None:return
         if self.cloud is None:self.welcome_wanted=(begin,);return      # pressed while this window is still starting
         self.welcome_wanted=None
+        if older(self.sync_state()) and not isinstance(self.cloud.get('start_question'),dict):
+            self._ov_settings('sync');return            # what this page would call isn't there yet
         tv=self.ov_tv();phone=self.compact and not tv
         begin=begin or ('join' if (self.sync_state() or {}).get('join') in OPEN_JOINS else 'ask')
         welcome=Welcome(self,noun=device_noun() if device_noun else here(),hop=None if tv or phone else hop_here(),

@@ -76,6 +76,11 @@ def account_key(cloud: dict | None, state: dict | None) -> str:
 OPEN_JOINS = ("waiting", "code", "compare", "confirmed")
 
 
+def older(state: dict | None) -> bool:
+    """A system from before TurnOn (this app comes from Depot, and can be newer): Sync is turned on in Settings there."""
+    return isinstance(state, dict) and "owed" not in (state.get("recovery") or {})
+
+
 def due(cloud: dict | None, state: dict | None, *, absent: bool = False) -> bool:
     """Whether the sheet opens by itself. Only once both engines have answered; never while a device waits to be approved."""
     if absent and (cloud or {}).get("signed_in"):       # a system without Connect Sync: a new account's services still ask
@@ -84,6 +89,8 @@ def due(cloud: dict | None, state: dict | None, *, absent: bool = False) -> bool
         return False
     if cloud.get("start_pending"):          # type: ignore[union-attr]
         return False                        # signed in a moment ago: what there is to ask comes with the next look
+    if older(state):
+        return isinstance(cloud.get("start_question"), dict)        # type: ignore[union-attr]
     if state.get("join") in OPEN_JOINS or state.get("state") == "joining" or (state.get("attention") or {}).get("reason") == "revoked":
         return False
     asked = isinstance(cloud.get("start_question"), dict)
@@ -522,7 +529,7 @@ class Welcome:
         self._say("")
         self._busy(True, _("Turning On…"))
         self._run(work(self.host.cloud, {name: s.get_active() for name, s in self.switches.items()}, hop=self.hop,
-                       sync=self.host.sync_state() is not None))
+                       sync=self.host.sync_state() is not None and not older(self.host.sync_state())))
 
     # ── doing it ───────────────────────────────────────────────────────────
     def _run(self, steps: list[tuple]) -> None:

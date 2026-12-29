@@ -9,7 +9,8 @@ from luma_continuity import connect_welcome as W
 NEW = {"signed_in": True, "account": {"id": "a"}, "start_question": {"services": ["notes"]},
        "services": [{"id": "notes", "enabled": False}, {"id": "photos", "enabled": False}]}
 OLD = {**NEW, "start_question": None, "services": [{"id": "notes", "enabled": True}, {"id": "photos", "enabled": True}]}
-OFF, ON = {"this_device": "d1", "member": False, "state": "off"}, {"this_device": "d1", "member": True, "state": "up_to_date"}
+KEY = {"recovery": {"saved_at": None, "due": None, "owed": False}}
+OFF, ON = {"this_device": "d1", "member": False, "state": "off", **KEY}, {"this_device": "d1", "member": True, "state": "up_to_date", **KEY}
 
 
 class WelcomeTests(unittest.TestCase):
@@ -58,6 +59,13 @@ class WelcomeTests(unittest.TestCase):
         self.assertFalse(W.due(OLD, None, absent=True))
         self.assertFalse(W.due(NEW, None))           # not known yet
         self.assertNotIn(("turn_on",), W.work(NEW, {"sync": True}, hop=None, sync=False))
+
+    def test_an_older_system_turns_sync_on_in_settings(self):
+        """The app comes from Depot and can be newer than the system: its service has no TurnOn."""
+        before = {**OFF, "recovery": {"saved_at": None, "due": None}}
+        self.assertTrue(W.older(before)); self.assertFalse(W.older(OFF)); self.assertFalse(W.older(None))
+        self.assertFalse(W.due(OLD, before), "nothing here could answer it")
+        self.assertTrue(W.due(NEW, before), "a new account's services are asked about all the same")
 
     def test_a_pressed_turn_on_opens_where_something_is_off(self):
         self.assertTrue(W.left_off(OLD, OFF)); self.assertTrue(W.left_off(NEW, ON)); self.assertFalse(W.left_off(OLD, ON))
