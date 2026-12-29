@@ -67,6 +67,10 @@ struct Note {
     done: bool,
     /// Its way back becomes an earlier version.
     keep: bool,
+    /// The time the app wants the finished edit to have.
+    time: Option<(i64, u32)>,
+    /// When this edit in place began.
+    began: i128,
 }
 
 pub struct Save {
@@ -100,6 +104,10 @@ pub struct Save {
 }
 
 fn eno(e: Errno) -> i32 { e.raw_os_error() }
+/// So long after its own last word a write of this service's may still be under way.
+const MOMENT: i128 = 3_000_000_000;
+fn ns((s, n): (i64, u32)) -> i128 { s as i128 * 1_000_000_000 + n as i128 }
+fn clock() -> i128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128) }
 fn io_errno(e: io::Error) -> Errno { Errno::from_io_error(&e).unwrap_or(Errno::IO) }
 fn time(f: &File, (s, ns): (i64, u32)) -> Result<(), Errno> {
     rfs::futimens(f, &Timestamps { last_access: Timespec { tv_sec: 0, tv_nsec: rfs::UTIME_OMIT as _ }, last_modification: Timespec { tv_sec: s, tv_nsec: ns.min(999_999_999) as _ } })
@@ -117,6 +125,7 @@ impl Volume {
         use std::os::unix::fs::DirBuilderExt;
         let root = root.canonicalize()?;
         let mut jail = Jail::new(&root)?;
+        jail.home = name.is_empty();
         let mut kept = root.join(KEPT);
         // A FAT that was pulled out while it was written to needs a repair, and that may take what was safely on it from one
         // file for another (seen: a save's own notes). exFAT doesn't do this. Until there is an answer to that nothing is
@@ -295,7 +304,10 @@ impl Volume {
 }
 
 /// How an edit in place goes back.
-struct Undo { from: u64, /// Becomes an earlier version when the edit is complete.
+struct Undo { /// When its own time was last written down for good (`writing`).
+              told: Option<Instant>, /// When the edit began and was last written to; nanoseconds, by this computer's clock.
+              began: i128, last: i128, /// Somebody else wrote to the file in between.
+              mixed: bool, from: u64, /// Becomes an earlier version when the edit is complete.
               keep: bool, name: String, whole: bool, size: u64, base: Attr, log: File, have: Vec<(u64, u64)> }
 
 #[derive(Serialize, Deserialize)]
@@ -316,12 +328,14 @@ fn frame<T: serde::de::DeserializeOwned>(f: &mut impl Read) -> Option<T> {
 }
 
 /// Writes the earlier pieces of `undo` back into `f`. A last piece that isn't whole was never overwritten.
-pub fn apply_undo(undo: &File, f: &File) -> io::Result<()> {
+pub fn apply_undo(undo: &File, f: &File) -> io::Result<()> { apply_undo_with(undo, f, || Ok(())) }
+fn apply_undo_with(undo: &File, f: &File, mut before: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let mut r = io::BufReader::with_capacity(1 << 20, undo);
     let Some(h) = frame::<UndoHead>(&mut r) else { return Ok(()) };
     while let Some(p) = frame::<UndoPiece>(&mut r) {
         let mut b = vec![0; (p.len as usize).min(CHUNK)];
         if r.read_exact(&mut b).is_err() || sum(&b) != p.sum { break; }
+        before()?;
         f.write_all_at(&b, p.off)?;
     }
     f.set_len(h.attr.size)?;
@@ -338,26 +352,28 @@ impl Undo {
         if a.size > 0 && keep::clone_to(&from, &v.saves, &name, a.mode).unwrap_or(false) {
             let log = File::from(rfs::openat(&v.saves, name.as_str(), RD, Mode::empty())?);
             rfs::fsync(&log)?; // its name with the note
-            return Ok(Undo { from: 0, keep: false, name, whole: true, size: a.size, base: a, log, have: vec![] });
+            return Ok(Undo { told: None, began: clock(), last: clock(), mixed: false, from: 0, keep: false, name, whole: true, size: a.size, base: a, log, have: vec![] });
         }
         let name = format!("{id:016x}.undo");
         let mut log = File::from(rfs::openat(&v.saves, name.as_str(), OFlags::RDWR | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?);
         log.write_all(&encode(&UndoHead { path: path.clone(), attr: a })).map_err(io_errno)?;
         rfs::fsync(&log)?;
         rfs::fsync(&v.saves)?;
-        Ok(Undo { from: 0, keep: false, name, whole: false, size: a.size, base: a, log, have: vec![] })
+        Ok(Undo { told: None, began: clock(), last: clock(), mixed: false, from: 0, keep: false, name, whole: false, size: a.size, base: a, log, have: vec![] })
     }
     /// The way back of an edit that a restart interrupted: it goes on, and what was put away stays the state before it.
-    fn again(v: &Volume, id: u64, file: &File, base: Option<Attr>, keep: bool, from: u64) -> Result<Option<Undo>, Errno> {
+    fn again(v: &Volume, id: u64, file: &File, base: Option<Attr>, keep: bool, from: u64, began: i128) -> Result<Option<Undo>, Errno> {
         let open = |n: &str, f| match rfs::openat(&v.saves, n, f, Mode::empty()) { Ok(f) => Ok(Some(File::from(f))), Err(Errno::NOENT) => Ok(None), Err(e) => Err(e) };
         let base = match base { Some(b) => b, None => jail::stat_fd(file)? };
         let name = format!("{id:016x}.old");
-        if let Some(log) = open(&name, RD)? { let size = jail::stat_fd(&log)?.size; return Ok(Some(Undo { from, keep, name, whole: true, size, base, log, have: vec![] })); }
+        if let Some(log) = open(&name, RD)? { let last = ns(jail::stat_fd(&log)?.mtime); let size = jail::stat_fd(&log)?.size; return Ok(Some(Undo { told: None, began, last, mixed: false, from, keep, name, whole: true, size, base, log, have: vec![] })); }
         let name = format!("{id:016x}.undo");
         let Some(log) = open(&name, OFlags::RDWR | OFlags::CLOEXEC)? else { return Ok(None) };
+        let a = jail::stat_fd(&log)?;
+        let last = ns(a.mtime);
         let mut r = io::BufReader::with_capacity(1 << 20, &log);
         let Some(h) = frame::<UndoHead>(&mut r) else { return Ok(None) }; // not one byte was changed before this was written down
-        let mut u = Undo { from, keep, name, whole: false, size: h.attr.size, base: h.attr, log: log.try_clone().map_err(io_errno)?, have: vec![] };
+        let mut u = Undo { told: None, began, last, mixed: false, from, keep, name, whole: false, size: h.attr.size, base: h.attr, log: log.try_clone().map_err(io_errno)?, have: vec![] };
         let mut end = r.stream_position().map_err(io_errno)?;
         while let Some(p) = frame::<UndoPiece>(&mut r) {
             let mut b = vec![0; (p.len as usize).min(CHUNK)];
@@ -365,7 +381,7 @@ impl Undo {
             u.put(p.off, p.off + b.len() as u64);
             end = r.stream_position().map_err(io_errno)?;
         }
-        rfs::ftruncate(&log, end)?; // the next piece follows the last whole one
+        if a.size > end { rfs::ftruncate(&log, end)?; time(&log, a.mtime)?; } // the next piece follows the last whole one
         Ok(Some(u))
     }
     fn put(&mut self, a: u64, b: u64) {
@@ -394,14 +410,44 @@ impl Undo {
         if wrote { rfs::fdatasync(&self.log)?; }
         Ok(())
     }
-    fn back(&self, f: &File) -> io::Result<()> {
+    /// Before each write to the file: this save's own file gets the time of now. The time of the file here follows it by
+    /// less than a moment, unless somebody else changes that file afterwards (`theirs`). The two lie on one disk, so it holds
+    /// also after a power cut, and on another computer with another clock.
+    fn writing(&mut self, f: &File) -> Result<(), Errno> {
+        let now = jail::stat_fd(f)?.mtime;
+        if now != self.base.mtime && ns(now) > self.last + MOMENT { self.mixed = true; }
+        self.last = clock();
+        time(&self.log, ((self.last / 1_000_000_000) as i64, (self.last % 1_000_000_000) as u32))?;
+        // Not every disk writes down the one before the other by itself.
+        if self.told.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) { rfs::fsync(&self.log)?; self.told = Some(Instant::now()); }
+        Ok(())
+    }
+    /// Whether the file at `name` isn't, or not only, what this save made of it: another one took its place, or somebody
+    /// wrote to it. Then it stays as it is.
+    fn theirs(&self, v: &Volume, dir: &OwnedFd, name: &OsStr) -> Result<bool, Errno> {
+        let now = match jail::stat_at(dir, name) { Err(Errno::NOENT) if !v.pulled(Errno::NOENT) => return Ok(true), r => r? };
+        // The number alone: a drive gets another one of its own at each plugging in.
+        Ok(self.mixed || now.kind != Kind::File || now.ino != self.base.ino || now.mtime != self.base.mtime && !(self.began - MOMENT..=self.last + MOMENT).contains(&ns(now.mtime)))
+    }
+    /// Somebody changed the file since: nothing is written over that. What was put away becomes an earlier version.
+    fn stays(&self, v: &Volume, peer: PeerKey, name: &OsStr, path: &Path) -> Result<(), Errno> {
+        self.old_time();
+        v.keep.edited(peer, &v.saves, &self.name, self.whole, name, path)?;
+        log::warn!("an unfinished edit doesn't go back: the file was changed here since; what was before is kept");
+        Ok(())
+    }
+    /// It goes to the earlier versions with the time the file had then.
+    fn old_time(&self) { if self.whole { let _ = time(&self.log, self.base.mtime); } }
+    fn back(&mut self, f: &File) -> io::Result<()> {
+        self.writing(f)?;
         if self.whole {
             rfs::ioctl_ficlone(f, &self.log)?;
             f.set_len(self.size)?;
             f.sync_data()?;
             return Ok(time(f, self.base.mtime)?);
         }
-        apply_undo(&File::open(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&self.log)))?, f)
+        let log = File::open(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&self.log)))?;
+        apply_undo_with(&log, f, || Ok(self.writing(f)?))
     }
 }
 
@@ -412,7 +458,7 @@ impl Save {
     fn note(&self) -> Result<Note, Errno> {
         let a = jail::stat_fd(&*self.file)?;
         Ok(Note { peer: self.peer.0, len: a.size, from: self.undo.as_ref().map_or(0, |u| u.from), run: self.run, id: self.id, path: self.path.clone(), base: self.base, hold: self.hold,
-                  part: if self.part { Some(a.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false, keep: self.undo.as_ref().is_some_and(|u| u.keep) })
+                  part: if self.part { Some(a.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false, time: self.time, began: self.undo.as_ref().map_or(0, |u| u.began), keep: self.undo.as_ref().is_some_and(|u| u.keep) })
     }
 
     /// `hold`: `path` is an empty file made for this save.
@@ -453,6 +499,10 @@ impl Save {
             let f = Arc::new(File::from(rfs::openat(&dir, name, RW, Mode::empty())?));
             if n.done { // written down after the new content was on the disk
                 vol.rm(&at_name(n.id));
+                if let Some(u) = Undo::again(vol, n.id, &f, n.base, n.keep, n.from, n.began)? {
+                    if let (Some(t), false) = (n.time, u.theirs(vol, &dir, name)?) { time(&f, t)?; }
+                    u.old_time();
+                }
                 for (u, whole) in [("old", true), ("undo", false)] { let u = format!("{:016x}.{u}", n.id); if jail::stat_at(&vol.saves, OsStr::new(&u)).is_ok() { let _ = vol.keep.edited(peer, &vol.saves, &u, whole, name, &n.path); } }
                 finished = Some((jail::stat_fd(&*f)?, f));
             } else {
@@ -460,8 +510,10 @@ impl Save {
                 // disk that writes elsewhere (Btrfs) may have lost bytes beside those that were changed, so the file is
                 // first made what it was then. One that writes in place has either version of each block, and writing
                 // the same again is enough. The edit goes back (`let_go`) when nobody comes to finish it.
-                undo = Undo::again(vol, n.id, &f, n.base, n.keep, n.from)?;
-                if let Some(u) = &undo {
+                undo = Undo::again(vol, n.id, &f, n.base, n.keep, n.from, n.began)?;
+                if let Some(u) = &mut undo {
+                    if u.theirs(vol, &dir, name)? { u.stays(vol, peer, name, &n.path)?; return Err(Errno::CANCELED); }
+                    u.writing(&f)?;
                     if n.safe == n.from { u.back(&f).map_err(io_errno)?; }
                     else if u.whole { rfs::ioctl_ficlone(&*f, rfs::openat(&vol.saves, at_name(n.id).as_str(), RD, Mode::empty())?)?; }
                 }
@@ -544,7 +596,7 @@ impl Save {
     }
     fn data(&mut self, off: u64, data: &[u8]) -> Result<(), Errno> {
         self.editing()?;
-        if let Some(u) = &mut self.undo { u.before(&self.vol, &self.file, off, off + data.len() as u64)?; }
+        if let Some(u) = &mut self.undo { u.before(&self.vol, &self.file, off, off + data.len() as u64)?; u.writing(&self.file)?; }
         point("data: before");
         self.vol.room(data.len() as u64, || self.file.write_all_at(data, off).map_err(io_errno))?;
         self.unsynced += data.len() as u64;
@@ -553,7 +605,7 @@ impl Save {
     }
     fn size(&mut self, n: u64) -> Result<(), Errno> {
         self.editing()?;
-        if let Some(u) = &mut self.undo { u.before(&self.vol, &self.file, n, u64::MAX)?; }
+        if let Some(u) = &mut self.undo { u.before(&self.vol, &self.file, n, u64::MAX)?; u.writing(&self.file)?; }
         rfs::ftruncate(&*self.file, n)?;
         point("size");
         Ok(())
@@ -568,14 +620,17 @@ impl Save {
         if !self.part {
             if self.undo.is_some() {
                 rfs::fdatasync(&*self.file)?;
-                if let Some(t) = self.time { time(&self.file, t)?; }
                 point("edit: on disk");
                 let mut n = self.note()?;
                 (n.safe, n.done) = (self.applied + 1, true);
                 // A full disk must not end here: going back needs room too, and what a shorter file gave free may be
                 // taken. Without this note only an answer lost at a restart stays an open question.
                 if let Err(e) = v.note_on(&self.noted, &n, true) { if !matches!(e, Errno::NOSPC | Errno::DQUOT) { return Err(e); } }
+                // Not before: until then the time says whose the last write was.
+                if let Some(t) = self.time { time(&self.file, t)?; }
+                point("edit: time");
                 let u = self.undo.take().unwrap();
+                u.old_time();
                 if u.keep { v.keep.edited(self.peer, &v.saves, &u.name, u.whole, &self.name(), &self.path)?; } else { v.rm(&u.name); }
                 v.rm(&at_name(self.id));
                 point("edit: kept");
@@ -681,9 +736,11 @@ impl Save {
             if jail::stat_at(&self.dir, &name).is_ok_and(|a| a.id() == h && a.size == 0) { let _ = rfs::unlinkat(&self.dir, &name, AtFlags::empty()); }
             if self.part { self.base = None; if let Ok(n) = self.note() { let _ = self.vol.note_on(&self.noted, &n, false); } }
         }
-        if let Some(u) = self.undo.take() {
-            match u.back(&self.file) {
-                Ok(()) => { log::info!("an unfinished edit went back to the version before"); self.vol.rm(&u.name); self.vol.rm(&at_name(self.id)); self.vol.no_note(self.id); }
+        if let Some(mut u) = self.undo.take() {
+            let name = self.name();
+            let r = u.theirs(&self.vol, &self.dir, &name).map_err(io::Error::from).and_then(|theirs| if theirs { Ok(u.stays(&self.vol, self.peer, &name, &self.path)?) } else { u.back(&self.file).inspect(|_| { log::info!("an unfinished edit went back to the version before"); self.vol.rm(&u.name) }) });
+            match r {
+                Ok(()) => { self.vol.rm(&at_name(self.id)); self.vol.no_note(self.id); }
                 Err(e) => log::error!("an unfinished edit can't go back now ({e}): at the next start"),
             }
             self.err.get_or_insert(libc::ESTALE);
@@ -715,3 +772,7 @@ fn other_name(name: &[u8], n: usize) -> Vec<u8> {
     let extra = if n == 1 { " (from another device)".to_string() } else { format!(" (from another device {n})") };
     [stem, extra.as_bytes(), ext].concat()
 }
+
+#[cfg(test)]
+#[path = "save_test.rs"]
+mod tests;

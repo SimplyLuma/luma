@@ -28,7 +28,7 @@ pub enum Door {
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
-struct Pair { since: u64, confirmed: u64, /// The asking device's start, or its last lock-out: another number asks again.
+struct Pair { since: u64, confirmed: u64, /// The asking device's start: another number asks again.
               start: u64 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct File { v: u32, pairs: BTreeMap<String, Pair>, /// Goes up when a device is taken back, so a password on its way can't undo that.

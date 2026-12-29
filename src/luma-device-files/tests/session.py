@@ -271,12 +271,16 @@ is_("a restart there doesn't give five more", sam.call("Authenticate", "maya", "
 # As if the quarter of an hour had passed.
 st = "/var/lib/luma-hop/auth-state-%d.json" % maya.uid; hop.kill(); hop.wait(); os.path.exists(st) and os.unlink(st); os.unlink("/run/luma-hop/auth.sock"); hop = hopd(); until(lambda: os.path.exists("/run/luma-hop/auth.sock")); maya.stop(); maya.service()
 asks = until(lambda: sam.call("Do", "maya", "open") == ["password"]); r = sam.call("Authenticate", "maya", "new horse"); is_("later the right one opens it", asks and r == ["none"], f"{asks} {r} {sam.device('maya')}")
+# Killed: what it had mounted answers nobody any more, and is cleared away.
+sam.p.kill(); sam.p.wait(); is_("a killed one leaves a dead folder", "fuse.luma-device" in open("/proc/self/mountinfo").read())
+sam.service(); is_("and the next one opens the device again", until(lambda: sam.call("Do", "maya", "open") == ["none"]) and "Documents" in ls(), f"{sam.device('maya')} {ls()}")
+sam.p.kill(); sam.p.wait(); sam.start([PROG, "clear"]).wait(); is_("cleared away without a next one", "fuse.luma-device" not in open("/proc/self/mountinfo").read()); sam.service(); until(lambda: sam.call("Do", "maya", "open") == ["none"])
 maya.call("SetAllowed", False)
 is_("switched off: ends at once", until(lambda: "Documents" not in ls(), 5) and not sh("pgrep", "-f", "serve --feed").stdout)
 maya.call("SetAllowed", True); until(lambda: sam.call("Do", "maya", "open") == ["none"]) 
 members("maya"); t = time.time()
 is_("a removed device is out", until(lambda: "Documents" not in ls(), 8), f"after {time.time() - t:.1f} s")
-until(lambda: maya.call("Users") == [], 8); members("maya", "sam")  # it comes back to the account: a stranger's laptop, for all anybody knows
+until(lambda: maya.call("Users") == [], 8); members("maya", "sam"); sam.p.poll() is None or sam.service()  # it comes back to the account: a stranger's laptop, for all anybody knows
 is_("a device that had left must give the password again", until(lambda: sam.call("Do", "maya", "open") == ["password"], 30) and "Documents" not in ls(), str(sam.device("maya")))
 r = sam.call("Authenticate", "maya", "new horse"); is_("and with it, it is in", r == ["none"] and "Documents" in ls(), f"{r} {ls()} {sam.device('maya')}")
 for c in (maya, sam):

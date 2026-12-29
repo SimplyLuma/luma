@@ -14,7 +14,7 @@ struct Mount { id: u32, dev: String, root: String, at: String, kind: String, sou
                hurt: bool }
 
 /// `\040` is a space.
-fn plain(s: &str) -> String {
+pub fn plain(s: &str) -> String {
     let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
     while i < b.len() {
         match (b[i] == b'\\').then(|| s.get(i + 1..i + 4).and_then(|o| u8::from_str_radix(o, 8).ok())).flatten() { Some(c) => { out.push(c); i += 4; } None => { out.push(b[i]); i += 1; } }
@@ -140,7 +140,7 @@ pub async fn mend(node: &str) -> Result<bool, zbus::Error> {
     r
 }
 
-/// A disk inside this computer that nobody has opened yet: opened as Filer would, if that needs no question.
+/// A disk inside this computer that was open before: opened as Filer would, if that needs no question.
 pub async fn open(node: &str) -> bool {
     let Ok(bus) = zbus::Connection::system().await else { return false };
     let how = HashMap::from([("auth.no_user_interaction", zbus::zvariant::Value::from(true))]);
@@ -169,6 +169,13 @@ mod tests {
     }
     impl Drop for Fake { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
+    /// `Wants=` starts a unit also when the condition of the one that wants it says no.
+    #[test]
+    fn starts_when_needed() {
+        let (on, main) = (include_str!("../data/luma-device-files-on.service"), include_str!("../data/luma-device-files.service"));
+        assert!(!on.lines().any(|l| ["Wants=", "Requires=", "BindsTo=", "Upholds="].iter().any(|k| l.starts_with(k))) && on.contains("\nConditionPathExists=%S/luma-device-files/on\n"));
+        assert!(!main.contains("[Install]") && main.contains("\nConditionPathExists=%D/luma/connect/device.json\n") && main.contains("\nExecStopPost="));
+    }
     #[test]
     fn looks() {
         let f = Fake::new("looks");

@@ -92,12 +92,36 @@ impl Server {
         for s in v.recover() { self.saves.lock().unwrap().insert((s.peer, s.id), Arc::new(tokio::sync::Mutex::new(s))); }
         self.vols.write().unwrap().push(v);
     }
+    /// `peer` changed more than a person does in a minute (keep.rs). The one that was refused hears it first, then it is let out.
+    pub fn too_many(self: &Arc<Self>, peer: PeerKey) {
+        if self.grants.is_none() { return; }
+        let s = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            s.revoke(&peer.to_hex());
+            if s.door(&peer) == Door::Open { return; } // it couldn't be written down: refused as before
+            for v in s.vols.read().unwrap().iter() { v.keep.go_on(peer); }
+        });
+    }
+    /// Edits in place that aren't finished go back: from now on nobody is here to finish them, or to put them right.
+    /// Whole saves aren't in anybody's way and can go on.
+    fn edits_back(&self, on: impl Fn(&Arc<Volume>) -> bool) {
+        let all: Vec<_> = self.saves.lock().unwrap().values().cloned().collect();
+        let end = Instant::now() + Duration::from_millis(1200);
+        for s in all {
+            let mut s = loop { if let Ok(s) = s.try_lock() { break Some(s); } if Instant::now() > end { break None; } std::thread::sleep(Duration::from_millis(10)); };
+            if let Some(s) = s.as_mut().filter(|s| s.edits() && on(&s.vol)) { s.let_go(); }
+        }
+    }
+    pub fn end(&self) { self.edits_back(|_| true); }
     fn tidy(&self) { let v = self.vols.read().unwrap().clone(); std::thread::spawn(move || v.iter().for_each(|v| v.tidy())); }
     /// A disk was pulled out. Its saves stay as they are on it, with their notes.
     pub fn remove(self: &Arc<Self>, name: &str) {
         let mut v = self.vols.write().unwrap();
         let Some(i) = v.iter().position(|v| v.name == name) else { return };
         let v = v.remove(i);
+        // Switched off, not pulled out: it is still there.
+        if !v.gone() { self.edits_back(|w| Arc::ptr_eq(w, &v)); }
         v.away.store(true, std::sync::atomic::Ordering::Relaxed);
         v.left.notify_waiters();
         self.known.lock().unwrap().insert(name.to_string());
@@ -451,7 +475,7 @@ impl Server {
                     let e = e?;
                     let name = e.file_name().to_bytes();
                     if path.is_empty() && std::str::from_utf8(name).is_ok_and(|n| s.known.lock().unwrap().contains(n)) { continue; } // a disk has that name
-                    if !jail::good_name(name) || jail::closed(&if rest.is_empty() { name.to_vec() } else { [rest, b"/", name].concat() }) { continue; }
+                    if !jail::good_name(name) || jail::closed(name, v.jail.home && rest.is_empty()) { continue; }
                     let attr = match jail::stat_at(&dir, OsStr::from_bytes(name)) { Ok(a) => v.jail.seen(a), Err(Errno::IO) => return Err(Errno::IO), Err(_) => continue }; // never a short list that looks whole
                     size += name.len() + 64;
                     batch.push(Entry { name: name.to_vec(), attr });

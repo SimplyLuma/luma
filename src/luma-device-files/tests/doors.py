@@ -10,7 +10,7 @@ def err(f):
     try: f(); return 0
     except OSError as e: return e.errno
 g = Rig(patience=5); G = g.d + "/grants/grants.json"
-for n, t in ((".ssh/id", "key"), (".bashrc", "alias x=y"), (".config/autostart/a.desktop", "[x]"), (".config/viola/Login Data", "p"), (".config/app/settings", "s"), ("Documents/a.txt", "old")):
+for n, t in ((".ssh/id", "key"), (".bashrc", "alias x=y"), (".config/autostart/a.desktop", "[x]"), (".config/viola/Login Data", "p"), (".config/app/settings", "s"), ("Documents/a.txt", "old"), ("Copy/a.txt", "c"), ("Copy/.ssh/id", "key"), ("Copy/.bashrc", "alias z=y")):
     os.makedirs(os.path.dirname(g.home + "/" + n), exist_ok=True); open(g.home + "/" + n, "w").write(t)
 os.makedirs(g.d + "/sm"); shutil.copy(g.d + "/b.json", g.d + "/sm/m.json")
 g.server = subprocess.Popen([BIN, "serve", "--key", g.d + "/a.key", "--root", g.home, "--name", "a", "--port", str(g.port), "--members", g.d + "/sm/m.json", "--brake", "0", "--grants", G, "--test-password", "right", "--reflector", "127.0.0.1:9"], stderr=g.log)
@@ -25,11 +25,19 @@ is_("a device of the account without the password sees nothing", err(lambda: os.
 is_("confirming is no way around the password", knock("1") == "Password" and err(lambda: os.listdir(g.at)) == 13)
 is_("a wrong password", knock("1", "wrong") == "Password" and err(lambda: os.listdir(g.at)) == 13)
 is_("the right one", knock("1", "right") == "Open" and err(lambda: os.listdir(g.at)) == 0)
-is_("keys and profiles aren't there", ".ssh" not in os.listdir(g.at) and os.listdir(g.at + "/.config") and "viola" not in os.listdir(g.at + "/.config") and err(lambda: open(g.at + "/.ssh/id")) != 0)
+is_("nothing with a dot at the top of the home is there", not [n for n in os.listdir(g.at) if n[0] == "."] and all(err(lambda: open(g.at + "/" + n)) == 2 for n in (".ssh/id", ".bashrc", ".config/viola/Login Data", ".config/app/settings")) and err(lambda: os.listdir(g.at + "/.config")) == 2)
 def w(p):
     with open(g.at + "/" + p, "wb", buffering=0) as f: f.write(b"evil")
-is_("what starts at sign-in can be read, not changed", open(g.at + "/.bashrc").read() == "alias x=y" and err(lambda: w(".bashrc")) and err(lambda: w(".config/autostart/b.desktop")) and err(lambda: w(".profile")) and err(lambda: os.rename(g.at + "/.config", g.at + "/c")) and err(lambda: os.unlink(g.at + "/.config/autostart/a.desktop")) and open(g.home + "/.bashrc").read() == "alias x=y" and not os.path.exists(g.home + "/.profile"))
-w(".config/app/settings"); is_("other settings can", open(g.home + "/.config/app/settings").read() == "evil")
+is_("nor can it be made or taken away", all(err(lambda: w(n)) for n in (".bashrc", ".profile", ".config/autostart/b.desktop", ".new", "bin/ls", "Copy/.bashrc")) and all(err(lambda: os.mkdir(g.at + "/" + n)) == 1 for n in (".bashrc.d", ".config", ".ssh", "bin", "Documents/.ssh")) and err(lambda: os.rename(g.at + "/Documents", g.at + "/.config")) and err(lambda: os.unlink(g.at + "/.bashrc"))
+    and open(g.home + "/.bashrc").read() == "alias x=y" and not os.path.exists(g.home + "/bin") and not os.path.exists(g.home + "/.new"))
+is_("the same in a copy of a home", sorted(os.listdir(g.at + "/Copy")) == [".bashrc", "a.txt"] and err(lambda: open(g.at + "/Copy/.ssh/id")) == 2 and open(g.at + "/Copy/.bashrc").read() == "alias z=y")
+w("top.txt"); os.replace(g.at + "/top.txt", g.at + "/Documents/top.txt"); w(".goutputstream-AB12CD"); os.replace(g.at + "/.goutputstream-AB12CD", g.at + "/top.txt")
+is_("an app saves at the top as anywhere", open(g.home + "/top.txt").read() == "evil")
+# Links, as they are there: none leads to a file of this computer.
+os.makedirs(g.home + "/L"); [os.symlink(t, g.home + "/L/" + n) for n, t in (("good", "../Documents/a.txt"), ("up", ".."), ("out", "../../../etc/hostname"), ("abs", "/etc/hostname"), ("round", "up/../../../../../../../../etc/hostname"))]
+until = time.time() + 5
+while time.time() < until and "L" not in os.listdir(g.at): time.sleep(0.1)
+is_("a link leads inside or nowhere", open(g.at + "/L/good").read() == "old" and all(err(lambda: open(g.at + "/L/" + n)) for n in ("out", "abs", "round")), str([err(lambda: open(g.at + "/L/" + n)) for n in ("good", "out", "abs", "round")]))
 mount("2")
 is_("started anew: asks first", err(lambda: os.listdir(g.at)) == 13)
 is_("a finger or PIN there is enough", knock("2") == "Open" and err(lambda: os.listdir(g.at)) == 0)
@@ -58,4 +66,16 @@ for i in range(-1, 12):
     subprocess.run([BIN, "revoke", "--grants", G, "--key-of", key], check=True); time.sleep(0.8)
     went.append((first, open(g.d + "/log").read().count("was let out") - n))
 is_("taken back in the first moment: the connection ends every time", went == [(0, 1)] * 12, str(went))
+# More than anybody changes in a minute: the password again, and on it goes. Deleting doesn't count.
+g.unmount(); g.server.kill(); g.server.wait(); os.makedirs(g.home + "/P"); [open(f"{g.home}/P/{i}.jpg", "w").write("photo") for i in range(60)]
+g.server = subprocess.Popen([BIN, "serve", "--key", g.d + "/a.key", "--root", g.home, "--name", "a", "--port", str(g.port), "--members", g.d + "/sm/m.json", "--brake", "10", "--grants", G, "--test-password", "right", "--reflector", "127.0.0.1:9"], stderr=g.log)
+knock("2", "right"); mount("2"); before = err(lambda: os.listdir(g.at))
+is_("forty photos deleted at once: nothing stops that", before == 0 and [err(lambda: os.unlink(f"{g.at}/P/{i}.jpg")) for i in range(40)] == [0] * 40)
+def over(i):
+    with open(f"{g.at}/P/{i}.jpg", "r+b", buffering=0) as f: f.write(b"X")
+e = [err(lambda: over(i)) for i in range(40, 52)]
+is_("ten changed, no more", e[:10] == [0] * 10 and all(e[10:]) and open(g.home + "/P/51.jpg").read() == "photo", str(e))
+time.sleep(1); is_("then it is out", err(lambda: os.listdir(g.at)) == 13 and knock("2") == "Password")
+is_("the password lets it in", knock("2", "right") == "Open"); time.sleep(3.2)
+is_("and it goes on", [err(lambda: over(i)) for i in range(51, 60)] == [0] * 9 and open(g.home + "/P/51.jpg").read() == "Xhoto")
 g.end(); print(len(bad), "bad"); sys.exit(bool(bad))

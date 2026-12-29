@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Start showing this computer's files to my other devices
-# The switch (Files1.SetAllowed). Off: nothing is started.
+# The switch (Files1.SetAllowed). Off: nothing is started. Not by Wants=: that starts it whatever the condition says.
 ConditionPathExists=%S/luma-device-files/on
-Wants=luma-device-files.service
 After=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/true
+ExecStart=/usr/bin/systemctl --user --no-block start luma-device-files.service
 
 [Install]
 WantedBy=graphical-session.target

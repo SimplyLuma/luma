@@ -408,7 +408,9 @@ impl Filesystem for Fs {
         match self.s.poke.op(r.pid(), p, name.as_bytes()) { Some(op) => self.noticed(p, name, op, reply), None => reply.error(libc::ENOSYS) }
     }
     fn readlink(&mut self, r: &Request<'_>, i: u64, reply: ReplyData) {
-        go!(self, r, s, { let path = s.tree.lock().unwrap().path(i); match s.link.ask(Req::Readlink { path }).await { Ok(Rsp::Link(l)) => reply.data(&l), Ok(_) => reply.error(libc::EIO), Err(e) => reply.error(e) } })
+        go!(self, r, s, { let path = s.tree.lock().unwrap().path(i); match s.link.ask(Req::Readlink { path: path.clone() }).await {
+            // Looked at here too: whatever the other device says, a link never leads out of its folder into this one's files.
+            Ok(Rsp::Link(l)) => match crate::jail::link(b"", &path, &l).filter(|_| l.first() != Some(&b'/')) { Some(l) => reply.data(&l), None => reply.error(libc::EACCES) }, Ok(_) => reply.error(libc::EIO), Err(e) => reply.error(e) } })
     }
     fn mkdir(&mut self, r: &Request<'_>, p: u64, name: &OsStr, mode: u32, _u: u32, reply: ReplyEntry) {
         let name = name.to_owned();

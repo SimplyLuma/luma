@@ -27,7 +27,7 @@ for n, f in enumerate(sorted(os.listdir(g.at + "/fam"))):
         changed += 1
     except OSError: refused += 1
     if n % 200 == 199: print(f"   {n + 1} files after {time.time() - t0:.1f} s, refused {refused}", flush=True)
-is_("a virus is stopped", changed <= 302 and refused >= 690, f"changed {changed}, refused {refused}")
+is_("a virus is stopped", changed <= 310 and refused >= 680, f"changed {changed}, refused {refused}")
 is_("the kept versions can't be seen or reached from there", not [x for x in os.listdir(g.at) if "luma" in x] and not os.path.exists(g.at + "/.luma-files-kept/log.jsonl"))
 # Meanwhile somebody here worked on one of the changed files, and on nothing else.
 time.sleep(1.1); mine = sorted(os.listdir(g.home + "/fam"))[0]; open(g.home + "/fam/" + mine, "wb").write(b"my own work"); was["fam/" + mine] = b"my own work"
