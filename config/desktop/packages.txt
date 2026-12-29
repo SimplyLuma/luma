@@ -169,7 +169,7 @@ luma-glide-0.1.0-1.luma.7.fc44.x86_64
 luma-guards-0.1.0-1.luma.1.fc44.x86_64
 luma-beam-0.1.0-1.luma.5.fc44.x86_64
 luma-nearbyd-0.1.0-1.luma.15.fc44.x86_64
-luma-nearby-hand-0.2.0-1.luma.5.fc44.noarch
+luma-nearby-hand-0.2.0-1.luma.6.fc44.noarch
 luma-nearby-bridge-localsend-0.1.0-1.luma.1.fc44.noarch
 luma-nearby-bridge-quickshare-0.1.0-1.luma.2.fc44.x86_64
 luma-approvals-0.1.0-1.luma.2.fc44.x86_64
