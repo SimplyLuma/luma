@@ -112,6 +112,107 @@ async function work() {
         for (const window of app.get_windows()) window.delete(global.get_current_time());
         await until(() => app.get_windows().length === 0);
         check('activated fixture window closes normally', app.get_windows().length === 0);
+
+        // Open but not pinned: at the end of the dock, in sight without scrolling.
+        const items = () => shelf._dash._box.get_children().filter(c =>
+            c.child?._delegate?.app && !c.animatingOut);
+        const item = () => items().find(c => c.child._delegate.app.get_id() === targetId);
+        const inSight = i => {
+            const tile = i && bounds(i), strip = bounds(scroll);
+            return !!tile && tile.width > 1 && !i.child.get_effect('luma-edge-fade') && !i.child.has_clip && tile.x >= strip.x - 1 &&
+                tile.x + tile.width <= strip.x + strip.width + 1;
+        };
+        const over = async () => {
+            const strip = bounds(scroll);
+            pointer.notify_absolute_motion(GLib.get_monotonic_time(), strip.x + strip.width / 2,
+                strip.y + strip.height / 2);
+            await pause();
+        };
+        const away = async () => {
+            pointer.notify_absolute_motion(GLib.get_monotonic_time(), 5, 5);
+            await pause(600);
+        };
+        const open = async () => {
+            app.activate();
+            await until(() => item() && app.get_windows().length > 0);
+            await pause(1000);
+        };
+        const close = async () => {
+            for (const window of app.get_windows()) window.delete(global.get_current_time());
+            await until(() => app.get_windows().length === 0);
+            await pause(800);
+        };
+        global.settings.set_strv('favorite-apps', ids.filter(id => id !== targetId));
+        await until(() => !item());
+        await over();
+        scroll.hadjustment.value = 0;
+        await open();
+        check('an open app that is not pinned is in sight, and nothing moved under the pointer',
+            scroll.hadjustment.value === 0 && inSight(item()));
+        await wheel(Clutter.ScrollDirection.DOWN);
+        const end = items().filter(i => i !== item()).at(-1);
+        check('it stays while the pinned ones scroll, the last of them beside it',
+            inSight(item()) && inSight(end) && bounds(end).x < bounds(item()).x);
+        items()[0].child.grab_key_focus();
+        await pause(500);
+        check('the keyboard brings the first app back into sight', inSight(items()[0]));
+        end.child.grab_key_focus();
+        await pause(500);
+        check('and the last', inSight(end) && inSight(item()));
+        global.stage.set_key_focus(null);
+        const {x, y, width, height} = bounds(items()[0]);
+        check('a pinned app scrolled away is not in the way of the pointer',
+            !items()[0].contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x + width / 2, y + height / 2)));
+        await away();
+        await close();
+
+        // The app in front comes into sight, once.
+        const pinned = ids.filter(id => id !== targetId);
+        global.settings.set_strv('favorite-apps', [...pinned, targetId]);
+        await until(() => items().length === ids.length);
+        await pause(800);
+        scroll.hadjustment.value = 0;
+        await open();
+        await until(() => inSight(item()));
+        check('a pinned app that comes to the front comes into sight', inSight(item()));
+        scroll.hadjustment.value = 0;
+        await pause(1000);
+        check('the person may scroll away from it', scroll.hadjustment.value === 0);
+        await close();
+
+        // Fewer apps: they get smaller together until all of them fit.
+        const work = () => {
+            const area = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
+            return [area.x, area.y, area.width, area.height].join();
+        };
+        const size = () => Math.round(items()[0].child._delegate.icon.icon.natural_width);
+        const all = () => items().every(inSight) && !shelf._dockScrolls;
+        const pins = async count => {
+            global.settings.set_strv('favorite-apps', pinned.slice(0, count));
+            await until(() => items().length === count);
+            await pause(1000);
+        };
+        await pins(8);
+        const area = work();
+        check('with room every icon has the full size', size() === 40 && all());
+        let count = 18;
+        while (size() === 40 && count < pinned.length) await pins(++count);
+        await pins(count + 2);
+        const before = size();
+        observations.push({name: 'sizes', count: count + 2, before});
+        check('without it they are smaller and all in sight', before < 40 && before >= 32 && all());
+        check('the folders are as large as the apps', shelf.dockFolders.rail.get_children()
+            .filter(tile => tile.visible).every(tile => Math.round(tile._mark.width) === before));
+        await over();
+        await open();
+        check('an app that opens changes no size under the pointer', size() === before && inSight(item()));
+        await away();
+        await until(() => size() < before);
+        await pause(500);
+        check('but when it has left, and all are in sight again', all());
+        await close();
+        check('closed, they are as large as before', size() === before && all());
+        check('no window was moved: the work area is the same', work() === area);
     } finally {
         reference?.destroy();
         global.settings.set_strv('favorite-apps', original);
@@ -119,6 +220,9 @@ async function work() {
         await pause(); pointer.run_dispose();
     }
 }
-work().then(() => GLib.file_set_contents(`${out}/result.json`, JSON.stringify({pass: true, results, observations})))
-    .catch(error => { logError(error); GLib.file_set_contents(`${out}/result.json`, JSON.stringify({pass: false, results, observations, error: error.message})); })
-    .finally(() => global.context.terminate());
+export function init() {}
+export async function run() {
+    let error = null;
+    await work().catch(e => { logError(e); error = e.message; });
+    GLib.file_set_contents(`${out}/result.json`, JSON.stringify({pass: !error, results, observations, error}));
+}

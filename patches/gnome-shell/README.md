@@ -1605,3 +1605,12 @@ and goes with a colour check all the while, a file that changes).
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for
 `startup-complete` for ever (seen in half the runs of `wallpaper-size`).
+`0494-every-app-in-sight-on-a-small-screen.patch`: where the dock and what is
+beside it don't fit on their edge, the dock's icons and folders get smaller
+together, from 40 px to 32 at the least (`Shelf._fitDock`). From there the pinned
+apps scroll and the open ones that aren't pinned stay at the end
+(`_syncDockTail`); a pinned app that comes to the front is scrolled to, once. The
+status, the clock and the dock's depth keep their size, so no window moves.
+Nothing changes under the pointer. The button for all apps
+(`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
+now, not in it. Test: `tests/gnome-shell/dock-scroll/`.
