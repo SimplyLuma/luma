@@ -8,7 +8,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 NAME, log = sys.argv[1], open(sys.argv[2], "w", buffering=1)
-def said(what, **more): log.write(json.dumps({"what": what, "t": time.time(), **more}) + "\n")
+def said(what, **more): log.write(json.dumps({"what": what, "t": time.time(), "b": time.clock_gettime(time.CLOCK_BOOTTIME), **more}) + "\n")
 
 
 def window(app, title, text=""):

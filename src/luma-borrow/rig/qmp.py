@@ -6,7 +6,7 @@ wait SECONDS"""
 import json, os, socket, sys, time
 
 s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1]); f = s.makefile("rw")
-W, H = 1280, 800
+W, H = map(int, os.environ.get("SCREEN", "1280x800").split("x"))
 KEYS = {" ": "spc", "-": "minus", ".": "dot", ",": "comma", "/": "slash", "\n": "ret", "'": "apostrophe", ";": "semicolon", "=": "equal"}
 
 

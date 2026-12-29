@@ -13,7 +13,7 @@ sys.path[:0] = ["/var/w/sync-tests"]
 
 def away(run):
     if os.fork(): return
-    os.setsid(); f = os.open(str(OUT / f"{sys.argv[1]}.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.setsid(); (OUT / f"{sys.argv[1]}.pid").write_text(str(os.getpid())); f = os.open(str(OUT / f"{sys.argv[1]}.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     [os.dup2(f, n) for n in (1, 2)]; os.dup2(os.open("/dev/null", os.O_RDONLY), 0)
     run()
 
@@ -51,7 +51,7 @@ def sign_in(name):
 
 
 def sync(*a): return subprocess.run(["luma-sync", *a], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=200)
-def restart(): subprocess.run(["systemctl", "--user", "restart", "luma-connect-syncd.service", "luma-borrowd.service"])
+def restart(): subprocess.run(["systemctl", "--user", "restart", "luma-connect-syncd.service"])
 
 
 what = sys.argv[1]
