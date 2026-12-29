@@ -86,6 +86,9 @@ plymouth-system-theme-24.004.60-24.luma.3.fc44.x86_64
 plymouth-theme-spinner-24.004.60-24.luma.3.fc44.x86_64
 python3-gobject-3.56.3-1.luma.1.fc44.x86_64
 python3-gobject-base-3.56.3-1.luma.1.fc44.x86_64
+# SQLite (replaces Fedora's, which never syncs the folder of a journal: after a
+# power cut on btrfs a deleted one could come back; patches/sqlite).
+sqlite-libs-3.51.2-3.luma.1.fc44.x86_64
 
 # Luma platform, assets and core applications
 google-caveat-fonts-2.000-1.luma.1.fc44.noarch
