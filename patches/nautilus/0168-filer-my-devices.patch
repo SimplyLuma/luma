@@ -1139,7 +1139,7 @@ index 0000000..2fa5f7c
 +
 +G_END_DECLS
 diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
-index 97bd688..84a5713 100644
+index 97bd688..9f6f639 100644
 --- a/src/nautilus-files-view.c
 +++ b/src/nautilus-files-view.c
 @@ -55,6 +55,8 @@
@@ -1151,7 +1151,20 @@ index 97bd688..84a5713 100644
  #include "nautilus-filename-utilities.h"
  #include "nautilus-floating-bar.h"
  #include "nautilus-global-preferences.h"
-@@ -3970,6 +3972,15 @@ static void
+@@ -1003,7 +1005,11 @@ nautilus_files_view_supports_creating_files (NautilusFilesView *view)
+ {
+     g_return_val_if_fail (NAUTILUS_IS_FILES_VIEW (view), FALSE);
+ 
+-    return !nautilus_files_view_is_read_only (view)
++    /* What is made while a device is closed would stay here, under its page. */
++    FilerDevice *device = view->location != NULL ? filer_devices_at (filer_devices_get (), view->location, TRUE) : NULL;
++
++    return (device == NULL || filer_device_open (device))
++           && !nautilus_files_view_is_read_only (view)
+            && !showing_trash_directory (view)
+            && !showing_recent_directory (view)
+            && !showing_starred_directory (view)
+@@ -3970,6 +3976,15 @@ static void
  nautilus_files_view_update_status_overlay (NautilusFilesView *self)
  {
      AdwStatusPage *status_page = ADW_STATUS_PAGE (self->empty_view_page);
@@ -1167,7 +1180,7 @@ index 97bd688..84a5713 100644
  
      if (!self->loading &&
          nautilus_files_view_is_empty (self))
-@@ -4949,6 +4960,12 @@ load_error_callback (NautilusDirectory *directory,
+@@ -4949,6 +4964,12 @@ load_error_callback (NautilusDirectory *directory,
       */
      nautilus_files_view_stop_loading (view);
  
@@ -1180,7 +1193,7 @@ index 97bd688..84a5713 100644
      nautilus_report_error_loading_directory (view->directory_as_file,
                                               error,
                                               GTK_WIDGET (view));
-@@ -9321,6 +9338,17 @@ static gboolean
+@@ -9321,6 +9342,17 @@ static gboolean
  nautilus_files_view_should_show_file (NautilusFilesView *self,
                                        NautilusFile      *file)
  {
@@ -1198,7 +1211,7 @@ index 97bd688..84a5713 100644
      return nautilus_file_should_show (file,
                                        self->show_hidden_files);
  }
-@@ -10054,6 +10082,8 @@ nautilus_files_view_init (NautilusFilesView *self)
+@@ -10054,6 +10086,8 @@ nautilus_files_view_init (NautilusFilesView *self)
      self->empty_view_page = g_object_ref_sink (adw_status_page_new ());
      /* Ensure opaque background, to hide the view underneath it. */
      gtk_widget_add_css_class (self->empty_view_page, "view");
