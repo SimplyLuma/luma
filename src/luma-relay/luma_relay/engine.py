@@ -14,7 +14,7 @@ from typing import Any
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import fex
+from . import base, fex, icons, look
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
     applications_directory,
@@ -128,7 +128,7 @@ class WineEngine:
         wait: bool,
     ) -> subprocess.CompletedProcess[str] | subprocess.Popen[str]:
         if not self.available:
-            raise RelayError("The Relay Windows runtime is not installed on this device.")
+            raise RelayError("Windows programs can't run on this computer yet.")
         argv, environment = sandbox_command(
             root, command, source=source, network=network, grants=grants
         )
@@ -150,7 +150,12 @@ class WineEngine:
 
     def _initialize(self, root: Path, network: bool) -> None:
         marker = root / "prefix" / ".luma-initialized"
+        if not marker.exists() and base.create(root):
+            marker.write_text("schema=1\n", encoding="utf-8")
+            marker.chmod(0o600)
         if marker.exists():
+            base.refresh(root)
+            look.apply(root / "prefix")
             sync_relay_bridge(root)
             return
         result = self._run(
@@ -158,7 +163,7 @@ class WineEngine:
         )
         assert isinstance(result, subprocess.CompletedProcess)
         if result.returncode != 0:
-            raise RelayError("Relay could not create the private Windows environment.")
+            raise RelayError("This program's own space could not be prepared.")
         marker.write_text("schema=1\n", encoding="utf-8")
         marker.chmod(0o600)
         sync_relay_bridge(root)
@@ -209,18 +214,18 @@ class WineEngine:
             return f"/relay/payload/{package.filename}", _display_name(package.filename)
         candidates: list[tuple[int, Path]] = []
         wanted = set(_slug(Path(package.filename).stem).split("-")) - set(INSTALLER_WORDS)
-        for base_name in ("Program Files", "Program Files (x86)"):
-            base = root / "prefix" / "drive_c" / base_name
-            if not base.is_dir():
+        for folder_name in ("Program Files", "Program Files (x86)"):
+            folder = root / "prefix" / "drive_c" / folder_name
+            if not folder.is_dir():
                 continue
-            for executable in base.rglob("*.exe"):
+            for executable in folder.rglob("*.exe"):
                 lower = executable.name.lower()
                 if lower in IGNORED_PROGRAMS or any(
                     word in lower for word in ("unins", "uninstall", "updater", "crash")
                 ):
                     continue
                 words = set(_slug(executable.stem).split("-"))
-                score = 20 * len(words & wanted) - len(executable.relative_to(base).parts)
+                score = 20 * len(words & wanted) - len(executable.relative_to(folder).parts)
                 if lower.endswith("launcher.exe"):
                     score += 3
                 candidates.append((score, executable))
@@ -242,11 +247,13 @@ class WineEngine:
                 "Type=Application",
                 "Version=1.5",
                 f"Name={_desktop_escape(manifest['name'])}",
-                f"Comment=Windows application managed by Luma Relay",
+                "Comment=Windows program",
                 f"Exec=/usr/bin/luma-relay launch {app_id}",
                 f"Icon={manifest.get('icon', 'application-x-executable')}",
                 "Terminal=false",
                 "StartupNotify=true",
+                f"StartupWMClass={icons.window_class(manifest['executable'])}",
+                *(() if manifest.get("kept", True) else ("NoDisplay=true",)),
                 "Categories=Utility;",
                 f"X-Luma-Relay-AppID={app_id}",
                 "X-Luma-Compatibility=Windows",
@@ -277,7 +284,9 @@ class WineEngine:
                 command = [
                     "/usr/bin/wine", "start", "/wait", "Z:\\source\\input"
                 ]
+            base.open_for_installer(root)
             result = self._run(root, command, source=staged, network=network, wait=True)
+            base.close_after_installer(root)
             assert isinstance(result, subprocess.CompletedProcess)
             if result.returncode != 0:
                 log = root / "logs" / "last-install.log"
@@ -302,12 +311,72 @@ class WineEngine:
             "notifications": self.config.notifications_default,
             "grants": [],
             "components": ["wine-mono"] if package.dotnet_metadata_present else [],
-            "icon": "application-x-executable",
+            "icon": icons.save(app_id, icons.behind(root, executable, staged)),
         }
         write_manifest(app_id, manifest)
         self._write_launcher(manifest)
         if package.suggested_action == "open" and launch_portable:
             self.launch(app_id)
+        return manifest
+
+    def open_program(self, package: WindowsPackage) -> tuple[dict[str, Any], subprocess.Popen[str]]:
+        """Open a program that needs no installation where it lies, beside its own files.
+
+        It is not in Applications until ``keep`` puts it there. The same file
+        again finds its settings again.
+        """
+        supported, explanation = host_supports(package, platform.machine().lower(), fex_available=fex.available())
+        if not supported:
+            raise RelayError(explanation)
+        app_id = _app_id(package)
+        path = Path(package.path)
+        try:
+            manifest = read_manifest(app_id)
+        except RelayError:
+            manifest = {}
+        if manifest.get("kept") and str(manifest.get("executable", "")).startswith("/relay/"):
+            return manifest, self.launch(app_id)
+        root = self._prepare_capsule(app_id)
+        self._initialize(root, self.config.network_default)
+        if manifest.get("source_path") != str(path):
+            grants = base.person_grants(path.parent)
+            manifest = {
+                "app_id": app_id, "name": package.name or _display_name(package.filename),
+                "platform": "windows", "engine": "wine", "processor": package.processor,
+                "source_name": package.filename, "source_path": str(path), "source_sha256": package.sha256,
+                "source_authenticode_present": package.authenticode_present,
+                "installed_at": datetime.now(timezone.utc).isoformat(),
+                "executable": f"/shared/1/{path.name}", "network": self.config.network_default,
+                "notifications": self.config.notifications_default, "grants": grants,
+                "components": [], "icon": icons.save(app_id, path), "portable": True, "kept": False,
+                "console": package.console,
+            }
+            self._sync_grant_drives(app_id, grants)
+            write_manifest(app_id, manifest)
+            self._write_launcher(manifest)
+        return manifest, self.launch(app_id)
+
+    def note_offered(self, app_id: str) -> None:
+        """The offer to keep it was made; it is made once for each file."""
+        manifest = read_manifest(app_id)
+        manifest["offered"] = True
+        write_manifest(app_id, manifest)
+
+    def keep(self, app_id: str) -> dict[str, Any]:
+        """Put an opened program into Applications, with a copy that outlives the download."""
+        manifest = read_manifest(app_id)
+        source = Path(str(manifest.get("source_path", "")))
+        if manifest.get("portable") and not manifest.get("kept"):
+            if not source.is_file():
+                raise RelayError(f"{source.name} is no longer where it was.")
+            # A program that lies among its own files keeps using them there.
+            if base.stands_alone(source):
+                target = capsule_root(app_id) / "payload" / source.name
+                shutil.copy2(source, target)
+                manifest["executable"] = f"/relay/payload/{source.name}"
+        manifest["kept"] = True
+        write_manifest(app_id, manifest)
+        self._write_launcher(manifest)
         return manifest
 
     def launch(self, app_id: str) -> subprocess.Popen[str]:
@@ -437,4 +506,5 @@ class WineEngine:
         else:
             shutil.rmtree(root)
         launcher.unlink(missing_ok=True)
+        icons.remove(app_id)
         return str(manifest.get("name", "Windows Application"))

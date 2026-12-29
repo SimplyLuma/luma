@@ -793,8 +793,10 @@ class InstallerWindow(AppWindow):
     def failed(self, message):
         self.inspecting = False
         if self.report is None:
-            self.card.name.set_label('Cannot read application')
-            self.card.set_subtitle(self.place_in_line('Choose a valid application package'))
+            from .model import kind_for_path
+            windows = self.path is not None and kind_for_path(self.path) == 'windows'
+            self.card.name.set_label('Can’t be opened on this computer' if windows else 'Cannot read application')
+            self.card.set_subtitle(self.place_in_line(self.path.name if windows else 'Choose a valid application package'))
             self.card.set_permissions([])
         self.ready(message)
         self.card.phase_label.add_css_class('error')

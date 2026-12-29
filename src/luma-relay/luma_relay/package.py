@@ -8,6 +8,7 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import identify
 from .errors import RelayError
 
 
@@ -32,6 +33,12 @@ class WindowsPackage:
     suggested_action: str
     authenticode_present: bool
     dotnet_metadata_present: bool
+    kind: str = "program"
+    console: bool = False
+    name: str = ""
+    version: str = ""
+    publisher: str = ""
+    blocked_by: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -86,11 +93,16 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
         suffix = path.suffix.lower()
         if first.startswith(OLE_MAGIC) and suffix == ".msi":
             package_format = "msi"
+            what = identify.Program(kind="installer", name=identify.name_from_file(path))
             processor = "determined by Windows Installer"
             signed = False
         else:
-            processor, signed = _pe_metadata(fd, info.st_size)
             package_format = "exe"
+            what = identify.look(path)
+            if what.kind in {"dos", "windows16"}:
+                processor, signed = "unknown", False
+            else:
+                processor, signed = _pe_metadata(fd, info.st_size)
 
         digest = hashlib.sha256()
         dotnet = False
@@ -106,10 +118,7 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
                 dotnet = True
             overlap = block[-32:]
 
-        stem = path.stem.lower()
-        action = "install" if package_format == "msi" or any(
-            word in stem for word in INSTALLER_WORDS
-        ) else "open"
+        action = "install" if what.kind == "installer" else "open"
         return WindowsPackage(
             path=str(path),
             filename=path.name,
@@ -120,25 +129,50 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
             suggested_action=action,
             authenticode_present=signed,
             dotnet_metadata_present=dotnet,
+            kind=what.kind,
+            console=what.console,
+            name=what.name,
+            version=what.version,
+            publisher=what.publisher,
+            blocked_by=what.blocked_by,
         )
     finally:
         os.close(fd)
 
 
+def cannot_run(package: WindowsPackage) -> str:
+    """One plain sentence when this kind of file can never run here, else nothing."""
+    name = package.name or package.filename
+    if package.kind in {"dos", "windows16"}:
+        return f"{package.filename} was made for DOS or Windows 3, which today's computers can't run."
+    if package.kind in {"driver", "library"}:
+        return f"{package.filename} is a part of Windows, not a program that can be opened."
+    if package.blocked_by:
+        return (f"{name} is protected by {package.blocked_by}, which only works inside Windows itself. "
+                "It can't be played on this computer.")
+    return ""
+
+
 def host_supports(package: WindowsPackage, host_machine: str, *, fex_available: bool = False) -> tuple[bool, str]:
+    reason = cannot_run(package)
+    if reason:
+        return False, reason
     if package.package_format == "msi":
-        return True, "Windows Installer will validate the package architecture."
-    if host_machine == "x86_64" and package.processor in {"x86", "x86_64"}:
-        return True, "Runs through Wine 11 WoW64 without CPU emulation."
-    if host_machine in {"aarch64", "arm64"} and fex_available:
+        return True, ""
+    if host_machine == "x86_64":
         if package.processor in {"x86", "x86_64"}:
-            return True, "Uses the optional FEX and Wine ARM preview; performance and power use vary."
-        return False, "This FEX backend runs x86 Windows applications, not ARM64 Windows executables."
-    if host_machine in {"aarch64", "arm64"} and package.processor == "arm64":
-        return True, "Uses the native ARM64 Windows ABI when the runner is available."
-    if package.processor == "unknown":
-        return False, "Relay could not identify this executable's processor architecture."
-    return False, (
-        f"This {package.processor} Windows application needs a Relay processor "
-        f"backend that is not available on this {host_machine} device."
-    )
+            return True, ""
+        if package.processor in {"arm64", "armv7"}:
+            return False, (
+                f"{package.filename} is made for computers with an ARM processor, and this one has an Intel or AMD "
+                "processor. Look for the version called x64 or 64-bit where you got it.")
+    if host_machine in {"aarch64", "arm64"}:
+        if package.processor == "arm64" and not fex_available:
+            return True, ""
+        if package.processor in {"x86", "x86_64"} and fex_available:
+            return True, ""
+        if package.processor in {"x86", "x86_64"}:
+            return False, (
+                f"{package.filename} is made for Intel and AMD processors, and this computer can't run those yet. "
+                "Look for the version called ARM64 where you got it.")
+    return False, f"{package.filename} is made for a processor this computer doesn't have."

@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 from .config import load_config
+from . import base, look
 from .engine import WineEngine
 from .errors import RelayError
 from .native_notifications import NotificationBroker
@@ -27,9 +28,24 @@ def _create_notification_broker(
         return None
 
 
+def _console_script(root: Path, manifest: dict[str, object]) -> bool:
+    """A batch file that runs the program and waits; its name needs no quoting on a command line."""
+    executable, name = str(manifest["executable"]), str(manifest["name"])
+    if any(ord(character) < 32 or character in '"\\' for character in executable):
+        return False
+    path = ("Z:" + executable.replace("/", "\\")).replace("%", "%%")
+    title = "".join(character for character in name if character.isalnum() or character in " .-_()+")
+    (root / "run").mkdir(mode=0o700, exist_ok=True)
+    (root / "run/console.cmd").write_text(
+        f'@chcp 65001 >nul\r\n@title {title}\r\n@"{path}"\r\n@pause\r\n', encoding="utf-8", newline="")
+    return True
+
+
 def run(app_id: str) -> int:
     manifest = read_manifest(app_id)
     root = capsule_root(app_id)
+    base.refresh(root)
+    look.apply(root / "prefix")
     sync_relay_bridge(root)
     notifications_enabled = bool(manifest.get("notifications", True))
     stop = threading.Event()
@@ -51,10 +67,15 @@ def run(app_id: str) -> int:
             if not socket_path.is_socket():
                 broker = None
 
+    # A program made for the command line gets a console window that stays
+    # until the person has read it.
+    program = '/usr/bin/wine "$1"'
+    if manifest.get("console") and _console_script(root, manifest):
+        program = r"/usr/bin/wineconsole cmd.exe /c 'Z:\relay\run\console.cmd'"
     command = [
         "/bin/sh",
         "-c",
-        '/usr/bin/wine "$1"; status=$?; /usr/bin/wineserver -w; exit "$status"',
+        f'cd "${{1%/*}}" 2>/dev/null; {program}; status=$?; /usr/bin/wineserver -w; exit "$status"',
         "luma-relay-session",
         str(manifest["executable"]),
     ]
@@ -86,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         if not WineEngine(load_config()).available:
-            raise RelayError("The Relay Windows runtime is not installed on this device.")
+            raise RelayError("Windows programs can't run on this computer yet.")
         return run(arguments.app_id)
     except RelayError as error:
         print(f"error: {error}", file=sys.stderr)

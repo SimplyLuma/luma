@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import RelayError
-from . import fex
+from . import base, fex
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -78,6 +78,7 @@ def sandbox_command(
             "--bind", str(capsule), "/relay",
         )
     )
+    arguments.extend(base.mounts(capsule))
     bridge_bindings = relay_bridge_bindings(capsule)
     wine_root = wine_runtime_root()
     if wine_root is not None:
