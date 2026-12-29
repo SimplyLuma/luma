@@ -32,7 +32,7 @@ ibus-gtk3-1.5.34-4.luma.3.fc44.x86_64
 ibus-gtk4-1.5.34-4.luma.3.fc44.x86_64
 ibus-libs-1.5.34-4.luma.3.fc44.x86_64
 ibus-setup-1.5.34-4.luma.3.fc44.noarch
-python3-ibus-1.5.34-4.luma.2.fc44.x86_64
+python3-ibus-1.5.34-4.luma.3.fc44.x86_64
 nautilus-50.2.2-1.luma.85.fc44.x86_64
 nautilus-extensions-50.2.2-1.luma.85.fc44.x86_64
 
