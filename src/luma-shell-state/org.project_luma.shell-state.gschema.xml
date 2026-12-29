@@ -269,6 +269,11 @@
       <default>true</default>
       <summary>Keep ordinary windows out of the Shelf region</summary>
     </key>
+    <key name="native-dock" type="b">
+      <default>false</default>
+      <summary>Run the Dock as a program of its own</summary>
+      <description>The shell starts /usr/libexec/luma-dock and leaves its own Dock unloaded. Read once, when the shell starts.</description>
+    </key>
     <key name="shelf-auto-hide" type="b">
       <default>false</default>
       <summary>Automatically hide the Dash</summary>

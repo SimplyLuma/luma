@@ -1,0 +1,29 @@
+# Native shell pieces
+
+Small programs that take over parts of the shell, one each. `kit/` (`luma-piece`) is what they share: drawing, text, icons, motion, the link to the shell, Wayland. `dock/` is the Dock (`/usr/libexec/luma-dock`), used when `org.project_luma.shell-state native-dock` is on.
+
+The look comes from `config/shared/native-shell.json`; run `scripts/developer/generate-native-shell-look.py` after a change.
+
+## The link
+
+The shell starts a piece and holds its standard input and output: one JSON object a line, `t` says which. Lengths are logical pixels. When the shell's end closes, the piece ends; when the piece ends, the shell starts it again and tells it everything.
+
+| To the Dock | |
+|---|---|
+| `look` | `treatment`, `rtl`, `motion`, `unpin` (the words on the unpin target, translated) |
+| `items` | `apps`: `id`, `name`, `icon` (a file), `plate`, `pinned`, `movable`, `windows` (`focused`, `minimized`), `badge` (text, `true` for a dot, `null`) |
+| `place` | `edge`, `output`, `x` `y` `w` `h` of the island on that monitor, `island` (draw it), `radii`, `animate` |
+| `shown` | `shown` |
+| `over` | something of the shell's is dragged over the Dock: `id`, `at` along it, `drop` |
+| `focus` | take the keyboard |
+
+| From the Dock | |
+|---|---|
+| `size` | `length` it would like, `thickness` |
+| `boxes` | `boxes`: each app's place on the island |
+| `ready` | the first picture is up |
+| `open`, `menu`, `hover`, `focused` | `id`, `box`, `how` (`click`, `middle`, `touch`, `key`) |
+| `pin`, `unpin` | `id`, `pos` among the pinned apps |
+| `dock-menu` | the island itself was asked for its menu |
+
+Tests: `cargo test` (no display needed).
