@@ -244,6 +244,7 @@ class Window(unittest.TestCase):
         kept = []
         for _ in range(20):
             kept.append([[] for _ in range(1000)])  # what a program allocates in the meantime
+            self.window.dial_pad = None  # draw it anew: the old one is garbage
             self.window._pad()
             pump(.3)
         worker.join()

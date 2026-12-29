@@ -28,9 +28,17 @@ EXTRA = {'luma-developer-platform': (['src/luma-platform/', 'assets/icon-theme/P
                                      'packaging/rpm/luma-developer-platform.spec'),
          # Built from a folder inside the toolkit's, which would otherwise own it.
          'luma-portal': (['packaging/rpm/luma-portal.spec', 'scripts/packages/build-luma-portal.sh',
-                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec')}
+                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec'),
+         # Their scripts archive or change into the folder instead of copying it by its full path.
+         'luma-mods': (['packaging/rpm/luma-mods.spec', 'scripts/packages/build-luma-mods.sh', 'src/luma-mods/'],
+                       'packaging/rpm/luma-mods.spec'),
+         'luma-continuity': (['packaging/rpm/luma-continuity.spec', 'scripts/packages/build-luma-continuity.sh',
+                              'src/luma-continuity/'], 'packaging/rpm/luma-continuity.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
+# Packages a series builds under a name that doesn't begin with its own. Without them the release commit left
+# python3-ibus behind, and ibus requires it at its own release: the image could not be built.
+SERIES_BINARIES = {'ibus': {'python3-ibus'}, 'pygobject3': {'python3-gobject', 'python3-gobject-base'}}
 # A release commit carries these trailers; Release-through names the last
 # main commit whose source changes it released.
 THROUGH = 'Release-through'
@@ -157,11 +165,14 @@ def bump(release: str) -> str | None:
     1.luma.30 -> 1.luma.31; 1.luma.4.creator20261004.1 -> 1.luma.5 (the
     suffix goes; 5 sorts above 4.anything); 2.luma1 -> 2.luma2;
     %autorelease -e luma.4 -> %autorelease -e luma.5; 34 -> 35 (a Luma spec
-    with a plain integer release)."""
+    with a plain integer release); 0.74.experiment -> 0.75.experiment."""
     dist = '%{?dist}' if release.endswith('%{?dist}') else ''
     value = plain(release)
     if re.fullmatch(r'\d+', value):
         return f'{int(value) + 1}{dist}'
+    experiment = re.fullmatch(r'0\.(\d+)\.experiment', value)
+    if experiment:
+        return f'0.{int(experiment.group(1)) + 1}.experiment{dist}'
     auto = re.fullmatch(r'(%autorelease -e luma\.)(\d+)', value)
     if auto:
         return f'{auto.group(1)}{int(auto.group(2)) + 1}'
@@ -189,8 +200,9 @@ def packages(tree: Tree) -> dict[str, Package]:
     - each build group (config/os/desktop-build-groups.json) with a spec;
     - luma-developer-platform (src/luma-platform/);
     - every other packaging/rpm spec: the spec, the scripts/packages/build-*.sh
-      that name it and the src/ and patches/ folders those scripts copy, unless
-      a package above owns the folder.
+      that name it, the src/ and patches/ folders those scripts copy, unless a
+      package above owns the folder, and the assets/, config/, scripts/boot/ and
+      website/ files they copy.
     """
     found: dict[str, Package] = {}
     groups = json.loads(tree.read('config/os/desktop-build-groups.json') or '{"groups": {}}')['groups']
@@ -199,7 +211,7 @@ def packages(tree: Tree) -> dict[str, Package]:
         if len(parts) == 3 and parts[2] == '0000-luma-fedora-spec.patch':
             text = tree.read(path) or ''
             found[parts[1]] = Package(parts[1], path, True, [f'patches/{parts[1]}/', *SERIES_EXTRA.get(parts[1], [])],
-                                      version=version_of(text, True))
+                                      binaries=set(SERIES_BINARIES.get(parts[1], ())), version=version_of(text, True))
     for name, group in groups.items():
         paths = group.get('paths', [])
         series = [p.split('/')[1] for p in paths
@@ -237,12 +249,16 @@ def packages(tree: Tree) -> dict[str, Package]:
                     if folder not in owned and folder not in paths and \
                             not (folder.startswith('patches/') and tree.read(folder + '0000-luma-fedora-spec.patch')):
                         paths.append(folder)
+                # Single files it copies in: luma-boot-theme's helpers are in config/boot. The pins are no source.
+                paths += [file for file in re.findall(r'\$\{?repo_root\}?/((?:assets|config|scripts/boot|website)/'
+                                                      r'[A-Za-z0-9._+/-]+)', body)
+                          if not file.startswith('config/desktop/') and file not in paths]
         package = _spec_package(tree, spec, paths)
         if package:
             found.setdefault(package.name, package)
     for package in found.values():
         if package.series:
-            package.binaries = {package.name}
+            package.binaries |= {package.name}
     return found
 
 

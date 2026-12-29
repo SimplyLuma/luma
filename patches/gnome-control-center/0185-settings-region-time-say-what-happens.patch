@@ -1,0 +1,362 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 16:00:00 -0600
+Subject: [PATCH] Settings: Region & Language and Date & Time say what happens
+
+"Set the time zone automatically — From your location" was on and kept the
+zone locked while Location was off, though nothing sets the zone then. The row
+says that Location is off, and a zone can be picked, as on GNOME's page.
+
+Another language, or other formats, reach the menus and the apps at the next
+sign-in. GNOME's page says so in a banner; this one said nothing.
+
+The Money sample was empty wherever the currency's sign isn't ASCII (zł, €,
+£): it was made without the locale's characters.
+
+The date on the clock and "last in ..." take the names of days and months from
+the language of the words around them. They came from the formats, so a page in
+English with Polish formats read "czwartek, września 24, 2026".
+
+"Set date and time" names the city, not "America/New_York".
+
+On a phone of 360 px "czas wschodnioamerykański standardowy" made the page
+376 px wide; it wraps. The summary under Region & Language names the language
+alone there (two names of countries were cut), and three errors are shorter.
+
+What timedated refuses is said in its own words, without "GDBus.Error:...".
+Polish names of cities: Nowy Jork, Monterrey, Gaborone and Antigua were
+misspelt in GNOME's catalog.
+---
+ panels/system/datetime/po-timezones/pl.po |  8 ++---
+ shell/cc-luma-live-datetime.c             |  8 +++--
+ shell/cc-luma-live-region.c               | 17 +++++++++--
+ shell/cc-luma-view-system.c               | 51 +++++++++++++++++++++++++------
+ shell/luma-settings-system.css            |  3 ++
+ shell/test-luma-view.c                    | 35 +++++++++++++++++++++
+ 6 files changed, 104 insertions(+), 18 deletions(-)
+
+diff --git a/panels/system/datetime/po-timezones/pl.po b/panels/system/datetime/po-timezones/pl.po
+index 3ec8b6b..1e1e4d4 100644
+--- a/panels/system/datetime/po-timezones/pl.po
++++ b/panels/system/datetime/po-timezones/pl.po
+@@ -116,7 +116,7 @@ msgstr "Afryka/Freetown"
+ 
+ #: timezones.h:26
+ msgid "Africa/Gaborone"
+-msgstr "Afryka/Gaborne"
++msgstr "Afryka/Gaborone"
+ 
+ #: timezones.h:27
+ msgid "Africa/Harare"
+@@ -268,7 +268,7 @@ msgstr "Ameryka/Anguilla"
+ 
+ #: timezones.h:67
+ msgid "America/Antigua"
+-msgstr "Ameryka/Antiqua"
++msgstr "Ameryka/Antigua"
+ 
+ #: timezones.h:68
+ msgid "America/Araguaina"
+@@ -1000,7 +1000,7 @@ msgstr "Czas atlantycki — Nowy Brunszwik"
+ 
+ #: timezones.h:292
+ msgid "America/Monterrey"
+-msgstr "Ameryka/Moterrey"
++msgstr "Ameryka/Monterrey"
+ 
+ #. comment for time zone America/Monterrey
+ #: timezones.h:294
+@@ -1034,7 +1034,7 @@ msgstr "Ameryka/Nassau"
+ 
+ #: timezones.h:301
+ msgid "America/New_York"
+-msgstr "Ameryka/Nowy_York"
++msgstr "Ameryka/Nowy_Jork"
+ 
+ #. comment for time zone America/New_York
+ #: timezones.h:303
+diff --git a/shell/cc-luma-live-datetime.c b/shell/cc-luma-live-datetime.c
+index b8a9cb4..fb5e4a7 100644
+--- a/shell/cc-luma-live-datetime.c
++++ b/shell/cc-luma-live-datetime.c
+@@ -115,7 +115,11 @@ set_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
+   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+-  if (error) cc_luma_fixture_report_write_error (((Clock *) data)->model, error);
++  if (error)
++    {
++      g_dbus_error_strip_remote_error (error); /* "GDBus.Error:org.freedesktop..." filled the message */
++      cc_luma_fixture_report_write_error (((Clock *) data)->model, error);
++    }
+   publish (data);
+ }
+ 
+@@ -137,7 +141,7 @@ clock_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       if (type != G_TYPE_INT64 || json_node_get_int (value) < 0) goto invalid;
+       if (!ntp || g_variant_get_boolean (ntp))
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic date and time before setting it manually"));
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic time first"));
+           return FALSE;
+         }
+       g_dbus_proxy_call (c->timedated, "SetTime", g_variant_new ("(xbb)", json_node_get_int (value), FALSE, TRUE),
+diff --git a/shell/cc-luma-live-region.c b/shell/cc-luma-live-region.c
+index c1dadc8..ed272f4 100644
+--- a/shell/cc-luma-live-region.c
++++ b/shell/cc-luma-live-region.c
+@@ -39,6 +39,16 @@ check_ready (Region *r)
+   cc_luma_live_ready (r->model, ADAPTER);
+ }
+ 
++/* Another language, country or script than the session's own. */
++static gboolean
++differs (const char *wanted, int category)
++{
++  g_autofree char *language = NULL, *country = NULL, *script = NULL, *own_language = NULL, *own_country = NULL, *own_script = NULL;
++  return gnome_parse_locale (wanted, &language, &country, NULL, &script) &&
++         gnome_parse_locale (setlocale (category, NULL), &own_language, &own_country, NULL, &own_script) &&
++         (g_strcmp0 (language, own_language) != 0 || g_strcmp0 (country, own_country) != 0 || g_strcmp0 (script, own_script) != 0);
++}
++
+ static void
+ publish (Region *r)
+ {
+@@ -48,6 +58,8 @@ publish (Region *r)
+   cc_luma_fixture_publish_string (r->model, "lang", language);
+   g_autofree char *region = r->locale ? g_settings_get_string (r->locale, "region") : g_strdup ("");
+   cc_luma_fixture_publish_string (r->model, "fmt", *region ? region : language);
++  /* Both reach the menus and the apps when the session starts, as GNOME's page says in its banner. */
++  cc_luma_fixture_publish_boolean (r->model, "nextSignIn", differs (language, LC_MESSAGES) || differs (*region ? region : language, LC_TIME));
+   g_autoptr (GVariant) v = r->localed ? g_dbus_proxy_get_cached_property (r->localed, "Locale") : NULL;
+   const char *login = "";
+   g_autofree const char **strv = v ? g_variant_get_strv (v, NULL) : NULL;
+@@ -61,7 +73,8 @@ publish (Region *r)
+ static char *
+ in_locale (const char *id, int mask, char *(*make) (void))
+ {
+-  locale_t l = newlocale (mask, id, (locale_t) 0);
++  /* With the locale's characters, or a sign outside ASCII (zł, €, £) can't be read and the sample stays empty. */
++  locale_t l = newlocale (mask | LC_CTYPE_MASK, id, (locale_t) 0);
+   if (l == (locale_t) 0) return NULL;
+   locale_t old = uselocale (l);
+   char *out = make ();
+@@ -285,7 +298,7 @@ region_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "lang") && !g_str_equal (key, "fmt")) return FALSE;
+   if (!known_locale (id))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s isn’t a language this computer has"), id ? id : "");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("This computer doesn’t have %s"), id ? id : "");
+       return FALSE;
+     }
+   if (g_str_equal (key, "fmt"))
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 2f1646b..4f43e2a 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -4,6 +4,7 @@
+ #include "cc-luma-rows.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <glib/gi18n.h>
++#include <locale.h>
+ 
+ gboolean cc_luma_view_system_page (const char *page)
+ {
+@@ -382,7 +383,7 @@ static void live_time_done (LumaBarItem *item, GtkWidget *root)
+     g_date_time_get_day_of_month (day), gtk_spin_button_get_value_as_int (hour), gtk_spin_button_get_value_as_int (minute), 0) : NULL;
+   if (!chosen || g_date_time_to_unix (chosen) < 0)
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Choose a valid date and time from 1970 onwards"));
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Choose a date from 1970 onwards"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+@@ -394,14 +395,14 @@ static void live_datetime_panel (GtkButton *button, View *v)
+ {
+   if (cc_luma_view_flag (v, "autoTime"))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic date and time before setting it manually"));
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic time first"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+   g_autoptr (GTimeZone) zone = g_time_zone_new_identifier (cc_luma_view_text (v, "zone"));
+   g_autoptr (GDateTime) now = zone ? g_date_time_new_now (zone) : g_date_time_new_now_local ();
+   LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new (_("Set date and time"), "clock"));
+-  luma_action_editor_set_summary (editor, cc_luma_view_text (v, "zone"), NULL);
++  luma_action_editor_set_summary (editor, pair_label (data_array (v, "CFZONE"), cc_luma_view_text (v, "zone")), NULL);
+   luma_action_editor_set_body (editor, gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+   g_signal_connect_object (editor, "discarded", G_CALLBACK (editor_discarded), v->root, 0);
+   luma_action_center_set_editor (v->center, editor);
+@@ -450,6 +451,23 @@ static JsonObject *live_person (View *v, const char *user)
+   return NULL;
+ }
+ 
++/* A date with the names of its day and month in the language of the words around it. g_date_time_format () takes them
++ * from the formats (LC_TIME), so a page in English with Polish formats read "środa, września 30, 2026". A pattern
++ * without a translation keeps English names. */
++static char *dated (GDateTime *t, const char *pattern)
++{
++  const char *words = _(pattern);
++  locale_t names = newlocale (LC_TIME_MASK, words == pattern ? "C" : setlocale (LC_MESSAGES, NULL), (locale_t) 0);
++  locale_t formats = names != (locale_t) 0 ? uselocale (names) : (locale_t) 0;
++  char *out = g_date_time_format (t, words);
++  if (names != (locale_t) 0)
++    {
++      uselocale (formats);
++      freelocale (names);
++    }
++  return out;
++}
++
+ static char *first_name (const char *name)
+ {
+   const char *space = strchr (name, ' ');
+@@ -468,7 +486,7 @@ static char *last_in (gint64 when)
+   if (days == 0) return g_strdup (_("last in today"));
+   if (days == 1) return g_strdup (_("last in yesterday"));
+   /* Translators: a g_date_time_format() pattern, "last in September 24". */
+-  return g_date_time_format (then, _("last in %B %-d"));
++  return dated (then, N_("last in %B %-d"));
+ }
+ 
+ static char *person_line (JsonObject *o)
+@@ -556,7 +574,7 @@ static char *clock_time (View *v, GDateTime *t)
+ static char *clock_date (GDateTime *t)
+ {
+   /* Translators: a g_date_time_format() pattern, "Thursday, September 24, 2026". */
+-  return g_date_time_format (t, _("%A, %B %-d, %Y"));
++  return dated (t, N_("%A, %B %-d, %Y"));
+ }
+ 
+ /* Intl's long zone names (en-US) for the zones v70 offers. */
+@@ -998,7 +1016,9 @@ static void region (View *v)
+   const char *fmt_id = cc_luma_view_text (v, "fmt");
+   JsonArray *fmt = format_of (v, fmt_id);
+   const char *fmt_name = fmt ? json_array_get_string_element (fmt, 0) : fmt_id;
+-  g_autofree char *meta = g_strdup_printf (_("%s · %s formats"), pair_label (langs, cc_luma_view_text (v, "lang")), fmt_name);
++  /* A phone has one line here, too short for two names of countries; the formats are named below. */
++  const char *language = pair_label (langs, cc_luma_view_text (v, "lang"));
++  g_autofree char *meta = v->phone ? g_strdup (language) : g_strdup_printf (_("%s · %s formats"), language, fmt_name);
+   cf_header (v, _("Region & Language"), meta, NULL);
+   if (fmt)
+     {
+@@ -1033,7 +1053,8 @@ static void region (View *v)
+     }
+   g_auto (GStrv) fmt_choices = g_strv_builder_end (b);
+   g_strv_builder_unref (b);
+-  GtkBox *g = cf_group (v, C_("Region", "You"), NULL);
++  /* The session reads both when it starts. */
++  GtkBox *g = cf_group (v, C_("Region", "You"), cc_luma_view_flag (v, "nextSignIn") ? _("Your change takes effect the next time you sign in.") : NULL);
+   pk (v, g, "lang", _("Language"), _("Menus and windows"), lang_choices);
+   pk (v, g, "fmt", _("Formats"), _("Dates, times, numbers and money"), fmt_choices);
+   g = cf_group (v, _("Sign-in screen"), NULL);
+@@ -1060,7 +1081,9 @@ static void datetime (View *v)
+     gtk_widget_set_name (d, "cf-date");
+     gtk_widget_add_css_class (place, "cf-clock-place");
+     gtk_box_append (GTK_BOX (place), luma_ui_icon_new ("map-pin"));
+-    gtk_box_append (GTK_BOX (place), cf_text (where, NULL));
++    GtkWidget *at = v->phone ? words_text (where, NULL) : cf_text (where, NULL);
++    gtk_label_set_justify (GTK_LABEL (at), GTK_JUSTIFY_CENTER);
++    gtk_box_append (GTK_BOX (place), at);
+     gtk_box_append (GTK_BOX (clock), t);
+     gtk_box_append (GTK_BOX (clock), d);
+     gtk_box_append (GTK_BOX (clock), place);
+@@ -1072,10 +1095,18 @@ static void datetime (View *v)
+   cf_sw (v, g, "autoTime", _("Set the time automatically"), _("From the internet"), NULL);
+   GtkWidget *row = bt_lead (v, g, NULL, _("Date and time"), date, _("Change…"), FALSE, G_CALLBACK (set_time_clicked), "cf-settime");
+   if (auto_time) lock_row (row, _("Turn off automatic time first"));
+-  cf_sw (v, g, "autoZone", _("Set the time zone automatically"), _("From your location"), NULL);
++  /* Without Location nothing sets the zone, whatever the switch says: it waits, and a zone can be picked. */
++  gboolean located = cc_luma_view_flag (v, "loc");
++  row = cf_sw (v, g, "autoZone", _("Set the time zone automatically"),
++               located ? _("From your location") : _("Location is off in Privacy & Security"), NULL);
++  if (!located)
++    {
++      gtk_widget_add_css_class (row, "cf-why");
++      gtk_widget_set_sensitive (row, FALSE);
++    }
+   g_auto (GStrv) zone_choices = pair_choices (zones);
+   row = pk (v, g, "zone", _("Time zone"), NULL, zone_choices);
+-  if (cc_luma_view_flag (v, "autoZone")) lock_row (row, _("Turn off automatic time zone first"));
++  if (located && cc_luma_view_flag (v, "autoZone")) lock_row (row, _("Turn off automatic time zone first"));
+   g = cf_group (v, _("Clock"), NULL);
+   {
+     const char *formats[] = { "false", _("AM/PM"), "true", _("24-hour"), NULL };
+diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
+index 72d020f..8720df3 100644
+--- a/shell/luma-settings-system.css
++++ b/shell/luma-settings-system.css
+@@ -5,6 +5,9 @@
+ .cf-row.locked button:disabled label, .cf-row.locked button:disabled image, .cf-row.locked button:disabled box { filter: none; opacity: 1; }
+ .cf-row.locked button:disabled label { color: @luma_ink; }
+ .cf-row.locked button.cf-pk:disabled image { color: @luma_muted; }
++/* A switch that can't do anything, and the line that says why: only the title dims. */
++.cf-row.cf-why .cf-title { opacity: .7; }
++.cf-row.cf-why:disabled label.cf-sub { color: @luma_muted; }
+ 
+ 
+ 
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index d0dbb00..cbb05c8 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -3,6 +3,7 @@
+ #include "../panels/privacy/screen/cc-screen-page.h"
+ #include <string.h>
+ #include <math.h>
++#include <locale.h>
+ #include <luma-ui.h>
+ #include <glib/gstdio.h>
+ #include <luma-appearance.h>
+@@ -2839,6 +2840,39 @@ static void live_reset_password (void)
+   }
+   gtk_window_destroy (GTK_WINDOW (window)); drain ();
+ }
++/* Date & Time and Region & Language say what happens: without Location no zone is set by itself, another language waits
++ * for the next sign-in, and a page in English keeps English names of days and months, whatever the formats are. */
++static void live_region_time (void)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++  cc_luma_fixture_publish_boolean (model, "autoTime", FALSE);
++  cc_luma_fixture_publish_boolean (model, "autoZone", TRUE);
++  cc_luma_fixture_publish_boolean (model, "loc", FALSE);
++  g_setenv ("LUMA_SETTINGS_CLOCK", "2026-09-24T15:42:00-05:00", TRUE);
++  locale_t formats = newlocale (LC_TIME_MASK, "pl_PL.UTF-8", duplocale (LC_GLOBAL_LOCALE)), before = (locale_t) 0;
++  if (formats != (locale_t) 0) before = uselocale (formats);
++  else g_test_message ("no Polish formats here");
++  GtkWidget *view, *window = system_window (model, "datetime", &view);
++  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (find_name (view, "cf-date"))), ==, "Thursday, September 24, 2026");
++  if (formats != (locale_t) 0) { uselocale (before); freelocale (formats); }
++  g_assert_true (has_text (view, "Location is off in Privacy & Security"));
++  g_assert_false (gtk_widget_get_sensitive (find_name (view, "cf-autoZone")));
++  g_assert_true (gtk_widget_get_sensitive (find_name (view, "cf-zone")));
++  cc_luma_fixture_publish_boolean (model, "loc", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "From your location"));
++  g_assert_true (gtk_widget_get_sensitive (find_name (view, "cf-autoZone")));
++  g_assert_false (gtk_widget_get_sensitive (find_name (view, "cf-zone")));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  g_unsetenv ("LUMA_SETTINGS_CLOCK");
++  window = system_window (model, "region", &view);
++  g_assert_false (has_text (view, "Your change takes effect the next time you sign in."));
++  cc_luma_fixture_publish_boolean (model, "nextSignIn", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "Your change takes effect the next time you sign in."));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++}
+ static double right_edge (GtkWidget *widget, GtkWidget *window)
+ {
+   graphene_rect_t r;
+@@ -2921,6 +2955,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/live-remove-person", live_remove_person);
+   g_test_add_func ("/settings/view/live-reset-password", live_reset_password);
+   g_test_add_func ("/settings/view/live-wellbeing", live_wellbeing);
++  g_test_add_func ("/settings/view/live-region-time", live_region_time);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);
+-- 
+2.52.0
+

@@ -14,6 +14,7 @@ from native_signin import SignInPanel, is_signin
 from native_extension_prompt import ExtensionPromptPanel, is_extension_prompt
 from native_extensions import NativeExtensions, extension_rows, rows_signature
 from native_address_focus import AddressEdit
+from layout_watch import LayoutWatch
 
 
 class DownloadPanelFooter(NativeFooter):
@@ -124,7 +125,9 @@ class ResponsiveChrome:
             if hasattr(self.center, 'tv_open'):   # a LumaUI with the TV bar on demand
                 self.center.connect('notify::tv-demand', lambda *_a: self.tv_changed())
         self.render(force=True)
-        host.add_tick_callback(self.allocated)
+        # The bar first: the sidebar's width follows the shape it chose. An open
+        # find row is fitted in every frame, since the bar builds it in stages.
+        self.layout = LayoutWatch(host, (self.allocated, host.sidebar_layout.allocated), self.finding)
         # The bar folds a grown panel on Esc in its capture phase; on the
         # window, before it, Esc cancels a sign-in instead of setting it aside.
         signin_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
@@ -156,6 +159,7 @@ class ResponsiveChrome:
         if finding:
             self.host.find.view.rebuilt()
         self.update_bar_handle()
+        self.layout.schedule()
         # The page is Viola's own TV presentation, the whole screen: LumaUI's TV frame
         # (the title and clock strip) leaves a window showing a TV stage alone.
         from luma_appkit import tv_frame
@@ -166,7 +170,8 @@ class ResponsiveChrome:
             if focus is None or isinstance(focus, Gtk.Editable):
                 self.host.page.grab_focus()   # the remote starts on the page; no keyboard until asked
 
-    def allocated(self, *_):
+    def allocated(self):
+        """The window has a new layout, or find is open (LayoutWatch)."""
         if self.finding():
             self.host.find.view.fit()
         if self.host.mini:
@@ -175,9 +180,9 @@ class ResponsiveChrome:
             dense = 0 < self.host.get_width() < 600
             for widget in (self.host.forward, self.host.reload, self.download_anchor):
                 widget.set_visible(not dense)
-            return GLib.SOURCE_CONTINUE
+            return
         if self.fullscreen_page:
-            return GLib.SOURCE_CONTINUE   # the page has the screen; chrome returns on exit
+            return   # the page has the screen; chrome returns on exit
         phone = not self.host.mini and not self.on_tv() and 0 < self.host.get_width() < PHONE_WIDTH
         compact = not self.host.mini and 0 < self.host.get_width() < COMPACT_WIDTH
         if self.relayout or phone != self.phone or compact != self.compact:
@@ -216,7 +221,6 @@ class ResponsiveChrome:
                 self.restore_address_edit(edit)
             elif focused is not None and not focused.get_mapped():
                 self.host.page.grab_focus()
-        return GLib.SOURCE_CONTINUE
 
     def finding(self):
         find = getattr(self.host, 'find', None)
@@ -444,6 +448,8 @@ class ResponsiveChrome:
             self.expand.set_visible(not getattr(self.host, 'developer_tools', False))
             if hasattr(self.host, 'mini_presentation'):
                 self.host.mini_presentation.expand = self.expand
+            if hasattr(self, 'layout'):
+                self.layout.schedule()   # a narrow Mini hides some of the new buttons
         self.share_anchor.set_sensitive(state.get('activeUrl', '').startswith(('https://', 'http://')))
         if self.finding():
             self.host.find.view.rebuilt()

@@ -199,6 +199,10 @@ class LumaContainerBuilder(ContainerBuilder):
         (tmp / "runtime-packages.txt").write_text(
             "".join(f"{name}\n" for name in sorted(self.runtime_packages)))
         super()._cleanup_tree(builder)
+        # Every app on this runtime uses its SQLite: refuse one that loses a deletion in a power cut.
+        check = Path(__file__).resolve().parents[2] / "os/lib/sqlite_dirsync.py"
+        subprocess.run([sys.executable, "-B", str(check), "--root", str(self.executor.installroot),
+                        "--expect", "1"], check=True)
 
 
 def release_install_root_mounts(workdir: Path) -> None:

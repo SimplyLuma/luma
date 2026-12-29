@@ -91,8 +91,8 @@ class Overview:
             return self._prairie_cache[1]
 
     def _profiles(self) -> dict[str, dict]:
-        if not self.sync.account.activated():
-            return {}
+        if not self.sync.account.activated() or self.sync.account.waiting_join():
+            return {}                           # nothing readable before this device is in
         try:
             self.sync.account.bundle_to_show()
             return profile.read_all(self.sync)
@@ -273,8 +273,8 @@ class Overview:
                 sums["things"] = max(0, used - sum(sums.values()))
                 result["kinds"] = [{"kind": k, "bytes": b} for k, b in sorted(sums.items(), key=lambda kv: -kv[1]) if b]
                 result["measured"] = True
-        with self._lock:
-            self._storage_cache = (time.monotonic(), result)
+        with self._lock:                    # not measured (Sync has only just been turned on, say): asked again soon
+            self._storage_cache = (time.monotonic() - (0 if result["measured"] else STORAGE_TTL - 15), result)
         return result
 
     # ------------------------------------------------------------ progress

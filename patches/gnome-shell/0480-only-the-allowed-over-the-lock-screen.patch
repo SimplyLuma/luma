@@ -1,0 +1,591 @@
+On a locked screen only what is allowed is in sight
+
+Nearly everything the Shell draws is a child of uiGroup, above the lock screen's
+group. While the session is locked, everything that isn't allowed there stands
+under it (lumaShield.js), whatever its owner does; the order comes back with the
+session. Menus that are open when it locks close, dialogs that were open are out
+of sight until it is unlocked; an open Dock folder closes and stays closed.
+
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 74a1a99..6dd0a7e 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -135,6 +135,7 @@
+     <file>ui/lumaSealCopy.js</file>
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
++    <file>ui/lumaShield.js</file>
+     <file>ui/lumaGlide.js</file>
+     <file>ui/lumaNearby.js</file>
+     <file>ui/lumaConnectSync.js</file>
+diff --git a/js/ui/ctrlAltTab.js b/js/ui/ctrlAltTab.js
+--- a/js/ui/ctrlAltTab.js
++++ b/js/ui/ctrlAltTab.js
+@@ -5,6 +5,7 @@ import * as Main from './main.js';
+ import St from 'gi://St';
+ 
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as SwitcherPopup from './switcherPopup.js';
+ import * as Params from '../misc/params.js';
+ 
+@@ -137,6 +138,8 @@ class CtrlAltTabPopup extends SwitcherPopup.SwitcherPo
+         super._init(items);
+ 
+         this._switcherList = new CtrlAltTabSwitcher(this._items);
++        // What can be reached by keyboard on the lock screen.
++        allowOverShield(this);
+     }
+ 
+     _keyPressHandler(keysym, action) {
+diff --git a/js/ui/ibusCandidatePopup.js b/js/ui/ibusCandidatePopup.js
+--- a/js/ui/ibusCandidatePopup.js
++++ b/js/ui/ibusCandidatePopup.js
+@@ -6,6 +6,7 @@ import * as Main from './main.js';
+ 
+ import * as BoxPointer from './boxpointer.js';
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ 
+ const MAX_CANDIDATES_PER_PAGE = 16;
+ 
+@@ -154,9 +155,9 @@ class IbusCandidatePopup extends BoxPointer.BoxPointer
+         this.style_class = 'candidate-popup-boxpointer';
+ 
+         this._dummyCursor = new Clutter.Actor({opacity: 0});
+-        Main.layoutManager.uiGroup.add_child(this._dummyCursor);
++        Main.layoutManager.uiGroup.add_child(allowOverShield(this._dummyCursor));
+ 
+-        Main.layoutManager.addTopChrome(this);
++        Main.layoutManager.addTopChrome(allowOverShield(this));
+ 
+         const box = new St.BoxLayout({
+             style_class: 'candidate-popup-content',
+diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -15,6 +15,7 @@ import * as Main from './main.js';
+ import * as IBusManager from '../misc/ibusManager.js';
+ import * as BoxPointer from './boxpointer.js';
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as PageIndicators from './pageIndicators.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SwipeTracker from './swipeTracker.js';
+@@ -484,7 +485,7 @@ const Key = GObject.registerClass({
+ 
+         this._boxPointer = new BoxPointer.BoxPointer(St.Side.BOTTOM);
+         this._boxPointer.hide();
+-        Main.layoutManager.addTopChrome(this._boxPointer);
++        Main.layoutManager.addTopChrome(allowOverShield(this._boxPointer));
+         this._boxPointer.setPosition(this.keyButton, 0.5);
+ 
+         // Adds style to existing keyboard style to avoid repetition
+@@ -3223,7 +3224,7 @@ export const Keyboard = GObject.registerClass({
+             layer.add_child(actor);
+         setKeycapVariantClass(this._pressCover);
+         setKeycapVariantClass(this._tint);
+-        Main.layoutManager.uiGroup.insert_child_above(layer, Main.layoutManager.keyboardBox);
++        Main.layoutManager.uiGroup.insert_child_above(allowOverShield(layer), Main.layoutManager.keyboardBox);
+         this._pressLayer = layer;
+     }
+ 
+@@ -3287,7 +3288,7 @@ export const Keyboard = GObject.registerClass({
+             // another character raises nothing.
+             if (!this._previewLayer) {
+                 this._previewLayer = new Clutter.Actor({reactive: false});
+-                Main.layoutManager.uiGroup.add_child(this._previewLayer);
++                Main.layoutManager.uiGroup.add_child(allowOverShield(this._previewLayer));
+             }
+             // Drawn directly, not through St.Label's offscreen text cache:
+             // showing and moving a preview then renders nothing offscreen
+diff --git a/js/ui/layout.js b/js/ui/layout.js
+--- a/js/ui/layout.js
++++ b/js/ui/layout.js
+@@ -13,6 +13,7 @@ import * as Main from './main.js';
+ 
+ import * as DND from './dnd.js';
+ import * as Main from './main.js';
++import {ShieldOrder, allowOverShield} from './lumaShield.js';
+ import * as Params from '../misc/params.js';
+ import * as Ripples from './ripples.js';
+ 
+@@ -260,7 +261,7 @@ export const LayoutManager = GObject.registerClass({
+         // To insert actors at the top of uiGroup, we use addTopChrome() or
+         // add the actor directly using uiGroup.add_child().
+         global.stage.remove_child(global.top_window_group);
+-        this.uiGroup.add_child(global.top_window_group);
++        this.uiGroup.add_child(allowOverShield(global.top_window_group));
+ 
+         this.overviewGroup = new St.Widget({
+             name: 'overviewGroup',
+@@ -289,7 +290,7 @@ export const LayoutManager = GObject.registerClass({
+             name: 'panelBox',
+             orientation: Clutter.Orientation.VERTICAL,
+         });
+-        this.addChrome(this.panelBox, {
++        this.addChrome(allowOverShield(this.panelBox), {
+             affectsStruts: true,
+             trackFullscreen: true,
+         });
+@@ -300,7 +301,7 @@ export const LayoutManager = GObject.registerClass({
+             name: 'modalDialogGroup',
+             layout_manager: new Clutter.BinLayout(),
+         });
+-        this.uiGroup.add_child(this.modalDialogGroup);
++        this.uiGroup.add_child(allowOverShield(this.modalDialogGroup));
+ 
+         // No hover tracking: a touch enters and leaves the box on every key,
+         // and a :hover change restyles the whole keyboard under it, which
+@@ -309,23 +310,23 @@ export const LayoutManager = GObject.registerClass({
+             name: 'keyboardBox',
+             reactive: true,
+         });
+-        this.addTopChrome(this.keyboardBox);
++        this.addTopChrome(allowOverShield(this.keyboardBox));
+         this._keyboardHeightNotifyId = 0;
+ 
+         this.screenshotUIGroup = new St.Widget({
+             name: 'screenshotUIGroup',
+             layout_manager: new Clutter.BinLayout(),
+         });
+-        this.addTopChrome(this.screenshotUIGroup);
++        this.addTopChrome(allowOverShield(this.screenshotUIGroup));
+ 
+         // A dummy actor that tracks the mouse or text cursor, based on the
+         // position and size set in setDummyCursorGeometry.
+         this.dummyCursor = new St.Widget({width: 0, height: 0, opacity: 0, name: 'Dummy Cursor'});
+-        this.uiGroup.add_child(this.dummyCursor);
++        this.uiGroup.add_child(allowOverShield(this.dummyCursor));
+ 
+         const feedbackGroup = global.compositor.get_feedback_group();
+         global.stage.remove_child(feedbackGroup);
+-        this.uiGroup.add_child(feedbackGroup);
++        this.uiGroup.add_child(allowOverShield(feedbackGroup));
+ 
+         this._backgroundGroup = new Meta.BackgroundGroup();
+         global.window_group.add_child(this._backgroundGroup);
+@@ -357,11 +358,26 @@ export const LayoutManager = GObject.registerClass({
+         this._monitorsChanged();
+ 
+         this.screenTransition = new ScreenTransition();
+-        this.uiGroup.add_child(this.screenTransition);
++        this.uiGroup.add_child(allowOverShield(this.screenTransition));
+         this.screenTransition.add_constraint(new Clutter.BindConstraint({
+             source: this.uiGroup,
+             coordinate: Clutter.BindCoordinate.ALL,
+         }));
++
++        // Nothing else stays in sight on a locked screen (lumaShield.js).
++        // First to hear that the session locks: before anything is drawn.
++        this._shieldOrder = new ShieldOrder({
++            group: this.uiGroup,
++            shield: this.screenShieldGroup,
++            windows: global.top_window_group,
++            dialogs: this.modalDialogGroup,
++            sessionMode: Main.sessionMode,
++            later: callback => global.compositor.get_laters().add(
++                Meta.LaterType.BEFORE_REDRAW, () => {
++                    callback();
++                    return GLib.SOURCE_REMOVE;
++                }),
++        });
+     }
+ 
+     // This is called by Main after everything else is constructed
+diff --git a/js/ui/lightbox.js b/js/ui/lightbox.js
+--- a/js/ui/lightbox.js
++++ b/js/ui/lightbox.js
+@@ -4,6 +4,7 @@ import St from 'gi://St';
+ import Shell from 'gi://Shell';
+ import St from 'gi://St';
+ 
++import {allowOverShield} from './lumaShield.js';
+ import * as Params from '../misc/params.js';
+ 
+ export const DEFAULT_FADE_FACTOR = 0.4;
+@@ -145,7 +146,7 @@ export const Lightbox = GObject.registerClass({
+         else
+             this.set({opacity: 0, style_class: 'lightbox'});
+ 
+-        container.add_child(this);
++        container.add_child(allowOverShield(this));
+         container.set_child_above_sibling(this, null);
+ 
+         this.connect('destroy', this._onDestroy.bind(this));
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -944,6 +944,16 @@ class DockFolders extends GObject.Object {
+             'file-drag-begin', (_handler, folders) => this.setFolderDragActive(folders),
+             'file-drag-end', () => this.setFolderDragActive(false), this);
+         global.display.connectObject('workareas-changed', () => this._place(), this);
++        // A folder that was open when the screen locked is closed after it,
++        // also one that was put on the desktop.
++        Main.sessionMode.connectObject('updated', () => {
++            if (!Main.sessionMode.isLocked || !this.openFolder)
++                return;
++            this._clearDetached();
++            this.close();
++            this._surface.remove_all_transitions();
++            this._surface.hide();
++        }, this);
+ 
+         this._sync();
+         this._desktopUI = new LauncherFolders(this);
+@@ -2202,6 +2212,7 @@ class DockFolders extends GObject.Object {
+         this._cancelThumbnails();
+         this._endHeaderDrag();
+         Main.xdndHandler?.disconnectObject(this);
++        Main.sessionMode.disconnectObject(this);
+         this._popGrab();
+         this._menu?.destroy();
+         this._itemMenu?.destroy();
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -117,7 +117,11 @@ export const NotificationLip = GObject.registerClass(c
+         for (const s of Main.messageTray.getSources())
+             this._watch(s);
+         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
+-        Main.sessionMode.connectObject('updated', () => this._syncLockState(), this);
++        // In braces: a handler that returns true ends the signal, and nobody after
++        // this one heard that the screen locks.
++        Main.sessionMode.connectObject('updated', () => {
++            this._syncLockState();
++        }, this);
+         lockSettings().connectObject('changed::show-in-lock-screen', () => this._syncLockState(), this);
+         St.ThemeContext.get_for_stage(global.stage).connectObject('notify::scale-factor', () => this._render(), this);
+         global.stage.connectObject('notify::key-focus', () => this._engagementChanged(), this);
+diff --git a/js/ui/lumaShield.js b/js/ui/lumaShield.js
+new file mode 100644
+--- /dev/null
++++ b/js/ui/lumaShield.js
+@@ -0,0 +1,146 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// What can be seen while the screen is locked.
++//
++// Nearly everything the Shell draws is a child of one group, and most of it is
++// added above the lock screen. Here the rule is the other way around: while
++// the session is locked, everything stands under the lock screen unless it is
++// allowed over it. A new surface needs no line of its own to be hidden; one
++// that belongs on the lock screen says so with allowOverShield().
++//
++// Allowed is what the lock screen itself needs (its curtains, the keyboard,
++// dialogs, on-screen displays) and what has a policy of its own for a locked
++// screen (the panel, notifications, a phone's status bar). A menu or a dialog
++// is allowed when it was opened on the lock screen: menus that are open when
++// the session locks are closed, dialogs that are open then (search with its
++// results) are out of sight until it is unlocked.
++//
++// No imports: the rule is tested without the Shell (tests/gnome-shell/locked-screen.js).
++
++const allowed = new WeakSet();
++
++export function allowOverShield(actor) {
++    allowed.add(actor);
++    return actor;
++}
++
++const isMenu = actor => typeof actor._delegate?._getTopMenu === 'function';
++
++// ModalDialog's State: 1 is closed, 3 closing. One that was closed while the
++// screen was locked doesn't come back with it.
++const isOpenDialog = actor => actor.state !== 1 && actor.state !== 3;
++
++export class ShieldOrder {
++    // group: the parent of everything; shield: the lock screen's own group;
++    // windows: the group of windows that stand over chrome (addChrome puts
++    // actors under it); dialogs: the group of modal dialogs;
++    // later(callback): before the next frame is drawn.
++    constructor({group, shield, windows, dialogs = null, sessionMode, later}) {
++        this._group = group;
++        this._shield = shield;
++        this._windows = windows;
++        this._dialogs = dialogs;
++        this._hidden = new Set();
++        this._sessionMode = sessionMode;
++        this._later = later;
++        this._order = null;
++        this._sunk = new Map();
++        sessionMode.connect('updated', () => this._sync());
++        // Whatever appears while it is locked, or is put on top then.
++        group.connect('child-added', () => this._sinkLater());
++        this._sync();
++    }
++
++    get locked() {
++        return this._order !== null;
++    }
++
++    _sync() {
++        const locked = Boolean(this._sessionMode.isLocked);
++        if (locked && !this.locked) {
++            this._order = this._group.get_children();
++            this._sink();
++            this._putAway();
++        } else if (!locked && this.locked) {
++            this._restore();
++        }
++        // Others hear of it after this, and may put something on top.
++        if (locked)
++            this._sinkLater();
++    }
++
++    // What was opened before the lock and would be allowed after it.
++    _putAway() {
++        for (const child of this._dialogs?.get_children() ?? []) {
++            if (!child.visible || allowed.has(child))
++                continue;
++            this._hidden.add(child);
++            child.connect('destroy', () => this._hidden.delete(child));
++            child.hide();
++        }
++        for (const child of this._order) {
++            if (!isMenu(child) || !child._delegate.isOpen)
++                continue;
++            // One that fails to close must not keep the others open, nor
++            // stay in sight itself.
++            try {
++                child._delegate.close();
++            } catch (error) {
++                globalThis.logError?.(error, 'Closing a menu as the screen locks');
++                child.hide();
++            }
++        }
++    }
++
++    _sinkLater() {
++        if (!this.locked || this._waiting)
++            return;
++        this._waiting = true;
++        this._later(() => {
++            this._waiting = false;
++            if (this.locked)
++                this._sink();
++        });
++    }
++
++    _sink() {
++        const children = this._group.get_children();
++        const windowsAt = children.indexOf(this._windows);
++        children.slice(children.indexOf(this._shield) + 1).forEach((child, i) => {
++            if (allowed.has(child) || isMenu(child))
++                return;
++            const at = children.indexOf(this._shield) + 1 + i;
++            this._sunk.set(child, at > windowsAt);
++            this._group.set_child_below_sibling(child, this._shield);
++        });
++    }
++
++    // Everything as it stood; what came in the meantime on top of it, or under
++    // the windows where it had been put there.
++    _restore() {
++        const present = this._group.get_children();
++        const order = this._order;
++        const known = new Set(order);
++        this._order = null;
++        let below = null;
++        for (const child of order) {
++            if (!present.includes(child))
++                continue;
++            if (below)
++                this._group.set_child_above_sibling(child, below);
++            below = child;
++        }
++        for (const child of present) {
++            if (known.has(child))
++                continue;
++            if (this._sunk.get(child) === false)
++                this._group.set_child_below_sibling(child, this._windows);
++            else
++                this._group.set_child_above_sibling(child, null);
++        }
++        this._sunk.clear();
++        const hidden = [...this._hidden];
++        this._hidden.clear();
++        hidden.filter(isOpenDialog).forEach(child => child.show());
++    }
++}
+diff --git a/js/ui/messageTray.js b/js/ui/messageTray.js
+--- a/js/ui/messageTray.js
++++ b/js/ui/messageTray.js
+@@ -9,6 +9,7 @@ import * as Main from './main.js';
+ import * as GnomeSession from '../misc/gnomeSession.js';
+ import * as Layout from './layout.js';
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as MessageList from './messageList.js';
+ import * as SignalTracker from '../misc/signalTracker.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+@@ -951,7 +952,7 @@ export const MessageTray = GObject.registerClass({
+ 
+         this.idleMonitor = global.backend.get_core_idle_monitor();
+ 
+-        Main.layoutManager.addChrome(this);
++        Main.layoutManager.addChrome(allowOverShield(this));
+         Main.layoutManager.trackChrome(this._bannerBin);
+ 
+         global.display.connectObject(
+diff --git a/js/ui/osdWindow.js b/js/ui/osdWindow.js
+--- a/js/ui/osdWindow.js
++++ b/js/ui/osdWindow.js
+@@ -6,6 +6,7 @@ import * as Main from './main.js';
+ import St from 'gi://St';
+ 
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {SHELF_SURFACE_GAP, placeShelfSurface, shelfEdge} from './lumaShelfSurface.js';
+ import {SHELF_ISLAND_RADIUS} from './shelfMetrics.js';
+@@ -309,7 +310,7 @@ class OsdWindow extends St.Widget {
+         this._leaving = false;
+         this._reset();
+         this.connect('destroy', () => this._onDestroy());
+-        Main.uiGroup.add_child(this);
++        Main.uiGroup.add_child(allowOverShield(this));
+     }
+ 
+     setIcon(icon) {
+diff --git a/js/ui/pointerA11yTimeout.js b/js/ui/pointerA11yTimeout.js
+--- a/js/ui/pointerA11yTimeout.js
++++ b/js/ui/pointerA11yTimeout.js
+@@ -2,6 +2,7 @@ import * as Main from './main.js';
+ import GObject from 'gi://GObject';
+ import St from 'gi://St';
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import Cairo from 'gi://cairo';
+ 
+ const SUCCESS_ZOOM_OUT_DURATION = 150;
+@@ -115,7 +116,7 @@ export class PointerA11yTimeout {
+             const [x, y] = global.get_pointer();
+ 
+             this._pieTimer = new PieTimer();
+-            Main.uiGroup.add_child(this._pieTimer);
++            Main.uiGroup.add_child(allowOverShield(this._pieTimer));
+             Main.uiGroup.set_child_above_sibling(this._pieTimer, null);
+             this._pieTimer.connect('destroy', () => (this._pieTimer = null));
+ 
+diff --git a/js/ui/prairieLogin.js b/js/ui/prairieLogin.js
+--- a/js/ui/prairieLogin.js
++++ b/js/ui/prairieLogin.js
+@@ -12,6 +12,7 @@ import * as Main from './main.js';
+ import {formatDateWithCFormatString} from '../misc/dateUtils.js';
+ import {BaselineClockRow} from './lumaClockLayout.js';
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SystemActions from '../misc/systemActions.js';
+ import {loadInterfaceXML} from '../misc/fileUtils.js';
+@@ -262,7 +263,7 @@ class PrairieLoginPowerButton extends St.Button {
+         this._progressLabel = new St.Label({style_class: 'poster-power-progress-label',
+             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+         this._progressOverlay.add_child(this._progressLabel);
+-        Main.uiGroup.add_child(this._progressOverlay);
++        Main.uiGroup.add_child(allowOverShield(this._progressOverlay));
+         Main.uiGroup.set_child_below_sibling(
+             this._progressOverlay, Main.layoutManager.modalDialogGroup);
+         this._pendingAction = null;
+diff --git a/js/ui/ripples.js b/js/ui/ripples.js
+--- a/js/ui/ripples.js
++++ b/js/ui/ripples.js
+@@ -1,6 +1,8 @@ import St from 'gi://St';
+ import Clutter from 'gi://Clutter';
+ import St from 'gi://St';
+ 
++import {allowOverShield} from './lumaShield.js';
++
+ // Shamelessly copied from the layout "hotcorner" ripples implementation
+ export class Ripples {
+     constructor(px, py, styleClass, animationRequired = false) {
+@@ -84,9 +86,8 @@ export class Ripples {
+             throw new Error('Ripples already added');
+ 
+         this._stage = stage;
+-        this._stage.add_child(this._ripple1);
+-        this._stage.add_child(this._ripple2);
+-        this._stage.add_child(this._ripple3);
++        for (const ripple of [this._ripple1, this._ripple2, this._ripple3])
++            this._stage.add_child(allowOverShield(ripple));
+     }
+ 
+     playAnimation(x, y) {
+diff --git a/js/ui/screenShield.js b/js/ui/screenShield.js
+--- a/js/ui/screenShield.js
++++ b/js/ui/screenShield.js
+@@ -172,6 +172,12 @@ export class ScreenShield extends Signals.EventEmitter
+ 
+         if (this._loginSession)
+             this._loginSession.SetLockedHintAsync(locked).catch(logError);
++
++        // For lockIfWasLocked().
++        if (!Main.sessionMode.isGreeter) {
++            global.set_runtime_state(LOCKED_STATE_STR,
++                locked ? GLib.Variant.new('b', true) : null);
++        }
+     }
+ 
+     _activateDialog() {
+@@ -593,7 +599,6 @@ export class ScreenShield extends Signals.EventEmitter
+         this._activationTime = 0;
+         this._setActive(false);
+         this._setLocked(false);
+-        global.set_runtime_state(LOCKED_STATE_STR, null);
+     }
+ 
+     activate(animate) {
+@@ -669,13 +674,25 @@ export class ScreenShield extends Signals.EventEmitter
+         this._setLocked(true);
+     }
+ 
+-    // If the previous shell crashed, and gnome-session restarted us, then re-lock
+-    lockIfWasLocked() {
+-        if (!this._settings.get_boolean(LOCK_ENABLED_KEY))
+-            return;
+-        const wasLocked = global.get_runtime_state('b', LOCKED_STATE_STR);
+-        if (wasLocked === null)
++    // The Shell crashed on a locked screen: where automatic sign-in is on, gdm
++    // signs in again by itself, and that comes back locked. Who has just typed
++    // the password on the login screen isn't asked for it a second time.
++    async lockIfWasLocked() {
++        if (global.get_runtime_state('b', LOCKED_STATE_STR) === null)
+             return;
++
++        let service = '';
++        try {
++            const session = await this._loginManager.getCurrentSessionProxy();
++            service = session.get_cached_property('Service')?.unpack() ?? '';
++        } catch (error) {
++            logError(error, 'How this session was signed in');
++        }
++        if (service.startsWith('gdm-') && service !== 'gdm-autologin') {
++            global.set_runtime_state(LOCKED_STATE_STR, null);
++            return;
++        }
++
+         const laters = global.compositor.get_laters();
+         laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+             this.lock(false);
+diff --git a/js/ui/status/keyboard.js b/js/ui/status/keyboard.js
+--- a/js/ui/status/keyboard.js
++++ b/js/ui/status/keyboard.js
+@@ -12,6 +12,7 @@ import * as Main from '../main.js';
+ import * as IBusManager from '../../misc/ibusManager.js';
+ import * as KeyboardManager from '../../misc/keyboardManager.js';
+ import * as Main from '../main.js';
++import {allowOverShield} from '../lumaShield.js';
+ import * as PopupMenu from '../popupMenu.js';
+ import * as PanelMenu from '../panelMenu.js';
+ import * as SwitcherPopup from '../switcherPopup.js';
+@@ -84,6 +85,8 @@ class InputSourcePopup extends SwitcherPopup.SwitcherP
+         this._actionBackward = actionBackward;
+ 
+         this._switcherList = new InputSourceSwitcher(this._items);
++        // A password can need another layout than the current one.
++        allowOverShield(this);
+     }
+ 
+     _keyPressHandler(keysym, action) {
