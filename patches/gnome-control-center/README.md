@@ -722,3 +722,8 @@ recycles its rows, and a search moved rows it found out of that list, which
 kept using them after they were freed (a crash, or gaps in Apps). In a search
 the page has plain rows for the apps that match, so apps the list had no row
 for yet are found too.
+
+`0206-settings-view-tests-run-to-their-end.patch`: test-luma-view ended at its
+Bluetooth page, so nothing after it was tested. The test waits for the page's
+100 ms, for the lock screen's record to reach the disk, and knows Dark before
+Light. In the sample data a device being paired says so again.

@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 03:30:00 +0000
+Subject: [PATCH] Settings: the view tests run to their end again
+
+test-luma-view ended at its Bluetooth page, and the tests after it
+never ran. The page has collected its changes for 100 ms since 0073 and the
+test looked at once. Behind it were three more:
+
+* Pairing in the sample data showed nothing: the tile kept its row, whose
+  signature is the device alone. It now has who is being paired in it. The
+  real page takes that from the device and was right.
+* The lock screen's pending work was given 100 ms to reach the disk. It is
+  waited for, five seconds at most.
+* Appearance has Dark before Light; the test had them the other way round.
+---
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -344,13 +344,16 @@ static GHashTable *row_cache (View *v) {
+   }
+   return cache;
+ }
+-static char *row_signature (JsonObject *device) {
++/* The device as it is shown: the sample data doesn't say which one is being paired, the view does. */
++static char *row_signature (View *v, JsonObject *device) {
+   g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), device);
+-  return json_to_string (node, FALSE);
++  g_autofree char *text = json_to_string (node, FALSE);
++  gboolean pairing = v->pairing && g_strcmp0 (v->pairing, json_object_get_string_member (device, "id")) == 0;
++  return g_strconcat (pairing ? "pairing:" : "", text, NULL);
+ }
+ static GtkWidget *row_lookup (View *v, JsonObject *device, gboolean saved) {
+   g_autofree char *id = g_strconcat (saved ? "saved:" : "near:", json_object_get_string_member (device, "id"), NULL);
+-  g_autofree char *signature = row_signature (device);
++  g_autofree char *signature = row_signature (v, device);
+   BtRow *row = g_hash_table_lookup (row_cache (v), id);
+   if (!row || g_strcmp0 (row->signature, signature)) return NULL;
+   /* GTK may retain the old layout for a frame after its body is removed.
+@@ -364,7 +367,7 @@ static GtkWidget *row_lookup (View *v, JsonObject *device, gboolean saved) {
+ }
+ static void row_remember (View *v, JsonObject *device, gboolean saved, GtkWidget *widget) {
+   char *id = g_strconcat (saved ? "saved:" : "near:", json_object_get_string_member (device, "id"), NULL);
+-  BtRow *row = g_new0 (BtRow, 1);row->widget = g_object_ref_sink (widget);row->signature = row_signature (device);row->seen = TRUE;
++  BtRow *row = g_new0 (BtRow, 1);row->widget = g_object_ref_sink (widget);row->signature = row_signature (v, device);row->seen = TRUE;
+   g_hash_table_replace (row_cache (v), id, row);
+ }
+ static void rebind_seen_commands (gpointer key, gpointer value, gpointer data)
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -396,6 +396,12 @@ static void scenario_variants (void)
+       gtk_window_destroy (GTK_WINDOW (window)); drain ();
+     }
+ }
++static void wait_ms (guint ms);
++static gboolean holds_values (CcLumaPreferences *preferences)
++{
++  g_autoptr (GVariant) values = cc_luma_preferences_dup_values (preferences);
++  return values != NULL;
++}
+ static void bluetooth_view (void)
+ {
+   g_autoptr (CcLumaFixture) model = load ();
+@@ -405,9 +411,10 @@ static void bluetooth_view (void)
+   g_assert_true (has_text (view, "Keychron K3"));
+   g_assert_nonnull (find_name (view, "cf-bt-nearby"));
+   /* Turning Bluetooth off cancels discovery before its first delayed result. */
+-  set_switch (find_name (view, "cf-bt"), FALSE); drain ();
++  /* This page collects changes for 100 ms before it is drawn anew (cc_luma_view_queue_refresh). */
++  set_switch (find_name (view, "cf-bt"), FALSE); wait_ms (250);
+   g_assert_null (find_name (view, "cf-bt-nearby"));
+-  g_signal_emit_by_name (find_name (view, "cf-bt-on"), "clicked"); drain ();
++  g_signal_emit_by_name (find_name (view, "cf-bt-on"), "clicked"); wait_ms (250);
+   g_assert_true (json_node_get_boolean (cc_luma_fixture_get (model, "bt")));
+   g_assert_false (json_node_get_boolean (cc_luma_fixture_get (model, "airplane")));
+   /* Pending discovery is also cancelled on destruction. */
+@@ -436,12 +443,12 @@ static void bluetooth_pairing (void)
+   GtkWidget *window = gtk_window_new ();
+   gtk_window_set_child (GTK_WINDOW (window), view);
+   gtk_window_present (GTK_WINDOW (window));
+-  g_signal_emit_by_name (find_device_control (view, "hp", GTK_TYPE_BUTTON), "clicked"); drain ();
++  g_signal_emit_by_name (find_device_control (view, "hp", GTK_TYPE_BUTTON), "clicked"); wait_ms (250);
+   g_assert_true (has_text (view, "1 connected · visible as “Nick’s ThinkPad”"));
+-  wait_ms (1500);
++  wait_ms (1500); /* the first device is found after 1400 */
+   GtkWidget *near = find_name (view, "cf-pair-jbl"); /* v70 .cfndev: a nearby tile */
+   g_assert_nonnull (near);
+-  g_signal_emit_by_name (near, "clicked"); drain ();
++  g_signal_emit_by_name (near, "clicked"); wait_ms (250);
+   g_assert_true (has_text (view, "Pairing…"));
+   wait_ms (1750);
+   g_assert_true (has_text (view, "JBL Flip 6"));
+@@ -1941,9 +1948,13 @@ static void live_screen_lock (void)
+     /* Pending recovery work must not retain the native view or its window. */
+     set_switch (find_name (view, "cf-lock.auto"), FALSE);
+     gtk_window_destroy (GTK_WINDOW (window)); wait_ms (100); g_assert_null (weak);
+-    g_assert_null (cc_luma_preferences_dup_values (lp));
+-    g_assert_null (cc_luma_preferences_dup_values (sp));
+-    g_assert_null (cc_luma_preferences_dup_values (np));
++    /* The work itself ends when its record is on the disk, however slow that is. */
++    CcLumaPreferences *working[] = { lp, sp, np };
++    for (guint i = 0; i < G_N_ELEMENTS (working); i++)
++      {
++        for (guint tries = 0; tries < 500 && holds_values (working[i]); tries++) wait_ms (10);
++        g_assert_false (holds_values (working[i]));
++      }
+   }
+   g_autoptr(GDir) files = g_dir_open (backup, 0, NULL); const char *name; guint count = 0;
+   while ((name = g_dir_read_name (files))) { g_autofree char *path = g_build_filename (backup, name, NULL); g_assert_cmpint (g_remove (path), ==, 0); count++; }
+@@ -2231,13 +2242,13 @@ static void phone_device (void)
+     }
+   gtk_window_destroy (GTK_WINDOW (window)); drain ();
+ 
+-  /* Appearance: Light and Dark side by side, equal, inside the hero; each preview 210:128. */
++  /* Appearance: Dark and Light side by side, equal, inside the hero; each preview 210:128. */
+   view = cc_luma_view_new (model, "appearance", NULL);
+   window = phone_window (view);
+   GtkWidget *light = find_name (view, "cf-mode-light"), *dark = find_name (view, "cf-mode-dark");
+   GtkWidget *well = find_name (view, "cf-appearance-styles");
+-  g_assert_true (gtk_widget_compute_bounds (light, well, &a));
+-  g_assert_true (gtk_widget_compute_bounds (dark, well, &b));
++  g_assert_true (gtk_widget_compute_bounds (dark, well, &a));
++  g_assert_true (gtk_widget_compute_bounds (light, well, &b));
+   g_assert_true (gtk_widget_compute_bounds (well, well, &hero));
+   g_assert_cmpfloat (fabs (a.size.width - b.size.width), <=, 1);
+   g_assert_cmpfloat (fabs (a.origin.y - b.origin.y), <=, 1);
+-- 
+2.51.0
