@@ -22,7 +22,7 @@ Signals, to the app that joined only:
 Who may call: Notes and Viola in their Flatpak sandboxes (the app id from the
 caller's ``.flatpak-info``, as portals read it) or one of them run from the host
 (``LUMA_COEDIT_HOST_APP``, a preview). Rooms are per app id. luma-hop
-(/usr/libexec/luma-hop on the host) and luma-borrowd have one room each, ``signals``, for their
+(/usr/libexec/luma-hop on the host), luma-borrowd and luma-device-files have one room each, ``signals``, for their
 connection offers: Join answers at once (no durable copy), Commit is refused.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ gi.require_version("Gio", "2.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from . import callers, coedit, crypto  # noqa: E402
+from . import callers, coedit, crypto, files  # noqa: E402
 from .account import Account  # noqa: E402
 from .crypto import CryptoError  # noqa: E402
 from .engine import Engine, LocalState, state_directory  # noqa: E402
@@ -87,8 +87,9 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
         except OSError:
             app = ""
         return app or os.environ.get("LUMA_COEDIT_HOST_APP", "")
-    except OSError:                 # it hides itself: luma-borrowd does
-        return coedit.BORROW_APP if callers.is_borrowd(connection, sender) else ""
+    except OSError:                 # it hides itself: luma-borrowd and luma-device-files do
+        if callers.is_borrowd(connection, sender): return coedit.BORROW_APP
+        return coedit.FILES_APP if callers.is_borrowd(connection, sender, group=files.GROUP) else ""
     parser = configparser.ConfigParser(interpolation=None)
     parser.read_string(text)
     return parser.get("Application", "name", fallback="")

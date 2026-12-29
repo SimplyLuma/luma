@@ -75,6 +75,17 @@ class GlideZone(Base):
         self.surface.borrow.withdraw()
         self.assertEqual(self.dell.borrow.peers(), [])
 
+    def test_the_files_zone_says_who_shares(self) -> None:
+        from luma_connect_sync import files
+        for d in (self.surface, self.dell):
+            d.files = files.Files(d.engine, d.account, d.hub.device, d.glide.devices, networks=d.glide.networks)
+        for shares in (b"\1", b"\0"):
+            self.assertEqual(self.surface.files.publish(47191, KEY, shares=shares), "published")
+            self.assertEqual([(p["device"], p["port"], unb64(p["shares"])) for p in self.dell.files.peers()], [(self.surface.hub.device, 47191, shares)])
+        with self.assertRaises(ValueError):
+            self.surface.files.publish(47191, KEY)
+        self.assertEqual(self.dell.glide.peers(), [])
+
     def test_withdraw(self) -> None:
         self.surface.glide.publish(47120, KEY)
         self.surface.glide.withdraw()
