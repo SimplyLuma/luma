@@ -1592,3 +1592,16 @@ uses files here (`org.projectluma.Files1`, luma-device-files), the lip says whic
 one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes
 a tab after six seconds. Nothing is drawn without the service, and the Shell
 never starts it.
+`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0076, which
+loads a background at the size the monitors can show. `background.js` waits for
+the image its `Meta.Background` uses (`load_image`) instead of loading the file
+through the cache; `layout.js` makes the background actors for changed monitors
+before it destroys the old ones, so the picture in memory stays on screen until
+the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
+(sizes per style, SVG, broken and transparent files, a 4K monitor that comes
+and goes with a colour check all the while, a file that changes).
+
+`0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
+The script of `--automation-script` is loaded before the start-up begins. It was
+loaded during it, and a start-up that was over first left the script waiting for
+`startup-complete` for ever (seen in half the runs of `wallpaper-size`).

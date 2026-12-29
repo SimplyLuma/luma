@@ -1,0 +1,79 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: the wallpaper at the size of the screens
+
+Mutter loads a background at the size the monitors can show (Mutter 0076), so
+the Shell asks the background itself for the image it waits for. Asking the
+image cache would have loaded the file a second time, in full.
+
+When the monitors change, the new background actors are made before the old
+ones go. The backgrounds they share then stay, and with them the picture that
+is shown while the file is loaded for the new monitors. Before, every monitor
+could be without its wallpaper until the file had been read again.
+---
+ js/ui/background.js |  6 ++----
+ js/ui/layout.js     | 12 ++++++++----
+ 2 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/js/ui/background.js b/js/ui/background.js
+index 7079e10..44ecfe4 100644
+--- a/js/ui/background.js
++++ b/js/ui/background.js
+@@ -404,11 +404,10 @@ const Background = GObject.registerClass({
+             this._queueUpdateAnimation();
+         };
+ 
+-        const cache = Meta.BackgroundImageCache.get_default();
+         let numPendingImages = files.length;
+         for (let i = 0; i < files.length; i++) {
+             this._watchFile(files[i]);
+-            const image = cache.load(files[i]);
++            const image = this.load_image(files[i], this._style);
+             if (image.is_loaded()) {
+                 numPendingImages--;
+                 if (numPendingImages === 0)
+@@ -476,8 +475,7 @@ const Background = GObject.registerClass({
+         this.set_file(file, this._style);
+         this._watchFile(file);
+ 
+-        const cache = Meta.BackgroundImageCache.get_default();
+-        const image = cache.load(file);
++        const image = this.load_image(file, this._style);
+         if (image.is_loaded()) {
+             this._setLoaded();
+         } else {
+diff --git a/js/ui/layout.js b/js/ui/layout.js
+index a82d0ff..2ce402e 100644
+--- a/js/ui/layout.js
++++ b/js/ui/layout.js
+@@ -571,13 +571,15 @@ export const LayoutManager = GObject.registerClass({
+         this._bgLoadCancellable?.cancel();
+         this._bgLoadCancellable = null;
+ 
+-        for (let i = 0; i < this._bgManagers.length; i++)
+-            this._bgManagers[i].destroy();
+-
++        // Destroy the old ones last, so that the backgrounds and the images
++        // they share stay: no monitor is without a wallpaper while it loads
++        const oldManagers = this._bgManagers;
+         this._bgManagers = [];
+ 
+-        if (Main.sessionMode.isGreeter)
++        if (Main.sessionMode.isGreeter) {
++            oldManagers.forEach(manager => manager.destroy());
+             return Promise.resolve();
++        }
+ 
+         const cancellable = new Gio.Cancellable();
+         this._bgLoadCancellable = cancellable;
+@@ -590,6 +592,8 @@ export const LayoutManager = GObject.registerClass({
+                 bgManager.backgroundActor.hide();
+         }
+ 
++        oldManagers.forEach(manager => manager.destroy());
++
+         if (!this._updateBackgroundsResolvers)
+             this._updateBackgroundsResolvers = Promise.withResolvers();
+ 
+-- 
+2.51.0
