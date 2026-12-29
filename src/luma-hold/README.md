@@ -2,7 +2,9 @@
 
 Keeps apps open when the desktop ends, and lets another desktop take their place on the screen.
 
-Off. Nothing in the image installs or starts it. `luma-hold on` turns it on for one person from the next sign-in, `luma-hold off` turns it off.
+Used by a person who chose another desktop in Mods, from that sign-in on (`luma-hold on PERSON DESKTOP`; `luma-hold off` takes it back). For everybody else nothing of it runs: no unit is enabled and no session file is installed. If the hold crashes, the apps it holds end, as they do when a compositor crashes without it.
+
+A sign-in that fails goes on by itself: the desktop used last, then Prairie, then the usual Prairie without the hold.
 
 ## Parts
 
@@ -22,7 +24,7 @@ The hold never opens a display or an input device. Each compositor drives the ha
 ## A change
 
 1. `look NAME`: the next desktop starts hidden. The one on the screen stays usable.
-2. `to NAME`: the hold connects every app to the next compositor, creates its objects again in their order, and commits the last picture of each window.
+2. `to NAME` (`growing`: Mods' gallery covers the screen itself and gets the picture of the next desktop, `src/eye.rs`; otherwise the curtain does): the hold connects every app to the next compositor, creates its objects again in their order, and commits the last picture of each window.
 3. When the next desktop has shown a complete picture under the curtain, the VT is switched and the curtain dissolves. The desktop before ends.
 
 If the next desktop doesn't get ready, the apps stay where they are and the change is given up. A desktop that crashes leaves the apps with the hold until it is back.
@@ -39,4 +41,4 @@ Driven by the protocol XML in `proto/`. A request creates an object, sets a valu
 
 ## Tests
 
-`cargo test`: windows come back in the next compositor, an app draws for it ahead, damaged input from an app or a damaged state is refused. `tests/switch.sh`: `luma-hold on|off`.
+`cargo test`: windows come back in the next compositor, an app draws for it ahead, damaged input from an app or a damaged state is refused. `tests/switch.sh`: `luma-hold on|off` and the sign-in's way back.

@@ -326,6 +326,7 @@ fn main() {
         gpu: sync::open(),
         at: av.get(3).cloned().unwrap_or_default(),
         leaving: None,
+        staying: None,
     };
     if sh.gpu.as_ref().map(sync::able).unwrap_or(false) && std::env::var("LUMA_HOLD_SYNC").as_deref() != Ok("0") {
         promise_sync(&mut sh)
@@ -482,7 +483,14 @@ fn main() {
                                 sh.feed = None
                             }
                             sh.leaving = more.iter().find_map(|m| m.strip_prefix("without=")?.parse().ok()).map(|p| (p, Instant::now()));
-                            if let Some((p, _)) = sh.leaving {
+                            // "staying=app:ID" or a process: the gallery the change was asked in stays in the desktop before, on the screen, until it closes
+                            let stays = more.iter().find_map(|m| m.strip_prefix("staying="));
+                            sh.staying = stays.and_then(|w| match w.strip_prefix("app:") {
+                                Some(a) => cl.iter().filter(|c| c.is_app(a)).max_by_key(|c| c.focus_at).map(|c| c.id),
+                                None => cl.iter().find(|c| w.parse() == Ok(c.pid)).map(|c| c.id),
+                            });
+                            let gallery = sh.leaving.map(|l| l.0).or(cl.iter().find(|c| Some(c.id) == sh.staying).map(|c| c.pid));
+                            if let Some(p) = gallery {
                                 sh.feed = None;
                                 if let Some(c) = cl
                                     .iter_mut()
@@ -499,11 +507,12 @@ fn main() {
                                 sh.feed =
                                     cl.iter_mut().filter(|c| c.typed_into().is_some()).max_by_key(|c| c.focus_at).map(|c| Feed::new(c))
                             }
-                            for c in cl.iter_mut() {
+                            let stays = sh.staying;
+                            for c in cl.iter_mut().filter(|c| Some(c.id) != stays) {
                                 guard(c, &mut sh, |c, sh| c.detach(sh))
                             }
                             sh.at = path.into();
-                            for c in cl.iter_mut() {
+                            for c in cl.iter_mut().filter(|c| Some(c.id) != stays) {
                                 guard(c, &mut sh, |c, sh| {
                                     c.foresee(sh);
                                     c.down.flush();
@@ -516,7 +525,7 @@ fn main() {
                             } // where windows share the screen the first one gets the most of it: the one in use
                             let n = cl.len();
                             for (k, c) in cl.iter_mut().enumerate() {
-                                if sh.leaving.map(|l| l.0 == c.pid).unwrap_or(false) {
+                                if sh.leaving.map(|l| l.0 == c.pid).unwrap_or(false) || Some(c.id) == sh.staying {
                                     continue;
                                 }
                                 if k + 1 < n || n == 1 || more.contains(&"together") {
@@ -587,13 +596,13 @@ fn main() {
                             let not: i32 = not.and_then(|n| n.parse().ok()).unwrap_or(0);
                             let f = |k| {
                                 cl.iter()
-                                    .filter(|c| c.pid != not)
+                                    .filter(|c| c.pid != not && !(not < 0 && Some(c.id) == sh.staying))
                                     .filter_map(|c| c.in_use(k).map(|t| (c.focus_at, t)))
                                     .max_by_key(|x| x.0)
                                     .map(|x| x.1)
                                     .unwrap_or_default()
                             };
-                            let agreed = cl.iter().any(|c| match (c.typed_into(), c.given()) {
+                            let agreed = cl.iter().filter(|c| Some(c.id) != sh.staying).any(|c| match (c.typed_into(), c.given()) {
                                 (Some(a), Some(b)) => std::rc::Rc::ptr_eq(&a, &b),
                                 _ => false,
                             });
@@ -601,7 +610,7 @@ fn main() {
                                 f(0)
                             } else {
                                 cl.iter()
-                                    .filter(|c| c.pid != not)
+                                    .filter(|c| c.pid != not && !(not < 0 && Some(c.id) == sh.staying))
                                     .filter_map(|c| c.used_last())
                                     .max_by_key(|x| x.0)
                                     .map(|x| x.1)
@@ -627,6 +636,15 @@ fn main() {
                         (Some("drop-old"), _) => {
                             for c in cl.iter_mut() {
                                 c.old = None
+                            }
+                            // a gallery that did not close is an app like the others now
+                            let s = sh.staying.take();
+                            if let Some(c) = cl.iter_mut().find(|c| Some(c.id) == s) {
+                                guard(c, &mut sh, |c, sh| c.detach(sh));
+                                c.old = None;
+                                if let Some(t) = &m.target {
+                                    join(c, t)
+                                }
                             }
                             "ok".into()
                         }
@@ -721,7 +739,12 @@ fn main() {
             if let Some(t) = c.wait {
                 let left: Vec<String> = cl
                     .iter()
-                    .filter(|c| c.t_mapped.is_none() && c.t_swap.is_some() && sh.leaving.map(|l| l.0 != c.pid).unwrap_or(true))
+                    .filter(|c| {
+                        c.t_mapped.is_none()
+                            && c.t_swap.is_some()
+                            && sh.leaving.map(|l| l.0 != c.pid).unwrap_or(true)
+                            && Some(c.id) != sh.staying
+                    })
                     .map(|c| format!("{}:{}", c.comm, c.unmapped))
                     .collect();
                 if left.is_empty() || t.elapsed().as_millis() > 4000 {
@@ -868,6 +891,7 @@ mod tests {
             gpu: None,
             at: String::new(),
             leaving: None,
+            staying: None,
         }
     }
     fn pair() -> (OwnedFd, Conn) {
