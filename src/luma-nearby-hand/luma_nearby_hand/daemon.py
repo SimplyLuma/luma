@@ -433,12 +433,13 @@ class Host:
         self.devices: list[dict] = []
         self.alias: dict[str, dict] = {}
         self.props = self._props()
+        self.revert_timer = 0
+        self._arm_revert()
         bdir = Path(os.environ.get("LUMA_NEARBY_BRIDGE_DIR", "/usr/libexec"))
         self.bridges = [Bridge(self, n, str(bdir / f"luma-nearby-bridge-{n}")) for n in BRIDGES
                         if os.access(bdir / f"luma-nearby-bridge-{n}", os.X_OK)]
         self.transport.serve(self.receiver.on_stream, self._answering)
         self.discovery = Discovery(self)
-        GLib.timeout_add_seconds(1, self._tick)
         GLib.idle_add(lambda: self.apply_bridges() and False)
 
     # ── state ──
@@ -482,10 +483,20 @@ class Host:
                                   GLib.Variant("(sa{sv}as)", (INTERFACE, changed, [])))
         if "Reach" in changed:
             self.apply_bridges()
+        self._arm_revert()
 
-    def _tick(self):
-        self.sync_props()  # Everyone reverts after 10 minutes
-        return True
+    def _arm_revert(self):
+        """Everyone reverts after 10 minutes: look again when it does. Nothing wakes the service otherwise."""
+        if self.revert_timer or not self.state.d["reverts_at"]:
+            return
+        left = self.state.d["reverts_at"] - time.time()
+        # Not in one go: the timer stands still while the computer sleeps, the ten minutes don't.
+        self.revert_timer = GLib.timeout_add_seconds(int(min(15, max(1, left + 1))), self._revert_due)
+
+    def _revert_due(self):
+        self.revert_timer = 0
+        self.sync_props()
+        return False
 
     def apply_bridges(self):
         reach, disc = self.state.reach, self.discovering()

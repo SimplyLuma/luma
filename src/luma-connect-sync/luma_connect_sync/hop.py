@@ -7,6 +7,9 @@ luma-hop presents), class and name. luma-hop accepts a tunnel only from a key in
 current member, and dials only the key offered for the device it wants. Lifetime ten minutes; luma-hop renews it
 while it serves and withdraws it when "Allow my devices to Hop in" goes off.
 
+A device that lets nobody in still has to be known where it Hops to: while it does, it publishes its key with port 0
+and no address ("this is me", nothing to connect to).
+
 Unlike Camera and Glide, a Hop offer also lists the device's USB networking address (a phone's usb0 or rndis0)
 after its LAN addresses. That link reaches only the one computer at its other end, which then keeps a route when
 Wi-Fi drops; luma-hop races every offered address, and TLS pins the device key, so whatever else answers on that
@@ -48,6 +51,7 @@ def networks(rows: list | None = None) -> list[ipaddress.IPv4Interface | ipaddre
 class Hop(glide.Glide):
     ZONE = ZONE
     DOMAIN = "luma-hop"
+    MIN_PORT = 0
 
     def __init__(self, *args, **kwargs) -> None:
         kwargs.setdefault("networks", networks)

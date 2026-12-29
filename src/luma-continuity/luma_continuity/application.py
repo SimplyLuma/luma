@@ -579,6 +579,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             icon_name=APP_ID,commands=CommandRegistry(()),
             default_width=940,default_height=660,minimum_width=360 if handheld else 560,minimum_height=440)
         self.state=None;self.proxy=None;self.closed=False;self.missed=False;self.handheld=handheld;self.compact=handheld
+        self.just_signed_in=False
         self.panel=self.recall('panel','account')
         if self.panel not in {key for key,*_ in PANELS}:self.panel='account'
         if self.panel in {'sync','devices'}:self.panel='home'
@@ -738,7 +739,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             return
         if shape=='account':
             self._sync_sidebar()
-            if self.ov and self.panel in {'sync','devices'}:self.select_panel('home')   # the plain places, until the Overview came
+            if self.ov and (self.just_signed_in or self.panel in {'sync','devices'}):self.just_signed_in=False;self.select_panel('home')   # the plain places, until the Overview came
             self._render_page();self._open_paused()
             if getattr(self,'relay_refresh',None):self.relay_refresh()
         elif shape=='phones-only':
@@ -816,7 +817,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         # Two ways to a code (LumaUI ways: side by side on a TV), then what to do.
         ways=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);first.append(ways)
         other=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);web=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        other.append(TypeLabel('Already use Luma on another device? Open Luma Connect there, choose Devices, then Add a Device. It shows a one-time code.',wrap=True))
+        other.append(TypeLabel('Already use Luma on another device? Open Luma Connect there and choose Add a device. It shows a one-time code.',wrap=True))
         web.append(TypeLabel('New to Luma? Create your account on Luma Hub, then choose Connect a Device to get a code.',wrap=True))
         ways.append(other);ways.append(web);set_ways(ways,other,web)
         hub=TextButton('Open Luma Hub',icon='arrow-up-right',style='raised',on_click=lambda:_launch(HUB_CONNECT_PAGE,self))
@@ -855,6 +856,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
                 if problem:
                     code.set_sensitive(True);name.set_sensitive(True);back.set_sensitive(True);update()
                     status.set_text(problem);code.entry.grab_focus();return
+                self.just_signed_in=True  # Overview comes first: what syncs now, and that Sync itself is still to be turned on
                 handle.close();self._say('Signed in.');self._refresh_cloud()
             self.cloud_sync.connect(value,name.entry.get_text().strip(),done)
         connect.connect('clicked',submit);code.entry.connect('activate',submit)
@@ -1262,10 +1264,12 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         self.cloud_sync.set_profile(changes,finished)
 
     def _confirm_sign_out_here(self):
+        from .connect_overview import last_device_note
+        last=tv_words(last_device_note((self.ov or {}).get('state')))
         dialog=Adw.AlertDialog(heading=tv_words('Sign out of Luma on this computer?'),
             body=tv_words('This computer stops syncing, and phone messages and calls stop coming here. '
                   'Everything on it stays, and your Luma calendar events are copied into Personal first. '
-                  'Your other devices keep everything too.'))
+                  'Your other devices keep everything too.')+(f'\n\n{last}' if last else ''))
         dialog.add_response('cancel','Cancel');dialog.add_response('signout','Sign Out')
         dialog.set_response_appearance('signout',Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response('cancel');dialog.set_close_response('cancel')

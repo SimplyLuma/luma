@@ -25,6 +25,8 @@ RECONNECT = 3
 
 def connect_problem(problem):
     """Keep older native broker replies consistent with the installed UI."""
+    if isinstance(problem, str) and 'enrolment code' in problem:
+        return 'That code isn’t right, was already used, or is older than ten minutes. Check it, or get a new one.'
     return problem.replace('Luma Cloud', 'Luma Connect') if isinstance(problem, str) else problem
 
 

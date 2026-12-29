@@ -120,7 +120,6 @@ msgstr "Não quero fazer isso."
 #: luma_setup/session.py:223
 msgid "Sign in to keep your notes, contacts and calendar on every device."
 msgstr "Entre para ter suas notas, contatos e calendário em todos os dispositivos."
-"Entre para ter seus arquivos, fotos e mensagens em todos os dispositivos."
 
 #: luma_setup/sheet.py:46
 msgid "Set up this Luma"

@@ -411,6 +411,8 @@ install -m 0644 "$repo_root/tests/gnome-shell/file-drag-policy.js" "$rpmbuild_di
 install -m 0644 "$repo_root/tests/gnome-shell/missing-favorites.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/locked-screen.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/unlock-check.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/gnome-shell/calendar-icon.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/assets/icon-theme/Prairie/artwork/icon-family-r42/calendar.svg" "$rpmbuild_dir/SOURCES/calendar-icon.svg"
 install -m 0644 "$repo_root/tests/gnome-shell/well-overflow-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/app-permissions-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/notification-breaths-policy.js" "$rpmbuild_dir/SOURCES/"

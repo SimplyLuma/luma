@@ -17,10 +17,9 @@
 # ibus-panel: Luma's ibus keeps Fedora's
 #   Requires: (ibus-panel = <its own EVR> if (plasma-workspace or sway or phosh ...))
 # GNOME Shell draws the IBus UI itself, so the image does not carry the panel
-# (or libdbusmenu-gtk3). The ibus-panel of the pinned IBus build was not kept,
-# and a release is never rebuilt (scripts/os/verify-drop.sh rule 7), so it is
-# listed by the change that next releases IBus, at the ibus pin's release; the
-# release commit moves it with the six image packages (patches/ibus/README.md).
+# (or libdbusmenu-gtk3). It ships with the six image packages at their release
+# (patches/ibus/README.md).
+ibus-panel-1.5.34-4.luma.2.fc44.x86_64
 #
 # cosmic-greeter: Fedora's build with Luma's lock-state fix (the lock screen sets
 # logind's LockedHint while the session is locked; patches/cosmic-greeter). Only
