@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The gallery of desktops as a window of its own, and what it says to the controller that changes them.
+
+Where that controller runs (`Door.open()` finds it) a desktop changes under open apps. The talk, one line each:
+  we:   look NAME | leave | to NAME growing APP | grown
+  they: picture SCREEN:WIDTH:HEIGHT:OFFSET ..   with a file: what that desktop shows by now, more than once
+        shown | error SENTENCE
+Everywhere else the person signs out and in again, through the Mods service (desktops.py), and is told so first.
+"""
+from __future__ import annotations
+
+import mmap
+import os
+import socket
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+from . import desktops as model  # noqa: E402
+from .desktop_gallery import BROKEN, COLORS, MISSING, READY, DesktopGallery, Item, load_css  # noqa: E402
+
+APP_ID = "org.projectluma.Mods.Desktops"
+ASK = "/run/luma-swap/ask"
+PICTURES = Path("/usr/share/luma/mods/desktops")
+# The Mod's name here, and the desktop's name for the controller.
+NAMES = {"kde-plasma": "kde"}
+TRY_AGAIN = "You’re still in {here}, and nothing was closed."
+
+
+def texture(fd: int, width: int, height: int, offset: int) -> Gdk.Texture | None:
+    """A picture as the controller hands it over: plain lines of blue, green, red and an unused byte."""
+    size = width * height * 4
+    if not (0 < width <= 16384 and 0 < height <= 16384 and offset >= 0) or os.fstat(fd).st_size < offset + size:
+        return None
+    with mmap.mmap(fd, offset + size, prot=mmap.PROT_READ) as memory:
+        data = GLib.Bytes.new(memory[offset:offset + size])  # copied: the file is used again
+    return Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.B8G8R8X8, data, width * 4)
+
+
+class Door:
+    """The connection to the controller. `heard(word, rest, fd)` for each line it says."""
+
+    def __init__(self, connection: socket.socket, heard) -> None:
+        self.socket, self.heard, self._text, self._files = connection, heard, b"", []
+        self._watch = GLib.io_add_watch(connection.fileno(), GLib.PRIORITY_DEFAULT,
+                                        GLib.IOCondition.IN | GLib.IOCondition.HUP, self._read)
+
+    @classmethod
+    def open(cls, heard, path: str = ASK) -> "Door | None":
+        connection = socket.socket(socket.AF_UNIX)
+        try:
+            connection.connect(path)
+        except OSError:
+            connection.close()
+            return None
+        return cls(connection, heard)
+
+    def say(self, line: str) -> None:
+        try:
+            self.socket.sendall(line.encode() + b"\n")
+        except OSError:
+            pass  # the end of the connection is heard by _read
+
+    def _read(self, _fd, _condition) -> bool:
+        try:
+            data, files, _flags, _address = socket.recv_fds(self.socket, 65536, 4)
+        except OSError:
+            data, files = b"", []
+        self._files += files
+        if not data:
+            self._watch = 0
+            self.heard("gone", "", None)
+            return False
+        self._text += data
+        while b"\n" in self._text:
+            line, self._text = self._text.split(b"\n", 1)
+            word, _space, rest = line.decode(errors="replace").strip().partition(" ")
+            fd = self._files.pop(0) if word == "picture" and rest != "none" and self._files else None
+            self.heard(word, rest, fd)
+            if fd is not None:
+                os.close(fd)
+        return True
+
+    def close(self) -> None:
+        if self._watch:
+            GLib.source_remove(self._watch)
+            self._watch = 0
+        self.socket.close()
+
+
+def items_of(found: tuple[model.Desktop, ...]) -> list[Item]:
+    items = [Item("prairie", model.PRAIRIE, "Luma’s own desktop.", COLORS["prairie"])]
+    for desktop in found:
+        state, note = READY, ""
+        if desktop.needs_repair or desktop.paused:
+            state, note = BROKEN, model.status_words(desktop, False) + "."
+        elif not desktop.on:
+            state, note = MISSING, model.size_words(desktop.size)
+        items.append(Item(desktop.name, desktop.title, desktop.summary, COLORS.get(desktop.name, ("#9aa4b2", "#ffffff")), state, note))
+    return items
+
+
+class GalleryWindow(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application, found: tuple[model.Desktop, ...], client, *, door: str = ASK) -> None:
+        super().__init__(application=app, title="Desktops", decorated=False, default_width=1280, default_height=720)
+        self.client = client
+        self.door = Door.open(self._heard, door)
+        current = next((desktop.name for desktop in found if desktop.current()), "prairie")
+        self.view = DesktopGallery(items_of(found), current, live=self.door is not None, use=self._use, look=self._look, get=self._get)
+        self.view.connect("leave", lambda _v: self.close())
+        self.view.connect("grown", lambda _v: self.door and self.door.say("grown"))
+        self.chosen = ""
+        for item in self.view.items:
+            self._stored(item.name)
+        self.set_child(self.view)
+        self.connect("notify::default-width", lambda *_a: self._size())
+        self.view.connect("map", lambda _v: self._size())
+        self.fullscreen()
+
+    def _size(self) -> None:
+        (self.add_css_class if 0 < self.view.get_width() < 700 else self.remove_css_class)("lg-small")
+
+    def _stored(self, name: str) -> None:
+        """The last picture of that desktop on this computer, or the one Luma brings."""
+        for folder in (Path(GLib.get_user_cache_dir()) / "luma-mods/desktops", PICTURES):
+            try:
+                picture = Gdk.Texture.new_from_filename(str(folder / f"{name}.jpg"))
+                soft = folder / f"{name}-soft.jpg"
+                self.view.set_picture(name, picture, Gdk.Texture.new_from_filename(str(soft)) if soft.exists() else None)
+                return
+            except GLib.Error:
+                continue
+
+    # ── the controller ────────────────────────────────────────────────────
+
+    def _look(self, name: str | None) -> None:
+        self.door.say(f"look {NAMES.get(name, name)}" if name else "leave")
+
+    def _use(self, name: str) -> None:
+        self.chosen = name
+        if self.door is not None:
+            self.door.say(f"to {NAMES.get(name, name)} growing {APP_ID}")
+        else:
+            self.client.use(name, lambda _value, error: error is not None and self._failed(error.message))
+
+    def _failed(self, why: str = "") -> None:
+        title = next((item.title for item in self.view.items if item.name == self.chosen), "It")
+        here = self.view.items[self.view.here].title
+        self.chosen = ""
+        self.view.failed(f"{why or f'{title} didn’t start.'} {TRY_AGAIN.format(here=here)}")
+
+    def _heard(self, word: str, rest: str, fd: int | None) -> None:
+        if word == "picture" and self.chosen:
+            picture = None
+            if fd is not None:
+                # one screen for now: the first, which is the one the gallery is on
+                try:
+                    _screen, width, height, offset = (int(part) for part in rest.split()[0].split(":"))
+                    picture = texture(fd, width, height, offset)
+                except (ValueError, IndexError, OSError):
+                    picture = None
+            self.view.ready(picture)
+        elif word == "shown":
+            self.close()
+        elif word == "error" and self.chosen:
+            print(f"luma-mods: {rest}", file=sys.stderr)
+            self._failed("The screen is locked." if "locked" in rest else "")
+        elif word == "gone":
+            self.door = None
+            self.view.live = False
+            if self.chosen:
+                self._failed()
+
+    # ── a desktop that isn't here yet ─────────────────────────────────────
+
+    def _get(self, name: str) -> None:
+        def started(_value, error) -> None:
+            if error is not None:
+                self.view.fetched(error.message)
+            else:
+                GLib.timeout_add(700, ask)
+
+        def ask() -> bool:
+            self.client.transaction(told)
+            return False
+
+        def told(value, error) -> None:
+            if error is not None and not error.absent or value is not None and value.running:
+                if value is not None:
+                    self.view.fetching(value.progress)
+                GLib.timeout_add(700, ask)
+            else:
+                self.view.fetched("" if value is not None and value.result == "done" else
+                                  model.failure_words(value) if value is not None else error.message)
+
+        self.view.fetching(0.0)
+        self.client.switch(name, True, started)
+
+    def do_close_request(self) -> bool:
+        if self.door is not None:
+            self.door.close()
+            self.door = None
+        return False
+
+
+def main() -> int:
+    app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def activate(_app) -> None:
+        if app.get_active_window():
+            app.get_active_window().present()
+            return
+        load_css(Gdk.Display.get_default())
+        client = model.DesktopsClient()
+        app.hold()
+
+        def listed(value, error) -> None:
+            GalleryWindow(app, () if error is not None else value.desktops, client).present()
+            app.release()
+
+        client.list(listed)
+
+    app.connect("activate", activate)
+    return app.run([])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

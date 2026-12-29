@@ -227,10 +227,25 @@ class DesktopsSection:
                                   "Turn one on, then pick it when you sign in.") + " Prairie is always there.",
                                  "body", muted=True))
         if not only_on:
+            if not self.shells:
+                section.append(self._gallery_button())
             section.append(self._prairie())
         for desktop in desktops:
             section.append(self._card(desktop))
         return section
+
+    def _gallery_button(self) -> Gtk.Widget:
+        button = Button("See the desktops", variant="fill", size="md", icon=ICON)
+        button.set_halign(Gtk.Align.START)
+        button.connect("clicked", lambda _b: self.open_gallery())
+        return button
+
+    @staticmethod
+    def open_gallery() -> None:
+        """A process of its own: while the desktop changes its window stays behind on the screen, and Mods moves along with the other apps."""
+        import sys
+        from gi.repository import Gio
+        Gio.Subprocess.new([sys.executable, "-m", "luma_mods.desktop_change"], Gio.SubprocessFlags.NONE)
 
     def _head(self, title: str, summary: str, status: str) -> tuple[Gtk.Box, Gtk.Box]:
         head = Gtk.Box(spacing=12)
