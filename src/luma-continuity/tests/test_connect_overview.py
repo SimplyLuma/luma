@@ -74,6 +74,8 @@ class OverviewWords(unittest.TestCase):
     def test_storage(self):
         line = V.storage_line({"used": 1618461597, "quota": 10737418240, "kinds": [{"kind": "app_data", "bytes": 545259520}]})
         self.assertEqual((line["used"], line["quota"], line["kinds"][0][:2]), ("1.5 GB", "10 GB", ("App data", "520 MB")))
+        self.assertEqual(line["apart"], "")
+        self.assertEqual(V.storage_line({"used": 1, "quota": 2, "photos": 2469606195})["apart"], "Photos 2.3 GB, counted separately")
 
     def test_tv_device_line(self):
         other, me = DEVICES

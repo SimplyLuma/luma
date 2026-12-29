@@ -561,8 +561,8 @@ class OverviewMixin:
             text = Gtk.Box()
             text.add_css_class("cn-quota-line")
             text.append(label(f"{storage['used']} of {storage['quota']}", "cn-12", "cn-dim"))
-            if storage["kinds"] and self._ov_mode() != "phone":
-                kinds = label(" · ".join(f"{k} {v}" for k, v, _ in storage["kinds"]), "cn-12", "cn-dim", xalign=1, ellipsize=True)
+            if (storage["kinds"] or storage["apart"]) and self._ov_mode() != "phone":
+                kinds = label(" · ".join([f"{k} {v}" for k, v, _ in storage["kinds"]] + [storage["apart"]] * bool(storage["apart"])), "cn-12", "cn-dim", xalign=1, ellipsize=True)
                 kinds.set_hexpand(True)
                 text.append(kinds)
             quota.append(text)
@@ -817,6 +817,8 @@ class OverviewMixin:
                 item.append(label(f"{kind} {amount}", "cn-12", "cn-dim"))
                 legend.append(item)
             card.append(legend)
+        if storage["apart"]:
+            card.append(label(storage["apart"], "cn-12", "cn-dim"))
         section.append(card)
 
     def _ov_recovery(self, box: Gtk.Box, state: dict) -> None:

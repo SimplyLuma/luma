@@ -182,10 +182,12 @@ KIND_NAMES = {"things": "Your things", "app_data": "App data", "app_sync": "Apps
 
 
 def storage_line(storage: dict) -> dict:
+    """``apart``: photos have room of their own, so they aren't in the bar."""
     used, quota = storage.get("used") or 0, storage.get("quota") or 0
     return {"used": size(used), "quota": size(quota), "fraction": min(1.0, used / quota) if quota else 0.0,
             "kinds": [(KIND_NAMES.get(k["kind"], k["kind"]), size(k["bytes"]), k["bytes"] / quota if quota else 0)
-                      for k in storage.get("kinds", [])]}
+                      for k in storage.get("kinds", [])],
+            "apart": f"Photos {size(storage['photos'])}, counted separately" if storage.get("photos") else ""}
 
 
 def category_line(row: dict, devices: list[dict], now: float | None = None) -> tuple[str, str]:
