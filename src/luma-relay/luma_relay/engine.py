@@ -201,7 +201,7 @@ class WineEngine:
                 except (OSError, RelayError, subprocess.SubprocessError) as error:
                     print(f"luma-relay: {manifest['app_id']}: {error}", file=sys.stderr)
 
-    def takes_longer(self, package: WindowsPackage) -> bool:
+    def takes_longer(self, package: WindowsPackage) -> str:
         """The first program of this account, or the first start after Wine was updated."""
         root = windows_apps_root() / _app_id(package)
         return base.takes_longer(root)

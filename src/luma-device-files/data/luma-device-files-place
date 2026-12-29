@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# As root, before a person's services start: /run/media/<person>/devices, theirs alone. UDisks makes the folder above it
+# the same way when the first drive comes.
+set -eu
+entry=$(getent passwd "$1") || exit 0
+name=${entry%%:*}
+case $name in ""|.*|*/*) exit 0 ;; esac
+[ "$1" -ge 1000 ] || exit 0
+umask 077
+[ -d /run/media ] || mkdir -m 0755 /run/media
+top=/run/media/$name
+if [ ! -d "$top" ]; then mkdir -m 0750 "$top"; setfacl -m "u:$1:rx" "$top"; fi
+[ -d "$top/devices" ] || install -d -m 0700 -o "$1" -g "$(printf %s "$entry" | cut -d: -f4)" "$top/devices"
+if command -v restorecon >/dev/null; then restorecon "$top" "$top/devices" || :; fi

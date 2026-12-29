@@ -34,6 +34,10 @@ class Retirement(unittest.TestCase):
             self.assertEqual(data.read_text(),'saved user data')
         self.assertEqual(system.refs,unrelated);self.assertEqual(user.refs,[])
         self.assertEqual(policy.reconcile([system,user],transaction=lambda *_:self.fail('no repeated removal')),())
+    def test_the_user_unit_looks_for_every_retired_app_and_only_then_starts(self):
+        unit=(Path(__file__).parents[1]/'data/luma-retired-apps.service').read_text().splitlines()
+        asked={line.rpartition('/')[2] for line in unit if line.startswith('ConditionPathIsDirectory=|%h/.local/share/flatpak/app/')}
+        self.assertEqual(asked,set(policy.RETIRED))
     def test_failure_does_not_mark_complete_and_next_run_retries(self):
         app='app/org.projectluma.Displays/aarch64/nightly';installation=Installation(app)
         with self.assertRaises(RuntimeError):policy.reconcile([installation],transaction=lambda i,r,c:Transaction(i,r,True))

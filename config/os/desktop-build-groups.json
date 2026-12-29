@@ -182,6 +182,16 @@
         "scripts/packages/build-luma-hop-viewer.sh"
       ]
     },
+    "device-files": {
+      "recipe": "scripts/packages/build-luma-device-files.sh",
+      "paths": [
+        "src/luma-device-files/",
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-device-files.spec",
+        "scripts/packages/build-luma-device-files.sh",
+        "scripts/packages/build-luma-device-files-source.sh"
+      ]
+    },
     "approvals": {
       "recipe": "scripts/packages/build-luma-approvals.sh",
       "paths": [

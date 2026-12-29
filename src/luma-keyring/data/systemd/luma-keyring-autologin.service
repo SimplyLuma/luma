@@ -12,6 +12,11 @@ ConditionUser=!@system
 
 [Service]
 Type=oneshot
+# Most accounts type a password and have no device seal: then there is nothing
+# to open here, and Python would start in front of the Shell to find that out.
+# Runs for anything autounlock.ensure() could act on, and more, never for less:
+# test_autologin_unit.py. The exit status 1 skips the unit; it does not fail.
+ExecCondition=/usr/bin/sh -c 'for f in "%h/.local/state/luma-keyring/login.cred" "%h/.local/state/luma-keyring/login.cred.new" "%t/luma-keyring/wants-password"; do if [ -e "$$f" ] || [ -L "$$f" ]; then exit 0; fi; done; grep -Eiqs "^[[:space:]]*(automatic|timed)login[[:space:]]*[=:]|initial_session" /etc/gdm/custom.conf /etc/greetd/config.toml || exit 1'
 ExecStart=/usr/libexec/luma-keyring --autologin
 TimeoutStartSec=10
 Slice=session.slice
