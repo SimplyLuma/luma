@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# a test build with all five desktops: rpmbuild --with desktops
-%bcond desktops 0
-
 Name:           luma-hold
 Version:        0.1.0
 Release:        1.luma.1%{?dist}
-Summary:        Keeps apps open when the desktop ends
+Summary:        Changes the desktop while apps stay open
 License:        Apache-2.0 AND MIT
 URL:            https://projectluma.org
 Source0:        luma-hold.tar.gz
@@ -21,10 +18,11 @@ Requires:       xwayland-satellite
 
 %description
 A small process between the apps and the desktop. It holds the apps'
-connections and gives them to the desktop again when that had to start
-anew, so a fault of the desktop closes no app. Off until a person turns it
-on with "luma-hold on"; nothing of it runs before that. The protocol files
-in proto/ are MIT, from Wayland and wayland-protocols.
+connections while one desktop takes the place of another (Prairie, KDE
+Plasma, GNOME, Hyprland, COSMIC) or starts anew after a fault. Used only by a
+person who chose another desktop in Mods, from that sign-in on; nothing of it
+runs for anybody else. The protocol files in proto/ are MIT, from Wayland and
+wayland-protocols.
 
 %prep
 %autosetup -n luma-hold -a1
@@ -35,7 +33,7 @@ cp %{SOURCE2} LICENSE.md
 %cargo_build
 
 %install
-sh pkg/install-files %{buildroot} target/rpm %{?with_desktops:all}
+sh pkg/install-files %{buildroot} target/rpm
 
 %check
 %cargo_test
@@ -55,15 +53,15 @@ sh tests/switch.sh
 %{_unitdir}/luma-swapd.service
 %{_unitdir}/luma-hold@.service
 %{_unitdir}/luma-hold@.socket
+%{_unitdir}/luma-hold-on@.service
 %{_prefix}/lib/pam.d/luma-desktop
 %{_datadir}/luma/hold/
 %{_datadir}/luma/desktops/
-%if %{with desktops}
-%{_prefix}/lib/luma-mod-gnome/share/gnome-shell/modes/luma-swap.json
-%endif
+%dir %{_prefix}/lib/luma-mod-gnome
+%{_prefix}/lib/luma-mod-gnome/share/
 %{_datadir}/gnome-shell/modes/luma-swap.json
 %{_datadir}/gnome-shell/extensions/luma-swap@simplyluma.com/
 
 %changelog
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
-- First version, off by default
+- First version
