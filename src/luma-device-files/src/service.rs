@@ -40,7 +40,7 @@ struct Session { key: String, public: PeerKey, door: OwnedFdStd, home: PathBuf, 
                  shared: Mutex<std::collections::BTreeSet<String>>,
                  plugged: Arc<tokio::sync::Notify>, drives: Mutex<Drives>,
                  /// Devices that use files here right now, by key.
-                 users: Mutex<std::collections::BTreeSet<String>> }
+                 users: Mutex<std::collections::BTreeSet<String>>, far: crate::away::Far }
 /// The drives of this computer, while the switch is on.
 #[derive(Default)]
 struct Drives { book: Book, watch: Watch, now: Vec<Drive>, /// Those that were tried once: whoever closes a disk means it.
@@ -84,9 +84,11 @@ impl Service {
         if node.is_none() {
             let own = self.id.lock().unwrap().take().ok_or_else(|| io::Error::other("no key"))?;
             let m = self.members.clone();
-            *node = Some(Node::bind(own, Arc::new(move |k: &PeerKey| m.lock().unwrap().iter().any(|p| p.key == Some(*k))), Config { port_mapping: false, relay: false, alpn: crate::proto::ALPN.to_vec(), transport: crate::proto::transport, ..Default::default() }).await?);
+            *node = Some(Node::bind(own, Arc::new(move |k: &PeerKey| m.lock().unwrap().iter().any(|p| p.key == Some(*k))), if self.session.is_some() { crate::away::config() } else { Config { port_mapping: false, relay: false, alpn: crate::proto::ALPN.to_vec(), transport: crate::proto::transport, ..Default::default() } }).await?);
+            if let Some(x) = &self.session { x.far.carry(node.as_ref().unwrap(), crate::away::For::Serves); self.reach(); }
         }
         let link = Link::new(node.clone().unwrap(), key, p.addrs, self.patience, self.start);
+        if let Some(x) = &self.session { let _ = link.far.set(x.far.clone()); }
         self.mind(id, &p.name, &link);
         // The sentence that goes with an error, for Filer: the same one not again within half a minute.
         let (heard, mut said) = tokio::sync::mpsc::unbounded_channel::<(&'static str, String)>();
@@ -120,9 +122,11 @@ impl Service {
         let mut r = link.drives().await;
         // The first time the other device may not have heard of this one's key: Connect tells it in a few seconds, and until
         // then it hangs up. That isn't "can't be reached".
-        for _ in 0..12 {
+        let been = self.open.lock().unwrap().get(id).is_some_and(|d| d.mount.is_some());
+        for n in 0..12 {
             let unknown = r == Err(libc::EACCES) && *link.door.lock().unwrap() == Door::Open;
-            if !unknown && r != Err(libc::EHOSTUNREACH) || self.session.is_none() || !self.devices().iter().any(|p| p.device == id && p.here) { break; }
+            // One that was open before and is gone is said to be gone; seek() goes on trying.
+            if !unknown && (r != Err(libc::EHOSTUNREACH) || been || n > 1 || link.no_way.load(Relaxed)) || self.session.is_none() || !self.devices().iter().any(|p| p.device == id && p.here) { break; }
             tokio::time::sleep(Duration::from_millis(1500)).await;
             if unknown { link.leave().await; }
             r = link.drives().await;
@@ -130,7 +134,7 @@ impl Service {
         let needs = *link.door.lock().unwrap();
         let there = r.is_ok() || r == Err(libc::EACCES) && needs != Door::Open;
         let conn = if r.is_ok() { link.conn().await.ok() } else { None };
-        let way = conn.as_ref().and_then(|c| c.route()).map_or("", |r| if format!("{:?}", r.label).to_lowercase().contains("lan") || self.near(id) { "near" } else { "internet" });
+        let way = conn.as_ref().and_then(|c| c.route()).map_or("", |r| if r.route == luma_hop_net::RouteKind::Lan || self.near(id) { "near" } else { "internet" });
         self.set(id, |d| { d.state = if there { State::Here } else { State::Away }; d.needs = if there { needs } else { Door::Open }; d.way = way; if let Ok(all) = r.clone() { d.drives = all; } });
         if r.is_ok() { self.show(id, &link)?; }
         if !there { self.seek(id, &link); }
@@ -237,7 +241,7 @@ impl Files1 {
             let state = if !p.here && state != "here" { "off" } else { state };
             HashMap::from([
                 ("id".into(), val(id.as_str())), ("name".into(), val(p.name.as_str())), ("kind".into(), val(p.kind.as_str())), ("seen".into(), val(p.seen)), ("owner".into(), val("")), ("state".into(), val(state)), ("needs".into(), val(d.map_or("none", |d| door(d.needs)))),
-                ("way".into(), val(d.map_or("", |d| d.way))), ("path".into(), val(at.to_string_lossy().as_ref())), ("drives".into(), val(drives))])
+                ("way".into(), val(d.map_or("", |d| if state == "away" && d.link.no_way.load(Relaxed) { "none" } else { d.way }))), ("pace".into(), val(d.map_or(0, |d| d.link.pace.load(Relaxed)))), ("path".into(), val(at.to_string_lossy().as_ref())), ("drives".into(), val(drives))])
         }).collect();
         (all, s.session.as_ref().map_or(vec![], |x| x.local()), s.session.as_ref().is_some_and(|s| s.on.load(Relaxed)))
     }
@@ -410,6 +414,7 @@ impl Service {
                 let me = self.clone();
                 tokio::spawn(async move { while let Ok(Some(l)) = out.next_line().await {
                     let Some((what, key)) = l.split_once(' ') else { continue };
+                    if what == "signal" { if let Some(b) = crate::base64(key) { me.session.as_ref().unwrap().far.send(crate::away::For::Asks, &b); } continue; }
                     { let x = me.session.as_ref().unwrap(); if what == "hurt" { x.plugged.notify_one(); continue; } let mut u = x.users.lock().unwrap(); if what == "uses" { u.insert(key.into()); } else { u.remove(key); } }
                     me.changed().await;
                 } });
@@ -417,6 +422,7 @@ impl Service {
             let members = self.members.lock().unwrap().iter().filter_map(|p| Some(crate::Member { key: p.key?.to_hex(), device: p.device.clone(), name: p.name.clone() })).collect();
             let line = format!("{}\n", serde_json::to_string(&crate::News { members: Some(members), drives: Some(disks), ..Default::default() })?);
             now.as_mut().unwrap().feed.write_all(line.as_bytes()).await?;
+            self.reach();
         }
         let port = match &*now { Some(s) => Some((s.port, true)), None => { let n = self.node.lock().await; n.as_ref().map(|n| (n.local().port, false)) } };
         // Said again before it runs out, or when it is another one. Not at every news: each offer is news to the others.
@@ -426,6 +432,24 @@ impl Service {
             None => if last.take().is_some() { account::withdraw(bus).await; }
         }
         Ok(())
+    }
+    /// From now on also in other networks: this device's signals go to the process they are for.
+    fn reach(self: &Arc<Self>) {
+        let (Some(x), Some(bus)) = (&self.session, self.bus.get()) else { return };
+        let (s, rt) = (Arc::downgrade(self), tokio::runtime::Handle::current());
+        x.far.join(bus, move |to, b| {
+            let (Some(s), b) = (s.upgrade(), b.to_vec()) else { return };
+            rt.spawn(async move {
+                match to {
+                    crate::away::For::Asks => if let Some(n) = &*s.node.lock().await { n.handle_signal(&b); },
+                    crate::away::For::Serves => {
+                        use tokio::io::AsyncWriteExt;
+                        let Ok(l) = serde_json::to_string(&crate::News { signal: Some(crate::away::base64(&b)), ..Default::default() }) else { return };
+                        if let Some(p) = &mut *s.session.as_ref().unwrap().serving.lock().await { let _ = p.feed.write_all(format!("{l}\n").as_bytes()).await; }
+                    }
+                }
+            });
+        });
     }
     /// The process that serves writes it down itself. While it doesn't run nobody else does.
     async fn take_back(&self, key: &str) -> io::Result<()> {
@@ -505,6 +529,7 @@ impl Service {
             if *seen != was { if let Ok(b) = serde_json::to_vec(&*seen) { let (f, t) = (x.state.join("shared.json"), x.state.join("shared.new")); let _ = std::fs::write(&t, b).and_then(|_| std::fs::rename(&t, &f)); } }
         }
         account::keep(&mut new, &self.members.lock().unwrap());
+        x.far.who_is_near(new.iter().filter(|p| p.near).filter_map(|p| p.key).collect());
         self.left(x, &new).await;
         let left: Vec<String> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| !p.here && m.iter().any(|o| o.device == p.device && o.here)).map(|p| p.device.clone()).collect() };
         // One that couldn't be reached and says now where it is: worth another try, and whoever looks at it makes it.
@@ -670,7 +695,7 @@ pub fn session() -> io::Result<()> {
         if !place.is_dir() { place = env("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("no place"))?.join("luma-devices"); std::fs::create_dir_all(&place)?; }
         let shared = std::fs::read(state.join("shared.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let book: Book = std::fs::read(state.join("drives.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared) };
+        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared), far: Default::default() };
         let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default(), looks: Default::default() });
         let _ = s.bus.set(bus.clone());
         s.refresh(&bus).await; // before the name: the first list is a true one

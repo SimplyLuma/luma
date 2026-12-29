@@ -62,6 +62,12 @@ pub struct Link {
     /// What an app only hears as an error number, for the person: what happened, and to which file.
     pub says: std::sync::OnceLock<Box<dyn Fn(&'static str, String) + Send + Sync>>,
     pub times: AtomicU64,
+    /// Its signals get to the other device while the two aren't in one network (away.rs).
+    pub far: std::sync::OnceLock<crate::away::Far>,
+    /// It answered, but between its network and this one there is no way.
+    pub no_way: std::sync::atomic::AtomicBool,
+    /// Bytes in a second, as the last big read came in. 0: none yet.
+    pub pace: AtomicU64,
 }
 
 /// The other device doesn't take this one's key (any more): asking again is no use.
@@ -74,7 +80,7 @@ fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 impl Drop for Link { fn drop(&mut self) { self.up.notify_waiters(); self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), times: 0.into(), far: Default::default(), no_way: false.into(), pace: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -121,6 +127,7 @@ impl Link {
                     log::info!("connected in {:?}, {:?}", new.setup, new.route().map(|r| r.label));
                     if let Err(e) = self.hello(&new).await { log::debug!("hello: {e}"); if refused(&new) || e.kind() == io::ErrorKind::PermissionDenied { return Err(libc::EACCES); } new.conn.close(0u32.into(), b"hello"); if Instant::now() >= end { return self.lost(); } continue; }
                     *self.away.lock().unwrap() = None;
+                    self.no_way.store(false, Ordering::Relaxed);
                     *c = Some(new.clone());
                     self.times.fetch_add(1, Ordering::Relaxed);
                     self.up.notify_waiters();
@@ -141,7 +148,22 @@ impl Link {
     pub async fn live(&self) -> Option<Conn> { self.conn.lock().await.as_ref().filter(|c| c.conn.close_reason().is_none()).cloned() }
     async fn dial(&self) -> io::Result<Conn> {
         let all = self.addrs.lock().unwrap().clone();
-        if all.is_empty() { return self.node.connect(self.peer).await; }
+        // At home the address answers at once. The way between two networks takes a second or two, so it is begun beside
+        // that, and what is there first counts.
+        let Some(far) = self.far.get() else { return if all.is_empty() { self.node.connect(self.peer).await } else { self.direct(all).await } };
+        let near = async { match self.direct(all).await { Ok(c) => Ok(c), Err(e) if !far.comes().await => Err(e), Err(_) => std::future::pending().await } };
+        let away = async {
+            if !far.comes().await { return std::future::pending().await; }
+            if far.near(&self.peer) { tokio::time::sleep(Duration::from_millis(700)).await; }
+            // Just started, it doesn't know yet how it looks from outside: an offer without that leads nowhere.
+            for _ in 0..15 { if self.node.local().candidates.iter().any(|c| matches!(c.kind, luma_hop_net::CandKind::Srflx)) { break; } tokio::time::sleep(Duration::from_millis(100)).await; }
+            let r = self.node.connect(self.peer).await;
+            if let Err(e) = &r { self.no_way.store(luma_hop_net::unreachable(e) == Some(luma_hop_net::Unreachable::NoDirectRoute), Ordering::Relaxed); }
+            r
+        };
+        tokio::select! { r = near => r, r = away => r }
+    }
+    async fn direct(&self, all: Vec<SocketAddr>) -> io::Result<Conn> {
         let mut tries = tokio::task::JoinSet::new();
         for a in all { let (n, p) = (self.node.clone(), self.peer); tries.spawn(async move { n.connect_direct(p, a).await }); }
         let mut last = io::Error::from(io::ErrorKind::HostUnreachable);
@@ -400,6 +422,7 @@ async fn fill(link: &Link, src: &Source, st: &(Mutex<Ahead>, Notify, Notify)) ->
     let mut end = Instant::now() + link.patience.min(LOOK);
     let mut first: Option<Attr> = None;
     let src_from = at;
+    let mut pace = (Instant::now(), at);
     loop {
         let Ok((mut rx, a)) = start(link, src, at, u64::MAX - at, end, at > src_from).await? else {
             if Instant::now() > end { return link.lost(); }
@@ -411,6 +434,7 @@ async fn fill(link: &Link, src: &Source, st: &(Mutex<Ahead>, Notify, Notify)) ->
                 let go = st.2.notified();
                 { let a = st.0.lock().unwrap(); if a.to < a.pos + a.window { break; } }
                 go.await;
+                pace = (Instant::now(), at); // it waited for the reader, not for the line
             }
             let mut some: [Bytes; 64] = std::array::from_fn(|_| Bytes::new());
             match rx.read_chunks(&mut some).await {
@@ -418,6 +442,8 @@ async fn fill(link: &Link, src: &Source, st: &(Mutex<Ahead>, Notify, Notify)) ->
                     let mut a = st.0.lock().unwrap();
                     for b in &mut some[..n] { let b = std::mem::take(b); let l = b.len() as u64; a.pieces.push_back((at, b)); at += l; }
                     a.to = at;
+                    let t = pace.0.elapsed();
+                    if t > Duration::from_secs(1) { link.pace.store((((at - pace.1) as f64 / t.as_secs_f64()) as u64).max(1), Ordering::Relaxed); pace = (Instant::now(), at); }
                     let behind = a.pos.saturating_sub(BEHIND);
                     while a.pieces.front().is_some_and(|(o, p)| o + p.len() as u64 <= behind) { let (o, p) = a.pieces.pop_front().unwrap(); a.from = o + p.len() as u64; }
                     let wake = a.to >= a.want;

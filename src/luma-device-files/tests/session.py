@@ -3,6 +3,8 @@
 """Two computers with their real service: the switch, the real password check, a restart, taking back.
 
 session.py PROGRAM LUMA_HOP_AUTH_SOURCE      as root, in a container of its own: it makes the accounts maya and sam.
+AWAY=TYPE,TYPE (needs NET_ADMIN and nft): each computer behind a router of its own (port, symmetric), and only that they reach
+each other; REFLECTOR is luma-hop-rendezvous. DELAY=MS and RATE=TC_RATE make the line between them long and thin.
 Real: luma-device-files as it is installed (setgid, no test options), luma-hop-auth with PAM and /etc/shadow, D-Bus.
 Stand-ins: Connect (the list and the offers, here in this file) and polkit (its answer is decided by the test).
 """
@@ -34,14 +36,26 @@ if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or po
             if method == "FilesPeers": return GLib.Variant("(s)", (json.dumps([o for m in read("members", []) if m["device"] != who for o in [read("offer." + m["device"], None)] if o]),))
             f = folder + "/offer." + who
             if method == "WithdrawFilesOffer": os.path.exists(f) and os.unlink(f); return None
-            json.dump({"device": who, "name": who.title() + "'s PC", "addresses": ["127.0.0.1"], "port": args[0], "key": base64.b64encode(bytes(args[1])).decode(), "shares": base64.b64encode(bytes([args[2]])).decode(), "same_network": True}, open(f + ".new", "w")); os.rename(f + ".new", f)
+            json.dump({"device": who, "name": who.title() + "'s PC", "addresses": ["127.0.0.1"], "port": args[0], "key": base64.b64encode(bytes(args[1])).decode(), "shares": base64.b64encode(bytes([args[2]])).decode(), "same_network": not os.path.exists(folder + "/away")}, open(f + ".new", "w")); os.rename(f + ".new", f)
             return GLib.Variant("(s)", ("published",))
     bus = Gio.DBusConnection.new_for_address_sync(sys.argv[6], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
     def on(c, sender, p, i, method, args, inv):
         inv.return_value(call(method, args.unpack()))
     bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>').interfaces[0], on, None, None)
     Gio.bus_own_name_on_connection(bus, name, 0, None, None)
-    if who not in ("polkit", "notices"):  # the push that a zone changed
+    if who not in ("polkit", "notices"):  # the account's room on Connect's live relay: one file for each message
+        said = set()
+        def room(c, sender, p, i, method, args, inv):
+            if method == "Join": return inv.return_value(GLib.Variant("(s)", ('{"room":"r"}',)))
+            f = f"{folder}/room.{time.monotonic_ns()}.{who}"; open(f + ".new", "wb").write(bytes(args.unpack()[1])); os.rename(f + ".new", f); inv.return_value(None)
+        def hear():
+            for f in sorted(f for f in os.listdir(folder) if f.startswith("room.") and not f.endswith(".new") and f not in said):
+                said.add(f); b = open(folder + "/" + f, "rb").read()
+                if not f.endswith("." + who): bus.emit_signal(None, "/org/projectluma/Coedit1", "org.projectluma.Coedit1", "Message", GLib.Variant("(says)", ("signals", b, f.split(".")[-1])))
+            return True
+        bus.register_object("/org/projectluma/Coedit1", Gio.DBusNodeInfo.new_for_xml('<node><interface name="org.projectluma.Coedit1"><method name="Join"><arg type="s" direction="in"/><arg type="s" direction="out"/></method><method name="Send"><arg type="s" direction="in"/><arg type="ay" direction="in"/></method></interface></node>').interfaces[0], room, None, None)
+        if os.path.exists(folder + "/away"): Gio.bus_own_name_on_connection(bus, "org.projectluma.Coedit1", 0, None, None); GLib.timeout_add(50, hear)
+        # the push that a zone changed
         last = [None]
         def look():
             now = sorted((f, os.stat(folder + "/" + f).st_mtime_ns) for f in os.listdir(folder) if f.startswith(("offer.", "members")) and not f.endswith(".new"))
@@ -65,20 +79,46 @@ for g in ("luma-files", "luma-hop"): sh("groupadd", "-r", g)
 ME = T + "/session.py"; shutil.copy(__file__, ME); os.chmod(ME, 0o644)
 PROG = T + "/luma-device-files"; shutil.copy(BIN, PROG); os.chown(PROG, 0, grp.getgrnam("luma-files").gr_gid); os.chmod(PROG, 0o2755)
 open("/etc/pam.d/luma-hop", "w").write("auth required pam_unix.so nodelay\naccount required pam_unix.so\n")
+AWAY = [x for x in os.environ.get("AWAY", "").split(",") if x]
+def nets():
+    """net: the world, 203.0.113.0/24, with the reflector at .10. r1, r2: the routers. maya, sam: the computers behind them."""
+    def ip(*a): r = sh("ip", *a); assert r.returncode == 0, (a, r.stderr)
+    def on(ns, *a, **k): r = sh("ip", "netns", "exec", ns, *a, **k); assert r.returncode == 0, (a, r.stderr)
+    sh("mount", "-o", "remount,rw", "/proc/sys")
+    for n in ("net", "r1", "r2", "maya", "sam"): ip("netns", "add", n); on(n, "ip", "link", "set", "lo", "up")
+    on("net", "ip", "link", "add", "br0", "type", "bridge"); on("net", "ip", "link", "set", "br0", "up"); on("net", "ip", "addr", "add", "203.0.113.10/24", "dev", "br0"); on("net", "ip", "addr", "add", "203.0.113.11/24", "dev", "br0")
+    for i, (r, c, kind) in enumerate((("r1", "maya", AWAY[0]), ("r2", "sam", AWAY[1])), 1):
+        ip("link", "add", "w" + r, "netns", "net", "type", "veth", "peer", "name", "wan", "netns", r); ip("link", "add", "lan", "netns", r, "type", "veth", "peer", "name", "eth0", "netns", c)
+        on("net", "ip", "link", "set", "w" + r, "master", "br0", "up")
+        on(r, "ip", "addr", "add", f"203.0.113.{i}/24", "dev", "wan"); on(r, "ip", "addr", "add", f"10.{i}.0.1/24", "dev", "lan"); on(r, "ip", "link", "set", "wan", "up"); on(r, "ip", "link", "set", "lan", "up")
+        on(c, "ip", "addr", "add", f"10.{i}.0.2/24", "dev", "eth0"); on(c, "ip", "link", "set", "eth0", "up"); on(c, "ip", "route", "add", "default", "via", f"10.{i}.0.1")
+        on(r, "sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_forward")
+        on(r, "nft", "-f", "-", input=f"""table ip nat {{ chain post {{ type nat hook postrouting priority 100; oif wan masquerade {"fully-random" if kind == "symmetric" else ""}; }}
+}}
+table inet guard {{ chain i {{ type filter hook input priority 0; policy drop; ct state established,related accept; iif != wan accept; }}
+chain f {{ type filter hook forward priority 0; policy drop; ct state established,related accept; iif lan accept; }}
+}}
+""")
+        if os.environ.get("DELAY") or os.environ.get("RATE"): on(r, "tc", "qdisc", "add", "dev", "wan", "root", "netem", "delay", os.environ.get("DELAY", "0") + "ms", *(["rate", os.environ["RATE"]] if os.environ.get("RATE") else []))
+    subprocess.Popen(["ip", "netns", "exec", "net", os.environ["REFLECTOR"], "--listen", "203.0.113.10:3478", "--reflector-only"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(T + "/net/away", "w").close(); os.environ["LUMA_FILES_REFLECTOR"] = "203.0.113.10:3478"
+if AWAY: nets()
 class Computer:
     """One account stands for one computer: its own home, bus, service and password."""
     def __init__(self, name, password):
         self.name = name; sh("useradd", "-m", name); self.password(password)
         u = pwd.getpwnam(name); self.uid, self.gid, self.home = u.pw_uid, u.pw_gid, u.pw_dir
         self.run = f"{T}/{name}"; os.makedirs(self.run); os.chown(self.run, self.uid, self.gid)
-        self.env = {"HOME": self.home, "USER": name, "PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": self.run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={self.run}/system", "LUMA_FILES_ANY_SYNC": "1", "LUMA_FILES_KEY": self.run + "/key", "LUMA_FILES_START": "1", "RUST_LOG": os.environ.get("RUST_LOG", "info,quinn=error,zbus=warn,tracing=warn")}
+        self.env = {"HOME": self.home, "USER": name, "PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": self.run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={self.run}/system", "LUMA_FILES_ANY_SYNC": "1", "LUMA_FILES_REFLECTOR": os.environ.get("LUMA_FILES_REFLECTOR", "off"), "LUMA_FILES_KEY": self.run + "/key", "LUMA_FILES_START": "1", "RUST_LOG": os.environ.get("RUST_LOG", "info,quinn=error,zbus=warn,tracing=warn")}
         self.log = open(self.run + "/log", "w"); self.p = None
         for b in ("bus", "system"): self.start(["dbus-daemon", "--session", f"--address=unix:path={self.run}/{b}", "--nofork"])
         until(lambda: os.path.exists(self.run + "/system") and os.path.exists(self.run + "/bus"))
         self.start([sys.executable, ME, BIN, AUTH, "--fakes", name, T + "/net", f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "notices", self.run, f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "polkit", self.run, f"unix:path={self.run}/system"])
         time.sleep(0.6)
     def password(self, p): sh("chpasswd", input=f"{self.name}:{p}\n")
-    def start(self, a, **k): return subprocess.Popen(a, env=self.env, user=self.uid, group=self.gid, extra_groups=[], stderr=self.log, stdout=self.log, cwd="/", **k)
+    def start(self, a, **k):
+        if AWAY: return subprocess.Popen(["nsenter", "--net=/run/netns/" + self.name, "setpriv", f"--reuid={self.uid}", f"--regid={self.gid}", "--clear-groups", *a], env=self.env, stderr=self.log, stdout=self.log, cwd="/", **k)
+        return subprocess.Popen(a, env=self.env, user=self.uid, group=self.gid, extra_groups=[], stderr=self.log, stdout=self.log, cwd="/", **k)
     def service(self): self.p = self.start([PROG, "service"]); return until(lambda: self.list() is not None)
     def stop(self): self.p.terminate(); self.p.wait(10)
     def person(self, there): f = self.run + "/person"; open(f, "w").close() if there else os.path.exists(f) and os.unlink(f)
@@ -125,10 +165,26 @@ maya.person(True); r = maya.call("SetAllowed", True)
 is_("on", r == [] and maya.list()[2] is True and until(lambda: sam.device("maya")) is not None, f"{r} {sam.list()}")
 at = sam.device("maya")["path"]
 ls = lambda: sam.py(f"import os; print(sorted(n for n in os.listdir({at!r}) if n[0] != '.'))")
+if AWAY == ["symmetric", "symmetric"]:  # two networks that let nobody through: that is said, soon
+    t = time.time(); sam.call("Do", "maya", "open"); d = sam.device("maya")
+    is_("no way between these two networks, and it says so", d["state"] == "away" and d["way"] == "none", str(d)); print(f"     after {time.time() - t:.0f} s")
+    os.environ.get("LOGS") and logs(); os._exit(bool(bad))
 is_("the first opening needs the password", until(lambda: sam.call("Do", "maya", "open") == ["password"]) and "Documents" not in ls(), str(sam.device("maya")))
 is_("a wrong one", sam.call("Authenticate", "maya", "sams own") == ["password"] and "Documents" not in ls())
 is_("the right one opens it", sam.call("Authenticate", "maya", "right horse") == ["none"] and "Documents" in ls(), ls())
 is_("and it's the real files", sam.py(f"p={at!r}+'/Documents/a.txt'; print(open(p).read()); open(p,'w').write('changed')").startswith("hello") and until(lambda: open(maya.home + "/Documents/a.txt").read() == "changed") and os.stat(maya.home + "/Documents/a.txt").st_uid == maya.uid)
+if AWAY:  # what is left to know: whether it is as good as at home, and what is said when there is no way
+    d = sam.device("maya"); is_("it says that this goes over the internet", d["way"] == "internet", str(d))
+    big = os.urandom(24 << 20); open(maya.home + "/Documents/film", "wb").write(big); sh("chown", "maya:maya", maya.home + "/Documents/film")
+    t = time.time(); r = sam.py(f"import hashlib; print(hashlib.sha256(open({at!r}+'/Documents/film','rb').read()).hexdigest())"); t = time.time() - t
+    import hashlib; is_("a big one arrives whole", r == hashlib.sha256(big).hexdigest(), r); print(f"     {24 / t:.1f} MB/s; it says {sam.device('maya')['pace'] / 1e6:.1f} MB/s")
+    t = time.time(); is_("a save arrives", sam.py(f"import os; f=open({at!r}+'/Documents/new','wb'); f.write(b'x'*5000000); f.flush(); os.fsync(f.fileno()); print('ok')") == "ok" and os.path.getsize(maya.home + "/Documents/new") == 5000000); print(f"     {5 / (time.time() - t):.1f} MB/s")
+    # the router there begins anew and has forgotten everybody (masquerade does, when its address goes)
+    sh("ip", "netns", "exec", "r1", "ip", "addr", "del", "203.0.113.1/24", "dev", "wan"); time.sleep(12)
+    is_("the line there is down: it says so", until(lambda: "Documents" not in ls() and sam.device("maya")["state"] == "away", 40), str(sam.device("maya")))
+    sh("ip", "netns", "exec", "r1", "ip", "addr", "add", "203.0.113.21/24", "dev", "wan")
+    is_("up again with another address: it comes back by itself", until(lambda: sam.device("maya")["state"] == "here", 60) and "Documents" in ls(), str(sam.device("maya")))
+    print(len(bad), "bad"); os.environ.get("LOGS") and logs(); os._exit(bool(bad))
 # Drives. A real disk image cannot be plugged into a container: a small disk in memory, with udev's record of a USB stick.
 def record(node, dev, props): open(f"/run/udev/data/b{dev}", "w").write("".join(f"E:{k}={v}\n" for k, v in props.items()))
 def stick(name, uuid, more=None):

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from . import crypto
 from .crypto import CryptoError
 
-APPS = {"org.projectluma.Notes", "com.rhyme.viola", "org.projectluma.Hop", "org.projectluma.Borrow"}   # who may open rooms (Viola: its open tabs)
+APPS = {"org.projectluma.Notes", "com.rhyme.viola", "org.projectluma.Hop", "org.projectluma.Borrow", "org.projectluma.Files"}   # who may open rooms (Viola: its open tabs)
 # Hop (docs/hop/connectivity.md): luma-hop's connection offers, already sealed to the recipient device and signed
 # (security.md N-1), in one room per account. Nothing is stored and nothing is fetched.
 HOP_APP = "org.projectluma.Hop"
@@ -43,7 +43,9 @@ HOP_DOC = "signals"
 HOP_MAX_SIGNAL = 8 * 1024
 # luma-borrowd (docs/borrow): the same signals in a room of its own.
 BORROW_APP = "org.projectluma.Borrow"
-SIGNAL_APPS = {HOP_APP, BORROW_APP}
+# luma-device-files (My devices in Filer): the same again.
+FILES_APP = "org.projectluma.Files"
+SIGNAL_APPS = {HOP_APP, BORROW_APP, FILES_APP}
 # Programs on the host that get rooms under their own app id, by executable (a host program of this user can read
 # the device keys anyway; this only names it).
 HOST_APPS = {"/usr/libexec/luma-hop": HOP_APP}
@@ -71,7 +73,7 @@ def check_doc(app: str, doc: str) -> None:
     if not DOC_ID.match(doc or ""):
         raise ValueError("That is not a document id.")
     if app in SIGNAL_APPS and doc != HOP_DOC:
-        raise ValueError("Hop and Borrow have one room each, for their signals.")
+        raise ValueError("Hop, Borrow and My devices have one room each, for their signals.")
 
 
 def host_app(exe: str) -> str:

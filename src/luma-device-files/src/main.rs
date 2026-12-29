@@ -4,6 +4,7 @@
 //! and the `--members FILE` ways are for the tests.
 mod account;
 mod auth;
+mod away;
 mod client;
 mod drives;
 mod fault;
@@ -81,7 +82,8 @@ struct Start { key: String, name: String, home: PathBuf, media: Vec<PathBuf>, st
                #[serde(default)] port: u16 }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct News { #[serde(default)] members: Option<Vec<Member>>, #[serde(default)] drives: Option<Vec<Disk>>, /// A device's key: it has to ask again.
-              #[serde(default)] revoke: Option<String> }
+              #[serde(default)] revoke: Option<String>, /// From a device in another network (away.rs), base64.
+              #[serde(default)] signal: Option<String> }
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct Member { key: String, device: String, name: String }
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
@@ -105,11 +107,13 @@ fn feed() -> std::io::Result<()> {
     let _ = save::SPARE.set(start.state.join("read-only"));
     s.add(save::Volume::new(&start.home, String::new(), 500)?);
     let own = |p: &str| PathBuf::from(p);
-    if !confine(&start.home, Some(&start.state), &start.media, &[&own("/proc"), &own("/etc"), &own("/dev/null"), &own("/sys/dev/block")]).is_ok_and(|on| on) { return Err(Error::other("this system can't confine it: not serving")); }
+    if !confine(&start.home, Some(&start.state), &start.media, &[&own("/proc"), &own("/etc"), &own("/dev/null"), &own("/sys/dev/block"), &own("/usr/lib64"), &own("/usr/lib"), &own("/run/systemd/resolve")]).is_ok_and(|on| on) { return Err(Error::other("this system can't confine it: not serving")); }
     let _ = s.says.set(Box::new(|k, on| { let _ = writeln!(std::io::stdout(), "{} {}", if on { "uses" } else { "quiet" }, k.to_hex()); }));
     let _ = save::HURT.set(Box::new(|n| { let _ = writeln!(std::io::stdout(), "hurt {n}"); }));
     // After `confine`: threads inherit it.
     let news = s.clone();
+    let node: Arc<std::sync::OnceLock<Node>> = Default::default();
+    let heard = node.clone();
     let over = Arc::new(tokio::sync::Notify::new());
     let ended = over.clone();
     std::thread::spawn(move || {
@@ -117,6 +121,7 @@ fn feed() -> std::io::Result<()> {
             let Ok(n) = serde_json::from_str::<News>(&l) else { log::error!("a line that can't be read"); continue };
             if let Some(m) = n.members { *who.lock().unwrap() = m.into_iter().filter_map(|m| Some((PeerKey::from_hex(&m.key)?, m))).collect(); news.who_changed(); }
             if let Some(k) = n.revoke { news.revoke(&k); }
+            if let (Some(node), Some(b)) = (heard.get(), n.signal.as_deref().and_then(base64)) { node.handle_signal(&b); }
             if let Some(d) = n.drives {
                 news.drives(&d.iter().filter(|d| !d.path.as_os_str().is_empty()).map(|d| (d.name.clone(), d.path.clone())).collect::<Vec<_>>(), 500);
                 news.about(d.into_iter().map(|d| proto::DriveInfo { name: d.name, kind: d.kind, note: d.note, size: d.size, ..Default::default() }).collect());
@@ -126,13 +131,16 @@ fn feed() -> std::io::Result<()> {
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     rt.block_on(async move {
-        let cfg = |port| Config { port, port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
-        let node = match Node::bind(id.clone(), ok.clone(), cfg(start.port)).await { Err(_) if start.port != 0 => Node::bind(id.clone(), ok, cfg(0)).await?, r => r? };
-        println!("port {}", node.local().port);
+        let cfg = |port| Config { port, ..away::config() };
+        let own = match Node::bind(id.clone(), ok.clone(), cfg(start.port)).await { Err(_) if start.port != 0 => Node::bind(id.clone(), ok, cfg(0)).await?, r => r? };
+        println!("port {}", own.local().port);
         std::io::stdout().flush()?;
+        let mut out = own.signal_channel();
+        tokio::spawn(async move { while let Some((_, b)) = out.recv().await { let _ = writeln!(std::io::stdout(), "signal {}", away::base64(&b)); } });
+        let _ = node.set(own.clone());
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! { _ = s.run(node.clone()) => {}, _ = over.notified() => {}, _ = term.recv() => {} }
-        node.close().await; // the others needn't find out by waiting
+        tokio::select! { _ = s.run(own.clone()) => {}, _ = over.notified() => {}, _ = term.recv() => {} }
+        own.close().await; // the others needn't find out by waiting
         std::process::exit(0)
     })
 }
