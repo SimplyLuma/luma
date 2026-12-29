@@ -3099,3 +3099,75 @@ msgstr ""
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Say yes on another device"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "This device isn’t syncing yet"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Show Code"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Sync is off"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Turn it on to see your other devices"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Turn On"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "This tablet"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "This computer"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Your other devices can’t use it yet"
+msgstr ""
+
+#: js/ui/lumaHop.js
+msgid "Close"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Let your other devices use this computer?"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to let your other devices use this computer"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "They can then see its screen and control it."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to show your recovery key"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Anyone who sees its 24 words can read what you sync."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Let the new device sync with yours?"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to change which devices sync"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr ""

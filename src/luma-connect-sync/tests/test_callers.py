@@ -424,5 +424,18 @@ class UnitFile(unittest.TestCase):
         self.assertTrue(any(line.startswith("FileDescriptorStoreMax=") for line in unit))
 
 
+class LumaConnectTurnsSyncOn(unittest.TestCase):
+    def test_only_luma_connect_the_shell_and_settings_get_a_new_key(self) -> None:
+        """TurnOn answers with the words of the key it makes: no other program outside a sandbox, and no other app."""
+        from luma_connect_sync import service
+        asks = {"TurnOn", "RecoveryKeySaved", "ReplaceRecoveryKey", "RequestJoin", "GetJoin", "ConfirmJoin", "JoinWithRecoveryKey"}
+        self.assertLessEqual(asks, service.TRUSTED_ONLY)
+        self.assertLessEqual(asks, service.SANDBOXED_CALLERS["org.projectluma.Connect"])
+        for app, methods in service.SANDBOXED_CALLERS.items():
+            if app != "org.projectluma.Connect":
+                self.assertFalse(asks & set(methods), app)
+        self.assertFalse({"RevealRecoveryKey", "ApproveJoin", "RemoveDevice", "DeleteAllSyncedData"} & service.SANDBOXED_CALLERS["org.projectluma.Connect"])
+
+
 if __name__ == "__main__":
     unittest.main()

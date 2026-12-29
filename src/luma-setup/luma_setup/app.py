@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 
 import gi
 
@@ -72,6 +73,7 @@ class SetupApplication(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.window = None
         self.welcome = None   # set for --welcome: the post-login steps
+        self.display_seen = time.monotonic()    # --cover: when the session's display was there
         self.frame = None     # set for --cover: the setup's last frame, as data
 
     def do_startup(self) -> None:
@@ -182,6 +184,11 @@ class SetupApplication(Adw.Application):
         self.window.connect("map", lambda window: window.set_focus(None))
         self.window.connect("map", self._shown)
         self.window.connect("realize", self._cover_watch)
+        if time.monotonic() - self.display_seen > COVER_WAIT:
+            # A slow computer: the Shell has gone on with a cover of its own, and this one would lie over the desktop.
+            log.info("cover: too late, the Shell went on without it")
+            GLib.idle_add(lambda: (self.quit(), False)[1])
+            return
         self.window.present()
         # Never outstays the lift: the Shell closes it, else it goes by itself (the Shell
         # gives up waiting for it after 15 s).
@@ -225,6 +232,8 @@ def _wait_for_wayland(seconds: float) -> str | None:
 
 COVER_TITLE = "luma-setup-cover"
 COVER_READY = ":ready"
+#: How long the Shell holds its first frame for the cover (gnome-shell 0321, _lumaSetupFrame), in seconds.
+COVER_WAIT = 15
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -258,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("cover: no display")
                 return 1
             os.environ["WAYLAND_DISPLAY"] = display
+            application.display_seen = time.monotonic()
         # GTK was imported before the display existed: initialise it now (PyGObject keeps
         # its own note of whether that worked, and refuses windows without it).
         from gi.overrides import Gtk as gtk_override

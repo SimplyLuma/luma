@@ -1695,6 +1695,7 @@ class SetupWindow(TextSize, Gtk.ApplicationWindow):
             spinner.add_css_class("su-spin")
             card.append(box(spinner, label(_("Waiting for you to approve it"), "su-note"), spacing=8,
                             halign=Gtk.Align.CENTER))
+            card.append(label(_("This device then appears in your list of devices."), "su-note", "su-c", xalign=0.5, wrap=True))
         else:
             card.append(label(flow.why or _("Sign in to Luma Connect from your desktop once Luma starts."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
@@ -1702,7 +1703,7 @@ class SetupWindow(TextSize, Gtk.ApplicationWindow):
                 card.append(button(_("Sign in with a code"), "su-link", on_click=flow.start, halign=Gtk.Align.CENTER))
         if not flow.started and flow.available and self.setup.online and not flow.why:
             GLib.idle_add(lambda: (flow.start(), False)[1])
-        return ("Luma Connect", _("Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."),
+        return ("Luma Connect", _("Your notes, contacts and calendar on every device, if you want. They’re kept on Luma’s server, and for now Luma could read them."),
                 card if self.phone else wide(card, 360), "icon:org.projectluma.Connect")
 
     def _skip_connect(self) -> None:

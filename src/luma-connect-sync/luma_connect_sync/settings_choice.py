@@ -5,7 +5,8 @@
   account's look and settings (the default), or keep this device's. "Keep" is the engine's ``seed: device``: for
   every key the account already has, this device records the account's clock without applying, so nothing changes
   here and nothing is sent until the person changes something. Keys the account doesn't have yet go out as
-  usual. The question waits up to ``CHOICE_SECONDS``; unanswered, the account's look is used.
+  usual. Joining on Luma Connect's or Settings' page, which says that settings follow the person, is that answer
+  (Sync.take_account_settings). Else the question waits up to ``CHOICE_SECONDS``; unanswered, the account's look is used.
 * **After that, no prompts.** A pass that changes something the person can see (wallpaper, dark mode, accent,
   window buttons, the dock, keyboard layouts) is kept as one *pass*, and the service shows one quiet notification
   for it: "Appearance updated from Dell", with **Undo** and **Keep on this device only**.

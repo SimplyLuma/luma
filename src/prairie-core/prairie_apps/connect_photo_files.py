@@ -242,8 +242,11 @@ def _view(http, address: str, token: str) -> dict:
         return {}
 
 
-def offered(http, address: str, token: str) -> bool:
-    return bool(_view(http, address, token).get("offered"))
+def locks_first(http, address: str, token: str) -> bool:
+    """Whether every photo turned on here goes up encrypted: the Hub offers it, and nothing readable of the account is left
+    to be kept in step the old way until all its devices are ready."""
+    view = _view(http, address, token)
+    return bool(view.get("offered")) and (view.get("state") != "open" or not (view.get("readable") or {}).get("count"))
 
 
 def _before(how: dict, shown: dict) -> str:

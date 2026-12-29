@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 08:20:00 -0600
+Subject: [PATCH] Seal says in plain words what Luma Connect asks a password
+ for
+
+Letting the person's other devices in, showing the recovery key and changing
+which devices sync asked for "administrator access" with polkit's own
+sentence. They have their own title and sentence in Seal's table now. The Shell
+asks two of them itself (Quick Options, Approve on the card of a new device);
+it is no app, so nobody is named.
+
+A sentence of one line stood at the left edge instead of in the middle: the
+label is as wide as its text then.
+---
+ js/ui/components/polkitAgent.js | 19 ++++++++++++++++++-
+ js/ui/lumaSealCopy.js           | 19 +++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/components/polkitAgent.js b/js/ui/components/polkitAgent.js
+index a3bc4d1..9e440c5 100644
+--- a/js/ui/components/polkitAgent.js
++++ b/js/ui/components/polkitAgent.js
+@@ -506,6 +506,21 @@ const AuthenticationDialog = GObject.registerClass({
+             monitor.x + Math.round((monitor.width - width) / 2),
+             monitor.y + Math.max(SCREEN_INSET * scale, Math.round(monitor.height * 0.42 - 210 * scale)));
+         this._balance(this._title, width);
++        this._centerLine(this._body, width);
++    }
++
++    // A label that fits in one line keeps the layout Clutter made for its
++    // natural width, so its text starts at the left edge of a wider
++    // allocation whatever line_alignment says: the label is as wide as its
++    // text then, in the middle.
++    _centerLine(label, cardWidth) {
++        label.ensure_style();
++        const node = this._card.get_theme_node();
++        const inner = Math.floor(cardWidth - node.get_horizontal_padding() -
++            2 * node.get_border_width(St.Side.LEFT));
++        const oneLine = label.get_preferred_width(-1)[1] <= inner;
++        label.x_expand = !oneLine;
++        label.x_align = oneLine ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
+     }
+ 
+     // Balanced wrapping for the title: as many lines as it needs at full
+@@ -521,8 +536,10 @@ const AuthenticationDialog = GObject.registerClass({
+         const heightAt = width => label.get_preferred_height(width)[1];
+         const [, natural] = label.get_preferred_width(-1);
+         const target = heightAt(inner);
+-        if (natural <= inner || target <= 0)
++        if (natural <= inner || target <= 0) {
++            this._centerLine(label, cardWidth);
+             return;
++        }
+         let low = Math.floor(inner / 2);
+         let high = inner;
+         if (heightAt(low) <= target)
+diff --git a/js/ui/lumaSealCopy.js b/js/ui/lumaSealCopy.js
+index a3b3eec..95bec83 100644
+--- a/js/ui/lumaSealCopy.js
++++ b/js/ui/lumaSealCopy.js
+@@ -332,6 +332,25 @@ export function describe({actionId, message, appName = null, executable: exe = n
+             _('The command below will have full control of this computer while it runs.'),
+             [[_('Command'), command || parsed.cmdline_short]]);
+     }
++    // Luma Connect, and Settings for the same things.
++    case 'org.projectluma.hop.enable':
++        return finish('hop-enable',
++            // Quick Options asks too: the Shell is no app, so nobody is named.
++            exe === '/usr/bin/gnome-shell'
++                ? _('Let your other devices use this computer?')
++                : wants(appName, _('to let your other devices use this computer')),
++            _('They can then see its screen and control it.'));
++    case 'org.projectluma.connect-sync.reveal-recovery-key':
++        return finish('sync-recovery-key',
++            wants(appName, _('to show your recovery key')),
++            _('Anyone who sees its 24 words can read what you sync.'));
++    case 'org.projectluma.connect-sync.manage':
++        return finish('sync-manage',
++            // The Shell asks for this one only: Approve on its card.
++            exe === '/usr/bin/gnome-shell'
++                ? _('Let the new device sync with yours?')
++                : wants(appName, _('to change which devices sync')),
++            _('Your password makes sure that it’s you.'));
+     }
+ 
+     return finish('fallback',
+-- 
+2.54.0 (Apple Git-157)
+

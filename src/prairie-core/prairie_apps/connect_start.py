@@ -5,14 +5,15 @@
 What Luma's own apps sync reaches the Hub without end-to-end encryption (all but what luma-connect-syncd carries).
 So nothing of a new account goes there unasked:
 
-- Photos stay on where the Hub takes them encrypted (connect_photo_files.py: nothing goes before this device has keys,
-  and the question about those is its own). Elsewhere they start off, and come on by themselves once it does, unless
-  somebody has touched the switch; a person can turn them on.
-- Notes, contacts, calendar and the shared lists are asked about once, all together, in Luma Connect. Until then,
-  and after "Not now", they stay on this device. The answer is this device's; the switches in Luma Connect change it.
+- Photos start off. The Hub says whether this account's can go up locked (``locked``, connect_photo_files.locks_first): then
+  they are part of what is asked, on by default. Else they come on by themselves once they can, unless somebody has
+  touched the switch or said Not Now; a person can turn them on.
+- Notes, contacts, calendar and the shared lists are asked about once, all together, in Luma Connect: its page comes by
+  itself after a new sign-in (luma_continuity.new_sign_in; a notification where it can't). Until then, and after "Not now", they stay on this device. The answer is this device's; the switches in Luma Connect change it.
 
 An account any device of which has synced one of these keeps the defaults, and so does a sign-in from before this
-module: turning off what works would look like loss. If the Hub can't say, nothing is decided and nothing is sent.
+module: turning off what works would look like loss. The first sign-in ever on a computer is asked in any case (``first``):
+nothing works there yet, its page is on the screen, and Not Now has to mean that nothing leaves this computer. If the Hub can't say, nothing is decided and nothing is sent.
 
 ``<scope>|start`` in the sync state: "earlier", "ask" or "answered".
 """
@@ -36,12 +37,11 @@ def _synced_before(devices) -> bool:
                for row in device.get("services") or [] if isinstance(row, dict))
 
 
-def settle(state: dict, scope: str, data_directory, *, account, report, save, environment=None, tell=None, locked=lambda: False) -> None:
+def settle(state: dict, scope: str, data_directory, *, account, report, save, environment=None, locked=lambda: False) -> None:
     """The first time for a sign-in: what its services start as.
 
     ``account()`` is the Hub's answer about the account (it raises when there is none), ``report(service, on)`` tells
-    the Hub a switch, ``save()`` writes the state, ``tell(title, text)`` shows a notification, ``locked()``: whether the
-    Hub takes this account's photos encrypted.
+    the Hub a switch, ``save()`` writes the state, ``locked()``: whether nothing of this account's photos can go up readable.
     """
     key = f"{scope}|start"
     waits = f"{scope}|start-photos"             # when it was last asked whether photos can come on
@@ -62,18 +62,27 @@ def settle(state: dict, scope: str, data_directory, *, account, report, save, en
             if _synced_before(devices):
                 state[key] = "earlier"
             else:
-                enabled, off = enabled_services(data_directory, environment), ASKED
-                if not locked():
-                    off, state[waits] = (PHOTOS, *ASKED), time.time()
-                enabled.update({service: False for service in off})
-                save_enabled(data_directory, enabled, environment)      # off before it is noted: cut here, it is done again
-                state[key] = "ask"
-                save()
-                for service in off:
-                    report(service, False)
-                if tell is not None:
-                    tell(TITLE, TEXT)
+                first(state, scope, data_directory, report=report, save=save, environment=environment, locked=locked)
         save()
+
+
+def first(state: dict, scope: str, data_directory, *, report, save, environment=None, locked=lambda: False) -> None:
+    """Everything off until there is an answer."""
+    waits = not locked()
+    enabled = enabled_services(data_directory, environment)
+    enabled.update({service: False for service in (PHOTOS, *ASKED)})
+    save_enabled(data_directory, enabled, environment)      # off before it is noted: cut here, it is done again
+    state[f"{scope}|start"] = "ask"
+    if waits:
+        state[f"{scope}|start-photos"] = time.time()
+    save()
+    for service in (PHOTOS, *ASKED):
+        report(service, False)
+
+
+def decided(state: dict, scope: str) -> bool:
+    """Whether it is known what this sign-in starts as. Until then nobody can be asked."""
+    return any(name.startswith(f"{scope}|") for name in state)
 
 
 def question(state: dict, scope: str) -> dict | None:
@@ -81,6 +90,8 @@ def question(state: dict, scope: str) -> dict | None:
     return {"services": list(ASKED), "photos_locked": f"{scope}|start-photos" not in state} if state.get(f"{scope}|start") == "ask" else None
 
 
-def answered(state: dict, scope: str) -> None:
+def answered(state: dict, scope: str, on: bool = True) -> None:
+    if not on:
+        state.pop(f"{scope}|start-photos", None)        # Not Now is one for photos too, also later
     if state.get(f"{scope}|start") == "ask":
         state[f"{scope}|start"] = "answered"

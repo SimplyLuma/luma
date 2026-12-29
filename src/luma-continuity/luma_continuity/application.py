@@ -48,6 +48,7 @@ except ImportError:  # an older kit: links open in the browser, and parts are no
 from .phone_contract import BUS,PATH
 from .connect_pages import OverviewMixin,style as overview_style
 from .connect_tv_pages import TvPagesMixin
+from .i18n import _
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,photos_said,profile_subtitles,provider_name,
@@ -583,9 +584,9 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         self.panel=self.recall('panel','account')
         if self.panel not in {key for key,*_ in PANELS}:self.panel='account'
         if self.panel in {'sync','devices'}:self.panel='home'
-        self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
+        self.cloud_sync=CloudSync();self.cloud=None;self.welcome_wanted=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
-        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False
+        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False;self.start_offered=False
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
         self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
@@ -704,6 +705,8 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             if report is not None:self.cloud=report
             self.cloud_problem=problem or ((report or {}).get('problem') or '')
             self._update()
+            if self.welcome_wanted and self._cloud_connected():self.show_welcome(*self.welcome_wanted);return
+            if self._offer_start():return
             self._offer_paused()
         self.cloud_sync.status(received)
     def _cloud_connected(self):
@@ -784,7 +787,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         set_part(mark,'emblem');mark.add_css_class('lumaui-light-orange')
         title=Gtk.Label(label='Luma Account',justify=Gtk.Justification.CENTER);title.add_css_class('luma-connect-welcome-title');center.append(title)
         set_part(title,'title')
-        lede=Gtk.Label(label='Your photos, contacts, calendar and notes, kept in step on every Luma device.',wrap=True,justify=Gtk.Justification.CENTER)
+        lede=Gtk.Label(label='Your notes, contacts, calendar and settings, the same on every Luma device.',wrap=True,justify=Gtk.Justification.CENTER)
         lede.add_css_class('luma-connect-welcome-lede');lede.add_css_class('dim-label');center.append(lede);set_part(lede,'lede')
         buttons=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8,halign=Gtk.Align.CENTER,margin_top=18);set_part(buttons,'buttons')
         sign_in=Gtk.Button(label='Sign In…');sign_in.add_css_class('suggested-action');sign_in.add_css_class('pill')
@@ -828,7 +831,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         cancel=TextButton('Cancel',on_click=lambda:handle.cancel());cancel.set_halign(Gtk.Align.END);actions_how.append(cancel)
         pages.add_named(first,'how')
         second=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12,margin_start=2,margin_end=2,margin_top=2,margin_bottom=2)
-        second.append(TypeLabel('The code has 8 letters and numbers and works once.',wrap=True))
+        second.append(TypeLabel(tv_words('The code has 8 letters and numbers and works once. This computer then appears in your devices.'),wrap=True))
         code=TextField('Code');name=TextField(tv_words('Name for this computer'),value=device_name(),purpose='name')
         second.append(code);second.append(name)
         status=TypeLabel('',wrap=True);status.set_visible(False);second.append(status)
@@ -1263,8 +1266,21 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             self._update()
         self.cloud_sync.set_profile(changes,finished)
 
-    def _confirm_sign_out_here(self):
+    def _key_first(self,go_on):
+        """Before a device leaves while nobody has the recovery key: asked for once more, never in the way."""
+        dialog=Adw.AlertDialog(heading=_('Keep your recovery key first'),
+            body=_('You chose Later for it. If you lose your devices or sign out of the last one without it, what you synced can’t come back.'))
+        dialog.add_response('go',_('Continue Without'));dialog.add_response('key',_('Show Key…'))
+        dialog.set_response_appearance('key',Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('key');dialog.set_close_response('cancel')
+        dialog.connect('response',lambda _d,response:self.show_welcome('key') if response=='key' else go_on() if response=='go' else None)
+        dialog.present(self)
+
+    def _confirm_sign_out_here(self,asked=False):
         from .connect_overview import last_device_note
+        from .connect_welcome import key_owed
+        if not asked and key_owed(self.sync_state()):
+            self._key_first(lambda:self._confirm_sign_out_here(True));return
         last=tv_words(last_device_note((self.ov or {}).get('state')))
         dialog=Adw.AlertDialog(heading=tv_words('Sign out of Luma on this computer?'),
             body=tv_words('This computer stops syncing, and phone messages and calls stop coming here. '
@@ -1282,6 +1298,39 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
                     self._refresh_cloud()
                 self.cloud_sync.sign_out('',done)
         dialog.connect('response',answered);dialog.present(self)
+
+    def _offer_start(self):
+        """The one step after signing in, before any other question. Closing it leaves it open for the next time."""
+        from . import connect_welcome
+        if self.start_offered or not connect_welcome.due(self.cloud,self.sync_state(),absent=self.ov_absent):return False
+        if self.paused_dialog is not None or self.cloud_busy or not self.is_visible():return True
+        self.start_offered=True         # once each time the window opens
+        self.show_welcome();return True
+
+    def show_welcome(self,begin=None):
+        """Also what every Turn On opens: the question, or this device's request to join while it goes on ("join"), or the
+        recovery key that was left for later ("key")."""
+        from .connect_welcome import OPEN_JOINS,Welcome,hop_here,older
+        if self.paused_dialog is not None:return
+        if self.cloud is None:self.welcome_wanted=(begin,);return      # pressed while this window is still starting
+        self.welcome_wanted=None
+        if (self.ov_absent or older(self.sync_state())) and not isinstance(self.cloud.get('start_question'),dict):
+            self._ov_settings('sync');return            # what this page would call isn't there yet
+        tv=self.ov_tv();phone=self.compact and not tv
+        begin=begin or ('join' if (self.sync_state() or {}).get('join') in OPEN_JOINS else 'ask')
+        welcome=Welcome(self,noun=device_noun() if device_noun else here(),hop=None if tv or phone else hop_here(),
+            phone=phone,tv=tv,begin=begin)
+        self.paused_dialog=welcome.dialog
+        welcome.dialog.connect('closed',lambda *_a:setattr(self,'paused_dialog',None))
+
+    def sync_state(self):return (self.ov or {}).get('state')
+    def sync_devices(self):return (self.ov or {}).get('devices') or []
+
+    def welcome_changed(self,problem=None):
+        """Something was turned on, the sheet closed, or it couldn't open (its problem)."""
+        self.paused_dialog=None
+        if problem:self._say(problem)
+        self._ov_refresh();self._refresh_cloud()
 
     def _offer_paused(self):
         """Opens a question by itself, once, while it has no answer: passwords and the like after the rest."""
@@ -1505,7 +1554,10 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         self.cloud_sync.invite(got)
         dialog.present(self)
 
-    def _confirm_cloud_signout(self,target,name):
+    def _confirm_cloud_signout(self,target,name,asked=False):
+        from .connect_welcome import key_owed
+        if not asked and key_owed(self.sync_state()):
+            self._key_first(lambda:self._confirm_cloud_signout(target,name,True));return
         dialog=Adw.AlertDialog(heading=f'Remove {name} from your account?',
             body=f'{name} stops syncing with Luma Connect. Nothing on it is deleted, and it can join again with a new code.')
         dialog.add_response('cancel','Cancel');dialog.add_response('signout','Remove')
@@ -1753,7 +1805,8 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
 
 def install_style():
     """Connect's sheet on the kit's (also called by the conform fixture)."""
-    add_style_builder(lambda appearance: STYLE+overview_style(appearance))
+    from .connect_welcome import style as welcome_style
+    add_style_builder(lambda appearance: STYLE+overview_style(appearance)+welcome_style(appearance))
 
 
 class ConnectApplication(Adw.Application):
@@ -1771,6 +1824,20 @@ class ConnectApplication(Adw.Application):
         # running: D-Bus starts it as a service (data/org.projectluma.Connect.service), without an activation.
         paused=Gio.SimpleAction.new('paused',None)
         paused.connect('activate',lambda *_:self.open_window().show_paused());self.add_action(paused)
+        # Turn On, wherever something is off (LumaUI's OffHere): the sheet by itself.
+        welcome=Gio.SimpleAction.new('welcome',None)
+        welcome.connect('activate',lambda *_:self.welcome('turn-on'));self.add_action(welcome)
+        # A new sign-in, also setup's on the first desktop (new_sign_in): the same, only when it was never answered for this sign-in.
+        first=Gio.SimpleAction.new('welcome-if-due',None)
+        first.connect('activate',lambda *_:self.welcome('ask'));self.add_action(first)
+    def welcome(self,begin):
+        from .connect_welcome import alone
+        window=self.props.active_window
+        if isinstance(window,ConnectWindow):
+            if begin=='turn-on':window.present();window.show_welcome()
+            else:window._refresh_cloud();window._ov_refresh()       # its own window asks when it is due
+            return
+        alone(self,begin=begin)
     def open_window(self):
         window=self.props.active_window or ConnectWindow(self);window.present();return window
     def do_activate(self):self.open_window()

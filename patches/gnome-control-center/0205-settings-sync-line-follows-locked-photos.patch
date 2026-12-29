@@ -44,8 +44,8 @@ it the line stays as it was.
    GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
 -  lock_line (v);
 +  lock_line (v, flag (st, "photos_locked", FALSE));
+   if (key_owed (st)) recovery_group (v, st, now);
    JsonObject *cats = obj (st, "categories");
    GtkBox *card = cf_group (v, _("What syncs"), NULL);
-   GtkWidget *keep = wrap (label (_("Viola’s browsing doesn’t sync yet. Documents, Downloads and the desktop stay on each device."), "cs-note"));
 -- 
 2.54.0

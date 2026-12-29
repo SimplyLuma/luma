@@ -221,6 +221,7 @@ def first_session(stage: str) -> int:
     start_installs(list(chosen.get("apps") or []))
     if chosen.get("connect_later"):
         _notify("Luma Connect", _("Sign in to keep your notes, contacts and calendar on every device."))
+    # Signed in at setup: Luma Connect takes the sign-in over by itself and asks what should follow (luma-connect-sign-in.service).
     if chosen.get("community"):
         open_community()
     mark_done("first-session")

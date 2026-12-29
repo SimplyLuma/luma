@@ -202,9 +202,8 @@ class ConnectViewTest(unittest.TestCase):
             self.assertEqual(held_rows(services, 'this computer'), [])
 
 
-
 class StartAnswerTests(unittest.TestCase):
-    def test_an_answer_is_said_plainly(self):
+    def test_only_a_clear_answer_reaches_the_command(self):
         from luma_continuity.connect_cloud_contract import command_plan
         self.assertEqual(command_plan({'operation': 'start', 'values': {'on': False}})[0], ['start', 'later'])
         with self.assertRaises(ValueError):

@@ -743,5 +743,11 @@ another one is not "Up to date" before the code was compared here (GetState's
 request nobody answered says so. The signed-out page has Sign In…. The join
 sheet was read after closing had freed it.
 
-`0204-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
+`0204-settings-the-key-left-for-later-is-asked-for.patch`: Sync can be turned on
+with Later for the recovery key. While `recovery.owed` is true the key's group
+stands right under the state, its Show… makes new words (ReplaceRecoveryKey,
+never RevealRecoveryKey), and stopping Sync or removing a device says what is
+missing.
+
+`0205-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
 photos out for an account whose photos are encrypted (GetState, photos_locked).

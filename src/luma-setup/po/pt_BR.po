@@ -448,13 +448,17 @@ msgstr "e digite este código"
 msgid "Waiting for you to approve it"
 msgstr "Aguardando sua aprovação"
 
+#: luma_setup/sheet.py:1699
+msgid "This device then appears in your list of devices."
+msgstr "Depois, este dispositivo aparece na sua lista de dispositivos."
+
 #: luma_setup/sheet.py:1700
 msgid "Sign in with a code"
 msgstr "Entrar com um código"
 
 #: luma_setup/sheet.py:1703 luma_setup/welcome.py:320
-msgid "Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."
-msgstr "Suas notas, contatos e calendário em todos os dispositivos, quando você escolher. Ficam no servidor da Luma, ainda sem criptografia de ponta a ponta."
+msgid "Your notes, contacts and calendar on every device, if you want. They’re kept on Luma’s server, and for now Luma could read them."
+msgstr "Suas notas, contatos e calendário em todos os dispositivos, se você quiser. Ficam no servidor da Luma e, por enquanto, a Luma poderia lê-los."
 
 #: luma_setup/sheet.py:1727 luma_setup/welcome.py:333 luma_setup/welcome.py:352
 #, python-brace-format

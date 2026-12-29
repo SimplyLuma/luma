@@ -223,7 +223,8 @@
 +Patch1200:      0201-settings-sync-switches-for-networks-and-passwords.patch
 +Patch1201:      0202-settings-joining-is-in-only-once-it-is.patch
 +Patch1202:      0203-settings-languages-wait-for-their-page.patch
-+Patch1203:      0204-settings-sync-line-follows-locked-photos.patch
++Patch1203:      0204-settings-the-key-left-for-later-is-asked-for.patch
++Patch1204:      0205-settings-sync-line-follows-locked-photos.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180

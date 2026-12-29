@@ -284,10 +284,16 @@ class DepotCallerTests(unittest.TestCase):
         allowed = service.SANDBOXED_CALLERS["org.projectluma.Depot"]
         self.assertIn("InstallOffer", allowed)
         self.assertFalse(allowed & (service.TRUSTED_ONLY | {"SetEnabled", "SetCategory", "DeleteAppData", "SetAppsFollow"}))
-        self.assertEqual(set(service.SANDBOXED_CALLERS), {"org.projectluma.Depot", "org.projectluma.Connect"})
+        may_ask = {f"org.projectluma.{app}" for app in ("Notes", "Photos", "Contacts", "Calendar", "Tasks", "Files")}
+        self.assertEqual(set(service.SANDBOXED_CALLERS), {"org.projectluma.Depot", "org.projectluma.Connect", *may_ask})
+        for app in may_ask:         # is mine on here, and open Luma Connect's page: nothing of the account
+            self.assertEqual(service.SANDBOXED_CALLERS[app], {"GetHere", "OpenConnect"})
         connect = service.SANDBOXED_CALLERS["org.projectluma.Connect"]
-        self.assertFalse(connect & (service.TRUSTED_ONLY | {"SetEnabled", "DeleteAppData", "SetAppsFollow", "ClaimDeviceData",
-                                                            "RemoveDevice", "ListDevices"}))
+        # Turning Sync on, joining and the new key are on its page; letting another device in and showing the key there is, not.
+        self.assertEqual(connect & service.TRUSTED_ONLY, {"TurnOn", "RecoveryKeySaved", "ReplaceRecoveryKey", "RequestJoin", "GetJoin", "ConfirmJoin",
+                                                          "JoinWithRecoveryKey"} & service.TRUSTED_ONLY)
+        self.assertFalse(connect & {"SetEnabled", "DeleteAppData", "SetAppsFollow", "ClaimDeviceData", "RemoveDevice", "ListDevices", "ApproveJoin",
+                                    "DenyJoin", "RevealRecoveryKey", "DeleteAllSyncedData", "AcknowledgeRecoveryKey"})
 
 
 if __name__ == "__main__":

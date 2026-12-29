@@ -83,6 +83,10 @@ SERVICES = (
             "This device stops sharing music servers, playlists and favourites. What is already here stays, "
             "with its passwords."),
 )
+# Photos, once nothing of the account's goes up readable any more (connect_photo_files.py).
+PHOTOS_LOCKED_ON = ("Photos are encrypted before they leave this device, and photos from your other devices arrive in "
+                    "Pictures › Luma Hub. Only your devices can open them.")
+PHOTOS_LOCKED_OFF = "This device stops sending and receiving photos. Nothing is deleted here or on your other devices."
 SERVICE_IDS = tuple(service.id for service in SERVICES)
 # Sync steps that ride another service's switch: tasks share the calendar's
 # account; alarms are Clock's, like world clocks.
