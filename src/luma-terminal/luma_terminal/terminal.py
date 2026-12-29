@@ -1247,6 +1247,10 @@ class TerminalApplication(Adw.Application):
         if not path or not runnable_program(path) or not plain_path(path):
             invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "not a program on this computer")
             return
+        from .callers import is_windows_program, open_windows_program
+        if is_windows_program(path) and open_windows_program(path):
+            invocation.return_value(None)
+            return
         self.hold()
         try:
             self._open_path(path, run=True)
@@ -1318,6 +1322,10 @@ def run_from_command_line(argv: list[str]) -> list[str] | None:
         if not path or not (runnable_program(path) or Path(path).is_dir()):
             remaining.append(argument)
             continue
+        if not Path(path).is_dir():
+            from .callers import is_windows_program, open_windows_program
+            if is_windows_program(path) and open_windows_program(path):
+                continue
         method = "RunProgram" if runnable_program(path) else "OpenFolder"
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)

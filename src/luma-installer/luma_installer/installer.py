@@ -40,6 +40,10 @@ def human_size(size):
         value /= 1024
 
 
+#: The light behind a file that can't run here: the blue of its own tile, never a warning's red.
+REFUSAL_HUE = 230
+
+
 def valet_menu(window, extra=()):
     """The ticket's application menu, using installed owner records."""
     records = [r for r in iter_records() if r.get('application_id')]
@@ -207,7 +211,7 @@ class InstallerWindow(AppWindow):
         self.appeared = time.monotonic()
         self.path = self.install[self.install_at]
         self.report = self.record = None
-        self.eligible = self.done = False
+        self.eligible = self.done = self.closes_only = False
         self.inspecting = True
         self.card.advanced.set_active(False)
         self.card.phase_label.remove_css_class('error')
@@ -227,6 +231,7 @@ class InstallerWindow(AppWindow):
         self.card.set_phase('ready', 'Uninstall' if self.removing else 'Done' if self.review_key else 'Install',
                             'Reading application…')
         self.card.primary.set_sensitive(False)
+        self.card.advanced.set_visible(True)
         self.card.advanced.set_sensitive(False)
         self.offer_next()
 
@@ -539,7 +544,7 @@ class InstallerWindow(AppWindow):
         if self.review_key:
             self.finish_review(); return
         if self.closes_only:
-            self.close(); return
+            self.next_install(); return
         if self.done:
             if self.more_to_install: self.next_install()
             elif (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
@@ -793,11 +798,33 @@ class InstallerWindow(AppWindow):
     def failed(self, message):
         self.inspecting = False
         if self.report is None:
+            from .model import kind_for_path
+            if self.path is not None and not self.removing and kind_for_path(self.path) == 'windows':
+                return self.cannot_open(message)
             self.card.name.set_label('Cannot read application')
             self.card.set_subtitle(self.place_in_line('Choose a valid application package'))
             self.card.set_permissions([])
         self.ready(message)
         self.card.phase_label.add_css_class('error')
+        return False
+
+    def cannot_open(self, message):
+        """A Windows file that can't run here: its first sentence is the heading, and there is only Close."""
+        heading, _dot, rest = message.partition('. ')
+        self.busy = self.done = self.eligible = False
+        self.card.name.set_label(heading.rstrip('.'))
+        self.card.name.set_tooltip_text(None)
+        self.card.set_subtitle(self.place_in_line(self.path.name))
+        self.card.lit.set_source(name='', hue=REFUSAL_HUE)
+        self.card.set_permissions([])
+        apply_view(self.card, unavailable_view(rest))
+        self.card.secondary.set_visible(False)
+        self.card.advanced.set_visible(False)
+        self.closes_only = True
+        self.card.primary.set_sensitive(True)
+        if self.more_to_install:
+            self.card.set_primary('Next')
+        self.set_title(self.place_in_line(self.path.name))
         return False
 
     def reveal(self):
