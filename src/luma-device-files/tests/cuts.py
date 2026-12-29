@@ -113,6 +113,10 @@ def edit(m):                                                        # a program 
         except OSError: pass
         raise
     os.close(fd)
+LOG = blob(20 * MB)
+def grow(m):                                                        # so much added that a part is safe before the rest has arrived
+    with open(m + "/doc", "ab", buffering=0) as f:
+        for i in range(0, len(LOG), MB): f.write(LOG[i:i + MB])
 def shell(m):                                                       # program > file: closed once before the first byte
     p = subprocess.run(["bash", "-c", 'cat "$1" > "$0"', m + "/doc", sys.argv[4]], stderr=subprocess.DEVNULL)
     if p.returncode: raise OSError(5, "cat")
@@ -135,7 +139,7 @@ def look(h):
 S = {"doc": sha(OLD), "other": sha(NEW[:5000])}
 SCEN = {
     "over": (over, {**S, "doc": sha(NEW)}), "new": (new, {**S, "fresh": sha(NEW)}), "glib": (glib, {**S, "doc": sha(NEW)}),
-    "shell": (shell, {**S, "doc": sha(NEW)}), "edit": (edit, {**S, "doc": sha(EDIT)}), "shorten": (cut_short, {**S, "doc": sha(OLD[:1000])}),
+    "shell": (shell, {**S, "doc": sha(NEW)}), "edit": (edit, {**S, "doc": sha(EDIT)}), "grow": (grow, {**S, "doc": sha(OLD + LOG)}), "shorten": (cut_short, {**S, "doc": sha(OLD[:1000])}),
     "rename": (rename, {"doc2": S["doc"], "other": S["other"]}), "replace": (replace, {"doc": S["other"]}),
     "delete": (delete, {"other": S["other"]}), "folder": (folder, {**S, "dir": "dir"}),
 }
@@ -235,7 +239,7 @@ def one(name, how, at, keep=False):
         now, left = state(g.home), g.left()
         hold = {**old, "fresh": sha(b"")}
         for s in ([mid] if mid else []) + [now]:
-            if s not in (old, want) and not (s is mid and s == hold) and not (s is mid and name in ("edit", "glib")): return f"{where}: HALF {s} old {old} want {want}", where, g
+            if s not in (old, want) and not (s is mid and s == hold) and not (s is mid and name in ("edit", "grow", "glib")): return f"{where}: HALF {s} old {old} want {want}", where, g
         if how == "disk full" and a not in ("ok", "28") and not (name == "shell" and a == "5"): return f"{where}: full disk, the app heard {a}", where, g
         if a == "ok" and now != want: return f"{where}: the app was told it's saved, it isn't: {now}", where, g
         if how not in ("long cut", "asking side killed", "disk full") and a != "ok": return f"{where}: a short failure reached the app: error {a}", where, g

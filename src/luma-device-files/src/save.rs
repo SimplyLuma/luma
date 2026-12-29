@@ -56,6 +56,8 @@ struct Note {
     /// The part lies beside the file, not in `saves`: another Btrfs subvolume.
     beside: bool,
     safe: u64,
+    /// How long the file was at `safe`.
+    len: u64,
     /// An edit in place that is complete: it is the file now as soon as its way back is gone.
     done: bool,
     /// Its way back becomes an earlier version.
@@ -291,8 +293,9 @@ impl Save {
     fn part_dir(&self) -> &OwnedFd { if self.beside { &self.dir } else { &self.vol.saves } }
     fn name(&self) -> OsString { OsString::from_vec(self.path.rsplit(|b| *b == b'/').next().unwrap_or(b"").to_vec()) }
     fn note(&self) -> Result<Note, Errno> {
-        Ok(Note { peer: self.peer.0, run: self.run, id: self.id, path: self.path.clone(), base: self.base, hold: self.hold,
-                  part: if self.part { Some(jail::stat_fd(&*self.file)?.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false, keep: self.undo.as_ref().is_some_and(|u| u.keep) })
+        let a = jail::stat_fd(&*self.file)?;
+        Ok(Note { peer: self.peer.0, len: a.size, run: self.run, id: self.id, path: self.path.clone(), base: self.base, hold: self.hold,
+                  part: if self.part { Some(a.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false, keep: self.undo.as_ref().is_some_and(|u| u.keep) })
     }
 
     /// `hold`: `path` is an empty file made for this save.
@@ -337,6 +340,7 @@ impl Save {
                 // An edit in place goes on from what is on the disk: everything since is sent again, and writing it twice
                 // gives the same bytes. It goes back (`let_go`) when nobody comes to finish it.
                 undo = Undo::again(vol, n.id, &f, n.base, n.keep)?;
+                shorten(&f, n.len)?;
                 finished = Some((jail::stat_fd(&*f)?, f));
             }
         }
@@ -351,6 +355,7 @@ impl Save {
         match rfs::openat(s.part_dir(), &s.part_name(), RW, Mode::empty()) {
             Ok(fd) => {
                 s.file = Arc::new(File::from(fd));
+                shorten(&s.file, n.len)?;
                 // On a disk without hard links the old version may have left its place already.
                 if n.base.is_some() && jail::stat_at(&s.dir, name).is_err() && vol.keep.restore(&vol.root, &s.dir, name, &n.path) { log::info!("an earlier version is back in its place"); }
                 Ok(s)
@@ -561,6 +566,10 @@ impl Save {
     pub fn holds(&self) -> bool { self.hold.is_some() }
     pub fn edits(&self) -> bool { self.undo.is_some() }
 }
+
+/// What came after the last checkpoint is sent again. After a power cut FAT may count a file longer than the room it has
+/// for it, and the first write into that part would make the whole disk read-only.
+fn shorten(f: &File, len: u64) -> Result<(), Errno> { if jail::stat_fd(f)?.size > len { rfs::ftruncate(f, len)?; } Ok(()) }
 
 fn part_name(id: u64, beside: bool) -> OsString { if beside { format!("{}{id:016x}", std::str::from_utf8(jail::PRIVATE).unwrap()).into() } else { format!("{id:016x}.part").into() } }
 
