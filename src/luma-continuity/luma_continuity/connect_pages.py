@@ -16,6 +16,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
+from .i18n import _
 from . import connect_overview as V
 from .connect_view import answerable, held_rows, held_types
 
@@ -49,6 +50,7 @@ window.cn box.cn-pagebox { padding: 26px 32px 120px; color: @luma_ink; }
 window.cn.cn-phone box.cn-pagebox { padding: 102px 16px 140px; }
 window.cn label.cn-dim { color: @luma_muted; }
 window.cn label.cn-mid { color: @luma_ink_secondary; }
+window.cn .cn-welcome-row, .cn-welcome-row { padding: 12px 14px; border-radius: 14px; background: alpha(@luma_ink, .06); }
 
 /* the hero: Connect Sync's state, quota and lock line (cs.css) */
 window.cn box.cn-hero { padding: 20px; border-radius: 18px; background: @luma_well;
@@ -70,6 +72,7 @@ window.cn label.cn-12 { font-size: 12px; font-weight: 400; line-height: 17px; }
 window.cn label.cn-12s { font-size: 12px; line-height: 17px; letter-spacing: 0.12px; }
 window.cn box.cn-lock { margin: 12px 4px 0; border-spacing: 7px; }
 window.cn box.cn-lock image { color: @cn_ok; }
+window.cn label.cn-open { margin: 2px 4px 0 25px; }
 
 /* groups, cards, rows (v70 .cfgrp h6, .cfcard, .cfrow, .cft, .cfri) */
 window.cn box.cn-grp { margin-top: 26px; }
@@ -280,6 +283,8 @@ class OverviewMixin:
     ov_dock_ask: dict | None = None     # GetDock while turning "Use the same dock" back on asks which dock to keep
 
     # ── data ───────────────────────────────────────────────────────────────
+    ov_absent = False           # no Connect Sync on this system
+
     def _ov_start(self) -> None:
         self.ov_serial = 0
         self.ov_timer = 0
@@ -323,14 +328,18 @@ class OverviewMixin:
                     self._update()
                     return
                 if answers["state"] is None or answers["devices"] is None or answers["categories"] is None:
+                    self.ov_absent = answers["state"] is None and not out     # an older system: the question still stands
+                    if self.ov_absent and self.cloud is not None:
+                        self._offer_start()
                     return      # no Connect Sync here (or not signed in): the places Connect had stay
+                self.ov_absent = False
                 answers["storage"] = answers["storage"] or {"used": 0, "quota": 0, "kinds": []}
                 answers["progress"] = answers["progress"] or {"items": []}
                 if self.ov is None and self.ov_tv():
                     self.panel = "home"     # a TV opens on Overview (tv.html)
                 self.ov = answers
                 self._update()
-                if self.cloud is not None:      # else with its answer: one question about everything
+                if self.cloud is not None and not self._offer_start():      # else with its answer: one question about everything
                     self._offer_paused()
         for key, interface, method in calls:
             self.ov_bus.call(SYNC_BUS, SYNC_PATH, interface, method, None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE,
@@ -551,7 +560,7 @@ class OverviewMixin:
         line.append(words)
         if hero.get("action"):
             title, page = hero["action"]
-            line.append(self._ov_button(title, lambda: self._ov_settings(page), primary=True))
+            line.append(self._ov_button(title, self.show_welcome if page == "welcome" else lambda: self._ov_settings(page), primary=True))
         card.append(line)
         if storage["quota"] != "0 MB":
             quota = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -572,8 +581,9 @@ class OverviewMixin:
         lock = Gtk.Box()
         lock.add_css_class("cn-lock")
         lock.append(glyph("lock", 14))
-        lock.append(label(V.reads_line(self.ov["devices"]), "cn-12", "cn-dim", wrap=True))
+        lock.append(label(V.lock_line(len(self.ov["devices"])), "cn-12", "cn-dim", wrap=True))
         box.append(lock)
+        box.append(label(V.OPEN_LINE, "cn-12", "cn-dim", "cn-open", wrap=True))
 
     def _ov_device_card(self, device: dict) -> Gtk.Widget:
         card = V.card(device)
@@ -751,7 +761,9 @@ class OverviewMixin:
             action = self._confirm_sign_out_here
         else:
             leave = self._ov_row(card, None, "Remove from account…", "It stops syncing. Nothing on it is deleted.")
-            action = lambda: self._ov_settings("sync")      # Settings asks what goes with it (the recovery key)
+            from .connect_welcome import key_owed
+            remove = lambda: self._ov_settings("sync")
+            action = lambda: self._key_first(remove) if key_owed(self.sync_state()) else remove()      # Settings asks what goes with it (the recovery key)
         leave.get_last_child().get_first_child().add_css_class("cn-red")
         click = Gtk.GestureClick()
         click.connect("released", lambda *_a: action())
@@ -776,10 +788,10 @@ class OverviewMixin:
         chevron.add_css_class("cn-dim")
         on = V.sync_on(state)
         row = self._ov_row(card, face("cn-ri", "sliders-horizontal", 16), f"Sync on {me['name']}" if on else "Sync",
-                           "Turn it off in Settings › Luma account" if on else "Off · turn it on in Settings",
+                           "Turn it off in Settings › Luma account" if on else "Off",
                            trail=[chevron])
         click = Gtk.GestureClick()
-        click.connect("released", lambda *_a: self._ov_settings("sync" if on else "join"))
+        click.connect("released", lambda *_a: self._ov_settings("sync") if on else self.show_welcome())
         row.add_controller(click)
         return scroller
 
@@ -820,6 +832,10 @@ class OverviewMixin:
     def _ov_recovery(self, box: Gtk.Box, state: dict) -> None:
         card = self._ov_card(self._ov_group(box, "Recovery key"))
         saved = (state.get("recovery") or {}).get("saved_at")
+        if (state.get("recovery") or {}).get("owed"):
+            self._ov_row(card, face("cn-ri", "key-round", 16), _("Recovery key"), _("Not kept yet · the only way back if you lose every device"), tone="wait",
+                         trail=[self._ov_button(_("Show Key…"), lambda: self.show_welcome("key"), primary=True)])
+            return
         self._ov_row(card, face("cn-ri", "key-round", 16), "Recovery key",
                      f"Saved {V.ago(saved)}" if saved      # turning Sync on asks for it, on the first device only
                      else "The words you saved when you first turned on Sync · the only way back if you lose every device",
@@ -852,13 +868,14 @@ class OverviewMixin:
                                    lambda r=row: self._ov_open(r), tooltip=f"Open {row['name']}", filled=not phone),
                          BarAction("", "Done", lambda: self.ov_select(None), primary=True)]
         elif self.ov_place == "home":
-            items = [BarAction("plus", None if phone else "Add a device", self._invite_dialog, tooltip="Add a device", filled=not phone),
-                     BarAction("loader-circle" if self.syncing_now else "refresh-cw", None if phone else
+            items = [BarAction("plus", None if phone else "Add a device", self._invite_dialog, tooltip="Add a device", filled=not phone)]
+            if V.sync_on(self.ov["state"]):             # off here: nothing to sync now, and the hero has Turn On
+                items.append(BarAction("loader-circle" if self.syncing_now else "refresh-cw", None if phone else
                                ("Syncing…" if self.syncing_now else "Sync now"), self._ov_sync_now,
-                               tooltip="Sync now", primary=True)]
+                               tooltip="Sync now", primary=True))
         elif self.ov_place.startswith("dev:"):
             device = next((d for d in self.ov["devices"] if d["device"] == self.ov_place[4:]), {})
-            if device and not device.get("this_device"):
+            if device and not device.get("this_device") and V.sync_on(self.ov["state"]):
                 items = [BarAction("refresh-cw", "Sync now", self._ov_sync_now, primary=True, sensitive=not self.syncing_now)]
         if items:
             center.show_bar(items)
@@ -1018,6 +1035,8 @@ class OverviewMixin:
             self._ov_sync_now()
         elif kind == "paused":
             self._ask_paused(value == "secrets")
+        elif kind == "key":
+            self.show_welcome("key")
         else:
             self._ov_settings("recovery" if kind == "recovery" else "sync")
 

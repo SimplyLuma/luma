@@ -220,7 +220,13 @@ def first_session(stage: str) -> int:
         return 0
     start_installs(list(chosen.get("apps") or []))
     if chosen.get("connect_later"):
+<<<<<<< a9551efda
+        _notify("Luma Connect", _("Sign in to keep your notes, contacts and calendar on every device."))
+    elif connect_account():
+        ask_what_follows()
+=======
         _notify("Luma Connect", _("Sign in to keep your photos, notes and contacts on every device."))
+>>>>>>> 278d0e761fc7fb1142fad26288e7fcfb0a2a0922
     if chosen.get("community"):
         open_community()
     mark_done("first-session")

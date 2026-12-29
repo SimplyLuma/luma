@@ -125,6 +125,15 @@ def secrets_question(services,name,device,later=False):
     return {'title':f'Sync {words}?','body':body,'keep':'Keep Them Here','sync':'Sync Them',
         'services':sorted(item['id'] for item in services)}
 
+def start_question(report):
+    """What a new account is asked once (status ``start_question``, prairie_apps/connect_start.py), or None: {title, body, on, later}."""
+    if not isinstance((report or {}).get('start_question'),dict):return None
+    return {'title':'Bring your things to your other devices?',
+        'body':('Your notes, contacts, calendar, clocks, weather places, books and music servers can be on all your devices. '
+                'They’re kept on Luma’s server for that, and aren’t end-to-end encrypted yet, so Luma could read them. '
+                'Photos stay on this device until they are. You can change each of them later in Luma Connect.'),
+        'on':'Bring Them','later':'Not Now'}
+
 def held_rows(services,device,name=None):
     """Their rows under Needs a look, on the Overview and on the plain Syncing page (ConnectWindow._held_rows). ``device``: "this computer", "this phone"…
     ``name``: whose account is signed in.

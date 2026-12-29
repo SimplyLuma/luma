@@ -673,6 +673,24 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         except ConnectError as error:
             problems.append(error)
     from .connect_services import enabled_services
+    undecided = False
+    if http is not None and not dry_run and transport is send_json:
+        from .connect_start import settle
+
+        def report(service: str, on: bool) -> None:
+            try:
+                http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": on}, token=identity.token)
+            except ConnectError:
+                pass        # only what the Hub shows of this device; nothing is sent either way
+        try:
+            settle(state, scope, connect_data_directory(environment), environment=environment, report=report,
+                   account=lambda: _account(http, identity, address), save=lambda: _save_state(state, environment),
+                   tell=_tell_start)
+        except (ConnectError, ValueError) as error:
+            if isinstance(error, HubResponseError) and error.status == 401:
+                raise _reauthorise(address) from None
+            undecided = True
+            problems.append(ConnectError(f"Can’t tell yet what this account syncs ({error}). Nothing was sent."))
     enabled = enabled_services(connect_data_directory(environment))
     from .collaboration_ownership import profile_ready
     if not profile_ready(NOTES, environment):
@@ -695,6 +713,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         for line in disconnect_earlier(state, scope, libraries, environment, lambda: _save_state(state, environment)):
             print(line, file=stream)
         _save_state(state, environment)
+    if undecided:
+        enabled = {service: False for service in enabled}
         from . import connect_notice
         connect_notice.tell(libraries, stopped, environment)
     # Collaboration uses the same live-change owner and local file invalidation
@@ -928,6 +948,11 @@ def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, acco
     finally:
         store.close()
     return "notes folders: in step"
+
+
+def _tell_start(title: str, text: str) -> None:
+    from .connect_notice import show
+    show(title, text, "start")
 
 
 def _snapshot_ids(service: str, payload: dict) -> set[str]:
@@ -1272,7 +1297,38 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
     result["services"] = services
     from .connect_adopt import question
     result["library_question"] = question(environment, identity)
+    from .connect_start import question as start_question
+    result["start_question"] = (start_question(_load_state(environment), f"{result['hub']}|{identity.device_id}")
+                                if identity is not None and result["signed_in"] else None)
     return result
+
+
+def answer_start(on: bool, *, environment: dict[str, str] | None = None, http=None, out=None) -> int:
+    """The answer to "Bring your things to your other devices?": everything it names, on or left off, once."""
+    from .connect_services import enabled_services, save_enabled
+    from .connect_start import answered, question
+    stream = sys.stdout if out is None else out
+    identity = load_identity(environment)
+    if identity is None:
+        raise ConnectError("This device is not signed in to Luma Connect.")
+    http = http or HubClient()
+    address = hub_url(identity.hub)
+    scope = f"{address}|{identity.device_id}"
+    with _sync_lock(environment):
+        state = _load_state(environment)
+        asked = question(state, scope)
+        if asked is None:
+            raise ConnectError("That was answered already. The switches are in Luma Connect.")
+        if on:
+            enabled = enabled_services(connect_data_directory(environment))
+            for service in asked["services"]:
+                http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": True}, token=identity.token)
+                enabled[service] = True
+            save_enabled(connect_data_directory(environment), enabled)
+        answered(state, scope)
+        _save_state(state, environment)
+    print("start: " + ("on" if on else "not now"), file=stream)
+    return push(environment=environment, http=http, out=stream) if on else 0
 
 
 # The account profile. The hub validates and normalizes every field (a phone
@@ -1425,6 +1481,10 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
                 forget_cloud_history(service, environment)
         enabled[service] = on
         save_enabled(data_directory, enabled)
+        from .connect_start import ASKED, answered
+        if service in ASKED:
+            answered(state, scope)          # a switch is an answer
+            _save_state(state, environment)
     message = f"{service}: {'on' if on else 'off'}" + (f" ({detail})" if detail else "")
     print(message, file=stream)
     if on:
@@ -1512,6 +1572,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("watch", help="stay connected and sync as soon as the hub changes")
     reporting = commands.add_parser("status", help="this device, its account, devices and services")
     reporting.add_argument("--json", action="store_true", help="machine-readable output")
+    starting = commands.add_parser("start", help="answer once what a new account's first device sends")
+    starting.add_argument("state", choices=("on", "later"))
     switching = commands.add_parser("service", help="turn one service on or off on this device")
     switching.add_argument("name", help="calendar, notes, contacts, photos, world-clocks, weather-places, tide-sources, messages or calls")
     switching.add_argument("state", choices=("on", "off"))
@@ -1574,6 +1636,8 @@ def main(argv: list[str] | None = None) -> int:
                 for device in report["devices"]:
                     print(f"  device {device['name']} ({device['id']}){' · signed out' if device.get('revoked') else ''}")
             return 0
+        if arguments.command == "start":
+            return answer_start(arguments.state == "on")
         if arguments.command == "service":
             set_service(arguments.name, arguments.state == "on")
             return 0

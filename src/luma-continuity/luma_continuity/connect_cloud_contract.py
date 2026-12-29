@@ -19,6 +19,9 @@ def command_plan(request):
         if values['id'] not in SERVICES or type(values['enabled']) is not bool:
             raise ValueError('A maintained service and explicit switch are required.')
         return ['service', values['id'], 'on' if values['enabled'] else 'off'], 180, None
+    if operation == 'start' and set(values) == {'on'}:
+        if type(values['on']) is not bool: raise ValueError('An explicit answer is required.')
+        return ['start', 'on' if values['on'] else 'later'], 300, None
     if operation == 'library' and set(values) == {'choice', 'account', 'device', 'services'}:
         import re
         services = values['services']
