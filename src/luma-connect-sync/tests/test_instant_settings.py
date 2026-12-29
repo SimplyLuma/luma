@@ -230,7 +230,7 @@ class PeersChangedTests(ListedWakeTests):
         s.local.get.return_value = time.time()
         s.apps_cycle = None
         s._joins = s._cameras = s._publish_profile = lambda: None
-        s.glide = s.hop = s.nearby = __import__("unittest.mock").mock.Mock()
+        s.glide = s.hop = s.nearby = s.borrow = __import__("unittest.mock").mock.Mock()
         s._setting_categories = lambda: set()
         s._parts = lambda: []
         s.clipboard_on = lambda: False
@@ -240,12 +240,13 @@ class PeersChangedTests(ListedWakeTests):
         return [name for name, _args in s.events]
 
     def test_a_full_cycle_signals_the_zones_that_moved(self) -> None:
-        from luma_connect_sync import glide, hop, nearby
-        z = {"glide": "z-" + glide.ZONE, "hop": "z-" + hop.ZONE, "nearby": "z-" + nearby.ZONE}
-        before = {z["glide"]: 1, z["hop"]: 1, z["nearby"]: 1, "z-apps": 1}
+        from luma_connect_sync import borrow, glide, hop, nearby
+        z = {"borrow": "z-" + borrow.ZONE, "glide": "z-" + glide.ZONE, "hop": "z-" + hop.ZONE, "nearby": "z-" + nearby.ZONE}
+        before = {z["borrow"]: 1, z["glide"]: 1, z["hop"]: 1, z["nearby"]: 1, "z-apps": 1}
         self.assertEqual(self.full(before, {**before, z["hop"]: 2, "z-apps": 2}), ["HopPeersChanged"])
         self.assertEqual(self.full(before, {**before, z["glide"]: 2}), ["GlidePeersChanged"])
         self.assertEqual(self.full(before, {**before, z["nearby"]: 3}), ["NearbyPeersChanged"])
+        self.assertEqual(self.full(before, {**before, z["borrow"]: 3}), ["BorrowPeersChanged"])
         self.assertEqual(self.full(before, {**before, "z-apps": 2}), [], "other zones say nothing to the peer services")
         gone = dict(before)
         del gone[z["hop"]]

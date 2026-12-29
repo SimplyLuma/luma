@@ -58,7 +58,11 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
 APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
 # Calls on the offers thread (see Service.offers_pool).
 OFFER_METHODS = {"PublishGlideOffer", "WithdrawGlideOffer", "PublishHopOffer", "WithdrawHopOffer", "PublishNearbyOffer",
-                 "WithdrawNearbyOffer"}
+                 "WithdrawNearbyOffer", "PublishBorrowOffer", "WithdrawBorrowOffer"}
+BORROW_NAME = "org.projectluma.Borrow1"
+# luma-borrowd's own, and what else it reads (callers.is_borrowd).
+BORROW_METHODS = {"PublishBorrowOffer", "WithdrawBorrowOffer", "BorrowPeers"}
+BORROWD_READS = {"GetState", "ListDevices"}
 # Seconds between tries to offer again while the Hub can't be reached after the network came back (about a minute).
 OFFER_RETRY = (1, 2, 4, 8, 15, 30)
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
@@ -430,12 +434,28 @@ class Service(OverviewMethods, RecordsMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()",
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()", "BorrowPeersChanged": "()",
                      "SettingsApplied": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
+        if name == "BorrowPeersChanged":
+            self.offers_pool.submit(self._wake_borrowd)
         return False
+
+    def _wake_borrowd(self) -> None:
+        """luma-borrowd runs only while somebody uses it (docs/borrow/README.md, "When it runs"). An offer of another
+        computer of the account says that somebody there wants to: then it has to answer here as well. It ends by
+        itself. Without the package, or while it runs, nothing happens."""
+        try:
+            bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+            names = self.connection.call_sync(*bus, "ListActivatableNames", None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+            if BORROW_NAME not in names or callers.name_owner(self.connection, BORROW_NAME) or self.sync is None or not self._peers(self.sync.borrow):
+                return
+            self.connection.call_sync(*bus, "StartServiceByName", GLib.Variant("(su)", (BORROW_NAME, 0)), GLib.VariantType("(u)"),
+                                      Gio.DBusCallFlags.NONE, 30000, None)
+        except (GLib.Error, SyncStateError, HubError) as error:
+            log.info("luma-borrowd was not started (%s)", error)
 
     # ------------------------------------------------------------ D-Bus
     def run(self) -> None:
@@ -492,11 +512,14 @@ class Service(OverviewMethods, RecordsMethods):
                                          approvers=callers.session_approvers() if method in APPROVAL_METHODS else None)
         if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
             kind = ""
+        if method in BORROW_METHODS or (kind and method in BORROWD_READS):
+            kind, why = ("", "") if callers.is_borrowd(connection, sender) else (kind or "borrow", why or "not luma-borrowd")
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))
                 log.warning("refused %s from %s (pid %s): %s", method, sender, pid, why)
             invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync." if kind == "sandbox"
+                                         else "Only luma-borrowd may do this." if kind == "borrow"
                                          else "Only the Shell or Settings may do this.")
             return
 
@@ -989,6 +1012,17 @@ class Service(OverviewMethods, RecordsMethods):
     def m_HopPeers(self, _sender):
         return self._json(self._peers(self.sync.hop))
 
+    # Borrow (borrow.py): luma-borrowd offers its transport key and reads which devices may connect.
+    def m_PublishBorrowOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.borrow.publish(int(port), bytes(key)),))
+
+    def m_WithdrawBorrowOffer(self, _sender):
+        self.sync.borrow.withdraw()
+        return None
+
+    def m_BorrowPeers(self, _sender):
+        return self._json(self._peers(self.sync.borrow))
+
     # Nearby (nearby.py, ADR-059/060): luma-nearbyd offers its transport and token keys and reads which devices are
     # "mine". Same gate as Glide.
     def m_PublishNearbyOffer(self, _sender, port, key, token):
@@ -1109,7 +1143,7 @@ class Service(OverviewMethods, RecordsMethods):
             sync.hub.signed_in = lambda: self.sign_in.holds(sync.registration)
         if old is not None:
             sync.previous = old
-            for name in ("glide", "hop", "nearby"):     # what those services listen on is offered to this account's devices next
+            for name in ("glide", "hop", "nearby", "borrow"):     # what those services listen on is offered to this account's devices next
                 getattr(sync, name)._asked = getattr(old, name)._asked
 
     def _signed_in(self, old: Sync | None) -> None:
@@ -1121,7 +1155,7 @@ class Service(OverviewMethods, RecordsMethods):
             except Exception:  # noqa: BLE001 - logged; its Hub is closed to it anyway
                 log.exception("Ending the account's cameras failed")
             for name in ("StateChanged", "AppsChanged", "ContinueOfferChanged", "CamerasChanged", "GlidePeersChanged",
-                         "HopPeersChanged", "NearbyPeersChanged"):
+                         "HopPeersChanged", "NearbyPeersChanged", "BorrowPeersChanged"):
                 GLib.idle_add(self._signal, name, ())
         self._apps_status_changed()
         self.switched.set()
