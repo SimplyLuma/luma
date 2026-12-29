@@ -904,7 +904,7 @@ class Daemon:
             def work():
                 from .login import BrowserLogin
                 self.login=BrowserLogin(self.config,self.model.api,self.model.tokens)
-                if self.sign_in is not None:self.login.new_sign_in=self.sign_in.begin
+                if not upgrade and self.sign_in is not None:self.login.new_sign_in=self.sign_in.begin
                 try:
                     url=self.login.prepare(email)
                     self.GLib.idle_add(lambda:(self.Gio.AppInfo.launch_default_for_uri(url,None),False)[1])
