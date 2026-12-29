@@ -22,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import threading
 
 
 MAX_ENTRIES = 400
@@ -99,13 +100,19 @@ def day_heading(day: date) -> str:
 class Recents:
     """The stored list, its thumbnails, and the positions within files."""
 
-    def __init__(self, directory: Path | None = None, cache: Path | None = None) -> None:
+    def __init__(self, directory: Path | None = None, cache: Path | None = None, *, background: bool = False) -> None:
         self.directory = directory or _data_home()
         self.cache = cache or (_cache_home() / "thumbnails")
         self.file = self.directory / "recents.json"
         self.entries: list[RecentFile] = []
         self._saved_entries = {}
         self._clear_requested = False
+        self.background = background
+        self._writer = None
+        # What is known about each file: whether it is there, and when it changed. A file may be on another device,
+        # where every look takes a moment: rows are drawn from this, and look_again() asks beside the main thread.
+        self.known: dict[str, tuple[bool, float]] = {}
+        self._looking = False
         self.load()
 
     # ── Storage ──────────────────────────────────────────────────────────
@@ -143,6 +150,56 @@ class Recents:
         self._saved_entries = {entry.path: asdict(entry) for entry in self.entries}
 
     def save(self) -> None:
+        """Keep the list. With ``background`` a thread of its own writes, one save after the other: waiting for the
+        disk would stop the window each time a file is opened."""
+        current = {entry.path: asdict(entry) for entry in self.entries}
+        clear, self._clear_requested = self._clear_requested, False
+        if not self.background:
+            self._save(current, clear)
+            return
+        self.beside(self._save, current, clear)
+
+    def beside(self, work, *args) -> None:
+        """Do it now, or with ``background`` in the one thread that writes, in this order."""
+        if not self.background:
+            work(*args)
+            return
+        if self._writer is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._writer = ThreadPoolExecutor(1, thread_name_prefix="recents")   # finishes before the program ends
+        self._writer.submit(work, *args)
+
+    def there(self, entry: RecentFile) -> bool:
+        """Whether the file was there when it was last looked at. One that nobody has asked about yet is."""
+        return self.known.get(entry.path, (True, 0.0))[0]
+
+    def look_again(self, changed) -> None:
+        """Ask about every file of the list, in a thread, and call ``changed`` there when something is different."""
+        if self._looking:
+            return
+        self._looking = True
+        paths = [entry.path for entry in self.entries]
+
+        def look() -> None:
+            new = {}
+            try:
+                for path in paths:
+                    try:
+                        new[path] = (True, os.stat(path).st_mtime)
+                    except (FileNotFoundError, NotADirectoryError):
+                        new[path] = (False, 0.0)
+                    except OSError:         # its device is off: that says nothing about the file
+                        new[path] = self.known.get(path, (True, 0.0))
+            finally:
+                different = any(self.known.get(path, (True, 0.0)) != state for path, state in new.items())
+                self.known.update(new)
+                self._looking = False
+            if different:
+                changed()
+
+        threading.Thread(target=look, daemon=True).start()
+
+    def _save(self, current: dict, clear: bool) -> None:
         """Merge edited fields into the latest file and back it up before writing.
 
         Unknown fields and records from other writers survive. An unreadable
@@ -160,9 +217,8 @@ class Recents:
                 payload = json.loads(original) if original is not None else {"version": 1, "files": []}
                 if not isinstance(payload, dict) or not isinstance(payload.get("files"), list):
                     return
-                current = {entry.path: asdict(entry) for entry in self.entries}
                 deleted = self._saved_entries.keys() - current.keys()
-                rows = [] if self._clear_requested else [row for row in payload["files"]
+                rows = [] if clear else [row for row in payload["files"]
                         if not (isinstance(row, dict) and isinstance(row.get("path"), str)
                                 and row["path"] in deleted)]
                 by_path = {row["path"]: row for row in rows
@@ -193,7 +249,6 @@ class Recents:
                     os.fsync(handle.fileno())
                 os.replace(temporary, self.file)
                 self._saved_entries = current
-                self._clear_requested = False
         except (OSError, ValueError, TypeError):
             # Failed optional history storage must not lose a document.
             pass
@@ -226,12 +281,14 @@ class Recents:
 
     # ── The list ─────────────────────────────────────────────────────────
 
-    def record(self, path: str, *, kind: str = "") -> RecentFile:
+    def record(self, path: str, *, kind: str = "", size: int | None = None) -> RecentFile:
         resolved = str(Path(path).expanduser())
-        try:
-            size = Path(resolved).stat().st_size
-        except OSError:
-            size = 0
+        if size is None:
+            try:
+                size = Path(resolved).stat().st_size
+            except OSError:
+                size = 0
+        self.known.pop(resolved, None)
         existing = self.find(resolved)
         if existing is not None:
             existing.opened_at = datetime.now().timestamp()
@@ -322,7 +379,9 @@ class Recents:
         if not candidate.is_file():
             return None
         try:
-            if candidate.stat().st_mtime < Path(path).stat().st_mtime:
+            if path not in self.known:      # drawn as it was; look_again() says when it has changed
+                return candidate if self.background or candidate.stat().st_mtime >= Path(path).stat().st_mtime else None
+            if candidate.stat().st_mtime < self.known[path][1]:
                 return None
         except OSError:
             return None
