@@ -1,0 +1,237 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Filer: a program for Windows never runs in a terminal
+
+Filer runs a file that has the execute bit and is a kind of program. For a
+Windows program the bit says nothing: every file on a USB stick has it, and
+archives and some downloads set it. Such a file went to Terminal, which showed
+an error. A program, installer or batch file for Windows is never launched now;
+it opens like any other file, in the application that handles it, with or
+without the bit. Run as Program and the switch in Properties are gone for it.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -6971,6 +6971,61 @@ struct
+     { "x-office-spreadsheet", N_("Spreadsheet") },
+ };
+ 
++/**
++ * nautilus_file_is_windows_program
++ *
++ * Luma: a program, installer or batch file for Windows. The execute bit says
++ * nothing about one: every file on a USB stick has it, and archives made on
++ * Windows often set it. It is never run as a program of this computer, which
++ * would only show an error in a terminal; it opens like any other file, in the
++ * application that handles Windows programs.
++ *
++ * @file: NautilusFile representing the file in question.
++ *
++ * Returns: %TRUE if the file is a program for Windows.
++ */
++gboolean
++nautilus_file_is_windows_program (NautilusFile *file)
++{
++    static const char * const types[] =
++    {
++        "application/vnd.microsoft.portable-executable",
++        "application/x-ms-dos-executable",
++        "application/x-msdownload",
++        "application/x-dosexec",
++        "application/x-msi",
++        "application/x-bat",
++    };
++    const char *mime_type = file->details->mime_type;
++    const char *name = nautilus_file_get_name (file);
++    g_autofree char *lower_name = name != NULL ? g_ascii_strdown (name, -1) : NULL;
++
++    if (nautilus_file_is_directory (file))
++    {
++        return FALSE;
++    }
++
++    for (guint i = 0; mime_type != NULL && i < G_N_ELEMENTS (types); i++)
++    {
++        if (g_content_type_is_a (mime_type, types[i]))
++        {
++            return TRUE;
++        }
++    }
++
++    if (lower_name == NULL)
++    {
++        return FALSE;
++    }
++
++    /* A batch file is known by its name only: a shell script may be called
++     * build.cmd, and stays a script. */
++    return g_str_has_suffix (lower_name, ".exe") ||
++           g_str_has_suffix (lower_name, ".msi") ||
++           ((g_str_has_suffix (lower_name, ".bat") || g_str_has_suffix (lower_name, ".cmd")) &&
++            (mime_type == NULL || g_strcmp0 (mime_type, "text/plain") == 0));
++}
++
+ /** Only returns NULL, if mime_type was NULL. */
+ static const char *
+ get_basic_type_for_mime_type (const char *mime_type)
+@@ -7160,6 +7215,7 @@ nautilus_file_is_launchable (NautilusFile *file)
+     }
+ 
+     return type_can_be_executable &&
++           !nautilus_file_is_windows_program (file) &&
+            nautilus_file_can_get_permissions (file) &&
+            nautilus_file_can_execute (file) &&
+            nautilus_file_is_executable (file) &&
+--- a/src/nautilus-file.h
++++ b/src/nautilus-file.h
+@@ -172,6 +172,7 @@ const char *            nautilus_file_get_mime_type                     (Nautilu
+ gboolean                nautilus_file_is_mime_type                      (NautilusFile                   *file,
+ 									 const char                     *mime_type);
+ gboolean                nautilus_file_is_launchable                     (NautilusFile                   *file);
++gboolean                nautilus_file_is_windows_program                (NautilusFile                   *file);
+ gboolean                nautilus_file_is_symbolic_link                  (NautilusFile                   *file);
+ GMount *                nautilus_file_get_mount                         (NautilusFile                   *file);
+ char *                  nautilus_file_get_volume_free_space             (NautilusFile                   *file);
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -2991,6 +2991,12 @@ should_show_exectution_switch (NautilusPropertiesWidget *self)
+         return FALSE;
+     }
+ 
++    /* Luma: the execute bit means nothing for a program for Windows. */
++    if (nautilus_file_is_windows_program (get_file (self)))
++    {
++        return FALSE;
++    }
++
+     const char *mime_type = nautilus_file_get_mime_type (get_file (self));
+     return g_content_type_can_be_executable (mime_type);
+ }
+--- a/test/automated/displayless/meson.build
++++ b/test/automated/displayless/meson.build
+@@ -16,6 +16,7 @@ tests = {
+   'test-filename-utilities': {},
+   'test-filer-application-drop': {},
+   'test-filer-nearby': {},
++  'test-filer-windows-programs': {},
+   'test-nautilus-search-engine': {},
+   # disable localsearch tests for now, until issues with accessing it from
+   # within the sandbox are resolved
+--- /dev/null
++++ b/test/automated/displayless/test-filer-windows-programs.c
+@@ -0,0 +1,115 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Programs for Windows never run in a terminal, whatever their execute bit
++ * says, and programs of this computer still do. */
++#include <glib/gstdio.h>
++#include <gtk/gtk.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "nautilus-directory.h"
++#include "nautilus-file.h"
++#include "nautilus-file-utilities.h"
++
++static char *directory;
++
++/* The start of a Windows program for one processor. */
++static GBytes *
++program (guint16 machine)
++{
++    guint8 *data = g_malloc0 (512);
++
++    memcpy (data, "MZ", 2);
++    data[0x3c] = 0x80;
++    memcpy (data + 0x80, "PE\0\0", 4);
++    data[0x84] = machine & 0xff;
++    data[0x85] = machine >> 8;
++    return g_bytes_new_take (data, 512);
++}
++
++static void
++ready (NautilusFile *file,
++       gpointer      loop)
++{
++    g_main_loop_quit (loop);
++}
++
++static void
++check (const char *name,
++       GBytes     *content,
++       gboolean    windows,
++       gboolean    launchable)
++{
++    g_autofree char *path = g_build_filename (directory, name, NULL);
++
++    for (int mode = 0644; mode <= 0755; mode += 0755 - 0644)
++    {
++        g_autoptr (GMainLoop) loop = g_main_loop_new (NULL, FALSE);
++        g_autoptr (GFile) location = g_file_new_for_path (path);
++        g_autoptr (NautilusFile) file = NULL;
++        gsize size = 0;
++        const char *data = g_bytes_get_data (content, &size);
++
++        g_assert_true (g_file_set_contents (path, data, size, NULL));
++        g_assert_cmpint (g_chmod (path, mode), ==, 0);
++
++        file = nautilus_file_get (location);
++        nautilus_file_invalidate_all_attributes (file);
++        nautilus_file_call_when_ready (file, NAUTILUS_FILE_ATTRIBUTE_INFO, ready, loop);
++        g_main_loop_run (loop);
++
++        g_test_message ("%s %o: %s", name, mode, nautilus_file_get_mime_type (file));
++        g_assert_true (nautilus_file_is_windows_program (file) == windows);
++        g_assert_true (nautilus_file_is_launchable (file) == (launchable && mode == 0755));
++        g_assert_cmpint (g_unlink (path), ==, 0);
++    }
++}
++
++static void
++test_windows (void)
++{
++    g_autoptr (GBytes) x86 = program (0x014c);
++    g_autoptr (GBytes) x64 = program (0x8664);
++    g_autoptr (GBytes) arm = program (0xaa64);
++    g_autoptr (GBytes) ole = g_bytes_new_static ("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8);
++    g_autoptr (GBytes) batch = g_bytes_new_static ("@echo off\r\necho hello\r\n", 23);
++
++    check ("tool.exe", x86, TRUE, FALSE);
++    check ("TOOL.EXE", x64, TRUE, FALSE);
++    check ("my tool (1).exe", arm, TRUE, FALSE);
++    check ("no-ending", x64, TRUE, FALSE);
++    check ("setup.msi", ole, TRUE, FALSE);
++    check ("SETUP.MSI", ole, TRUE, FALSE);
++    check ("start.bat", batch, TRUE, FALSE);
++    check ("start.cmd", batch, TRUE, FALSE);
++}
++
++static void
++test_others (void)
++{
++    g_autoptr (GBytes) script = g_bytes_new_static ("#!/bin/sh\necho hello\n", 21);
++    g_autoptr (GBytes) text = g_bytes_new_static ("hello\n", 6);
++
++    check ("run.sh", script, FALSE, TRUE);
++    check ("build.cmd", script, FALSE, TRUE);
++    check ("about.txt", text, FALSE, TRUE);
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++    int result;
++
++    g_test_init (&argc, &argv, NULL);
++    nautilus_ensure_extension_points ();
++    directory = g_dir_make_tmp ("filer-windows-XXXXXX", NULL);
++    g_assert_nonnull (directory);
++
++    g_test_add_func ("/filer/windows-programs/never-launched", test_windows);
++    g_test_add_func ("/filer/windows-programs/others-are", test_others);
++    result = g_test_run ();
++
++    g_rmdir (directory);
++    g_free (directory);
++    return result;
++}

@@ -7,6 +7,14 @@ from luma_installer.appimage_run import main_for_open
 
 status = main_for_open(sys.argv[1:])
 if status is None:
+    # So does a Windows program that needs no installation.
+    try:
+        from luma_relay.open import main_for_open as open_windows
+    except ImportError:
+        pass
+    else:
+        status = open_windows(sys.argv[1:])
+if status is None:
     from luma_installer.installer import main
     status = main()
 raise SystemExit(status)

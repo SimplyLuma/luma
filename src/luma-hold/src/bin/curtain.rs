@@ -1,6 +1,9 @@
 //! luma-curtain SOCKET: takes its place above everything on every screen of the new desktop and waits. On stdin: "pic FILE NAME:W:H:OFFSET .." shows the last
 //! pictures of the desktop before ("up" on stdout when the new desktop has them), "go" lets them dissolve from the top left. The end of stdin ends it.
 //! luma-curtain grab: (root) gets the graphics cards ready; every line FILE on stdin copies what the screens show now and answers with such a list.
+//! luma-curtain eye FD FD: gets the graphics cards ready; every line "0|1 SOCKET" on stdin puts what the hidden desktop there would show into that file.
+#[path = "../eye.rs"]
+mod eye;
 #[path = "../gl.rs"]
 mod gl;
 #[path = "../proto.rs"]
@@ -11,7 +14,7 @@ mod screen;
 #[path = "../wire.rs"]
 #[allow(dead_code)]
 mod wire;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::rc::Rc;
@@ -35,6 +38,33 @@ fn grab() {
                 s += &format!(" {}:{}:{}:{at}", x.name, x.w, x.h);
                 at += x.data.len()
             }
+        }
+        println!("{}", if s.is_empty() { "none" } else { s.trim() });
+        let _ = std::io::stdout().flush();
+    }
+}
+fn eye(fds: &[i32]) {
+    let c = eye::cards();
+    println!("ready");
+    let _ = std::io::stdout().flush();
+    let mut f: Vec<std::fs::File> = fds.iter().map(|f| unsafe { std::fs::File::from_raw_fd(*f) }).collect();
+    for l in std::io::stdin().lock().lines().map_while(|l| l.ok()) {
+        let mut s = String::new();
+        let (k, p) = l.split_once(' ').unwrap_or(("0", ""));
+        match (f.get_mut((k == "1") as usize), eye::look(p, &c)) {
+            (Some(f), Ok(v)) => {
+                let _ = f.seek(std::io::SeekFrom::Start(0));
+                let mut at = 0;
+                for x in v {
+                    if f.write_all(&x.data).is_err() {
+                        break;
+                    }
+                    s += &format!(" {}:{}:{}:{at}", x.crtc, x.w, x.h);
+                    at += x.data.len()
+                }
+            }
+            (_, Err(e)) => eprintln!("{e}"),
+            _ => {}
         }
         println!("{}", if s.is_empty() { "none" } else { s.trim() });
         let _ = std::io::stdout().flush();
@@ -481,6 +511,9 @@ fn main() {
     }
     if a[1] == "grab" {
         return grab();
+    }
+    if a[1] == "eye" {
+        return eye(&a[2..].iter().filter_map(|x| x.parse().ok()).collect::<Vec<_>>());
     }
     if a[1] == "test" {
         let n = |k: usize, d| a.get(k).and_then(|x| x.parse().ok()).unwrap_or(d);

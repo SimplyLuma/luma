@@ -14,7 +14,7 @@ use bus::{Bus, V};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -67,8 +67,98 @@ struct Next {
     took: u128,
     curtain: Option<Child>,
     camera: Option<Child>,
+    eye: Option<Eye>,
     keyboards: Vec<fs::File>,
 }
+/// Looks at a desktop that is not on the screen yet (luma-curtain eye). Two files in turn: the one handed on last is never written over by the next picture.
+struct Eye {
+    c: Child,
+    f: [OwnedFd; 2],
+    k: usize,
+}
+impl Eye {
+    fn open(uid: u32) -> Option<Eye> {
+        let f = [0, 1].map(|_| unsafe { libc::memfd_create(c"desktop".as_ptr(), libc::MFD_CLOEXEC) });
+        if f.iter().any(|f| *f < 0) {
+            return None;
+        }
+        let mut c = Command::new(format!("{LIB}/curtain"));
+        c.args(["eye", &f[0].to_string(), &f[1].to_string()]).uid(uid).gid(uid).stdin(Stdio::piped()).stdout(Stdio::piped());
+        unsafe {
+            c.pre_exec(move || {
+                for x in f {
+                    libc::fcntl(x, libc::F_SETFD, 0);
+                }
+                Ok(())
+            })
+        };
+        let f = f.map(|f| unsafe { OwnedFd::from_raw_fd(f) });
+        c.spawn().map_err(|e| eprintln!("eye: {e}")).ok().map(|c| Eye { c, f, k: 1 })
+    }
+    /// CRTC:W:H:OFFSET for each screen, and the file.
+    fn look(&mut self, sock: &str) -> Option<(String, &OwnedFd)> {
+        self.k = 1 - self.k;
+        self.c.stdin.as_mut()?.write_all(format!("{} {sock}\n", self.k).as_bytes()).ok()?;
+        let l = line_of(&mut self.c, 1200)?;
+        (l != "none").then(|| (l, &self.f[self.k]))
+    }
+}
+impl Drop for Eye {
+    fn drop(&mut self) {
+        let _ = self.c.kill();
+        let _ = self.c.wait();
+    }
+}
+/// The next line such a helper says, "ready" left out.
+fn line_of(c: &mut Child, ms: i32) -> Option<String> {
+    let o = c.stdout.as_mut()?;
+    let mut b: Vec<u8> = vec![];
+    let t = Instant::now();
+    loop {
+        let s = String::from_utf8_lossy(&b).to_string();
+        if let Some(l) = s.split_inclusive('\n').find(|l| l.ends_with('\n') && *l != "ready\n") {
+            return Some(l.trim().to_string());
+        }
+        let mut p = libc::pollfd { fd: o.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let left = ms - t.elapsed().as_millis() as i32;
+        if left <= 0 || unsafe { libc::poll(&mut p, 1, left) } < 1 {
+            eprintln!("no picture in time");
+            return None;
+        }
+        let mut x = [0u8; 4096];
+        let n = o.read(&mut x).ok()?;
+        if n == 0 {
+            return None;
+        }
+        b.extend_from_slice(&x[..n])
+    }
+}
+/// The gallery a change was asked in: how to tell it something, and which of the hold's apps it is.
+struct Asker {
+    s: UnixStream,
+    id: u64,
+    pid: i32,
+    app: Option<String>,
+    grows: bool,
+}
+impl Asker {
+    fn say_with(&mut self, m: &str, f: &OwnedFd) {
+        let mut c = Conn::new(match self.s.try_clone() {
+            Ok(s) => s.into(),
+            Err(_) => return,
+        });
+        c.push(
+            format!("{m}\n").into_bytes(),
+            vec![Rc::new(match f.try_clone() {
+                Ok(f) => f,
+                Err(_) => return,
+            })],
+        );
+        c.flush()
+    }
+}
+/// The connections whose gallery has said that its card fills the screen, or that are gone.
+static GROWN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(vec![]);
 struct Ending {
     name: String,
     group: Option<String>,
@@ -98,7 +188,7 @@ struct Seat {
     seen: BTreeMap<String, Vec<Win>>,
     last: String,
     gave: Option<String>,
-    asker: Option<(UnixStream, i32)>,
+    asker: Option<Asker>,
 }
 enum Msg {
     Ask(String, UnixStream, u64, u32),
@@ -315,6 +405,8 @@ impl Lock {
 const STAY: Duration = Duration::from_secs(60); // a desktop started ahead waits this long for a click
 const AFTER: Duration = Duration::from_millis(1000); // the dissolve is over
 const SETTLE: Duration = Duration::from_millis(450); // from the click on: by then the picture before dissolves, even when a slow window is still at it
+const CALM: Duration = Duration::from_millis(900); // the same behind a card that moves: a little more, so that nothing jumps afterwards
+const GROW: Duration = Duration::from_millis(1500); // a card that has not filled the screen by then is not waited for
 const DWELL: Duration = Duration::from_millis(120); // passing over a card is no interest
 fn conf(name: &str) -> Res<BTreeMap<String, String>> {
     let d = desktops().join(name);
@@ -327,6 +419,20 @@ fn conf(name: &str) -> Res<BTreeMap<String, String>> {
         .filter_map(|l| l.split_once(' '))
         .map(|(a, b)| (a.into(), b.trim().into()))
         .collect())
+}
+/// It is on this computer: known here, and its compositor is installed.
+fn here(name: &str) -> bool {
+    !name.contains('/') && conf(name).ok().and_then(|c| c.get("compositor").map(|p| Path::new(p).exists())).unwrap_or(false)
+}
+/// The desktop to sign in to next time.
+fn note_last(uid: u32, name: &str) {
+    let d = Path::new("/var/lib/luma-hold");
+    if d.exists() {
+        let (p, n) = (d.join(format!("{uid}.desktop")), d.join(format!("{uid}.new")));
+        if fs::write(&n, format!("{name}\n")).and_then(|_| fs::rename(&n, &p)).is_err() {
+            eprintln!("the desktop used last can't be noted")
+        }
+    }
 }
 fn group(name: &str) -> Option<String> {
     fs::read_to_string(desktops().join(name).join("conf")).ok()?.lines().find_map(|l| l.strip_prefix("group ").map(String::from))
@@ -749,7 +855,7 @@ impl Seat {
             self.leave("not needed");
             return Ok("here".into());
         }
-        if !desktops().join(name).join("conf").exists() || name.contains('/') {
+        if !here(name) {
             return Err(format!("no desktop {name}"));
         }
         if let Some(n) = self.next.as_mut().filter(|n| n.d.name == name) {
@@ -847,6 +953,7 @@ impl Seat {
             took: 0,
             curtain: None,
             camera: if first { None } else { Seat::camera() },
+            eye: if first { None } else { Eye::open(self.uid) },
             keyboards: if first { vec![] } else { Keys::open() },
         });
         Ok(())
@@ -979,6 +1086,9 @@ impl Seat {
         if self.cur.as_ref().map(|o| o.name == name).unwrap_or(false) {
             return Err(format!("{name} is already there"));
         }
+        if !here(name) {
+            return Err(format!("no desktop {name}"));
+        }
         self.afterwards(true);
         let was = self.cur.as_ref().map(|o| self.lock_of(o));
         let lock = move || was.as_ref().map(|l| l.maybe()).unwrap_or(false);
@@ -1025,8 +1135,7 @@ impl Seat {
             return Err(format!("{name}: {w}"));
         }
         let old = self.cur.take();
-        let Next { mut d, lent, mut curtain, mut camera, keyboards, .. } = self.next.take().unwrap();
-        let shell = d.conf.get("helper").map(|h| h == "shell") == Some(true);
+        let Next { mut d, lent, mut curtain, mut camera, mut eye, keyboards, .. } = self.next.take().unwrap();
         if old.is_none() {
             self.environment(&d, None);
         }
@@ -1045,7 +1154,14 @@ impl Seat {
             mark!("places")
         }
         // the last picture goes over everything in the new desktop, and that one takes the screen at once: it wakes up while the apps move in under the picture
-        if old.is_some() {
+        // a gallery that grows its card into the next desktop covers the screen itself until that one is there: no last picture, no curtain
+        let grows = old.is_some() && self.asker.as_ref().map(|a| a.grows).unwrap_or(false);
+        if grows {
+            for mut c in [curtain.take(), camera.take()].into_iter().flatten() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        } else if old.is_some() {
             let pic = self.grab(camera.as_mut());
             if let Some(p) = pic {
                 mark!("picture");
@@ -1063,15 +1179,22 @@ impl Seat {
                 vt_to(d.vt)
             }
         }
-        let teller: Option<(UnixStream, i32)> = self.asker.take();
-        let asker = teller.as_ref().map(|a| a.1);
+        let mut teller = self.asker.take();
+        let asker = teller.as_ref().map(|a| {
+            let who = a.app.as_ref().map(|n| format!("app:{n}")).unwrap_or(a.pid.to_string());
+            if grows {
+                format!(" staying={who}")
+            } else {
+                format!(" without={}", a.pid)
+            }
+        });
         let moved = hold(
             self.uid,
             &format!(
                 "swap {}{}{}{}{} together",
                 d.sock,
                 if self.shares(&d) { " largest" } else { "" },
-                asker.map(|p| format!(" without={p}")).unwrap_or_default(),
+                asker.as_deref().unwrap_or(""),
                 if keys.is_some() { " keys" } else { "" },
                 if old.as_ref().map(|o| o.conf.contains_key("tiles")).unwrap_or(false) { " tiles" } else { "" }
             ),
@@ -1095,7 +1218,8 @@ impl Seat {
                     }
                     self.tell_parts(&[o]);
                     self.environment(o, None);
-                    let _ = hold(self.uid, &format!("swap {}", o.sock), None, 6000);
+                    let _ =
+                        hold(self.uid, &format!("swap {}{}", o.sock, if grows { asker.as_deref().unwrap_or("") } else { "" }), None, 6000);
                 } // the apps had begun to move
                 drop(keys);
                 self.end(d);
@@ -1103,8 +1227,8 @@ impl Seat {
                 return Err(format!("{name}: {e}"));
             }
         };
-        if let Some((mut s, _)) = teller {
-            say(&mut s, "moving")
+        if let Some(a) = teller.as_mut().filter(|_| !grows) {
+            say(&mut a.s, "moving")
         } // its window is in no desktop any more: it can close unseen
         mark!("apps");
         d.session = self.scope(&d);
@@ -1126,7 +1250,8 @@ impl Seat {
                     }
                     self.tell_parts(&[o]);
                     self.environment(o, None);
-                    let _ = hold(self.uid, &format!("swap {}", o.sock), None, 6000);
+                    let _ =
+                        hold(self.uid, &format!("swap {}{}", o.sock, if grows { asker.as_deref().unwrap_or("") } else { "" }), None, 6000);
                 }
                 drop(keys);
                 self.end(d);
@@ -1139,13 +1264,13 @@ impl Seat {
         if old.is_some() {
             self.place(&d, old.as_ref(), used.as_ref());
             mark!("placed");
-            if vt_now() != d.vt {
+            if !grows && vt_now() != d.vt {
                 self.before = pictures();
                 vt_to(d.vt)
             } // one that took the screen late: the desktop before went on drawing until here
               // under the picture the windows draw themselves in their new sizes; one that takes too long is seen doing it
             let t = Instant::now();
-            let most = (from + SETTLE).max(t + Duration::from_millis(120));
+            let most = (from + if grows { CALM } else { SETTLE }).max(t + Duration::from_millis(120));
             let mut q = String::new();
             while Instant::now() < most {
                 q = hold(self.uid, "behind", None, 500).unwrap_or_default();
@@ -1160,6 +1285,29 @@ impl Seat {
             }
             mark!("settled")
         }
+        // the card gets the picture of the desktop as it is now and grows; what still moves in it meanwhile comes with the next picture
+        if let Some(a) = teller.as_mut().filter(|_| grows) {
+            let sock = format!("{}/{name}.eye", self.dir());
+            let t = Instant::now();
+            let mut n = 0;
+            while t.elapsed() < GROW && !GROWN.lock().unwrap().contains(&a.id) {
+                match eye.as_mut().and_then(|e| e.look(&sock)) {
+                    Some((l, f)) => a.say_with(&format!("picture {l}"), f),
+                    None if n == 0 => say(&mut a.s, "picture none"),
+                    None => {}
+                }
+                if n == 0 {
+                    mark!("growing")
+                }
+                n += 1;
+                let next = Instant::now() + Duration::from_millis(90);
+                while Instant::now() < next && !GROWN.lock().unwrap().contains(&a.id) {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+            }
+            mark!("grown")
+        }
+        drop(eye);
         if vt_now() != d.vt {
             if old.is_some() {
                 self.before = pictures()
@@ -1171,6 +1319,9 @@ impl Seat {
             }
         }
         mark!("shown");
+        if let Some(a) = teller.as_mut().filter(|_| grows) {
+            say(&mut a.s, "shown")
+        }
         // KWin looks at keyboard and mouse only once, and hidden it may not open them: they are announced to it again
         if old.is_some() && d.conf.contains_key("devices") {
             let _ = run(Command::new("udevadm").args(["trigger", "--action=add", "--subsystem-match=input", "--sysname-match=event*"]));
@@ -1180,7 +1331,7 @@ impl Seat {
             if let Some(i) = &mut c.stdin {
                 let _ = i.write_all(b"go\n");
             }
-        } else {
+        } else if !grows {
             self.shell(name, "Go", &[]);
         }
         let over = match d.conf.get("helper").map(|h| h.as_str()) {
@@ -1245,6 +1396,7 @@ impl Seat {
         }
         inh.stop();
         self.cur = Some(d);
+        note_last(self.uid, name);
         let first = old.is_none();
         self.rest_at = Some((Instant::now() + if first { Duration::ZERO } else { AFTER }, old));
         if first {
@@ -1383,27 +1535,7 @@ impl Seat {
         let _ = fs::remove_file(&pic);
         let c = c?;
         c.stdin.as_mut()?.write_all(format!("{pic}\n").as_bytes()).ok()?;
-        let o = c.stdout.as_mut()?;
-        let mut b: Vec<u8> = vec![];
-        let t = Instant::now();
-        let l = loop {
-            let s = String::from_utf8_lossy(&b).to_string();
-            if let Some(l) = s.split_inclusive('\n').find(|l| l.ends_with('\n') && *l != "ready\n") {
-                break l.trim().to_string();
-            }
-            let mut p = libc::pollfd { fd: o.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            let left = 1200 - t.elapsed().as_millis() as i32;
-            if left <= 0 || unsafe { libc::poll(&mut p, 1, left) } < 1 {
-                eprintln!("no last picture in time");
-                return None;
-            }
-            let mut x = [0u8; 4096];
-            let n = o.read(&mut x).ok()?;
-            if n == 0 {
-                return None;
-            }
-            b.extend_from_slice(&x[..n])
-        };
+        let l = line_of(c, 1200)?;
         if l == "none" {
             return None;
         }
@@ -1473,7 +1605,7 @@ impl Seat {
     }
     /// The window with the keyboard, as the hold knows it: no desktop has to be asked, and it is right in those that tell nothing.
     fn in_use(&self) -> Option<(String, String)> {
-        hold(self.uid, &format!("focus {}", self.asker.as_ref().map(|a| a.1).unwrap_or(0)), None, 1000)
+        hold(self.uid, &format!("focus {}", self.asker.as_ref().map(|a| a.pid).unwrap_or(0)), None, 1000)
             .ok()?
             .lines()
             .next()?
@@ -1603,7 +1735,7 @@ impl Keys {
             let mut b = [0u8; 96];
             let mono: i32 = libc::CLOCK_MONOTONIC;
             unsafe {
-                libc::ioctl(f.as_raw_fd(), 0x8060_4521, b.as_mut_ptr());
+                libc::ioctl(f.as_raw_fd(), 0x8060_4521u32 as _, b.as_mut_ptr());
                 if b[30 / 8] >> (30 % 8) & 1 == 0 || b[57 / 8] >> (57 % 8) & 1 == 0 {
                     continue;
                 }
@@ -1948,7 +2080,12 @@ fn main() {
                 loop {
                     let mut line = String::new();
                     if (&mut r).take(4096).read_line(&mut line).unwrap_or(0) == 0 {
+                        GROWN.lock().unwrap().push(id);
                         break;
+                    }
+                    if line.trim() == "grown" {
+                        GROWN.lock().unwrap().push(id);
+                        continue;
                     }
                     let Ok(c) = s.try_clone() else { break };
                     leader |= line.starts_with("login ");
@@ -2069,10 +2206,17 @@ fn main() {
                     ("login", Some(_)) => say(&mut s, "error someone is signed in"),
                     ("to", Some(n)) if uid == n.uid || uid == 0 => {
                         // "to NAME closing": a gallery that is told when the last picture is taken, and closes then; the keyboard is for the window before it
-                        let (b, closing) = b.split_once(' ').map(|(b, c)| (b, c == "closing")).unwrap_or((b, false));
-                        n.asker = if closing {
+                        // "to NAME growing [APP]": one that stays on the screen. It gets the picture of the next desktop ("picture SCREEN:W:H:OFFSET .." with a file, more
+                        // than once), says "grown" when its card fills the screen, and hears "shown" when that desktop is there. APP: the name of its windows, when
+                        // somebody else made the connection for it.
+                        let mut w = b.split(' ');
+                        let b = w.next().unwrap_or("");
+                        let how = w.next().unwrap_or("");
+                        let app = w.next().map(String::from);
+                        GROWN.lock().unwrap().clear();
+                        n.asker = if how == "closing" || how == "growing" {
                             let pid = peer(&s).0;
-                            s.try_clone().ok().map(|s| (s, pid))
+                            s.try_clone().ok().map(|s| Asker { s, id, pid, app, grows: how == "growing" })
                         } else {
                             None
                         };
@@ -2088,14 +2232,27 @@ fn main() {
                         )
                     }
                     ("look", Some(n)) if uid == n.uid || uid == 0 => {
+                        // "later": it is not started ahead; the change itself works all the same, so this is no "error" of one
                         let r = n.look(b, id);
                         say(
                             &mut s,
                             &match r {
                                 Ok(x) => x,
-                                Err(e) => format!("error {e}"),
+                                Err(e) => format!("later {e}"),
                             },
                         )
+                    }
+                    // the desktop in use, and those that are known here (Mods says which of them are installed)
+                    ("now", Some(n)) if uid == n.uid || uid == 0 => {
+                        let mut l: Vec<String> = fs::read_dir(desktops())
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .filter_map(|e| e.file_name().into_string().ok())
+                            .filter(|d| conf(d).is_ok())
+                            .collect();
+                        l.sort();
+                        say(&mut s, &format!("now {} {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or("none"), l.join(" ")))
                     }
                     ("leave", Some(n)) if uid == n.uid || uid == 0 => {
                         n.leave("changed their mind");
@@ -2176,6 +2333,9 @@ fn main() {
                         n.fails.retain(|t| t.elapsed().as_secs() < 60);
                         n.fails.push(Instant::now());
                         eprintln!("{} ended ({how:?}), sign-out {out}, locked {}", d.name, n.locked);
+                        if !out && n.fails.len() > 3 {
+                            note_last(n.uid, "prairie") // falls again and again: not the one to sign in to
+                        }
                         let r = if out || n.fails.len() > 3 { Err("over".into()) } else { n.back(&d.name) };
                         eprintln!("again: {r:?}");
                         if r.is_err() {
