@@ -149,6 +149,11 @@ cp -a "$rpmdb"/rpmdb.sqlite* "$base_db/"
   fail 'the rpm-ostree base database does not list the image packages'
 rm -f "$rpmdb/.rpm.lock"
 
+# No SQLite in the image leaves the folder of its journal unsynced: after a
+# power cut on btrfs a deleted journal could come back (patches/sqlite).
+python3 "$src/scripts/os/lib/sqlite_dirsync.py" --root /usr --expect 1 ||
+  fail 'the image carries a SQLite that can lose data in a power cut'
+
 # OSTree normalizes /usr timestamps. The packages' timestamp-based Python caches
 # otherwise become invalid and every program compiles its modules again at
 # every start from the immutable filesystem.
