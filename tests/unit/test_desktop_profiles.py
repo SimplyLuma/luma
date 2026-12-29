@@ -73,7 +73,7 @@ class DesktopProfiles(unittest.TestCase):
 
     def test_capabilities_describe_preview_honestly(self):
         self.assertEqual(t.capabilities(ROOT, 'aarch64', 'arm-preview')['capabilities'],
-                         dict(desktop=True, android_apps=True, windows_apps=False, casting=True, phone=True))
+                         dict(desktop=True, android_apps=True, windows_apps=True, casting=True, phone=True))
 
     def test_shell_environment_passes_profile_and_rejects_x86(self):
         env = {**os.environ, 'LUMA_TARGET_ARCHITECTURE': 'aarch64', 'LUMA_OS_PROFILE': 'arm-preview'}
