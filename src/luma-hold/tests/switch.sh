@@ -16,7 +16,8 @@ is "$(s)" usual                                                             # no
 printf '#!/bin/sh\necho error no\n' > "$L/swapd"; chmod +x "$L/swapd"; is "$(s)" usual; [ ! -e "$HOME/.local/state/luma-hold-failed" ] # no other desktop here: nothing is tried
 cp "$T/bin/prairie" "$T/bin/kde"; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual  # does not start
 printf '#!/bin/sh\necho ok\n' > "$L/swapd"; is "$(s)" usual                  # twice: not tried again
-rm "$HOME/.local/state/luma-hold-failed"; is "$(s)" ok                       # works
+sleep 0.05; h on "$(id -u):kde" >/dev/null; is "$(s)" ok; [ ! -e "$HOME/.local/state/luma-hold-failed" ] # chosen again in Mods: tried again, and works
+is "$(s)" ok                       # works
 printf '#!/bin/sh\necho "$2" >> "%s"\n[ "$2" = prairie ] && echo ok || echo error\n' "$T/tried" > "$L/swapd"; echo kde > "$T/var/lib/luma-hold/$(id -u).desktop"
 is "$(s | tail -1)" ok; is "$(tr '\n' ' ' < "$T/tried")" "kde prairie "       # the one used last, then Prairie, both on the hold
 echo "switch: good"

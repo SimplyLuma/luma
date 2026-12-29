@@ -46,6 +46,7 @@ struct Desk {
 #[derive(Clone)]
 struct Who {
     uid: u32,
+    gid: u32,
     user: String,
     home: String,
     rt: String,
@@ -77,13 +78,13 @@ struct Eye {
     k: usize,
 }
 impl Eye {
-    fn open(uid: u32) -> Option<Eye> {
+    fn open(uid: u32, gid: u32) -> Option<Eye> {
         let f = [0, 1].map(|_| unsafe { libc::memfd_create(c"desktop".as_ptr(), libc::MFD_CLOEXEC) });
         if f.iter().any(|f| *f < 0) {
             return None;
         }
         let mut c = Command::new(format!("{LIB}/curtain"));
-        c.args(["eye", &f[0].to_string(), &f[1].to_string()]).uid(uid).gid(uid).stdin(Stdio::piped()).stdout(Stdio::piped());
+        c.args(["eye", &f[0].to_string(), &f[1].to_string()]).uid(uid).gid(gid).stdin(Stdio::piped()).stdout(Stdio::piped());
         unsafe {
             c.pre_exec(move || {
                 for x in f {
@@ -178,6 +179,7 @@ struct Seat {
     before: Vec<(u32, u32)>,
     tx: Sender<Msg>,
     leader: UnixStream,
+    leader_id: u64,
     names: Vec<(String, String)>,
     ours: Vec<u64>,
     x11: bool,
@@ -193,7 +195,7 @@ struct Seat {
 enum Msg {
     Ask(String, UnixStream, u64, u32),
     Left(u64),
-    LeaderGone,
+    LeaderGone(u64),
     DesktopGone(String, Option<i32>),
     Ended,
     HoldGone(u32),
@@ -217,6 +219,106 @@ fn peer(s: &UnixStream) -> (i32, u32) {
     (c.pid, c.uid)
 }
 /// How a program ended, from its pidfd (the kernel tells it once somebody has collected the program, since 6.15): the status as wait() gives it.
+/// While it lives this thread touches files with the person's rights and no others: what lies below /run/user or in their home is theirs, links included.
+struct AsPerson;
+impl AsPerson {
+    fn new(uid: u32, gid: u32) -> AsPerson {
+        unsafe {
+            libc::setfsgid(gid);
+            libc::setfsuid(uid)
+        };
+        AsPerson
+    }
+}
+impl Drop for AsPerson {
+    fn drop(&mut self) {
+        unsafe {
+            libc::setfsuid(libc::geteuid());
+            libc::setfsgid(libc::getegid())
+        };
+    }
+}
+struct Proc {
+    pid: i32,
+    parent: i32,
+    session: i32,
+    exe: String,
+}
+impl Proc {
+    fn of(pid: i32) -> Option<Proc> {
+        let s = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let v: Vec<&str> = s.rsplit_once(')')?.1.split_whitespace().collect();
+        let exe = fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(Proc { pid, parent: v.get(1)?.parse().ok()?, session: v.get(3)?.parse().ok()?, exe })
+    }
+}
+/// Who has windows, from the hold's own list: "ID pid=PID NAME .." and "win ID ..".
+fn owners(status: &str, which: impl Fn(&str) -> bool) -> Vec<i32> {
+    let mut ids = BTreeMap::new();
+    for l in status.lines() {
+        let v: Vec<&str> = l.split_whitespace().collect();
+        if let [id, pid, name, ..] = v[..] {
+            if let Some(p) = pid.strip_prefix("pid=").and_then(|p| p.parse::<i32>().ok()).filter(|_| which(name)) {
+                ids.insert(id.to_string(), p);
+            }
+        }
+    }
+    let mut l: Vec<i32> =
+        status.lines().filter_map(|l| l.strip_prefix("win ")?.split_whitespace().next()).filter_map(|id| ids.get(id).copied()).collect();
+    l.sort();
+    l.dedup();
+    l
+}
+/// The programs among these that talk to the X server.
+fn x11_apps(l: &[Proc]) -> Vec<i32> {
+    let ss = run(Command::new("ss").args(["-xnH"])).unwrap_or_default();
+    // the server's end carries the name; the number behind it is the app's end
+    let ends: Vec<String> = ss
+        .lines()
+        .filter(|l| l.contains(".X11-unix/X"))
+        .filter_map(|l| l.split_whitespace().rev().find(|w| w.bytes().all(|b| b.is_ascii_digit())).map(|n| format!("socket:[{n}]")))
+        .collect();
+    l.iter()
+        .filter(|p| {
+            fs::read_dir(format!("/proc/{}/fd", p.pid))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| fs::read_link(e.path()).ok())
+                .any(|x| ends.iter().any(|e| Path::new(e) == x))
+        })
+        .map(|p| p.pid)
+        .collect()
+}
+/// For each program with a window: the one the desktop started for it (a shell script, a terminal), first, and all that one has started since.
+fn families(l: &[Proc], with: &[i32], main: i32, own: &dyn Fn(&str) -> bool) -> Vec<Vec<i32>> {
+    let of = |p: i32| l.iter().find(|x| x.pid == p);
+    let mut r: Vec<Vec<i32>> = vec![];
+    for p in with.iter().filter_map(|p| of(*p)).filter(|p| !own(&p.exe) && p.pid != main) {
+        let mut top = p;
+        while let Some(u) = of(top.parent).filter(|u| !own(&u.exe) && u.pid != main && u.pid != top.pid) {
+            top = u
+        }
+        if r.iter().any(|g| g.contains(&top.pid)) {
+            continue;
+        }
+        let mut g = vec![top.pid];
+        loop {
+            let s: Vec<i32> = g.iter().filter_map(|p| of(*p)).filter(|p| p.session == p.pid).map(|p| p.pid).collect();
+            let more: Vec<i32> = l
+                .iter()
+                .filter(|x| !g.contains(&x.pid) && x.pid != main && !own(&x.exe) && (g.contains(&x.parent) || s.contains(&x.session)))
+                .map(|x| x.pid)
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            g.extend(more)
+        }
+        r.push(g)
+    }
+    r
+}
 fn exit_code(fd: i32) -> Option<i32> {
     for _ in 0..200 {
         let mut b = [0u8; 64];
@@ -499,7 +601,7 @@ impl std::ops::Deref for Seat {
 impl Who {
     fn as_user(&self, c: &str) -> Command {
         let mut x = Command::new("bash");
-        x.args(["-c", c]).uid(self.uid).gid(self.uid).current_dir(&self.home).env_clear().envs([
+        x.args(["-c", c]).uid(self.uid).gid(self.gid).current_dir(&self.home).env_clear().envs([
             ("PATH", "/usr/local/bin:/usr/bin"),
             ("HOME", &self.home),
             ("USER", &self.user),
@@ -513,15 +615,70 @@ impl Who {
     fn dir(&self) -> String {
         format!("{}/luma-hold", self.rt)
     }
+    fn theirs(&self) -> AsPerson {
+        AsPerson::new(self.uid, self.gid)
+    }
+    /// Its folder for sockets and notes, made by the person and nobody's link to somewhere else.
+    fn own_dir(&self) -> Res<()> {
+        let _me = self.theirs();
+        let p = self.dir();
+        let _ = fs::create_dir(&p);
+        let m = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+        if !m.is_dir() || m.uid() != self.uid {
+            return Err(format!("{p} is not a folder of this person"));
+        }
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
+    }
+    /// An app that the desktop started as a child of its own (Hyprland's and COSMIC's key bindings, a terminal in autostart) lives in the desktop's login session
+    /// and would end with it. Everything with a window goes, with the programs it started, into a scope of the person's own, as apps opened elsewhere have.
+    /// False: something could not be moved.
+    fn keep(&self, d: &Desk, session: &str, own: &dyn Fn(&str) -> bool) -> bool {
+        let in_group = |g: String| -> Vec<i32> {
+            fs::read_to_string(format!("/sys/fs/cgroup/{g}/cgroup.procs")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect()
+        };
+        let there = || {
+            let mut v = in_group(format!("system.slice/{}.service", d.unit));
+            if !session.is_empty() {
+                v.extend(in_group(format!("user.slice/user-{}.slice/session-{session}.scope", self.uid)))
+            }
+            v
+        };
+        let l: Vec<Proc> = there().into_iter().filter_map(Proc::of).collect();
+        let status = hold(self.uid, "status", None, 1000).unwrap_or_default();
+        let mut with = owners(&status, |_| true);
+        if !owners(&status, |c| c.starts_with("xwayland-satell")).is_empty() {
+            with.extend(x11_apps(&l))
+        }
+        let main = run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"])).unwrap_or_default().trim().parse().unwrap_or(0);
+        let mut all = vec![];
+        for g in families(&l, &with, main, own) {
+            let name = format!("app-luma-kept-{}.scope", g[0]);
+            let c = format!(
+                "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' {name} fail 1 PIDs au {} {} 0",
+                g.len(),
+                g.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" ")
+            );
+            match run(&mut self.as_user(&c)) {
+                Ok(_) => eprintln!("{name}: {} of {} goes on", g.len(), d.name),
+                Err(e) => eprintln!("{name}: {e}"),
+            }
+            all.extend(g)
+        }
+        let t = Instant::now();
+        while !all.is_empty() && t.elapsed().as_millis() < 1500 {
+            let left = there();
+            all.retain(|p| left.contains(p));
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        if !all.is_empty() {
+            eprintln!("{}: {all:?} could not be moved: its session stays open for them", d.name)
+        }
+        all.is_empty()
+    }
     /// Everything a desktop started ends with it.
     fn finish(&self, d: &Desk) {
         let p = desktops().join(&d.name).join("end");
         let s = if d.session.is_empty() { self.scope(d) } else { d.session.clone() };
-        let _ = run(Command::new("systemctl").args(["stop", &d.unit]));
-        // what the desktop started lives in its login session, not in the unit; apps have scopes of their own
-        if !s.is_empty() {
-            let _ = run(Command::new("loginctl").args(["terminate-session", &s]));
-        }
         // the desktop's own programs that placed themselves elsewhere (cosmic-session puts each into a scope of the person's)
         let mut l: Vec<String> = d.conf.get("shell").map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
         l.extend(d.conf.get("compositor").cloned());
@@ -529,6 +686,24 @@ impl Who {
             l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e))
                 && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
         };
+        let kept = self.keep(d, &s, &own);
+        if kept {
+            let _ = run(Command::new("systemctl").args(["stop", &d.unit]));
+        }
+        // what the desktop started lives in its login session, not in the unit; apps have scopes of their own
+        if kept && !s.is_empty() {
+            let _ = run(Command::new("loginctl").args(["terminate-session", &s]));
+            // what doesn't go when it is told (the X server of its own that Hyprland leaves behind) would keep the session open, and the next sign-in waiting
+            let g = format!("/sys/fs/cgroup/user.slice/user-{}.slice/session-{s}.scope/cgroup.procs", self.uid);
+            let left = || fs::read_to_string(&g).map(|l| !l.trim().is_empty()).unwrap_or(false);
+            let t = Instant::now();
+            while left() && t.elapsed().as_millis() < 1500 {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            if left() {
+                let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &format!("session-{s}.scope")]));
+            }
+        }
         for sig in [libc::SIGTERM, libc::SIGKILL] {
             let mut n = 0;
             for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
@@ -555,6 +730,7 @@ impl Who {
                 eprintln!("end {}: {e}", d.name)
             }
         }
+        let _me = self.theirs();
         let _ = fs::remove_file(&d.sock);
         let _ = fs::remove_file(format!("{}.lock", d.sock));
     }
@@ -568,12 +744,15 @@ impl Seat {
     /// A socket the apps find under `name`; whoever connects reaches the hold.
     fn offer(&mut self, name: &str, desk: &str) -> Res<()> {
         let (p, t) = (format!("{}/{name}", self.rt), format!("{}/new", self.dir()));
-        let _ = fs::remove_file(&t);
-        let l = UnixListener::bind(&t).map_err(|e| e.to_string())?;
-        fs::set_permissions(&t, fs::Permissions::from_mode(0o700)).ok();
-        std::os::unix::fs::chown(&t, Some(self.uid), Some(self.uid)).map_err(|e| e.to_string())?;
-        fs::rename(&t, &p).map_err(|e| e.to_string())?;
-        self.ours.extend(fs::metadata(&p).map(|m| m.ino()));
+        let (l, ino) = {
+            let _me = self.theirs();
+            let _ = fs::remove_file(&t);
+            let l = UnixListener::bind(&t).map_err(|e| e.to_string())?;
+            fs::set_permissions(&t, fs::Permissions::from_mode(0o700)).ok();
+            fs::rename(&t, &p).map_err(|e| e.to_string())?;
+            (l, fs::symlink_metadata(&p).map(|m| m.ino()))
+        };
+        self.ours.extend(ino);
         self.names.retain(|n| n.0 != name);
         self.names.push((name.into(), desk.into()));
         hold(self.uid, &format!("listen {desk}"), Some(OwnedFd::from(l)), 2000).map(|_| ())
@@ -616,8 +795,11 @@ impl Seat {
             if fs::read_link(format!("/proc/{pid}/exe")).ok()? != Path::new(exe) {
                 continue;
             }
-            fs::rename(&p, dst).ok()?;
-            let _ = fs::rename(p.with_extension("lock"), format!("{dst}.lock"));
+            {
+                let _me = self.theirs();
+                fs::rename(&p, dst).ok()?;
+                let _ = fs::rename(p.with_extension("lock"), format!("{dst}.lock"));
+            }
             if let Err(e) = self.offer(&n, dst) {
                 eprintln!("adopt {n}: {e}");
                 return None;
@@ -651,7 +833,11 @@ impl Seat {
             l.retain(|y| !y.starts_with(&k));
             l.push(e.clone())
         } // what the desktop said about itself
-        for x in fs::read_to_string(format!("{}/{d}.env", self.dir())).unwrap_or_default().lines() {
+        let said = {
+            let _me = self.theirs();
+            fs::read_to_string(format!("{}/{d}.env", self.dir())).unwrap_or_default()
+        };
+        for x in said.lines() {
             if let Some((k, _)) = x.split_once('=') {
                 l.retain(|y| !y.starts_with(&format!("{k}=")));
                 l.push(x.into())
@@ -683,8 +869,11 @@ impl Seat {
         self.count += 1;
         let unit = format!("luma-desktop-{}-{name}-{}", self.uid, self.count); // never the same name twice: news of an old one must not hit a new one
         let sock = format!("{}/{name}", self.dir());
-        let _ = fs::remove_file(&sock);
-        let _ = fs::remove_file(format!("{sock}.told"));
+        {
+            let _me = self.theirs();
+            let _ = fs::remove_file(&sock);
+            let _ = fs::remove_file(format!("{sock}.told"));
+        }
         let _ = fs::remove_file(format!("/run/luma-swap/{unit}.log"));
         tty_ioctl(vt, 0x4B3A, 1); // no text console may show on the way
         let _ = run(Command::new("systemctl").args(["reset-failed", &unit]));
@@ -886,7 +1075,10 @@ impl Seat {
             }
             self.cur = Some(o);
         }
-        let _ = fs::remove_file(format!("{}/{}.told", self.dir(), n.d.name));
+        {
+            let _me = self.theirs();
+            let _ = fs::remove_file(format!("{}/{}.told", self.dir(), n.d.name));
+        }
         for mut c in [n.curtain, n.camera].into_iter().flatten() {
             let _ = c.kill();
             let _ = c.wait();
@@ -904,6 +1096,24 @@ impl Seat {
     }
     fn lock_of(&self, d: &Desk) -> Lock {
         Lock { session: d.session.clone(), login: self.login.clone(), locker: d.conf.get("locker").cloned(), uid: self.uid }
+    }
+    /// The surroundings the person had before any desktop of ours: whatever session follows starts from those.
+    fn usual_environment(&self) {
+        let l: Vec<String> = self.base.iter().filter(|x| x.contains('=')).map(|x| format!("'{}'", x.replace('\'', "'\\''"))).collect();
+        if l.is_empty() {
+            return;
+        }
+        let c = "systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment";
+        let _ = run(&mut self.as_user(&format!("{c} {}", l.join(" "))));
+    }
+    /// Screen sharing, screenshots and file dialogs go through a service that asks once, when it starts, which desktop this is. It starts anew, but not
+    /// while one of its windows is open: the app behind it would wait for an answer that never comes.
+    fn portals(&self) {
+        let h = hold(self.uid, "status", None, 1000).unwrap_or_default();
+        if owners(&h, |c| c.starts_with("xdg-desktop-por")).is_empty() {
+            let mut c = self.as_user("systemctl --user try-restart --no-block xdg-desktop-portal.service");
+            std::thread::spawn(move || run(&mut c));
+        }
     }
     fn environment(&self, d: &Desk, address: Option<&str>) {
         self.setenv(
@@ -933,7 +1143,8 @@ impl Seat {
             }
         };
         self.tell_parts(&std::iter::once(&d).chain(&self.cur).collect::<Vec<_>>());
-        if self.cur.is_none() {
+        // behind a locked screen nobody sees it before it is locked too
+        if self.cur.is_none() && !self.locked {
             vt_to(vt)
         }
         let first = self.cur.is_none();
@@ -953,7 +1164,7 @@ impl Seat {
             took: 0,
             curtain: None,
             camera: if first { None } else { Seat::camera() },
-            eye: if first { None } else { Eye::open(self.uid) },
+            eye: if first { None } else { Eye::open(self.uid, self.gid) },
             keyboards: if first { vec![] } else { Keys::open() },
         });
         Ok(())
@@ -977,6 +1188,7 @@ impl Seat {
             if let (false, Some(p)) = (n.told, n.d.public.clone()) {
                 n.told = true;
                 self.environment(&n.d, Some(&p));
+                let _me = self.theirs();
                 let _ = fs::write(format!("{}/{}.told", self.dir(), n.d.name), "");
             } else if r && n.told {
                 n.ready = true
@@ -1059,7 +1271,7 @@ impl Seat {
             self.leave("nobody came");
             return;
         }
-        if n.whole && n.looked.elapsed().as_millis() > 900 {
+        if n.looked.elapsed().as_millis() > 900 {
             n.looked = Instant::now();
             let g = self.cur.as_ref().map(|o| self.lock_of(o).on()).unwrap_or(false);
             if g {
@@ -1259,6 +1471,9 @@ impl Seat {
                 return Err(format!("{name}: the screen could not be locked"));
             }
             self.locked = false;
+            if let Some(k) = keys.as_mut() {
+                k.cut()
+            }
             mark!("locked")
         }
         if old.is_some() {
@@ -1348,6 +1563,7 @@ impl Seat {
         // Hyprland and COSMIC run no script of ours: they are asked like a taskbar asks, when they have not done it by themselves
         let ask = used.filter(|_| !d.conf.contains_key("helper")).map(|(a, t)| (self.who.clone(), d.sock.clone(), a, t));
         if let Some(mut k) = keys {
+            let lock = self.lock_of(&d);
             std::thread::spawn(move || {
                 let t0 = Instant::now();
                 if let Some((who, sock, app, title)) = ask {
@@ -1357,17 +1573,25 @@ impl Seat {
                             break;
                         }
                         if let Err(e) =
-                            run(Command::new(format!("{LIB}/curtain")).args(["use", &sock, &app, &title]).uid(who.uid).gid(who.uid))
+                            run(Command::new(format!("{LIB}/curtain")).args(["use", &sock, &app, &title]).uid(who.uid).gid(who.gid))
                         {
                             eprintln!("{e}")
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_millis(1200).saturating_sub(t0.elapsed()));
+                while t0.elapsed().as_millis() < 1200 && k.on.load(SeqCst) {
+                    if lock.maybe() {
+                        k.cut()
+                    }
+                    std::thread::sleep(Duration::from_millis(30))
+                }
                 // not before the desktop has given the keyboard to the window in use: until then the keys would go elsewhere
                 let mut why = String::new();
                 let t = Instant::now();
-                while t.elapsed().as_millis() < 2500 && !agreed() {
+                while t.elapsed().as_millis() < 2500 && k.on.load(SeqCst) && !agreed() {
+                    if lock.maybe() {
+                        k.cut()
+                    }
                     if why.is_empty() {
                         why = hold(uid, "focus", None, 500).unwrap_or_default().lines().nth(2).unwrap_or("").to_string()
                     }
@@ -1448,7 +1672,8 @@ impl Seat {
             if d.conf.get("helper").map(|h| h == "shell") == Some(true) && self.gave.as_ref() == Some(&d.unit) {
                 self.shell(&d.name, "Reclaim", &[]);
             }
-            self.end(o)
+            self.end(o);
+            self.portals()
         } // names it gave back while it waited: it gets them as soon as the one before is gone
         let step = |n: &str| desktops().join(&d.name).join(n);
         if step("shown").exists() {
@@ -1494,7 +1719,10 @@ impl Seat {
         match d.conf.get("shares").map(|s| s.as_str()) {
             None => false,
             Some("always") => true,
-            Some(f) => fs::read_to_string(format!("{}/{f}", self.home)).map(|s| s.trim() == "true").unwrap_or(false),
+            Some(f) => {
+                let _me = self.theirs();
+                fs::read_to_string(format!("{}/{f}", self.home)).map(|s| s.trim() == "true").unwrap_or(false)
+            }
         }
     }
     fn settle_for(&mut self, name: &str) {
@@ -1531,7 +1759,7 @@ impl Seat {
     }
     /// What the screens show right now: a file and where in it each screen is.
     fn grab(&self, c: Option<&mut Child>) -> Option<(String, String)> {
-        let pic = format!("{}/last.raw", self.dir());
+        let pic = last_picture(self.uid); // written by root, so not where the person could have put a link
         let _ = fs::remove_file(&pic);
         let c = c?;
         c.stdin.as_mut()?.write_all(format!("{pic}\n").as_bytes()).ok()?;
@@ -1540,7 +1768,7 @@ impl Seat {
             return None;
         }
         fs::set_permissions(&pic, fs::Permissions::from_mode(0o600)).ok()?;
-        std::os::unix::fs::chown(&pic, Some(self.uid), Some(self.uid)).ok()?;
+        std::os::unix::fs::chown(&pic, Some(self.uid), Some(self.gid)).ok()?;
         Some((pic, l))
     }
     /// The program that shows the last picture: it takes its place in the new desktop early and waits for the picture. Ends by itself when nobody holds the other end.
@@ -1551,7 +1779,7 @@ impl Seat {
         Command::new(format!("{LIB}/curtain"))
             .arg(&d.sock)
             .uid(self.uid)
-            .gid(self.uid)
+            .gid(self.gid)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -1675,8 +1903,10 @@ impl Seat {
         } else {
             format!("LUMA{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
         };
-        fs::write(&f, format!("const out = s => print('{mark} ' + s); {js}\nout('END');")).ok()?;
-        std::os::unix::fs::chown(&f, Some(self.uid), Some(self.uid)).ok()?;
+        {
+            let _me = self.theirs();
+            fs::write(&f, format!("const out = s => print('{mark} ' + s); {js}\nout('END');")).ok()?;
+        }
         const S: &str = "org.kde.kwin.Scripting";
         let q = |p: &str, i: &str, m: &str, a: &[V]| self.bus(("org.kde.KWin", p, i, m), a);
         let n = match q("/Scripting", S, "loadScript", &[V::S(f), V::S(mark.clone())]) {
@@ -1777,6 +2007,10 @@ impl Keys {
                         }
                         for e in b[..n].chunks_exact(24) {
                             if let Some((t, k, x)) = key(e) {
+                                if for_the_desktop(k) && x == 1 && o.swap(false, SeqCst) {
+                                    over(uid, 0);
+                                    return;
+                                }
                                 let _ = s.write_all(format!("key {t} {k} {x}\n").as_bytes());
                             }
                         }
@@ -1788,17 +2022,29 @@ impl Keys {
     }
     /// First the moment from which on the desktop has the keyboard, then a little time for keys from before it, then the end.
     fn end(&mut self) {
-        if !self.on.load(std::sync::atomic::Ordering::SeqCst) {
-            return;
+        if self.on.load(SeqCst) {
+            over(self.uid, 120)
         }
-        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
-        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
-        let t = (t.tv_sec * 1000 + t.tv_nsec / 1_000_000) as u32;
-        let _ = hold(self.uid, &format!("keys-end {t}"), None, 1000);
-        std::thread::sleep(Duration::from_millis(120));
-        self.on.store(false, std::sync::atomic::Ordering::SeqCst);
-        let _ = hold(self.uid, &format!("keys-over {t}"), None, 1000);
+        self.on.store(false, SeqCst);
     }
+    /// At once, and what was read and not yet given is for nobody: the screen is locked.
+    fn cut(&mut self) {
+        if self.on.swap(false, SeqCst) {
+            over(self.uid, 0)
+        }
+    }
+}
+fn over(uid: u32, wait: u64) {
+    let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    let t = (t.tv_sec * 1000 + t.tv_nsec / 1_000_000) as u32;
+    let _ = hold(uid, &format!("keys-end {t}"), None, 1000);
+    std::thread::sleep(Duration::from_millis(wait));
+    let _ = hold(uid, &format!("keys-over {t}"), None, 1000);
+}
+/// Super (which locks the screen, opens the overview, starts apps) is never for the app: from it on the desktop has the keyboard, and a password typed next goes nowhere else.
+fn for_the_desktop(k: u16) -> bool {
+    matches!(k, 125 | 126)
 }
 impl Drop for Keys {
     fn drop(&mut self) {
@@ -1829,7 +2075,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let login = session_of(peer(&leader).0);
     Ok(Seat {
         login,
-        who: Who { uid, user: f[0].into(), home: f[5].into(), rt },
+        who: Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt },
         base: vec![],
         slots: [8, 9, 10],
         cur: None,
@@ -1840,6 +2086,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         before: vec![],
         tx: tx.clone(),
         leader,
+        leader_id: 0,
         names: vec![],
         ours: vec![],
         x11: false,
@@ -1855,10 +2102,8 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
 }
 fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let mut s = person(uid, leader, tx)?;
+    s.own_dir()?;
     let _ = fs::remove_file(SEAT);
-    let _ = fs::create_dir(s.dir());
-    fs::set_permissions(s.dir(), fs::Permissions::from_mode(0o700)).ok();
-    std::os::unix::fs::chown(s.dir(), Some(uid), Some(uid)).ok();
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
     run(Command::new("systemctl").args(["start", &format!("luma-hold@{uid}.socket")]))?;
     match gpu() {
@@ -1878,6 +2123,24 @@ fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     Ok(s)
 }
 const SEAT: &str = "/run/luma-swap/seat";
+fn last_picture(uid: u32) -> String {
+    format!("/run/luma-swap/last-{uid}.raw")
+}
+/// Whose sign-in an earlier run of this program looked after, while its hold still runs.
+fn seat_of() -> Option<u32> {
+    let u = fs::read_to_string(SEAT).ok()?.lines().find_map(|l| l.strip_prefix("uid\t")?.parse().ok())?;
+    run(Command::new("systemctl").args(["is-active", &format!("luma-hold@{u}.service")])).ok().map(|_| u)
+}
+/// A sign-in counts when the login screen of this computer started it: not one over the network, not a program somewhere in a session.
+fn at_the_screen(s: &UnixStream) -> bool {
+    let id = session_of(peer(s).0);
+    let o = run(Command::new("loginctl").args(["show-session", &id, "-p", "Service", "-p", "Seat", "-p", "User"])).unwrap_or_default();
+    from_login_screen(&o, peer(s).1)
+}
+fn from_login_screen(shown: &str, uid: u32) -> bool {
+    let has = |l: String| shown.lines().any(|x| x == l);
+    shown.lines().any(|l| l.starts_with("Service=gdm")) && has("Seat=seat0".into()) && has(format!("User={uid}"))
+}
 /// What this program has to know to go on when it is started anew (an update, a fault): the desktop, the hold and the apps don't depend on it.
 fn remember(s: &Seat) {
     let Some(d) = &s.cur else { return };
@@ -1903,6 +2166,24 @@ fn remember(s: &Seat) {
         .and_then(|_| fs::rename(&t, SEAT));
     if let Err(e) = r {
         eprintln!("not written down: {e}")
+    }
+}
+/// Why Prairie came instead of the desktop used last: Mods' note at the next sign-in says it.
+fn tell(uid: u32, name: &str) {
+    let title = match name {
+        "kde" => "KDE Plasma",
+        "gnome" => "GNOME",
+        "hyprland" => "Hyprland",
+        "cosmic" => "COSMIC",
+        n => n,
+    };
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_nanos()).unwrap_or(0);
+    let d = "/var/lib/luma/mod-notices";
+    let p = format!("{d}/{uid}.json");
+    let _ = fs::create_dir_all(d);
+    let l = format!("{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{title} didn't start, so you're in Prairie. Nothing was removed.\"}}\n");
+    if let Err(e) = fs::write(&p, l).and_then(|_| fs::set_permissions(&p, fs::Permissions::from_mode(0o644))) {
+        eprintln!("{p}: {e}")
     }
 }
 /// Go on with a sign-in that an earlier run of this program looked after.
@@ -1955,7 +2236,8 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         }
     }
     s.fresh = false;
-    s.ours = s.names.iter().filter_map(|n| fs::metadata(format!("{}/{}", s.rt, n.0)).ok()).map(|m| m.ino()).collect();
+    s.own_dir()?;
+    s.ours = s.names.iter().filter_map(|n| fs::symlink_metadata(format!("{}/{}", s.rt, n.0)).ok()).map(|m| m.ino()).collect();
     s.tend(d.unit.clone(), pid);
     s.tend_compositor(&d);
     watch(uid, tx);
@@ -2006,9 +2288,14 @@ fn close_seat(mut s: Seat) {
     s.settle(|_| true);
     let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service"));
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{}.socket", s.uid), &format!("luma-hold@{}.service", s.uid)]));
-    for (n, _) in &s.names {
-        let _ = fs::remove_file(format!("{}/{n}", s.rt));
+    {
+        let _me = s.theirs();
+        for (n, _) in &s.names {
+            let _ = fs::remove_file(format!("{}/{n}", s.rt));
+        }
     }
+    let _ = fs::remove_file(last_picture(s.uid));
+    s.usual_environment();
     own_units(&s.who, false)
 }
 
@@ -2091,7 +2378,7 @@ fn main() {
                     leader |= line.starts_with("login ");
                     let _ = tx.send(Msg::Ask(line.trim().into(), c, id, uid));
                 }
-                let _ = tx.send(if leader { Msg::LeaderGone } else { Msg::Left(id) });
+                let _ = tx.send(if leader { Msg::LeaderGone(id) } else { Msg::Left(id) });
             });
         }
     });
@@ -2166,9 +2453,12 @@ fn main() {
             Some(Msg::Ask(q, mut s, id, uid)) => {
                 let (a, b) = q.split_once(' ').unwrap_or((&q, ""));
                 match (a, &mut seat) {
+                    ("login", _) if !at_the_screen(&s) => say(&mut s, "error not a sign-in at this screen"),
+                    ("login", None) if seat_of().map(|u| u != uid).unwrap_or(false) => say(&mut s, "error someone is signed in"),
                     ("login", None) if b.ends_with(" resume") => {
                         match s.try_clone().map_err(|e| e.to_string()).and_then(|c| again(uid, c, &tx)) {
-                            Ok(n) => {
+                            Ok(mut n) => {
+                                n.leader_id = id;
                                 eprintln!("goes on with {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or(""));
                                 say(&mut s, "ok");
                                 seat = Some(n)
@@ -2185,6 +2475,7 @@ fn main() {
                     }
                     ("login", None) => match s.try_clone().map_err(|e| e.to_string()).and_then(|c| open_seat(uid, c, &tx)) {
                         Ok(mut n) => {
+                            n.leader_id = id;
                             let r = n.swap(b);
                             eprintln!("login {b}: {r:?}");
                             match r {
@@ -2193,6 +2484,9 @@ fn main() {
                                     seat = Some(n)
                                 }
                                 Err(e) => {
+                                    if b != "prairie" {
+                                        tell(uid, b)
+                                    }
                                     say(&mut s, &format!("error {e}"));
                                     close_seat(n)
                                 }
@@ -2306,8 +2600,9 @@ fn main() {
                     _ => say(&mut s, "error not allowed"),
                 }
             }
-            Some(Msg::LeaderGone) => {
-                if let Some(n) = seat.take() {
+            // only the end of the sign-in this seat belongs to; others that asked for one were refused
+            Some(Msg::LeaderGone(id)) => {
+                if let Some(n) = seat.take_if(|n| n.leader_id == id) {
                     eprintln!("signed out");
                     close_seat(n)
                 }
@@ -2347,5 +2642,83 @@ fn main() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn p(pid: i32, parent: i32, session: i32, exe: &str) -> Proc {
+        Proc { pid, parent, session, exe: exe.into() }
+    }
+    #[test]
+    fn apps_started_by_the_desktop_itself_are_kept_with_what_they_started() {
+        // start-hyprland > Hyprland > { waybar, sh > firefox > content, kitty > zsh > vim, swww }; make was left behind by zsh
+        let l = [
+            p(1, 0, 1, "/usr/bin/start-hyprland"),
+            p(2, 1, 1, "/usr/bin/Hyprland"),
+            p(3, 2, 1, "/usr/bin/waybar"),
+            p(4, 2, 1, "/usr/bin/bash"),
+            p(5, 4, 1, "/usr/lib64/firefox/firefox"),
+            p(6, 5, 1, "/usr/lib64/firefox/firefox"),
+            p(7, 2, 1, "/usr/bin/kitty"),
+            p(8, 7, 8, "/usr/bin/zsh"),
+            p(9, 8, 8, "/usr/bin/vim"),
+            p(10, 999, 8, "/usr/bin/make"),
+            p(11, 2, 1, "/usr/bin/swww"),
+        ];
+        let own = |e: &str| ["/usr/bin/Hyprland", "/usr/bin/waybar"].contains(&e);
+        assert_eq!(families(&l, &[3, 5, 6, 7, 77], 1, &own), [vec![4, 5, 6], vec![7, 8, 9, 10]]);
+        assert!(families(&l, &[], 1, &own).is_empty());
+    }
+    #[test]
+    fn super_ends_the_keys_for_the_app() {
+        assert!(for_the_desktop(125) && for_the_desktop(126));
+        assert!(![29, 42, 56, 30, 28, 1].iter().any(|k| for_the_desktop(*k)));
+    }
+    #[test]
+    fn who_has_windows() {
+        let s = "10 pid=500 firefox objects=3 ready=true waiting=false\n11 pid=501 mako objects=2 ready=true waiting=false\n12 pid=502 xdg-desktop-por objects=2 ready=true waiting=false\nwin 10 x y shown\nwin 10 x z shown\nwin 12 a b shown\nok";
+        assert_eq!(owners(s, |_| true), [500, 502]);
+        assert_eq!(owners(s, |c| c.starts_with("xdg-desktop-por")), [502]);
+    }
+    #[test]
+    fn a_link_in_the_persons_folder_leads_root_nowhere() {
+        if unsafe { libc::geteuid() } != 0 {
+            return; // only root can be led astray
+        }
+        let d = std::env::temp_dir().join(format!("hold-test-{}", std::process::id()));
+        fs::create_dir(&d).unwrap();
+        let secret = d.join("secret");
+        fs::write(&secret, "root's").unwrap();
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+        let rt = d.join("run");
+        fs::create_dir(&rt).unwrap();
+        std::os::unix::fs::chown(&rt, Some(65534), Some(65534)).unwrap();
+        let target = d.join("etc");
+        fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, rt.join("luma-hold")).unwrap();
+        std::os::unix::fs::symlink(&secret, rt.join("ask.js")).unwrap();
+        let w = Who { uid: 65534, gid: 65534, user: "x".into(), home: "/".into(), rt: rt.to_string_lossy().into() };
+        assert!(w.own_dir().is_err());
+        {
+            let _me = w.theirs();
+            assert!(fs::write(rt.join("ask.js"), "x").is_err());
+            assert!(fs::read_to_string(rt.join("ask.js")).is_err());
+        }
+        assert_eq!(fs::metadata(&target).unwrap().uid(), 0);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "root's");
+        fs::remove_file(rt.join("luma-hold")).unwrap();
+        w.own_dir().unwrap();
+        assert_eq!(fs::metadata(rt.join("luma-hold")).unwrap().uid(), 65534);
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn only_the_login_screen_signs_in() {
+        let s = "User=1000\nSeat=seat0\nService=gdm-password";
+        assert!(from_login_screen(s, 1000));
+        assert!(!from_login_screen(s, 1001));
+        assert!(!from_login_screen("User=1000\nSeat=\nService=sshd", 1000));
+        assert!(!from_login_screen("", 1000));
     }
 }
