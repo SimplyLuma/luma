@@ -1550,3 +1550,7 @@ top bar's `GnomeDesktop.WallClock` renews it. The result is a file in
 `$XDG_RUNTIME_DIR/gnome-shell`. The drawing itself shows a month without a date,
 which is what applications such as Filer show. Test:
 `tests/gnome-shell/calendar-icon.js` in %check, with the theme's own drawing.
+
+`0483-connect-sync-approval-card-steps-aside.patch`: Approve on Connect Sync's
+card asks for the password in a dialog that a 1280x800 desktop showed under the
+card. The card is hidden while it is open and is back when it was cancelled.
