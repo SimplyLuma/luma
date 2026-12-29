@@ -119,11 +119,16 @@ def sandbox_command(
         arguments.extend(("--dir", "/shared"))
     for index, grant in enumerate(grants or [], start=1):
         host_path = Path(str(grant.get("path", ""))).expanduser().absolute()
-        if not host_path.exists():
+        # Whatever was written down earlier: decided again at each start, for the folder it is now.
+        if not base.may_share(host_path):
             continue
+        host_path = host_path.resolve()
         option = "--bind" if grant.get("mode") == "read-write" else "--ro-bind"
         arguments.extend(("--dir", f"/shared/{index}"))
         arguments.extend((option, str(host_path), f"/shared/{index}"))
+        for name, is_folder in base.hidden_in(host_path):
+            place = f"/shared/{index}/{name}"
+            arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
 
     translated = fex.available()
     if translated:

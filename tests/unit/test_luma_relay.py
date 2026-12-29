@@ -77,7 +77,7 @@ class PackageTests(unittest.TestCase):
             package = inspect_windows_package(path, 4096)
             supported, explanation = host_supports(package, "x86_64")
             self.assertFalse(supported)
-            self.assertIn("made for computers with an ARM processor", explanation)
+            self.assertIn("for ARM computers", explanation)
 
 
 class RegistryTests(unittest.TestCase):

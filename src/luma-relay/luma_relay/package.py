@@ -46,13 +46,13 @@ class WindowsPackage:
 
 def _pe_metadata(fd: int, size: int) -> tuple[str, bool]:
     if size < 64 or os.pread(fd, 2, 0) != b"MZ":
-        raise RelayError("This file is not a valid Windows executable.")
+        raise RelayError("This isn't a Windows program. It may be damaged or only partly downloaded.")
     pe_offset = struct.unpack("<I", os.pread(fd, 4, 0x3C))[0]
     if pe_offset < 64 or pe_offset + 24 > size:
-        raise RelayError("The Windows executable header is malformed.")
+        raise RelayError("This program is damaged. Download it again where you got it.")
     header = os.pread(fd, 24, pe_offset)
     if header[:4] != b"PE\0\0":
-        raise RelayError("This file does not contain a valid Windows PE header.")
+        raise RelayError("This program is damaged. Download it again where you got it.")
     machine = PE_MACHINES.get(struct.unpack("<H", header[4:6])[0], "unknown")
     optional_size = struct.unpack("<H", header[20:22])[0]
     optional = os.pread(fd, optional_size, pe_offset + 24)
@@ -141,15 +141,16 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
 
 
 def cannot_run(package: WindowsPackage) -> str:
-    """One plain sentence when this kind of file can never run here, else nothing."""
-    name = package.name or package.filename
+    """Why this kind of file can never run here, else nothing.
+
+    The first sentence stands alone: Valet shows it as the heading.
+    """
     if package.kind in {"dos", "windows16"}:
-        return f"{package.filename} was made for DOS or Windows 3, which today's computers can't run."
+        return "This program is for DOS or Windows 3. Today's computers can't run it."
     if package.kind in {"driver", "library"}:
-        return f"{package.filename} is a part of Windows, not a program that can be opened."
+        return "This is a part of Windows, not a program. It can't be opened by itself."
     if package.blocked_by:
-        return (f"{name} is protected by {package.blocked_by}, which only works inside Windows itself. "
-                "It can't be played on this computer.")
+        return f"This game only works in Windows itself. It's protected by {package.blocked_by}, which runs nowhere else."
     return ""
 
 
@@ -163,16 +164,14 @@ def host_supports(package: WindowsPackage, host_machine: str, *, fex_available: 
         if package.processor in {"x86", "x86_64"}:
             return True, ""
         if package.processor in {"arm64", "armv7"}:
-            return False, (
-                f"{package.filename} is made for computers with an ARM processor, and this one has an Intel or AMD "
-                "processor. Look for the version called x64 or 64-bit where you got it.")
+            return False, ("This program is for ARM computers. This one has an Intel or AMD processor. "
+                           "Look for the version called x64 or 64-bit where you got it.")
     if host_machine in {"aarch64", "arm64"}:
         if package.processor == "arm64" and not fex_available:
             return True, ""
         if package.processor in {"x86", "x86_64"} and fex_available:
             return True, ""
         if package.processor in {"x86", "x86_64"}:
-            return False, (
-                f"{package.filename} is made for Intel and AMD processors, and this computer can't run those yet. "
-                "Look for the version called ARM64 where you got it.")
-    return False, f"{package.filename} is made for a processor this computer doesn't have."
+            return False, ("This program is for Intel and AMD computers. This one has an ARM processor and can't "
+                           "run it yet. Look for the version called ARM64 where you got it.")
+    return False, "This program is for another kind of processor. This computer can't run it."

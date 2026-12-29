@@ -1,0 +1,9 @@
+[Unit]
+Description=A Windows program in Downloads
+ConditionUser=!root
+ConditionPathExists=/usr/bin/wine
+
+[Path]
+# luma-windows-ready-downloads adds the folder's name in the account's language.
+PathExistsGlob=%h/Downloads/*.[eE][xX][eE]
+PathExistsGlob=%h/Downloads/*.[mM][sS][iI]

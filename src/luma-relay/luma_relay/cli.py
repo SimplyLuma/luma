@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import base
 from .config import load_config
 from .engine import COMPONENTS, WineEngine
 from .errors import RelayError
@@ -16,6 +17,7 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="luma-relay")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="inspect the installed Relay backends")
+    commands.add_parser("prepare", help="get this account ready for its first Windows program")
     commands.add_parser("list", help="list installed compatibility applications")
     inspect = commands.add_parser("inspect", help="inspect a Windows package without running it")
     inspect.add_argument("file", type=Path)
@@ -55,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command == "doctor":
             print(json.dumps(engine.doctor(), indent=2, sort_keys=True))
+        elif arguments.command == "prepare":
+            base.ensure()
         elif arguments.command == "list":
             print(json.dumps(list_manifests(), indent=2, sort_keys=True))
         elif arguments.command == "inspect":

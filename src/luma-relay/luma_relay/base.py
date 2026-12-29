@@ -18,6 +18,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -231,9 +232,11 @@ def _make(making: Path, stamp: str) -> None:
     for folder in SYSTEM_FOLDERS:
         if _sources(folder):
             _link_all(windows / folder, folder, leave=copied)
-    # The registry is on disk when the server has ended, not when wineboot has.
+    # Wine makes an empty environment by itself before the first program runs;
+    # asking wineboot would do it a second time. The registry is on disk when
+    # the server has ended, not when the program has.
     argv, environment = sandbox_command(
-        making, ["/bin/sh", "-c", "/usr/bin/wineboot --init; status=$?; /usr/bin/wineserver -w; exit $status"],
+        making, ["/bin/sh", "-c", "/usr/bin/wine cmd.exe /c exit; status=$?; /usr/bin/wineserver -w; exit $status"],
         network=False)
     at = argv.index("--chdir")
     argv[at:at] = ["--ro-bind", str(making / "wine.inf"), str(WINE_DATA / "wine.inf")]
@@ -355,23 +358,66 @@ def create(root: Path) -> bool:
     return True
 
 
-def person_grants(program_folder: Path) -> list[dict[str, str]]:
-    """The program's own folder first, then the person's usual ones."""
+def may_share(folder: Path) -> bool:
+    """Whether a Windows program may be given this folder.
+
+    Never the home folder, one above it, or anything hidden: that is where
+    keys, browser profiles and the data of every other app lie. The folder is
+    judged by where it really is, so a link or ".." changes nothing.
+    """
+    try:
+        folder, home = folder.resolve(strict=True), Path.home().resolve()
+    except (OSError, RuntimeError):
+        return False
+    return folder.is_dir() and not home.is_relative_to(folder) and not any(
+        part.startswith(".") for part in folder.parts)
+
+
+def may_share_program_folder(folder: Path) -> bool:
+    """A program may see the files it came with, unless it lies loose among everything else."""
+    if not may_share(folder):
+        return False
+    folder = folder.resolve()
+    # The top of a stick or disk, and folders like /tmp that everybody writes to.
+    return not folder.is_mount() and not folder.stat().st_mode & stat.S_ISVTX
+
+
+def hidden_in(folder: Path) -> list[tuple[str, bool]]:
+    """(name, is a folder) of what is hidden at the top of a shared folder; links lead nowhere inside."""
+    try:
+        with os.scandir(folder) as entries:
+            return sorted((entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries
+                          if entry.name.startswith(".") and not entry.is_symlink())
+    except OSError:
+        return []
+
+
+def usual_folders() -> list[Path]:
+    """Documents, Downloads and the others, wherever this person has them."""
     from gi.repository import GLib
-    folders = [program_folder]
-    home = Path.home()
+    found = []
     for kind in ("DOCUMENTS", "DOWNLOAD", "DESKTOP", "PICTURES", "MUSIC", "VIDEOS"):
         value = GLib.get_user_special_dir(getattr(GLib.UserDirectory, f"DIRECTORY_{kind}"))
-        folder = Path(value) if value else home
-        if folder != home and folder.is_dir() and folder not in folders:
-            folders.append(folder)
-    return [{"path": str(folder.resolve()), "mode": "read-write"} for folder in folders]
+        if value and may_share(Path(value)) and Path(value).resolve() not in found:
+            found.append(Path(value).resolve())
+    return found
+
+
+def person_grants(program_folder: Path | None = None) -> list[dict[str, str]]:
+    """What a program may read and write: its own folder first, if it has one, then the person's usual ones."""
+    folders = usual_folders()
+    if program_folder:
+        if not may_share_program_folder(program_folder):
+            raise RelayError("This folder can't be shared with a program.")
+        own = program_folder.resolve()
+        folders = [own, *(folder for folder in folders if folder != own)]
+    return [{"path": str(folder), "mode": "read-write"} for folder in folders]
 
 
 def stands_alone(program: Path) -> bool:
     """False when the program came with files of its own beside it."""
-    if program.parent == Path.home() or any(
-            program.parent == Path(item["path"]) for item in person_grants(program.parent)[1:]):
+    folder = program.parent.resolve()
+    if not may_share_program_folder(folder) or folder in usual_folders():
         return True
     return not any(item.suffix.lower() in {".dll", ".dat", ".pak", ".ini", ".cfg", ".xml", ".json"}
-                   or item.is_dir() for item in program.parent.iterdir())
+                   or item.is_dir() for item in folder.iterdir())

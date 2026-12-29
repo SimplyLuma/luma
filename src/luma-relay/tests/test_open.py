@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import base, icons, identify, open as opening, package, prefix_registry
+from luma_relay import (base, engine, icons, identify, open as opening, package, prefix_registry, registry, sandbox,
+                        session, shortcuts)
+from luma_relay.config import load_config
+from luma_relay.errors import RelayError
 
 
 def program(machine=0x8664, subsystem=2, body=b"", overlay=b"", characteristics=0x22, start=0x80):
@@ -66,7 +69,9 @@ class Kinds(Files):
                 found = package.inspect_windows_package(self.make(name, content), 1 << 20)
                 supported, words = package.host_supports(found, "x86_64")
                 self.assertFalse(supported)
-                self.assertIn(name, words)
+                heading, _, rest = words.partition(". ")  # Valet shows the first sentence as its heading
+                self.assertLess(len(heading), 50)
+                self.assertTrue(rest.endswith("."))
 
     def test_console_programs_are_known(self):
         self.assertTrue(self.kind("tool.exe", program(subsystem=3)).console)
@@ -99,11 +104,12 @@ class Words(Files):
 
 class DoubleClick(Files):
     def click(self, name, content, available=True):
-        engine = mock.Mock(available=available)
-        engine.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
+        relay = mock.Mock(available=available)
+        relay.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
         path = self.make(name, content)
-        with mock.patch("luma_relay.engine.WineEngine", return_value=engine), mock.patch.object(opening, "_stay"):
-            return opening.main_for_open([str(path)]), engine
+        with mock.patch("luma_relay.engine.WineEngine", return_value=relay), \
+                mock.patch.object(opening, "_stay"), mock.patch.object(opening.subprocess, "Popen"):
+            return opening.main_for_open([str(path)]), relay
 
     def test_a_program_opens_without_a_window_of_ours(self):
         for mode in (0o644, 0o755):
@@ -120,6 +126,211 @@ class DoubleClick(Files):
                 self.assertIsNone(answer)
                 engine.open_program.assert_not_called()
         self.assertIsNone(self.click("tool.exe", program(), available=False)[0])
+
+
+    def test_the_first_time_is_said_at_once_and_only_then(self):
+        for ready, said in ((False, 1), (True, 0)):
+            with mock.patch.object(base, "ready", return_value=ready), \
+                    mock.patch.object(opening, "_first_time", return_value=7) as first:
+                self.click("tool.exe", program())
+                self.assertEqual(first.call_count, said)
+
+    def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
+        for ready, begun in ((False, 1), (True, 0)):
+            with mock.patch.object(base, "ready", return_value=ready), \
+                    mock.patch.object(opening, "_prepare_meanwhile") as meanwhile:
+                self.assertIsNone(self.click("tool-setup.exe", program())[0])
+                self.assertEqual(meanwhile.call_count, begun)
+
+
+class Downloads(Files):
+    """The folder a Windows program is downloaded to, in the account's language."""
+    GENERATOR = Path(__file__).resolve().parents[1] / "systemd/luma-windows-ready-downloads"
+
+    def watched(self, line):
+        import subprocess, tempfile
+        (self.folder / "user-dirs.dirs").write_text(f'XDG_DESKTOP_DIR="$HOME/Desktop"\n{line}\n')
+        out = Path(tempfile.mkdtemp(dir=self.folder))
+        subprocess.run(["/bin/sh", str(self.GENERATOR), str(out)], check=True,
+                       env={"HOME": "/home/ann", "XDG_CONFIG_HOME": str(self.folder), "PATH": "/usr/bin:/bin"})
+        made = out / "luma-windows-ready.path.d/downloads.conf"
+        return made.read_text().splitlines() if made.is_file() else []
+
+    def test_each_language(self):
+        self.assertEqual(self.watched('XDG_DOWNLOAD_DIR="$HOME/Pobrane rzeczy"'), [
+            "[Path]", "PathExistsGlob=%h/Pobrane rzeczy/*.[eE][xX][eE]", "PathExistsGlob=%h/Pobrane rzeczy/*.[mM][sS][iI]"])
+        self.assertIn("PathExistsGlob=/data/new/*.[eE][xX][eE]", self.watched('XDG_DOWNLOAD_DIR="/data/new/"'))
+
+    def test_what_is_watched_already_or_cannot_be(self):
+        for value in ("$HOME/Downloads", "$HOME/", "$HOME/a*b", "$HOME/50%", "relative"):
+            self.assertEqual(self.watched(f'XDG_DOWNLOAD_DIR="{value}"'), [], value)
+
+
+class Reach(Files):
+    """A program sees its own files and the usual folders; never the home folder and never what is hidden."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.folder.resolve()
+        self.home = self.folder / "home/ann"
+        for name in ("Downloads", "Documents/.private", ".ssh", ".local/x", ".config", "tools/.git", "Apps"):
+            (self.home / name).mkdir(parents=True)
+        (self.home / "Documents/.netrc").write_text("secret")
+        (self.home / "Documents/link").symlink_to(self.home / ".ssh")
+        (self.home / "Documents/.link").symlink_to(self.home / ".ssh")
+        self.stick = self.folder / "media/STICK"; self.stick.mkdir(parents=True)
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HOME": str(self.home), "XDG_DATA_HOME": str(self.folder / "data"), "XDG_RUNTIME_DIR": str(self.folder)}))
+        self.enterContext(mock.patch.object(base, "usual_folders", return_value=[
+            self.home / "Documents", self.home / "Downloads"]))
+        real = Path.is_mount
+        self.enterContext(mock.patch.object(Path, "is_mount", lambda path: path == self.stick or real(path)))
+        self.relay = engine.WineEngine(load_config(self.folder / "none"))
+        for name in ("_initialize", "launch"):
+            self.enterContext(mock.patch.object(engine.WineEngine, name))
+        self.enterContext(mock.patch.object(engine.platform, "machine", return_value="x86_64"))
+        self.enterContext(mock.patch.object(sandbox.shutil, "which", side_effect=lambda name: "/usr/bin/" + name))
+
+    def open(self, folder, name="tool.exe", body=b""):
+        path = folder / name
+        path.write_bytes(program(body=body))
+        found = package.inspect_windows_package(path, 1 << 20)
+        return self.relay.open_program(found)[0]
+
+    def shared(self, manifest):
+        """What the sandbox really shows of the computer, besides the system."""
+        arguments, _environment = sandbox.sandbox_command(
+            self.folder / "capsule", ["x"], grants=manifest["grants"])
+        return arguments, [Path(arguments[at + 1]) for at, word in enumerate(arguments)
+                           if word == "--bind" and arguments[at + 2].startswith("/shared/")]
+
+    def safe(self, manifest):
+        arguments, folders = self.shared(manifest)
+        for folder in folders:
+            self.assertFalse(self.home.is_relative_to(folder), folder)
+            self.assertFalse([part for part in folder.parts if part.startswith(".")], folder)
+        self.assertNotIn(str(self.home), arguments)
+        return arguments, folders
+
+    def test_loose_in_a_place_that_is_not_its_own(self):
+        away = self.folder / "elsewhere"; away.mkdir(); away.chmod(0o1777)
+        link = self.folder / "link"; link.symlink_to(self.home)
+        hidden = self.folder / "hidden-link"; hidden.symlink_to(self.home / ".local/x")
+        for body, folder in enumerate((
+                self.home, self.home.parent, self.folder, self.home / ".local/x", self.home / "tools/.git", self.stick,
+                away, link, hidden, self.home / "Downloads/..", self.home / "Documents/../.local/x")):
+            with self.subTest(folder=folder):
+                manifest = self.open(folder, body=bytes([body]) * 9)
+                _arguments, folders = self.safe(manifest)
+                self.assertEqual(folders, [self.home / "Documents", self.home / "Downloads"])
+                own = registry.capsule_root(manifest["app_id"]) / "payload"
+                self.assertEqual(manifest["executable"], "/relay/payload/tool.exe")
+                self.assertEqual([item.name for item in own.iterdir()], ["tool.exe"])
+                (folder / "tool.exe").unlink()
+
+    def test_beside_its_own_files(self):
+        for body, folder in enumerate((self.home / "Downloads", self.home / "Apps", self.stick / "Tool",
+                                       self.home / "Apps/../Apps")):
+            folder.mkdir(exist_ok=True)
+            manifest = self.open(folder, body=bytes([body + 50]) * 9)
+            self.assertEqual(manifest["executable"], "/shared/1/tool.exe")
+            self.assertEqual(self.safe(manifest)[1][0], folder.resolve())
+
+    def test_hidden_things_in_a_shared_folder_are_covered(self):
+        arguments, _folders = self.safe(self.open(self.home / "Downloads"))
+        text = " ".join(arguments)
+        self.assertIn("--tmpfs /shared/2/.private", text)
+        self.assertIn("--ro-bind /dev/null /shared/2/.netrc", text)
+        self.assertNotIn(".link", text)
+
+    def test_an_old_or_wrong_grant_is_never_followed(self):
+        for path in (self.home, self.home.parent, Path("/"), self.home / ".ssh", self.home / "Documents/link",
+                     self.home / "Documents/.."):
+            self.assertEqual(self.safe({"grants": [{"path": str(path), "mode": "read-write"}]})[1], [], path)
+
+    def test_nobody_can_share_the_home_folder_by_hand(self):
+        manifest = self.open(self.home / "Downloads")
+        for path in (self.home, self.home / ".ssh"):
+            with self.assertRaises(RelayError):
+                self.relay.grant(manifest["app_id"], path, "read-only")
+
+    def test_kept_in_applications(self):
+        alone = self.open(self.home / "Apps")
+        kept = self.relay.keep(alone["app_id"])
+        self.assertEqual(kept["executable"], "/relay/payload/tool.exe")
+        self.assertEqual(self.safe(kept)[1], [self.home / "Documents", self.home / "Downloads"])
+        (self.home / "Apps/tool.exe").unlink()
+        self.assertTrue(self.open(self.home)["kept"])
+
+    def test_kept_from_the_home_folder_after_the_file_is_gone(self):
+        manifest = self.open(self.home)
+        (self.home / "tool.exe").unlink()
+        self.assertTrue(self.relay.keep(manifest["app_id"])["kept"])
+
+    def test_opened_from_another_folder_it_stays_in_applications(self):
+        (self.home / "Apps/tool.dll").write_bytes(b"x")
+        self.assertEqual(self.relay.keep(self.open(self.home / "Apps")["app_id"])["executable"], "/shared/1/tool.exe")
+        again = self.open(self.home / "Downloads")
+        self.assertTrue(again["kept"])
+        self.assertNotIn("NoDisplay", (registry.applications_directory() /
+                                       f"org.projectluma.Relay.Windows.{again['app_id']}.desktop").read_text())
+
+    def test_an_installer_sees_only_itself(self):
+        arguments, _environment = sandbox.sandbox_command(self.folder / "capsule", ["x"], source=self.home / "s.exe")
+        self.assertEqual([word for word in arguments if str(self.home) in word], [str(self.home / "s.exe")])
+        self.assertEqual(arguments[arguments.index(str(self.home / "s.exe")) - 1], "--ro-bind")
+
+
+def shortcut(target, arguments=""):
+    """A Windows shortcut as installers write them."""
+    path = target.encode("cp1252") + b"\0"
+    info = struct.pack("<7I", 0x1C + len(path) + 1, 0x1C, 1, 0, 0x1C, 0, 0x1C + len(path)) + path + b"\0"
+    texts = struct.pack("<H", len(arguments)) + arguments.encode("utf-16-le") if arguments else b""
+    flags = 0x2 | 0x80 | (0x20 if arguments else 0)
+    return shortcuts.LINK_MAGIC + struct.pack("<I", flags) + bytes(52) + info + texts
+
+
+class Installed(Files):
+    """What an installer left becomes one app, with the name it gave itself."""
+
+    def found(self, filename="7z2606-x64.exe", name="7-Zip"):
+        wanted = mock.Mock(suggested_action="install", filename=filename)
+        wanted.name = name
+        return engine.WineEngine(mock.Mock())._find_program(self.folder, wanted)
+
+    def put(self, path, content):
+        path = self.folder / "prefix/drive_c" / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_the_start_menu_names_it(self):
+        menu = "ProgramData/Microsoft/Windows/Start Menu/Programs/7-Zip/"
+        self.put("Program Files/7-Zip/7zFM.exe", program()); self.put("Program Files/7-Zip/Uninstall.exe", program())
+        self.put(menu + "7-Zip File Manager.lnk", shortcut("C:\\Program Files\\7-Zip\\7zFM.exe", '-a "b c"'))
+        self.put(menu + "7-Zip Help.lnk", shortcut("C:\\Program Files\\7-Zip\\7-zip.chm"))
+        self.put(menu + "Uninstall.lnk", shortcut("C:\\Program Files\\7-Zip\\Uninstall.exe"))
+        self.assertEqual(self.found(), {"name": "7-Zip File Manager", "arguments": '-a "b c"',
+                                        "executable": "C:\\Program Files\\7-Zip\\7zFM.exe"})
+        self.assertEqual(session.split_arguments('-a "b c"'), ["-a", "b c"])
+        self.assertEqual(session._working_folder(self.folder, "C:\\Program Files\\7-Zip\\7zFM.exe"),
+                         "/relay/prefix/drive_c/Program Files/7-Zip")
+
+    def test_without_one_the_program_with_a_window_is_meant(self):
+        self.put("Program Files/7-Zip/7z.exe", program(subsystem=3)); self.put("Program Files/7-Zip/7zFM.exe", program())
+        self.put("Program Files/Internet Explorer/iexplore.exe", program())
+        self.assertEqual(self.found()["executable"], "C:\\Program Files\\7-Zip\\7zFM.exe")
+
+    def test_nothing_left_is_said(self):
+        with self.assertRaises(RelayError):
+            self.found()
+
+    def test_a_second_start_goes_to_the_first(self):
+        lock = session._claim(self.folder)
+        reader = os.open(self.folder / "run/again", os.O_RDONLY | os.O_NONBLOCK)
+        self.assertIsNone(session._claim(self.folder))
+        self.assertEqual(os.read(reader, 9), b"\n")
+        os.close(reader); lock.close()
+        session._claim(self.folder).close()
 
 
 class Base(Files):

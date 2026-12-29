@@ -53,19 +53,24 @@ class _Notes:
         self.Gio, self.GLib = Gio, GLib
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
-    def send(self, icon: str, title: str, text: str, actions: list[str]) -> int:
+    def send(self, icon: str, title: str, text: str, actions: list[str], replaces: int = 0) -> int:
         reply = self.bus.call_sync(
             SERVICE, "/org/freedesktop/Notifications", SERVICE, "Notify",
             self.GLib.Variant("(susssasa{sv}i)", (
-                "Valet", 0, icon, title, text, actions,
+                "Valet", replaces, icon, title, text, actions,
                 {"desktop-entry": self.GLib.Variant("s", "io.luma.Valet")}, -1)),
             self.GLib.VariantType("(u)"), self.Gio.DBusCallFlags.NONE, 5000, None)
         return reply.unpack()[0]
 
+    def close(self, identity: int) -> None:
+        try:
+            self.bus.call_sync(SERVICE, "/org/freedesktop/Notifications", SERVICE, "CloseNotification",
+                               self.GLib.Variant("(u)", (identity,)), None, self.Gio.DBusCallFlags.NONE, 5000, None)
+        except self.GLib.Error:
+            pass  # it went by itself
 
 
-
-def _stay(engine, manifest: dict, process: subprocess.Popen) -> None:
+def _stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) -> None:
     """Offer to keep the program once it is open; say so when it never opened."""
     try:
         notes = _Notes()
@@ -90,9 +95,12 @@ def _stay(engine, manifest: dict, process: subprocess.Popen) -> None:
         if os.waitstatus_to_exitcode(status) and time.monotonic() - began < 15:
             try:
                 notes.send(icon, _("{name} didn't open").format(name=name),
-                           _("It ended with an error of its own. It may need something this computer doesn't have."), [])
+                           _("It ended with an error of its own. It may need something this computer doesn't have."),
+                           [], waiting)
             except GLib.Error:
                 pass
+        elif waiting:
+            notes.close(waiting)
         loop.quit()
 
     def signal(_connection, _sender, _path, _interface, member, parameters):
@@ -110,12 +118,15 @@ def _stay(engine, manifest: dict, process: subprocess.Popen) -> None:
         if state["running"] and not manifest.get("kept") and not manifest.get("offered"):
             try:
                 state["id"] = notes.send(icon, name, _("Opened from its file."),
-                                         ["default", "", "keep", _("Keep in Applications")])
+                                         ["default", "", "keep", _("Keep in Applications")], waiting)
                 engine.note_offered(manifest["app_id"])
             except GLib.Error:
                 loop.quit()
-        elif not state["running"]:
-            loop.quit()
+        else:
+            if waiting:
+                notes.close(waiting)
+            if not state["running"]:
+                loop.quit()
         return GLib.SOURCE_REMOVE
 
     for member in ("ActionInvoked", "NotificationClosed"):
@@ -126,13 +137,27 @@ def _stay(engine, manifest: dict, process: subprocess.Popen) -> None:
     loop.run()
 
 
-def _first_time(name: str) -> None:
-    """The very first Windows program waits some seconds; say so instead of nothing."""
+def _first_time(name: str) -> int:
+    """The very first Windows program waits some seconds; say so at once instead of nothing."""
     try:
-        _Notes().send("io.luma.Valet", _("Opening {name}").format(name=name),
-                      _("This computer is getting ready for Windows programs. That happens only once."), [])
+        return _Notes().send("io.luma.Valet", _("Opening {name}").format(name=name),
+                             _("The first Windows program takes a few seconds longer."), [])
     except Exception:  # noqa: BLE001 - it opens without the message too
+        return 0
+
+
+def _prepare_meanwhile() -> None:
+    """While the person reads Valet's sheet, this account gets ready for the installer."""
+    try:
+        subprocess.Popen(["/usr/bin/nice", "-n15", "/usr/bin/luma-relay", "prepare"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
         pass
+
+
+def _may_start(package) -> bool:
+    """The one place where a question before a program's first start would stand; there is none."""
+    return True
 
 
 def main_for_open(values: list[str]) -> int | None:
@@ -144,19 +169,24 @@ def main_for_open(values: list[str]) -> int | None:
         return None
     from . import base
     from .engine import WineEngine
-    from .package import inspect_windows_package
+    from .package import cannot_run, inspect_windows_package
     config = load_config()
     engine = WineEngine(config)
     try:
         # The file itself, not a link to it: its folder is the program's folder.
         package = inspect_windows_package(path.resolve(strict=True), config.max_package_bytes)
-        if package.suggested_action != "open" or not engine.available:
+        if not engine.available:
             return None
-        if not base.ready():
-            _first_time(package.name)
+        if package.suggested_action != "open":
+            if not base.ready() and not cannot_run(package):
+                _prepare_meanwhile()
+            return None
+        if not _may_start(package):
+            return 0
+        waiting = 0 if base.ready() else _first_time(package.name)
         manifest, process = engine.open_program(package)
     except (RelayError, OSError, subprocess.SubprocessError) as error:
         print(f"luma-install: {error}", file=sys.stderr)
         return None
-    _stay(engine, manifest, process)
+    _stay(engine, manifest, process, waiting)
     return 0
