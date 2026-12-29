@@ -30,6 +30,25 @@ the approved brand geometry, or Plymouth's native display scale selection.
   seconds. On UEFI systems where GRUB's
   `fwsetup --is-supported` succeeds,
   **Boot device and firmware settings** opens the real firmware chooser.
+- Without a `/boot` file system of its own, GRUB finds the kernel only when the
+  boot entries' paths begin with `/boot`. The installer sets OSTree's
+  `sysroot.bootprefix` for that. On computers installed before it did,
+  `luma-boot-hidden-menu` sets it and corrects the existing entries at boot,
+  and luma-update stages nothing while it is missing. Both act only where GRUB
+  started the system from `/boot/ostree` (`BOOT_IMAGE` in `/proc/cmdline`):
+  phones, other boot loaders and a `/boot` of its own are left alone.
+- Releases up to 20261224 have neither. There an update leaves entries GRUB
+  can't follow, for the release before it too, if the computer was installed
+  without `/boot` and its entries were corrected by hand. Before restarting
+  into the update:
+
+  ```
+  sudo unshare -m sh -c 'mount -o remount,rw /sysroot; ostree config set sysroot.bootprefix true'
+  ```
+
+  After the restart: in GRUB's menu press E, type `/boot` right after
+  `($root)` in the lines that begin with `linux` and `initrd`, and press
+  Ctrl+X. That start corrects the rest.
 - On bootupd installs, which is every image-built install, GRUB stays hidden.
   `luma-boot-theme` ships `09_luma_hidden_menu.cfg` into bootupd's static
   configuration, so the firmware logo stays on screen from power-on to

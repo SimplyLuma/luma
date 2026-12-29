@@ -1,0 +1,475 @@
+From e4b8460ba6b5d2349455d0c32c8c9830a59f0512 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 13:12:44 +0100
+Subject: [PATCH] Settings: mark Users and the account page
+
+---
+ shell/cc-luma-live-users.c  |  15 +--
+ shell/cc-luma-view-system.c | 200 ++++++++++++++++++------------------
+ 2 files changed, 109 insertions(+), 106 deletions(-)
+
+diff --git a/shell/cc-luma-live-users.c b/shell/cc-luma-live-users.c
+index 6cc0b52..2bfe928 100644
+--- a/shell/cc-luma-live-users.c
++++ b/shell/cc-luma-live-users.c
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include "panels/system/users/cc-fingerprint-manager.h"
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "users"
+ #define USER_ACCOUNTS_PERMISSION "org.gnome.controlcenter.user-accounts.administration"
+@@ -187,7 +188,7 @@ permission_acquired (GObject *source, GAsyncResult *result, gpointer data)
+     {
+       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+         {
+-          if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "This change needs administrator permission");
++          if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("This change needs administrator permission"));
+           cc_luma_fixture_report_write_error (pending->model, error);
+           publish (pending->p); /* redraw what the system still has */
+         }
+@@ -380,7 +381,7 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     return FALSE;
+   if (!me)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "Accounts aren’t available");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("Accounts aren’t available"));
+       return FALSE;
+     }
+   if (g_str_equal (key, "myName"))
+@@ -389,7 +390,7 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       g_autofree char *name = is_string (value) ? g_strstrip (g_strdup (json_node_get_string (value))) : NULL;
+       if (!name || !*name || strlen (name) > 255)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Type a name");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Type a name"));
+           return FALSE;
+         }
+       act_user_set_real_name (me, name);
+@@ -424,13 +425,13 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       const char *name = o ? json_object_get_string_member_with_default (o, "name", "") : "";
+       if (!*name || strlen (name) > 255)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Type their full name");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Type their full name"));
+           return FALSE;
+         }
+       if (!valid_username (user))
+         {
+           g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+-                               "A username uses lower-case letters, digits, “_”, “-” and “.”, and doesn’t start with a digit");
++                               _("A username uses lower-case letters, digits, “_”, “-” and “.”, and doesn’t start with a digit"));
+           return FALSE;
+         }
+       as_admin (p, create_user, change_new (user, FALSE, name), change_free);
+@@ -440,7 +441,7 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   ActUser *sel = find_user (p, p->selected);
+   if (!sel)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "That account is gone");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("That account is gone"));
+       return FALSE;
+     }
+   if (g_str_equal (key, "pType"))
+@@ -469,7 +470,7 @@ people_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       return TRUE;
+     }
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 6b05d8f..d532bf7 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -3,6 +3,7 @@
+  * Live actions use their system owners; fixture feedback stays contained. */
+ #include "cc-luma-rows.h"
+ #include <gio/gdesktopappinfo.h>
++#include <glib/gi18n.h>
+ 
+ gboolean cc_luma_view_system_page (const char *page)
+ {
+@@ -200,30 +201,30 @@ static void open_editor (View *v, const char *title, const char *icon, const cha
+ 
+ static void password_clicked (GtkButton *button, View *v)
+ {
+-  const Field fields[] = { { "Current password", "cf-pw-current", TRUE }, { "New password", "cf-pw-new", TRUE } };
+-  open_editor (v, "Change your password", "key-round", "Your files and saved passwords stay as they are.",
+-               fields, G_N_ELEMENTS (fields), "Change", "Password changed");
++  const Field fields[] = { { "Current password", "cf-pw-current", TRUE }, { "New password", "cf-pw-new", TRUE } }; /* i18n: ignore */
++  open_editor (v, "Change your password", "key-round", "Your files and saved passwords stay as they are.", /* i18n: ignore */
++               fields, G_N_ELEMENTS (fields), "Change", "Password changed"); /* i18n: ignore */
+ }
+ 
+ static void add_user_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = view_of (root);
+-  const Field fields[] = { { "Full name", "cf-adduser-name", FALSE }, { "Username", "cf-adduser-username", FALSE } };
+-  if (v) open_editor (v, "Add someone", "user-plus", "They get their own files, settings and apps.",
+-                      fields, G_N_ELEMENTS (fields), "Add", "Account added");
++  const Field fields[] = { { "Full name", "cf-adduser-name", FALSE }, { "Username", "cf-adduser-username", FALSE } }; /* i18n: ignore */
++  if (v) open_editor (v, "Add someone", "user-plus", "They get their own files, settings and apps.", /* i18n: ignore */
++                      fields, G_N_ELEMENTS (fields), "Add", "Account added"); /* i18n: ignore */
+ }
+ 
+ /* ── Destructive actions ────────────────────────────────────────────────── */
+ 
+ static void signed_out (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+ {
+-  if (view_of (root)) luma_toast_show (root, "Signed out", "signed-out");
++  if (view_of (root)) luma_toast_show (root, "Signed out", "signed-out"); /* i18n: ignore */
+ }
+ 
+ static void sign_out_clicked (GtkButton *button, View *v)
+ {
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Sign out of your Luma account?",
+-    "Messages and sync stop on this computer until you sign in again. Your files stay.", "Sign out", "log-out", NULL);
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Sign out of your Luma account?", /* i18n: ignore */
++    "Messages and sync stop on this computer until you sign in again. Your files stay.", "Sign out", "log-out", NULL); /* i18n: ignore */
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (signed_out), v->root, 0);
+ }
+ 
+@@ -235,16 +236,16 @@ static void user_removed (LumaDestructiveDialog *dialog, gboolean checked, GtkWi
+ 
+ static void remove_user_clicked (GtkButton *button, View *v)
+ {
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Remove Priya Raman?",
+-    "Her account goes. Choose whether her files stay in /home.", "Remove", "user-minus", NULL);
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Remove Priya Raman?", /* i18n: ignore */
++    "Her account goes. Choose whether her files stay in /home.", "Remove", "user-minus", NULL); /* i18n: ignore */
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (user_removed), v->root, 0);
+ }
+ 
+ /* ── Plain actions ──────────────────────────────────────────────────────── */
+ 
+-static void picture_clicked (GtkButton *b, View *v) { toast (v, "Choose a picture", "done"); }
+-static void parental_clicked (GtkButton *b, View *v) { toast (v, "Opens Parental Controls", "opening"); }
+-static void reset_clicked (GtkButton *b, View *v) { toast (v, "Priya sets a new password when she next signs in", "done"); }
++static void picture_clicked (GtkButton *b, View *v) { toast (v, "Choose a picture", "done"); } /* i18n: ignore */
++static void parental_clicked (GtkButton *b, View *v) { toast (v, "Opens Parental Controls", "opening"); } /* i18n: ignore */
++static void reset_clicked (GtkButton *b, View *v) { toast (v, "Priya sets a new password when she next signs in", "done"); } /* i18n: ignore */
+ static void live_datetime_panel (GtkButton *b, View *v);
+ static gboolean live (View *v);
+ static void set_time_clicked (GtkButton *b, View *v)
+@@ -308,7 +309,7 @@ static void live_password_clicked (GtkButton *button, View *v)
+ {
+   if (!gtk_widget_activate_action (v->root, "luma-settings-native.password", NULL))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Password changes are not available in this Settings session");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Password changes are not available in this Settings session"));
+       cc_luma_view_report_error (v, error);
+     }
+ }
+@@ -317,7 +318,7 @@ static void live_fingerprint_clicked (GtkButton *button, View *v)
+ {
+   if (!gtk_widget_activate_action (v->root, "luma-settings-native.fingerprint", NULL))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Fingerprint setup is not available in this Settings session");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Fingerprint setup is not available in this Settings session"));
+       cc_luma_view_report_error (v, error);
+     }
+ }
+@@ -339,7 +340,7 @@ static void live_picture_chosen (GObject *source, GAsyncResult *result, gpointer
+   g_autoptr (GdkTexture) picture = path ? gdk_texture_new_from_file (file, &error) : NULL;
+   if (!picture)
+     {
+-      if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Choose a picture stored on this computer");
++      if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Choose a picture stored on this computer"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+@@ -352,10 +353,10 @@ static void live_picture_clicked (GtkButton *button, View *v)
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+   g_autoptr (GtkFileFilter) filter = gtk_file_filter_new ();
+   g_autoptr (GListStore) filters = g_list_store_new (GTK_TYPE_FILE_FILTER);
+-  gtk_file_filter_set_name (filter, "Pictures");
++  gtk_file_filter_set_name (filter, _("Pictures"));
+   gtk_file_filter_add_pixbuf_formats (filter);
+   g_list_store_append (filters, filter);
+-  gtk_file_dialog_set_title (dialog, "Choose your account picture");
++  gtk_file_dialog_set_title (dialog, _("Choose your account picture"));
+   gtk_file_dialog_set_filters (dialog, G_LIST_MODEL (filters));
+   GtkRoot *root = gtk_widget_get_root (v->root);
+   gtk_file_dialog_open (dialog, GTK_IS_WINDOW (root) ? GTK_WINDOW (root) : NULL, NULL,
+@@ -458,17 +459,18 @@ static char *last_in (gint64 when)
+   if (!then) return NULL;
+   int days = g_date_time_get_day_of_year (now) - g_date_time_get_day_of_year (then);
+   if (g_date_time_get_year (now) != g_date_time_get_year (then)) days = 999;
+-  if (days == 0) return g_strdup ("last in today");
+-  if (days == 1) return g_strdup ("last in yesterday");
+-  return g_date_time_format (then, "last in %B %-d");
++  if (days == 0) return g_strdup (_("last in today"));
++  if (days == 1) return g_strdup (_("last in yesterday"));
++  /* Translators: a g_date_time_format() pattern, "last in September 24". */
++  return g_date_time_format (then, _("last in %B %-d"));
+ }
+ 
+ static char *person_line (JsonObject *o)
+ {
+   gboolean admin = json_object_get_boolean_member_with_default (o, "admin", FALSE);
+   g_autofree char *when = last_in (json_object_get_int_member_with_default (o, "last", 0));
+-  return when ? g_strdup_printf ("%s · %s", admin ? "Administrator" : "Standard", when)
+-              : g_strdup (admin ? "Administrator" : "Standard");
++  return when ? g_strdup_printf ("%s · %s", admin ? _("Administrator") : C_("Account type", "Standard"), when)
++              : g_strdup (admin ? _("Administrator") : C_("Account type", "Standard"));
+ }
+ 
+ /* v70 .cfid / .cfabout: a face, its words (flex: 1, so at phone width the
+@@ -606,12 +608,12 @@ static void live_me (View *v)
+ {
+   const char *name = cc_luma_view_text (v, "myName"), *user = cc_luma_view_text (v, "me.user");
+   g_autofree char *at = g_strdup_printf ("@%s", user);
+-  cf_header (v, "Luma account", at, NULL);
++  cf_header (v, _("Luma account"), at, NULL);
+   cf_hero (v, identity (v, live_avatar (v, name, "me-picture", 64), "cf-id", id_words (name, at, NULL), NULL), "cf-me-id");
+-  GtkBox *g = cf_group (v, "Account", NULL);
+-  tx (v, g, "myName", "Name", NULL);
+-  cf_vl (v, g, "Username", at, NULL, FALSE, NULL, NULL);
+-  bt_lead (v, g, NULL, "Password", NULL, "Change…", FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
++  GtkBox *g = cf_group (v, _("Account"), NULL);
++  tx (v, g, "myName", C_("Person", "Name"), NULL);
++  cf_vl (v, g, _("Username"), at, NULL, FALSE, NULL, NULL);
++  bt_lead (v, g, NULL, _("Password"), NULL, _("Change…"), FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
+   cc_luma_view_sync_row (v);
+ }
+ 
+@@ -639,17 +641,17 @@ static void live_add_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = view_of (root);
+   if (!v) return;
+-  LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new ("Add someone", "user-plus"));
+-  luma_action_editor_set_summary (editor, "They get their own files, settings and apps.", NULL);
++  LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new (_("Add someone"), "user-plus"));
++  luma_action_editor_set_summary (editor, _("They get their own files, settings and apps."), NULL);
+   luma_action_editor_set_body (editor, gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+   g_signal_connect_object (editor, "discarded", G_CALLBACK (editor_discarded), v->root, 0);
+   luma_action_center_set_editor (v->center, editor);
+   GtkWidget *name = gtk_entry_new (), *user = gtk_entry_new ();
+   gtk_widget_set_name (name, "cf-adduser-name");
+   gtk_widget_set_name (user, "cf-adduser-username");
+-  luma_action_editor_add_field (editor, "Full name", name);
+-  luma_action_editor_add_field (editor, "Username", user);
+-  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action ("user-plus", "Add", NULL);
++  luma_action_editor_add_field (editor, _("Full name"), name);
++  luma_action_editor_add_field (editor, _("Username"), user);
++  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action ("user-plus", _("Add"), NULL);
+   luma_bar_item_set_primary (primary, TRUE);
+   g_object_set_data (G_OBJECT (primary), "cf-name", name);
+   g_object_set_data (G_OBJECT (primary), "cf-username", user);
+@@ -665,25 +667,25 @@ static void live_users (View *v)
+   JsonArray *people = live_people (v);
+   guint n = people ? json_array_get_length (people) : 0;
+   g_autofree char *other = n == 1 ? first_name (json_object_get_string_member_with_default (json_array_get_object_element (people, 0), "name", "")) : NULL;
+-  g_autofree char *meta = n == 0 ? g_strdup ("Just you") : n == 1 ? g_strdup_printf ("You and %s", other)
+-                                                                  : g_strdup_printf ("You and %u others", n);
+-  cf_header (v, "Users", meta, NULL);
++  g_autofree char *meta = n == 0 ? g_strdup (_("Just you")) : n == 1 ? g_strdup_printf (_("You and %s"), other)
++                                                                  : g_strdup_printf (ngettext ("You and %u other", "You and %u others", n), n);
++  cf_header (v, _("Users"), meta, NULL);
+   cf_hero (v, identity (v, live_avatar (v, name, "me-picture", 64), "cf-id",
+-                        id_words (name, admin ? "Administrator · signed in" : "Standard · signed in", NULL),
+-                        hero_button (v, "Change picture", G_CALLBACK (live_picture_clicked), "cf-pic")), "cf-users-id");
+-  GtkBox *g = cf_group (v, "Your account", NULL);
+-  bt_lead (v, g, "key-round", "Password", NULL, "Change…", FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
++                        id_words (name, admin ? _("Administrator · signed in") : _("Standard · signed in"), NULL),
++                        hero_button (v, _("Change picture"), G_CALLBACK (live_picture_clicked), "cf-pic")), "cf-users-id");
++  GtkBox *g = cf_group (v, _("Your account"), NULL);
++  bt_lead (v, g, "key-round", _("Password"), NULL, _("Change…"), FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
+   const char *fp = cc_luma_view_text (v, "me.fp");
+   if (*fp && !g_str_equal (fp, "none"))
+-    bt_lead (v, g, "fingerprint", "Fingerprint",
+-             g_str_equal (fp, "on") ? "On" : g_str_equal (fp, "updating") ? NULL : "Off",
+-             g_str_equal (fp, "on") ? "Manage…" : "Set up…", FALSE,
++    bt_lead (v, g, "fingerprint", _("Fingerprint"),
++             g_str_equal (fp, "on") ? C_("Fingerprint", "On") : g_str_equal (fp, "updating") ? NULL : C_("Fingerprint", "Off"),
++             g_str_equal (fp, "on") ? _("Manage…") : _("Set up…"), FALSE,
+              G_CALLBACK (live_fingerprint_clicked), "cf-fp");
+   if (cc_luma_view_flag (v, "me.local"))
+-    cf_sw (v, g, "autoLogin", "Sign in automatically", "Anyone who turns on this computer gets in", lead ("lock-open"));
+-  cf_vl (v, g, "Account type", admin ? "Administrator" : "Standard", admin ? "Can install apps and change anything" : NULL,
++    cf_sw (v, g, "autoLogin", _("Sign in automatically"), _("Anyone who turns on this computer gets in"), lead ("lock-open"));
++  cf_vl (v, g, _("Account type"), admin ? _("Administrator") : C_("Account type", "Standard"), admin ? _("Can install apps and change anything") : NULL,
+          FALSE, NULL, lead ("user"));
+-  g = cf_group (v, "Other people", NULL);
++  g = cf_group (v, _("Other people"), NULL);
+   for (guint i = 0; i < n; i++)
+     {
+       JsonObject *o = json_array_get_object_element (people, i);
+@@ -699,7 +701,7 @@ static void live_users (View *v)
+       g_object_set_data_full (G_OBJECT (row), "cf-user", g_strdup (user), g_free);
+       g_signal_connect_object (row, "clicked", G_CALLBACK (live_person_clicked), v->root, 0);
+     }
+-  if (admin) add_row (v, g, "Add someone", G_CALLBACK (live_add_clicked), "cf-adduser");
++  if (admin) add_row (v, g, _("Add someone"), G_CALLBACK (live_add_clicked), "cf-adduser");
+ }
+ 
+ static void live_removed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+@@ -717,9 +719,9 @@ static void live_remove_clicked (GtkButton *button, View *v)
+ {
+   JsonObject *o = live_person (v, cc_luma_view_text (v, "pUser"));
+   if (!o) return;
+-  g_autofree char *title = g_strdup_printf ("Remove %s?", json_object_get_string_member_with_default (o, "name", ""));
++  g_autofree char *title = g_strdup_printf (_("Remove %s?"), json_object_get_string_member_with_default (o, "name", ""));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "Their account goes. Choose whether their files stay in /home.", "Remove", "user-minus", "Keep their files");
++    _("Their account goes. Choose whether their files stay in /home."), _("Remove"), "user-minus", _("Keep their files"));
+   g_object_set_data_full (G_OBJECT (dialog), "cf-remove-user", g_strdup (cc_luma_view_text (v, "pUser")), g_free);
+   guint64 *generation = g_new (guint64, 1);
+   *generation = v->generation;
+@@ -733,7 +735,7 @@ static void live_reset_clicked (GtkButton *button, View *v)
+   g_autoptr (JsonNode) go = json_node_init_boolean (json_node_alloc (), TRUE);
+   if (!o || !live_write (v, "users.reset", go)) return;
+   g_autofree char *first = first_name (json_object_get_string_member_with_default (o, "name", ""));
+-  g_autofree char *message = g_strdup_printf ("Requesting a password reset for %s…", first);
++  g_autofree char *message = g_strdup_printf (_("Requesting a password reset for %s…"), first);
+   toast (v, message, "done");
+ }
+ 
+@@ -749,31 +751,31 @@ static void live_parental_clicked (GtkButton *button, View *v)
+ static void live_user (View *v)
+ {
+   JsonObject *o = live_person (v, cc_luma_view_text (v, "pUser"));
+-  if (!o) { cf_header (v, "Users", NULL, NULL); return; }
++  if (!o) { cf_header (v, _("Users"), NULL, NULL); return; }
+   const char *user = json_object_get_string_member_with_default (o, "user", "");
+   const char *who = json_object_get_string_member_with_default (o, "name", user);
+   gboolean admin = g_str_equal (cc_luma_view_text (v, "pType"), "admin");
+   g_autofree char *asset = g_strconcat ("user:", user, NULL), *line = person_line (o);
+-  g_autofree char *first = first_name (who), *remove = g_strdup_printf ("Remove %s", first);
+-  g_autofree char *reset = g_strdup_printf ("Set a new one for %s", first);
+-  const char *types[] = { "std", "Standard", "admin", "Administrator", NULL };
+-  cf_header (v, who, admin ? "Administrator account" : "Standard account", NULL);
++  g_autofree char *first = first_name (who), *remove = g_strdup_printf (C_("User", "Remove %s"), first);
++  g_autofree char *reset = g_strdup_printf (_("Set a new one for %s"), first);
++  const char *types[] = { "std", C_("Account type", "Standard"), "admin", _("Administrator"), NULL };
++  cf_header (v, who, admin ? _("Administrator account") : _("Standard account"), NULL);
+   cf_hero (v, identity (v, live_avatar (v, who, asset, 64), "cf-id", id_words (who, line, NULL), NULL), "cf-user-id");
+   GtkBox *g = cf_group (v, NULL, NULL);
+   gboolean mine = cc_luma_view_flag (v, "me.admin");
+-  GtkWidget *row = cf_sg (v, g, "pType", "Account type", NULL, types);
+-  if (!mine) lock_row (row, "Only an administrator can change this");
++  GtkWidget *row = cf_sg (v, g, "pType", _("Account type"), NULL, types);
++  if (!mine) lock_row (row, _("Only an administrator can change this"));
+   if (json_object_get_boolean_member_with_default (o, "local", TRUE))
+-    cf_sw (v, g, "pAuto", "Sign in automatically", NULL, NULL);
++    cf_sw (v, g, "pAuto", _("Sign in automatically"), NULL, NULL);
+   g_autofree char *malcontent = g_find_program_in_path ("malcontent-control");
+   if (malcontent && !admin)
+-    bt_lead (v, g, NULL, "Parental controls", "Apps, web and screen time for this person", "Open…", FALSE,
++    bt_lead (v, g, NULL, _("Parental controls"), _("Apps, web and screen time for this person"), _("Open…"), FALSE,
+              G_CALLBACK (live_parental_clicked), "cf-parental");
+   if (mine)
+-    bt_lead (v, g, NULL, "Password", reset, "Reset…", FALSE, G_CALLBACK (live_reset_clicked), "cf-pwreset");
++    bt_lead (v, g, NULL, _("Password"), reset, _("Reset…"), FALSE, G_CALLBACK (live_reset_clicked), "cf-pwreset");
+   if (!mine) return;
+   g = cf_group (v, NULL, NULL);
+-  bt_lead (v, g, NULL, remove, "Choose whether their files stay", "Remove…", TRUE, G_CALLBACK (live_remove_clicked), "cf-rmuser");
++  bt_lead (v, g, NULL, remove, _("Choose whether their files stay"), _("Remove…"), TRUE, G_CALLBACK (live_remove_clicked), "cf-rmuser");
+ }
+ 
+ static void live_ssh (View *v)
+@@ -928,28 +930,28 @@ static void live_remote (View *v)
+ static void me (View *v)
+ {
+   if (live (v)) { live_me (v); return; }
+-  cf_header (v, "Luma account", "@nick · nick@simplyluma.com", NULL);
+-  cf_hero (v, identity (v, avatar ("Nick", 250, 64), "cf-id",
+-                        id_words ("Nick", "@nick", "Messages, sync and Depot use this account"), NULL), "cf-me-id");
+-  GtkBox *g = cf_group (v, "Account", NULL);
+-  tx (v, g, "myName", "Name", "Shown to people you message");
+-  cf_vl (v, g, "Username", "@nick", "How people find you in Messages", FALSE, NULL, NULL);
+-  cf_vl (v, g, "Email", "nick@simplyluma.com", NULL, FALSE, NULL, NULL);
+-  bt_lead (v, g, NULL, "Password", "Changed in June", "Change…", FALSE, G_CALLBACK (password_clicked), "cf-pw");
++  cf_header (v, "Luma account", "@nick · nick@simplyluma.com", NULL); /* i18n: ignore */
++  cf_hero (v, identity (v, avatar ("Nick", 250, 64), "cf-id", /* i18n: ignore */
++                        id_words ("Nick", "@nick", "Messages, sync and Depot use this account"), NULL), "cf-me-id"); /* i18n: ignore */
++  GtkBox *g = cf_group (v, "Account", NULL); /* i18n: ignore */
++  tx (v, g, "myName", "Name", "Shown to people you message"); /* i18n: ignore */
++  cf_vl (v, g, "Username", "@nick", "How people find you in Messages", FALSE, NULL, NULL); /* i18n: ignore */
++  cf_vl (v, g, "Email", "nick@simplyluma.com", NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  bt_lead (v, g, NULL, "Password", "Changed in June", "Change…", FALSE, G_CALLBACK (password_clicked), "cf-pw"); /* i18n: ignore */
+   /* Connect Sync's page when the fixture has it (CFSYNC); the older switches otherwise. */
+   if (!cc_luma_view_sync_row (v))
+     {
+-      g = cf_group (v, "Keep in step across your computers", NULL);
+-      cf_sw (v, g, "sync.look", "Appearance and wallpaper", NULL, NULL);
+-      cf_sw (v, g, "sync.wifi", "Wi‑Fi networks", NULL, NULL);
+-      cf_sw (v, g, "sync.shelf", "Dash layout", NULL, NULL);
++      g = cf_group (v, "Keep in step across your computers", NULL); /* i18n: ignore */
++      cf_sw (v, g, "sync.look", "Appearance and wallpaper", NULL, NULL); /* i18n: ignore */
++      cf_sw (v, g, "sync.wifi", "Wi‑Fi networks", NULL, NULL); /* i18n: ignore */
++      cf_sw (v, g, "sync.shelf", "Dash layout", NULL, NULL); /* i18n: ignore */
+     }
+-  g = cf_group (v, "Signed in", NULL);
+-  cf_vl (v, g, "Nick’s ThinkPad", "This computer", NULL, FALSE, NULL, lead ("monitor"));
+-  cf_vl (v, g, "Studio desktop", "Yesterday", NULL, FALSE, NULL, lead ("monitor"));
++  g = cf_group (v, "Signed in", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Nick’s ThinkPad", "This computer", NULL, FALSE, NULL, lead ("monitor")); /* i18n: ignore */
++  cf_vl (v, g, "Studio desktop", "Yesterday", NULL, FALSE, NULL, lead ("monitor")); /* i18n: ignore */
+   g = cf_group (v, NULL, NULL);
+-  bt_lead (v, g, NULL, "Sign out of this computer", "Your files stay. Messages and sync stop until you sign in again.",
+-           "Sign out…", TRUE, G_CALLBACK (sign_out_clicked), "cf-signout");
++  bt_lead (v, g, NULL, "Sign out of this computer", "Your files stay. Messages and sync stop until you sign in again.", /* i18n: ignore */
++           "Sign out…", TRUE, G_CALLBACK (sign_out_clicked), "cf-signout"); /* i18n: ignore */
+ }
+ 
+ static void sharing (View *v)
+@@ -1068,34 +1070,34 @@ static void datetime (View *v)
+ static void users (View *v)
+ {
+   if (live (v)) { live_users (v); return; }
+-  cf_header (v, "Users", "You and Priya", NULL);
+-  cf_hero (v, identity (v, avatar ("Nick", 250, 64), "cf-id", id_words ("Nick", "Administrator · signed in", NULL),
+-                        hero_button (v, "Change picture", G_CALLBACK (picture_clicked), "cf-pic")), "cf-users-id");
+-  GtkBox *g = cf_group (v, "Your account", NULL);
+-  bt_lead (v, g, "key-round", "Password", "Changed in June", "Change…", FALSE, G_CALLBACK (password_clicked), "cf-pw");
+-  cf_sw (v, g, "finger", "Fingerprint", "Unlock with the reader on the keyboard", lead ("fingerprint"));
+-  cf_sw (v, g, "autoLogin", "Sign in automatically", "Anyone who turns on this computer gets in", lead ("lock-open"));
+-  cf_vl (v, g, "Account type", "Administrator", "Can install apps and change anything", FALSE, NULL, lead ("user"));
+-  g = cf_group (v, "Other people", NULL);
+-  cf_nv (v, g, "user-priya", "Priya Raman", "Standard · last in yesterday", NULL, avatar ("Priya Raman", 330, 32));
+-  add_row (v, g, "Add someone", G_CALLBACK (add_user_clicked), "cf-adduser");
++  cf_header (v, "Users", "You and Priya", NULL); /* i18n: ignore */
++  cf_hero (v, identity (v, avatar ("Nick", 250, 64), "cf-id", id_words ("Nick", "Administrator · signed in", NULL), /* i18n: ignore */
++                        hero_button (v, "Change picture", G_CALLBACK (picture_clicked), "cf-pic")), "cf-users-id"); /* i18n: ignore */
++  GtkBox *g = cf_group (v, "Your account", NULL); /* i18n: ignore */
++  bt_lead (v, g, "key-round", "Password", "Changed in June", "Change…", FALSE, G_CALLBACK (password_clicked), "cf-pw"); /* i18n: ignore */
++  cf_sw (v, g, "finger", "Fingerprint", "Unlock with the reader on the keyboard", lead ("fingerprint")); /* i18n: ignore */
++  cf_sw (v, g, "autoLogin", "Sign in automatically", "Anyone who turns on this computer gets in", lead ("lock-open")); /* i18n: ignore */
++  cf_vl (v, g, "Account type", "Administrator", "Can install apps and change anything", FALSE, NULL, lead ("user")); /* i18n: ignore */
++  g = cf_group (v, "Other people", NULL); /* i18n: ignore */
++  cf_nv (v, g, "user-priya", "Priya Raman", "Standard · last in yesterday", NULL, avatar ("Priya Raman", 330, 32)); /* i18n: ignore */
++  add_row (v, g, "Add someone", G_CALLBACK (add_user_clicked), "cf-adduser"); /* i18n: ignore */
+ }
+ 
+ static void user_priya (View *v)
+ {
+   if (live (v)) { live_user (v); return; }
+   gboolean admin = g_str_equal (cc_luma_view_text (v, "pType"), "admin");
+-  g_autofree char *line = g_strdup_printf ("%s · last in yesterday", admin ? "Administrator" : "Standard");
+-  const char *types[] = { "std", "Standard", "admin", "Administrator", NULL };
+-  cf_header (v, "Priya Raman", "Standard account", NULL);
+-  cf_hero (v, identity (v, avatar ("Priya Raman", 330, 64), "cf-id", id_words ("Priya Raman", line, NULL), NULL), "cf-user-id");
++  g_autofree char *line = g_strdup_printf ("%s · last in yesterday", admin ? "Administrator" : "Standard"); /* i18n: ignore */
++  const char *types[] = { "std", "Standard", "admin", "Administrator", NULL }; /* i18n: ignore */
++  cf_header (v, "Priya Raman", "Standard account", NULL); /* i18n: ignore */
++  cf_hero (v, identity (v, avatar ("Priya Raman", 330, 64), "cf-id", id_words ("Priya Raman", line, NULL), NULL), "cf-user-id"); /* i18n: ignore */
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  cf_sg (v, g, "pType", "Account type", NULL, types);
+-  cf_sw (v, g, "pAuto", "Sign in automatically", NULL, NULL);
+-  bt_lead (v, g, NULL, "Parental controls", "Apps, web and screen time for this person", "Open…", FALSE, G_CALLBACK (parental_clicked), "cf-parental");
+-  bt_lead (v, g, NULL, "Password", "Set a new one for Priya", "Reset…", FALSE, G_CALLBACK (reset_clicked), "cf-pwreset");
++  cf_sg (v, g, "pType", "Account type", NULL, types); /* i18n: ignore */
++  cf_sw (v, g, "pAuto", "Sign in automatically", NULL, NULL); /* i18n: ignore */
++  bt_lead (v, g, NULL, "Parental controls", "Apps, web and screen time for this person", "Open…", FALSE, G_CALLBACK (parental_clicked), "cf-parental"); /* i18n: ignore */
++  bt_lead (v, g, NULL, "Password", "Set a new one for Priya", "Reset…", FALSE, G_CALLBACK (reset_clicked), "cf-pwreset"); /* i18n: ignore */
+   g = cf_group (v, NULL, NULL);
+-  bt_lead (v, g, NULL, "Remove Priya", "Choose whether her files stay", "Remove…", TRUE, G_CALLBACK (remove_user_clicked), "cf-rmuser");
++  bt_lead (v, g, NULL, "Remove Priya", "Choose whether her files stay", "Remove…", TRUE, G_CALLBACK (remove_user_clicked), "cf-rmuser"); /* i18n: ignore */
+ }
+ 
+ static void remote_tab_changed (LumaModeSwitch *seg, const char *id, GtkWidget *root)

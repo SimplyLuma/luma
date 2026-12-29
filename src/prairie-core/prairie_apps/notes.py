@@ -35,7 +35,7 @@ from luma_appkit import (
 from .connect_notes import keep_other_copy
 from .connect_notes_deletions import deletion_notice
 from .notes_backend import Folder, Note, NotesStore, _clean_note_title, _content
-from .notes_editor import NotesFormattingToolbar
+from .notes_editor import NotesFormattingToolbar, start_unicode_entry
 from .notes_export import export_markdown
 from .notes_richtext import BLOCK_STYLES, INLINE_STYLES, NotePicture, RichTextPage
 from .notes_fixture import source_from_environment
@@ -2034,6 +2034,8 @@ class NotesWindow(AppWindow):
         # Undo, formatting and links belong to the page; the title and the
         # search field keep their own editing keys.
         if self._in_body():
+            if control and shift and key.lower() == "u":
+                return start_unicode_entry(self.editor, _controller, self.page.preedit)
             if control and key.lower() in {"z", "y", "b", "i", "u", "k"} and not self.editor.get_editable():
                 return True
             live = self.live.active() if self.live is not None else None

@@ -1,0 +1,367 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 10:00:00 -0600
+Subject: [PATCH] Settings: a password reset is asked first, the week fits a
+ phone
+
+Reset… on the page of a person acted at once. From then until the person signs
+in, the account has no password, so anyone at the computer could choose one.
+There is a question before it now, like the one before a removal, with the
+focus on Cancel.
+
+Wellbeing on a phone showed five of the seven days, and today wasn't among
+them; all seven fit now. A day of much more than seven hours made the chart
+grow and left the average and the limit in the wrong place; the bars keep to
+the chart. A limit or a break that isn't in the menu (GNOME offers others)
+showed as "2.5" or "1-20"; it is in words. In a language with a decimal comma
+the line of a limit of two and a half hours stood at two. A locked break
+schedule says so.
+
+The long name of a service wraps beside Connect…
+---
+diff --git a/shell/cc-luma-live-accounts.c b/shell/cc-luma-live-accounts.c
+index 1254b92..2b897ff 100644
+--- a/shell/cc-luma-live-accounts.c
++++ b/shell/cc-luma-live-accounts.c
+@@ -45,8 +45,9 @@ services_of (GoaObject *object, GoaAccount *account)
+   if (goa_object_peek_files (object) && !goa_account_get_files_disabled (account)) g_ptr_array_add (on, (gpointer) C_("Online account", "files"));
+   g_ptr_array_add (on, NULL);
+   g_autofree char *joined = g_strjoinv (", ", (char **) on->pdata);
+-  if (*joined) joined[0] = g_ascii_toupper (joined[0]);
+-  return g_steal_pointer (&joined);
++  if (!*joined) return g_steal_pointer (&joined);
++  g_autofree char *first = g_utf8_strup (joined, g_utf8_next_char (joined) - joined);
++  return g_strconcat (first, g_utf8_next_char (joined), NULL);
+ }
+ 
+ /* Data tables are republished only when they change: a redraw closes an
+diff --git a/shell/cc-luma-live-wellbeing.c b/shell/cc-luma-live-wellbeing.c
+index 862c5db..baa9b73 100644
+--- a/shell/cc-luma-live-wellbeing.c
++++ b/shell/cc-luma-live-wellbeing.c
+@@ -53,7 +53,9 @@ publish (Wellbeing *w)
+ {
+   if (!w->limits || !w->breaks || !w->eyes || !w->move) return;
+   guint seconds = g_settings_get_uint (w->limits, "daily-limit-seconds");
+-  g_autofree char *hours = seconds % 3600 ? g_strdup_printf ("%g", seconds / 3600.0) : g_strdup_printf ("%u", seconds / 3600);
++  /* Two and a half hours are "2.5" in every language: a comma would be read as 2. */
++  char hours[G_ASCII_DTOSTR_BUF_SIZE];
++  g_ascii_formatd (hours, sizeof hours, "%g", seconds / 3600.0);
+   cc_luma_fixture_publish_string (w->model, "limitH", hours);
+   g_auto (GStrv) selected = g_settings_get_strv (w->breaks, "selected-breaks");
+   cc_luma_fixture_publish_boolean (w->model, "eyes", g_strv_contains ((const char * const *) selected, "eyesight"));
+@@ -198,6 +200,7 @@ wellbeing_write (gpointer state, const char *key, JsonNode *value, GError **erro
+       /* Both at once, as the panel's delayed-apply schedule (on its own
+        * settings object, so the adapter's stays immediate). */
+       g_autoptr (GSettings) schedule = installed (BREAKS ".movement");
++      if (!g_settings_is_writable (schedule, "duration-seconds") || !g_settings_is_writable (schedule, "interval-seconds")) goto locked;
+       g_settings_delay (schedule);
+       g_settings_set_uint (schedule, "duration-seconds", duration * 60);
+       g_settings_set_uint (schedule, "interval-seconds", interval * 60);
+diff --git a/shell/cc-luma-view-people.c b/shell/cc-luma-view-people.c
+index 66dda34..2c9a31e 100644
+--- a/shell/cc-luma-view-people.c
++++ b/shell/cc-luma-view-people.c
+@@ -197,6 +197,7 @@ static void live_accounts (View *v)
+     {
+       JsonArray *pair = json_array_get_array_element (providers, i);
+       GtkWidget *row = cf_bt (v, rows, json_array_get_string_element (pair, 0), NULL, _("Connect…"), FALSE, G_CALLBACK (live_connect));
++      cf_bt_wrap (row); /* a service's name can be long */
+       if (json_array_get_length (pair) > 2)
+         g_object_set_data_full (G_OBJECT (row_button (row)), "cf-provider-id",
+                                g_strdup (json_array_get_string_element (pair, 2)), g_free);
+@@ -277,6 +278,25 @@ static char *hours_minutes (gint64 m)
+   if (m % 60) return g_strdup_printf (_("%d h %d min"), (int) (m / 60), (int) (m % 60));
+   return g_strdup_printf (_("%d h"), (int) (m / 60));
+ }
++/* Over a phone's narrow bar the minutes stand under the hours. */
++static char *hours_over_minutes (gint64 m)
++{
++  if (m < 60 || m % 60 == 0) return hours_minutes (m);
++  g_autofree char *hours = hours_minutes (m - m % 60), *minutes = hours_minutes (m % 60);
++  return g_strconcat (hours, "\n", minutes, NULL);
++}
++/* A picker whose value was set elsewhere and isn't in the menu: it stands there in words. */
++static void picker (View *v, GtkBox *rows, const char *key, const char *title, const char * const *choices, const char *words)
++{
++  const char *now = cc_luma_view_text (v, key);
++  guint n = 0;
++  while (choices[n] && !g_str_equal (choices[n], now)) n += 2;
++  if (choices[n] || !words) { cf_pk (v, rows, key, title, NULL, choices); return; }
++  g_autofree const char **all = g_new0 (const char *, n + 3);
++  for (guint i = 0; i < n; i++) all[i] = choices[i];
++  all[n] = now; all[n + 1] = words;
++  cf_pk (v, rows, key, title, NULL, all);
++}
+ /* A dashed rule `bottom` px above the bars' foot (v70 .cfwb hr). */
+ static GtkWidget *rule (double bottom, const char *cls)
+ {
+@@ -289,17 +309,29 @@ static GtkWidget *rule (double bottom, const char *cls)
+   gtk_widget_set_margin_top (hr, (int) (196 - bottom - 1 + 0.5));
+   return hr;
+ }
++/* Where the week is wider than a phone after all (large text), today stays in view. */
++static void show_today (GtkAdjustment *across)
++{
++  gtk_adjustment_set_value (across, gtk_adjustment_get_upper (across) - gtk_adjustment_get_page_size (across));
++}
+ /* v70 cfWeek: seven days of screen time, today lit, the daily average dashed. */
+ static GtkWidget *week (View *v)
+ {
+   JsonArray *days = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFWEEK");
+-  const double top = 420, scale = 130;
++  const double scale = 130;
++  double top = 420;
+   guint count = json_array_get_length (days);
+   gint64 sum = 0;
+   double limit = cc_luma_view_flag (v, "limit") ? g_ascii_strtod (cc_luma_view_text (v, "limitH"), NULL) * 60 : 0;
+-  for (guint i = 0; i < count; i++) sum += json_array_get_int_element (json_array_get_array_element (days, i), 1);
++  for (guint i = 0; i < count; i++)
++    {
++      gint64 minutes = json_array_get_int_element (json_array_get_array_element (days, i), 1);
++      sum += minutes;
++      top = MAX (top, minutes); /* a day of more than seven hours: every bar is lower, none leaves the chart */
++    }
++  top = MAX (top, limit);
+   GtkWidget *overlay = gtk_overlay_new ();
+-  GtkWidget *bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
++  GtkWidget *bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, v->phone ? 0 : 14);
+   gtk_widget_add_css_class (overlay, "cf-week");
+   gtk_widget_add_css_class (bars, "cf-wb");
+   gtk_box_set_homogeneous (GTK_BOX (bars), TRUE);
+@@ -308,7 +340,7 @@ static GtkWidget *week (View *v)
+     {
+       JsonArray *day = json_array_get_array_element (days, i);
+       gint64 minutes = json_array_get_int_element (day, 1);
+-      g_autofree char *time = hours_minutes (minutes);
++      g_autofree char *time = v->phone ? hours_over_minutes (minutes) : hours_minutes (minutes);
+       GtkWidget *column = gtk_box_new (GTK_ORIENTATION_VERTICAL, 5);
+       GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+       GtkWidget *name = cf_text (json_array_get_string_element (day, 0), "cf-wk-day");
+@@ -317,12 +349,13 @@ static GtkWidget *week (View *v)
+       if (i == count - 1) gtk_widget_add_css_class (column, "today");
+       if (limit > 0 && minutes > limit) gtk_widget_add_css_class (column, "over");
+       gtk_label_set_xalign (GTK_LABEL (value), 0.5);
++      gtk_label_set_justify (GTK_LABEL (value), GTK_JUSTIFY_CENTER);
+       gtk_label_set_xalign (GTK_LABEL (name), 0.5);
+       gtk_widget_set_halign (value, GTK_ALIGN_CENTER);
+       gtk_widget_set_halign (name, GTK_ALIGN_CENTER);
+       gtk_widget_add_css_class (bar, "cf-wk-bar");
+-      /* width: 100%; max-width: 46px: every column is wider than 46. */
+-      gtk_widget_set_size_request (bar, 46, (int) (minutes / top * scale + 0.5));
++      /* width: 100%; max-width: 46px: every column is wider than 46, but on a phone. */
++      gtk_widget_set_size_request (bar, v->phone ? 28 : 46, (int) (minutes / top * scale + 0.5));
+       gtk_widget_set_halign (bar, GTK_ALIGN_CENTER);
+       gtk_box_append (GTK_BOX (column), value);
+       gtk_box_append (GTK_BOX (column), bar);
+@@ -331,12 +364,11 @@ static GtkWidget *week (View *v)
+     }
+   if (v->phone)
+     {
+-      /* v70's seven columns are wider than a phone's hero and spill past it;
+-       * GTK can't overflow a parent, so the week keeps its width and is clipped. */
++      /* The seven days fit a phone. If they don't (large text), GTK can't overflow a parent: the week is clipped. */
+       GtkWidget *clip = gtk_scrolled_window_new ();
+       gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (clip), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+       gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (clip), bars);
+-      gtk_box_set_homogeneous (GTK_BOX (bars), FALSE);
++      g_signal_connect (gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (clip)), "changed", G_CALLBACK (show_today), NULL);
+       gtk_overlay_set_child (GTK_OVERLAY (overlay), clip);
+     }
+   else
+@@ -377,13 +409,23 @@ static void wellbeing (View *v)
+   cf_sw (v, rows, "limit", _("Daily limit"), NULL, NULL);
+   if (limit)
+     {
+-      cf_pk (v, rows, "limitH", _("Limit"), NULL, hours);
++      g_autofree char *words = hours_minutes ((gint64) (g_ascii_strtod (cc_luma_view_text (v, "limitH"), NULL) * 60 + 0.5));
++      picker (v, rows, "limitH", _("Limit"), hours, words);
+       cf_sw (v, rows, "gray", _("Grey screen at the limit"), _("Colours drain away once you’re over"), NULL);
+     }
+   rows = cf_group (v, _("Breaks"), NULL);
+   cf_sw (v, rows, "eyes", _("Rest your eyes"), _("Look into the distance for 20 seconds, every 20 minutes"), NULL);
+   cf_sw (v, rows, "move", _("Move around"), _("A reminder to stand up"), NULL);
+-  if (cc_luma_view_flag (v, "move")) cf_pk (v, rows, "moveS", _("How often"), NULL, breaks);
++  if (cc_luma_view_flag (v, "move"))
++    {
++      /* As GNOME's own list writes it: how long / how often. */
++      g_auto (GStrv) times = g_strsplit (cc_luma_view_text (v, "moveS"), "-", 2);
++      gboolean both = g_strv_length (times) == 2;
++      g_autofree char *length = both ? hours_minutes (g_ascii_strtoll (times[0], NULL, 10)) : NULL;
++      g_autofree char *every = both ? hours_minutes (g_ascii_strtoll (times[1], NULL, 10)) : NULL;
++      g_autofree char *words = both ? g_strdup_printf ("%s / %s", length, every) : NULL;
++      picker (v, rows, "moveS", _("How often"), breaks, words);
++    }
+   cf_sw (v, rows, "brSound", _("Sound when a break ends"), NULL, NULL);
+ }
+ 
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 289dd3e..2f007fa 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -736,9 +736,12 @@ static void live_remove_clicked (GtkButton *button, View *v)
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (live_removed), v->root, 0);
+ }
+ 
+-static void live_reset_clicked (GtkButton *button, View *v)
++static void live_reset (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+ {
+-  JsonObject *o = live_person (v, cc_luma_view_text (v, "pUser"));
++  View *v = view_of (root);
++  const char *user = g_object_get_data (G_OBJECT (dialog), "cf-reset-user");
++  if (!v || !g_str_equal (v->page, "user-priya") || g_strcmp0 (cc_luma_view_text (v, "pUser"), user) != 0) return;
++  JsonObject *o = live_person (v, user);
+   g_autoptr (JsonNode) go = json_node_init_boolean (json_node_alloc (), TRUE);
+   if (!o || !live_write (v, "users.reset", go)) return;
+   g_autofree char *first = first_name (json_object_get_string_member_with_default (o, "name", ""));
+@@ -746,6 +749,20 @@ static void live_reset_clicked (GtkButton *button, View *v)
+   toast (v, message, "done");
+ }
+ 
++/* The account has no password from the reset until the person signs in, so it is asked first. */
++static void live_reset_clicked (GtkButton *button, View *v)
++{
++  JsonObject *o = live_person (v, cc_luma_view_text (v, "pUser"));
++  if (!o) return;
++  g_autofree char *title = g_strdup_printf (_("Reset the password for %s?"), json_object_get_string_member_with_default (o, "name", ""));
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
++    _("Their old password stops working. Until they sign in and choose a new one, anyone at this computer could choose it."),
++    C_("Password", "Reset"), "key-round", NULL);
++  if (!dialog) return;
++  g_object_set_data_full (G_OBJECT (dialog), "cf-reset-user", g_strdup (cc_luma_view_text (v, "pUser")), g_free);
++  g_signal_connect_object (dialog, "confirmed", G_CALLBACK (live_reset), v->root, 0);
++}
++
+ static void live_parental_clicked (GtkButton *button, View *v)
+ {
+   /* cc-user-page.c spawn_malcontent_control. */
+diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
+index a9d0b09..dce1f8c 100644
+--- a/shell/luma-settings-you.css
++++ b/shell/luma-settings-you.css
+@@ -64,7 +64,7 @@ label.ap-note { margin: 10px 6px 0; font-size: 12px; line-height: 17px; color: @
+  * the same hue the page wash uses; the over-limit amber is v70's literal. */
+ .today > .cf-wk-bar { background: oklch(0.72 0.12 120); }
+ .over > .cf-wk-bar { background: oklch(0.78 0.13 70 / 0.8); }
+-.cf-wk-rule { min-height: 0; margin-left: -6px; margin-right: -6px; border-top: 1px dashed @luma_faint; }
++.cf-wk-rule { min-width: 12px; min-height: 0; margin-left: -6px; margin-right: -6px; border-top: 1px dashed @luma_faint; }
+ .cf-wk-rule.lim { border-top-color: oklch(0.78 0.13 70); }
+ 
+ /* Layer permissions (0109): an app's On screen group and Display over other
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index 7d87583..d0dbb00 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2750,11 +2750,12 @@ static void live_refused_switch (void)
+     gtk_window_destroy (GTK_WINDOW (window)); drain ();
+   }
+ }
+-typedef struct { guint removals; gboolean keep; } Removal;
++typedef struct { guint removals, resets; gboolean keep; } Removal;
+ static gboolean removal_write (CcLumaFixture *model, const char *key, JsonNode *value, gpointer data, GError **error)
+ {
+   Removal *r = data;
+   if (g_str_equal (key, "users.remove")) { r->removals++; r->keep = json_node_get_boolean (value); }
++  if (g_str_equal (key, "users.reset")) r->resets++;
+   return TRUE;
+ }
+ /* Removing a person keeps their files, unless the question's option asks to delete them too. */
+@@ -2803,6 +2804,89 @@ static void live_remove_person (void)
+     gtk_window_destroy (GTK_WINDOW (window)); drain ();
+   }
+ }
++/* After a reset the account has no password until the person signs in: it is asked first, and Cancel is what Enter presses. */
++static void live_reset_password (void)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  Removal r = { 0 };
++  cc_luma_fixture_set_writer (model, removal_write, &r);
++  cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++  g_autoptr (JsonNode) people = json_from_string ("[{\"user\":\"mira\",\"name\":\"Mira Sandoval\",\"admin\":false,\"local\":true,\"last\":0},"
++                                                  "{\"user\":\"tomek\",\"name\":\"Tomasz Lis\",\"admin\":false,\"local\":true,\"last\":0}]", NULL);
++  cc_luma_fixture_publish_data (model, "LIVEUSERS", people);
++  cc_luma_fixture_publish_string (model, "pUser", "mira");
++  cc_luma_fixture_publish_boolean (model, "me.admin", TRUE);
++  const char *keys[] = { "users.reset", "pUser", "pType", "pAuto", "me.admin", "myName" };
++  for (guint k = 0; k < G_N_ELEMENTS (keys); k++) { cc_luma_fixture_own_key (model, keys[k]); cc_luma_fixture_verify_key (model, keys[k]); }
++  GtkWidget *view, *window = system_window (model, "user-priya", &view);
++  wait_ms (100);
++  for (guint i = 0; i < 3; i++) {
++    g_signal_emit_by_name (find_name (view, "cf-pwreset"), "clicked"); wait_ms (100);
++    g_assert_cmpuint (r.resets, ==, 0);
++    GtkWidget *dialog = find_type (window, LUMA_TYPE_DESTRUCTIVE_DIALOG); g_assert_nonnull (dialog);
++    g_assert_true (has_text (dialog, "Reset the password for Mira Sandoval?"));
++    g_assert_null (find_type (dialog, GTK_TYPE_CHECK_BUTTON));
++    GtkWidget *cancel = find_button_caption (dialog, "Cancel"), *reset = find_button_caption (dialog, "Reset");
++    g_assert_nonnull (cancel); g_assert_nonnull (reset);
++    g_assert_true (gtk_window_get_focus (GTK_WINDOW (window)) == cancel);
++    /* Cancel; the page is somebody else's by now; Reset. */
++    if (i == 1) { cc_luma_fixture_publish_string (model, "pUser", "tomek"); wait_ms (50); }
++    g_signal_emit_by_name (i ? reset : cancel, "clicked"); wait_dialog_closed (window);
++    g_assert_cmpuint (r.resets, ==, i == 2);
++    if (i == 1) { cc_luma_fixture_publish_string (model, "pUser", "mira"); wait_ms (100); }
++  }
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++}
++static double right_edge (GtkWidget *widget, GtkWidget *window)
++{
++  graphene_rect_t r;
++  g_assert_true (gtk_widget_compute_bounds (widget, window, &r));
++  return r.origin.x + r.size.width;
++}
++static GtkWidget *find_class (GtkWidget *root, const char *name)
++{
++  if (gtk_widget_has_css_class (root, name)) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w)) { GtkWidget *found = find_class (w, name); if (found) return found; }
++  return NULL;
++}
++/* Wellbeing: on a phone the whole week is on the page, today too; a very long day keeps to the chart; a limit and a
++ * break set elsewhere are words. */
++static void live_wellbeing (void)
++{
++  static const struct { const char *week, *limit, *limit_words, *move, *move_words; } odd[] = {
++    { "[[\"Mon\",185],[\"Tue\",252],[\"Wed\",312],[\"Thu\",61],[\"Fri\",420],[\"Sat\",95],[\"Today\",222]]", "4", "4 hours", "5-30", "5 minutes every half hour" },
++    { "[[\"Mon\",725],[\"Tue\",862],[\"Wed\",1012],[\"Thu\",661],[\"Fri\",920],[\"Sat\",795],[\"Today\",1322]]", "2.5", "2 h 30 min", "1-20", "1 min / 20 min" },
++    { "[[\"Mon\",0],[\"Tue\",0],[\"Wed\",0],[\"Thu\",0],[\"Fri\",0],[\"Sat\",0],[\"Today\",0]]", "20", "20 h", "3-90", "3 min / 1 h 30 min" } };
++  for (guint i = 0; i < G_N_ELEMENTS (odd); i++)
++    for (guint phone = 0; phone < 2; phone++) {
++      g_autoptr (JsonParser) parser = json_parser_new ();
++      g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++      g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++      cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++      g_autoptr (JsonNode) week = json_from_string (odd[i].week, NULL);
++      cc_luma_fixture_publish_data (model, "CFWEEK", week);
++      cc_luma_fixture_publish_boolean (model, "limit", TRUE);
++      cc_luma_fixture_publish_boolean (model, "move", TRUE);
++      cc_luma_fixture_publish_string (model, "limitH", odd[i].limit);
++      cc_luma_fixture_publish_string (model, "moveS", odd[i].move);
++      g_autoptr (GError) error = NULL;
++      GtkWidget *window = gtk_window_new (), *view = cc_luma_view_new (model, "wellbeing", &error);
++      g_assert_no_error (error);
++      gtk_window_set_child (GTK_WINDOW (window), view);
++      gtk_window_set_default_size (GTK_WINDOW (window), phone ? 360 : 1180, 740);
++      gtk_window_present (GTK_WINDOW (window)); wait_ms (200);
++      g_test_message ("week %u, %s", i, phone ? "phone" : "desktop");
++      GtkWidget *chart = find_class (view, "cf-wb"), *today = find_class (view, "today");
++      g_assert_nonnull (chart); g_assert_nonnull (today);
++      g_assert_cmpfloat (right_edge (today, window), <=, phone ? 360 : 1180);
++      g_assert_cmpint (gtk_widget_get_height (chart), ==, 196);
++      g_assert_true (has_text (find_name (view, "cf-limitH"), odd[i].limit_words));
++      g_assert_true (has_text (find_name (view, "cf-moveS"), odd[i].move_words));
++      gtk_window_destroy (GTK_WINDOW (window)); drain ();
++    }
++}
+ /* A time that was set elsewhere and isn't in the menu keeps its unit. */
+ static void live_unlisted_times (void)
+ {
+@@ -2835,6 +2919,8 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/live-refused-switch", live_refused_switch);
+   g_test_add_func ("/settings/view/live-unlisted-times", live_unlisted_times);
+   g_test_add_func ("/settings/view/live-remove-person", live_remove_person);
++  g_test_add_func ("/settings/view/live-reset-password", live_reset_password);
++  g_test_add_func ("/settings/view/live-wellbeing", live_wellbeing);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);

@@ -245,6 +245,13 @@ class RpmOstree:
         helper (bootmenu.py). None when that release carries none."""
         return bootmenu.refresh(self.deployment_root(deployment))
 
+    def boot_entries_unprepared(self) -> bool:
+        """Whether a deployment staged now could not start (bootmenu.unprepared)."""
+        return bootmenu.unprepared()
+
+    def prepare_boot_entries(self) -> None:
+        bootmenu.prepare()
+
     def boot_config(self, *, pending: bool = True) -> dict:
         """``GetDeploymentBootConfig`` for the pending deployment (the staged one when
         there is one, else the default), or the booted one. Keys: ``options``, ``staged``."""

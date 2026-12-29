@@ -585,19 +585,21 @@ class M5PieceSize(Members):
 
 
 class M6RecoveryHolder(Members):
-    """M6: removing the device that kept the words replaces the recovery key."""
+    """M6: removing a device that kept the words asks for a new recovery key; the old one ends when that one counts."""
 
     def test_new_words_when_the_holder_is_removed(self) -> None:
         epoch, words = self.b.account.revoke(self.a.hub.device)
-        self.assertEqual(epoch, 2)
-        self.assertEqual(len(words or []), 24)
+        self.assertEqual((epoch, words), (2, None))
+        self.assertEqual(self.b.account.recovery_due()["why"], "removed")
+        epoch, words, _left_out = self.b.account.replace_recovery()
+        self.assertEqual((epoch, len(words)), (3, 24))
         self.assertNotEqual(words, self.pending.words)
         fresh = self.device("ThinkPad")
         with self.assertRaises(SyncStateError):
             fresh.account.join_with_recovery(self.pending.words)
         fresh.account.join_with_recovery(words)
         self.assertEqual(fresh.account.refresh(), "member")
-        self.assertIsNone(fresh.keystore.get(fresh.hub.device, "recovery"), "a device that joined with the words doesn't keep them")
+        self.assertEqual(fresh.account.recovery_words(), words, "the person's words are shown on the computer they typed them on")
 
 
 class L2Bombs(Members):

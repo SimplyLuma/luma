@@ -3571,8 +3571,10 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             self._refresh_format_buttons()
 
     def toggle_search(self):
-        if not self.side_toggle.shown or not self.sidebar.get_visible():
-            self.side_toggle.toggle()
+        if getattr(self, 'phone', False):
+            return  # the phone shape has no sidebar to search in
+        if not self.sidebar_toggle.shown or not self.sidebar.get_visible():
+            self.sidebar_toggle.toggle()
         self.search.grab_focus()
 
     def _search_key(self, _controller, keyval, _keycode, _state):

@@ -65,6 +65,27 @@ def identity(desktop_id, expected=None, *, runner=None, applications=APPLICATION
     return package
 
 
+def added(desktop_ids, *, runner=None, applications=APPLICATIONS, base_db=BASE_DB):
+    """The launchers here that belong to a package added to the system image, in two questions to RPM.
+
+    For a menu: whether Uninstall stands there. identity() decides when it is used."""
+    runner = runner or subprocess.run
+    if not base_db.is_dir():
+        return frozenset()  # nothing was ever added to this deployment
+
+    def owned(paths, *database):
+        result = runner(['/usr/bin/rpm', *database, '-qf', '--qf', '[%{FILENAMES}\\n]', '--', *paths],
+                        check=False, capture_output=True, text=True, timeout=30)
+        return set(paths) & set(result.stdout.splitlines())
+    paths = {str(applications / name): name for name in desktop_ids
+             if DESKTOP_ID.fullmatch(name) and (applications / name).is_file()}
+    try:
+        rest = sorted(set(paths) - owned(sorted(paths), '--dbpath', str(base_db))) if paths else []
+        return frozenset(paths[path] for path in owned(rest)) if rest else frozenset()
+    except (OSError, subprocess.SubprocessError):
+        return frozenset()
+
+
 def receipt_id(desktop_id, package):
     return hashlib.sha256(('layered-rpm\0' + desktop_id + '\0' + package).encode()).hexdigest()
 
@@ -101,3 +122,28 @@ def remove(desktop_id, expected, *, runner=None):
     else:
         path.unlink()
     return restart
+
+
+def from_image(launcher, *, runner=None, root=Path('/usr')):
+    """Whether LAUNCHER came with Luma's image: it lies in the image's read-only folders, and no package
+    somebody added owns it. Without an answer it is no."""
+    runner = runner or subprocess.run
+    try:
+        path, real = Path(launcher), Path(launcher).resolve(strict=True)
+        metadata = real.stat()
+        if (not all(p.is_relative_to(root) and not p.is_relative_to(root / 'local') for p in (path, real))
+                or '..' in path.parts or not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != 0 or metadata.st_mode & 0o022):
+            return False
+        view = status(runner)
+        if view.booted is None:
+            return False   # no image: a package or a person put it there
+        added = view.booted.layered | next_boot(view).layered
+        if not added:
+            return True
+        owner = runner(['/usr/bin/rpm', '-qf', '--qf', '%{NAME}\\n', '--', str(path)],
+                       check=False, capture_output=True, text=True, timeout=30)
+        # A launcher without a package was written while the image was made.
+        return owner.returncode != 0 or not added & set(owner.stdout.split())
+    except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+        return False

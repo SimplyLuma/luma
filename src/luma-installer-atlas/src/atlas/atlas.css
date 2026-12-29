@@ -445,7 +445,7 @@
 }
 
 .install-field input,
-.install-field select {
+.install-select > button {
     width: 100%;
     height: var(--f-control-lg);
     padding: 0 var(--f-space-md);
@@ -458,16 +458,66 @@
     box-sizing: border-box;
 }
 
-.install-field select {
-    appearance: none;
-    -webkit-appearance: none;
-    padding-right: calc(var(--f-space-xl) + var(--f-space-md));
+.install-select {
+    position: relative;
+    display: block;
 }
 
-.install-field select option,
-.install-field select optgroup {
+.install-select > button {
+    padding-right: calc(var(--f-space-xl) + var(--f-space-md));
+    text-align: start;
+    cursor: pointer;
+}
+
+.install-select > button > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.install-select-list {
+    position: absolute;
+    z-index: 6;
+    top: calc(100% + var(--f-space-2xs));
+    left: 0;
+    right: 0;
+    max-height: min(320px, 45vh);
+    box-sizing: border-box;
+    padding: var(--f-space-2xs);
+    overflow: auto;
+    border-radius: var(--f-radius-inner);
     background: var(--ins-panel);
     color: var(--ins-ink);
+    font: 500 var(--f-type-body) var(--atlas-font);
+    box-shadow: 0 0 0 var(--f-stroke) var(--ins-line), 0 8px 30px rgba(0, 0, 0, .18);
+}
+
+.install-select-list[data-above="true"] {
+    top: auto;
+    bottom: calc(100% + var(--f-space-2xs));
+}
+
+.install-select-list [role="option"] {
+    padding: var(--f-space-sm) var(--f-space-md);
+    border-radius: var(--f-space-xs);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.install-select-list [role="option"][data-active] {
+    background: var(--ins-tile);
+}
+
+.install-select-list [role="option"][aria-selected="true"] {
+    font-weight: 700;
+}
+
+.install-select-group {
+    padding: var(--f-space-sm) var(--f-space-md) var(--f-space-2xs);
+    color: var(--ins-muted);
+    font-size: var(--f-type-meta);
+    font-weight: 650;
 }
 
 .install-field .install-select-chevron {
@@ -485,7 +535,7 @@
 }
 
 .install-field input:focus,
-.install-field select:focus {
+.install-select > button:focus {
     outline: 0;
     box-shadow: inset 0 0 0 1.5px var(--ins-focus);
 }
@@ -495,7 +545,7 @@
 }
 
 .install-field input:disabled,
-.install-field select:disabled {
+.install-select > button:disabled {
     opacity: .55;
 }
 
@@ -543,7 +593,7 @@
 /* handoff §7: problems are sentences beneath the field, not dialogs. They are
  * not red; the words carry it, marked with the same triangle as warnings. */
 .install-field[data-invalid="true"] input,
-.install-field[data-invalid="true"] select {
+.install-field[data-invalid="true"] .install-select > button {
     box-shadow: inset 0 0 0 1.5px var(--ins-ink);
 }
 
