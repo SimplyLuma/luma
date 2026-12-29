@@ -113,11 +113,16 @@ class LocalState:
             rows = self.db.execute("SELECT name,version,value,writer FROM mirror WHERE zone=? AND deleted=0", (zone,)).fetchall()
         return {name: (version, json.loads(value), writer) for name, version, value, writer in rows}
 
+    MIRROR = ("INSERT INTO mirror VALUES(?,?,?,?,?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version,"
+              "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at")
+
+    @staticmethod
+    def _row(zone: str, name: str, version: int, value, writer: str = "", updated: int = 0) -> tuple:
+        return zone, name, version, 1 if value is None else 0, None if value is None else json.dumps(value), writer, updated
+
     def set_mirror(self, zone: str, name: str, version: int, value, writer: str = "", updated: int = 0) -> None:
         with self.lock:
-            self.db.execute("INSERT INTO mirror VALUES(?,?,?,?,?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version,"
-                            "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at",
-                            (zone, name, version, 1 if value is None else 0, None if value is None else json.dumps(value), writer, updated))
+            self.db.execute(self.MIRROR, self._row(zone, name, version, value, writer, updated))
 
     def updated(self, zone: str, start: str) -> list[tuple[str, int]]:
         """(name, the Hub's time of its last change in ms) of the zone's records whose name begins with ``start``."""
@@ -140,12 +145,14 @@ class LocalState:
             row = self.db.execute("SELECT version FROM versions WHERE zone=? AND name=?", (zone, name)).fetchone()
         return row[0] if row else 0
 
-    def saw(self, zone: str, versions: dict[str, int]) -> None:
+    def saw(self, zone: str, versions: dict[str, int], records: list[tuple] = ()) -> None:
+        """``records``: of the same page, for the mirror. One write to the disk: each by itself was minutes for a library."""
         if not versions:
             return
         with self.lock:
             self.db.execute("BEGIN")
             try:
+                self.db.executemany(self.MIRROR, [self._row(zone, *record) for record in records])
                 self.db.executemany("INSERT INTO versions VALUES(?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version "
                                     "WHERE excluded.version>versions.version", [(zone, name, version) for name, version in versions.items()])
             finally:
@@ -479,6 +486,7 @@ class Engine:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             rows, upto = whole_writes(page)
             seen: dict[str, int] = {}
+            fresh: list[tuple] = []
             for row in rows:
                 try:
                     name, value, _deleted, writer = self._open(zone, row)
@@ -495,9 +503,9 @@ class Engine:
                 seen[name] = row["version"]
                 if again and row["seq"] <= before and row["version"] <= self.local.mirror(zone, name)[0]:
                     continue
-                self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
+                fresh.append((name, row["version"], value, writer, row["updated_at"]))
                 changed.append((name, value, writer))
-            self.local.saw(zone, seen)
+            self.local.saw(zone, seen, fresh)
             after = upto
             if not page["more"]:
                 break
