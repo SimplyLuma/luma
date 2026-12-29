@@ -2,6 +2,7 @@
 """A write's records have one sequence number at the Hub: a page that ends among them loses none."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -11,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from luma_connect_sync import engine  # noqa: E402
+from luma_connect_sync.hub import HubError  # noqa: E402
 from test_sync import Base  # noqa: E402
 
 
@@ -35,6 +37,29 @@ class WholeWriteTests(Base):
                 self.assertEqual(sorted(listed), sorted(names))
                 a.engine.refresh_zones()
                 self.assertEqual(a.engine.fetch(label), [])
+
+    def test_a_large_write_is_cut_to_what_the_hub_takes(self) -> None:
+        """A library of many photos: 256 records that together are more than the 2 MiB one request may have."""
+        a, b = self.device("a"), self.device("b")
+        a.account.setup(os.urandom(32))
+        self.joined(a, b)
+        values = {f"p:{i:02x}": {os.urandom(32).hex(): {"f": 1, "al": {os.urandom(16).hex(): 1}} for _ in range(200)} for i in range(256)}
+        sent = []
+        post = b.hub.post
+        with mock.patch.object(b.hub, "post", side_effect=lambda path, body, **more: (sent.append(body), post(path, body, **more))[1]):
+            answer = b.engine.save_many("photos-library", values)
+        self.assertEqual(sum(saved for saved, _now in answer.values()), 256)
+        writes = [body["records"] for body in sent if "records" in body]
+        self.assertGreater(len(writes), 2)
+        self.assertEqual(sorted(record["name"] for records in writes for record in records), sorted({record["name"] for records in writes for record in records}))
+        self.assertGreater(sum(len(json.dumps(records)) for records in writes), 2 << 20)
+        self.assertLess(max(len(json.dumps(records)) for records in writes), 2 << 20)
+        a.engine.refresh_zones()
+        a.engine.fetch("photos-library")
+        self.assertTrue({name: row[1] for name, row in a.engine.all("photos-library").items()} == values)
+        with mock.patch.object(engine, "MAX_REQUEST", 1 << 40), self.assertRaises(HubError):
+            b.engine.save_many("photos-library", values)            # what happened before
+        self.assertTrue(all(saved for saved, _now in b.engine.save_many("photos-library", {name: None for name in values}).values()))
 
     def missing(self):
         """a as an earlier version left it: it never saw the end of a long write, and has read on since."""

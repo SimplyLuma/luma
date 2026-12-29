@@ -31,6 +31,7 @@ from .room import NoRoom, Room, is_full
 log = logging.getLogger("luma-connect-sync")
 
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
+MAX_REQUEST = 1536 * 1024           # of records in one request; the Hub takes 2 MiB (serve.mjs, routes.mjs)
 MAX_RECORD_PLAIN = 4 * 1024 * 1024  # a record's inflated size; more is refused (review L2)
 BLOB_ID = re.compile(r"[0-9a-f]{64}")
 
@@ -646,7 +647,7 @@ class Engine:
         return rows, upto, bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
-        """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
+        """``save`` for many records of one zone, at most 200 to a request: name -> (saved, the value now)."""
         for name in values:
             self._allow(label, name, values[name])
         info = self.zone(label)
@@ -669,7 +670,7 @@ class Engine:
     def write_many(self, zone: str, items: list[tuple[str, object, int]], *, pad: bool = False,
                    mirrored: bool = False
                    ) -> tuple[dict[str, int], dict[str, tuple[int, object | None, str, int]]]:
-        """Write records of a zone (by id), each (name, value or None to delete, base version), 200 to a request,
+        """Write records of a zone (by id), each (name, value or None to delete, base version), at most 200 to a request,
         without touching the mirror. Answers ({name: new version}, {name: (current version, current value or None,
         its writer, its time)}) for the conflicts. ``pad`` as for ``write``; ``mirrored`` as for ``_wrote``."""
         generation, key = self.current(zone)
@@ -679,9 +680,11 @@ class Engine:
         self._made(zone)
         bases = {name: (value, base) for name, value, base in items}
         older, late = False, set()
-        for start in range(0, len(items), 200):
+        start = 0
+        while start < len(items):
             by_hash: dict[str, str] = {}
             entries = []
+            size = 0
             for name, value, base in items[start:start + 200]:
                 hashed = crypto.record_name(names, zone, name)
                 body = {"n": name, "w": self.hub.device, "t": int(time.time() * 1000)}
@@ -693,8 +696,12 @@ class Engine:
                                             "ciphertext": b64(crypto.seal(key, plain, crypto.record_ad(account, zone, hashed, generation, base + 1)))}
                 if value is None:
                     entry["deleted"] = True
+                size += len(str(entry["ciphertext"])) + 256
+                if entries and size > MAX_REQUEST:
+                    break                           # the rest goes with the next one
                 entries.append(entry)
                 by_hash[hashed] = name
+            start += len(entries)
             answer = self.hub.post(f"zones/{zone}/records", {"records": entries})
             for row in answer.get("saved", []):
                 name = by_hash.get(row.get("name"))

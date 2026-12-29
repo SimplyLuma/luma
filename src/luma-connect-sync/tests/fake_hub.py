@@ -665,6 +665,8 @@ def serve(hub: FakeHub, port: int = 0) -> ThreadingHTTPServer:
             if url.path == "/api/sync-metrics/v1/report":
                 token = ""
             try:
+                if len(body) > (16 << 20 if url.path == "/api/sync/v1/keys/epoch" else (4 << 20) + 1024 if "/blobs/" in url.path else 2 << 20):
+                    raise Refused(413, "too_large")         # as serve.mjs, for every address
                 status, value = hub.handle(self.command, url.path, parse_qs(url.query), token, body,
                                            {k.lower(): v for k, v in self.headers.items()}, url.query)
             except Refused as error:
