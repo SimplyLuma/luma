@@ -3151,3 +3151,19 @@ msgstr "Nie udało się przypiąć do Docka"
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr "Nie udało się otworzyć upuszczonych plików"
+
+#: js/ui/lumaSealCopy.js
+msgid "to show this computer’s files on your other devices"
+msgstr "pokazywać pliki tego komputera na Twoich innych urządzeniach"
+
+#: js/ui/lumaSealCopy.js
+msgid "Only devices you have in Luma Connect can open them, with this computer’s password."
+msgstr "Otworzyć je mogą tylko Twoje urządzenia w Luma Connect, hasłem tego komputera."
+
+#: js/ui/lumaSealCopy.js
+msgid "to open files on your other device"
+msgstr "otworzyć pliki na Twoim innym urządzeniu"
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr "Hasło potwierdza, że to Ty."

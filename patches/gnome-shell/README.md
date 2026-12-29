@@ -1580,3 +1580,9 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0488-seal-says-what-my-devices-asks-for.patch`: Seal's table (0146) has the two
+questions of My devices (`org.projectluma.files.*`, luma-device-files): showing
+this computer's files on the person's other devices, and opening theirs after a
+restart. They asked for "administrator access". Independent of 0486. Test:
+`tests/gnome-shell/seal-conversations.js`.
