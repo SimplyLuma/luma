@@ -6413,3 +6413,11 @@ msgstr "Zaloguj się…"
 #: shell/cc-luma-view-sync.c
 msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
 msgstr "Jeśli to urządzenie jest na liście na drugim urządzeniu, usuń je tam, a potem włącz synchronizację."
+
+#: shell/cc-luma-view-sync.c
+msgid "It’s lost or stolen: your recovery key changes now"
+msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
+
+#: shell/cc-luma-view-sync.c
+msgid "Change your Luma password too: it may be saved on the lost device."
+msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."

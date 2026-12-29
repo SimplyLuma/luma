@@ -294,3 +294,8 @@ removes. `org.projectluma.ApplicationUpdates1` is asked after the folder is
 shown; without it nothing is marked. The mark is one widget
 (`nautilus-update-mark.c`). A reload of Applications keeps the files that are
 still there. `test-filer-application-updates` runs against a stand-in service.
+
+`0168-filer-selected-photo.patch`: selecting a photo decoded all of it in the
+main thread, for the chip in the action bar. The chip wears the thumbnail, and
+gets it when it is ready (`nautilus-file-face.c`).
+`test-filer-selected-photo` counts what the main thread opens.

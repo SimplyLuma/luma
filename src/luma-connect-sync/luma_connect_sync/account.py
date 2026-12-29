@@ -385,8 +385,12 @@ class Account:
             self._take_envelope(bundle)
         if crypto.is_removed(self.local.get("removed", []), self.device, b64(self.keys().sign_pub)):
             return "revoked"
-        if state.get("rekey"):
-            self.rekey(why="left")
+        lost = self.local.get("recovery_lost")
+        if lost:                                # the person said so, and the new words didn't get through then
+            self.lost(lost["device"])
+        elif state.get("rekey"):
+            # "lost": said on the account's page, which can't make a key. A computer asks for it (recovery_due).
+            self.rekey(why="removed" if any(d.get("lost") and d["state"] == "revoked" for d in state["devices"]) else "left")
         self._settle_recovery()
         self._leave_step(self.bundle())  # type: ignore[arg-type]
         self._publish_class(mine)
@@ -717,7 +721,7 @@ class Account:
         late = self._left_out(bundle, self.members(bundle, keep_removed=True)) | self._by_the_words() & set(current)
         return sorted(d for d in current if d not in late), sorted(late)
 
-    def replace_recovery(self, entropy: bytes | None = None) -> tuple[int, list[str], list[str]]:
+    def replace_recovery(self, entropy: bytes | None = None, why: str = "asked") -> tuple[int, list[str], list[str]]:
         """A new recovery key, every device kept: a new account key epoch made with new recovery entropy, so the old
         words open nothing from then on (a key that was seen, photographed or written somewhere unsafe).
 
@@ -735,7 +739,7 @@ class Account:
         for device in sorted(late):
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, members[device]["sign"])}))
             self.hub.revoke(device)
-        epoch, words = self.rekey(late, entropy or crypto.new_recovery_entropy(), why="asked")
+        epoch, words = self.rekey(late, entropy or crypto.new_recovery_entropy(), why=why)
         if not words:
             raise SyncStateError("busy", "Another device changed the keys at the same moment. Try again.")
         return epoch, words, sorted(before - set(self.members(self.bundle())))
@@ -754,6 +758,24 @@ class Account:
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, keys["sign"])}))
         self.hub.revoke(device)
         return self.rekey({device}, crypto.new_recovery_entropy() if new_recovery else None)
+
+    def lost(self, device: str) -> list[str]:
+        """A lost or stolen device: removed, and whatever it or a paper beside it says of the recovery key ends now. The
+        new words are returned, and shown until the person has them (recovery_replaced). Noted first, so a stop or a
+        failure in between is made up for by the next refresh()."""
+        if device == self.device:
+            raise SyncStateError("self", "Remove this device from another one, or turn Sync off here.")
+        self.local.put("recovery_lost", {"device": device})
+        try:
+            _epoch, words = self.revoke(device, new_recovery=True)
+        except HubError as error:
+            if error.status != 404 or isinstance(error, Offline):
+                raise
+            _epoch, words = self.rekey({device}, crypto.new_recovery_entropy())       # gone from the Hub already
+        if not words:                           # another device made a key at the same moment, with the old words
+            _epoch, words, _late = self.replace_recovery(why="removed")
+        self.local.delete("recovery_lost")
+        return words
 
     # ------------------------------------------------------------ joining (the new device)
     def request_join(self) -> JoinView:
