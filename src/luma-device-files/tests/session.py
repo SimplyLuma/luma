@@ -192,6 +192,9 @@ is_("switched off: ends at once", until(lambda: "Documents" not in ls(), 5) and 
 maya.call("SetAllowed", True); until(lambda: sam.call("Do", "maya", "open") == ["none"]) 
 members("maya"); t = time.time()
 is_("a removed device is out", until(lambda: "Documents" not in ls(), 8), f"after {time.time() - t:.1f} s")
+until(lambda: maya.call("Users") == [], 8); members("maya", "sam")  # it comes back to the account: a stranger's laptop, for all anybody knows
+is_("a device that had left must give the password again", until(lambda: sam.call("Do", "maya", "open") == ["password"], 30) and "Documents" not in ls(), str(sam.device("maya")))
+is_("and with it, it is in", sam.call("Authenticate", "maya", "new horse") == ["none"] and "Documents" in ls())
 for c in (maya, sam):
     rss = [l.split()[1] for l in open(f"/proc/{c.p.pid}/status") if l.startswith("VmRSS")]; print("memory", c.name, rss, "kB")
 print(len(bad), "bad"); hop.kill(); 
