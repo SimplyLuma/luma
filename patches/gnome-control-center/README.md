@@ -723,22 +723,9 @@ kept using them after they were freed (a crash, or gaps in Apps). In a search
 the page has plain rows for the apps that match, so apps the list had no row
 for yet are found too.
 
-`0199-settings-new-recovery-key-counts-once-saved.patch`: Replace… and removing
-a device that knew the recovery key show new words first; Done makes them the
-key (`AcknowledgeRecoveryKey`), Later leaves the old one. Goes with the
-luma-connect-sync that keeps the recovery key until then.
 
-`0201-settings-sync-switches-for-networks-and-passwords.patch`: switches for
-Wi-Fi networks and app passwords on the Sync page (`SetCategory`), and a row to
-the Dash page, which has the Dash's own switch and its question.
 
-`0200-settings-sync-says-what-luma-can-read.patch`: the Sync page's "only your
-devices can read" speaks of Connect Sync; a second line names what Luma's apps
-send to the Hub without end-to-end encryption. Drop a kind from that line in
-the change that encrypts it.
-
-`0202-settings-joining-is-in-only-once-it-is.patch`: a device approved on
-another one is not "Up to date" before the code was compared here (GetState's
-`member` false, `join` "compare"); turning Sync on brings the same code back. A
-request nobody answered says so. The signed-out page has Sign In…. The join
-sheet was read after closing had freed it.
+`0206-settings-view-tests-run-to-their-end.patch`: test-luma-view ended at its
+Bluetooth page, so nothing after it was tested. The test waits for the page's
+100 ms, for the lock screen's record to reach the disk, and knows Dark before
+Light. In the sample data a device being paired says so again.
