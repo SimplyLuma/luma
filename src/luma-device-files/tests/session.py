@@ -11,7 +11,14 @@ BIN, AUTH = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or polkit on the bus given
     from gi.repository import Gio, GLib
     who, folder = sys.argv[4], sys.argv[5]
-    if who == "polkit":
+    if who == "notices":  # the screen: writes down what is said, and presses the button when `answer` is there
+        name, path, iface = "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"
+        xml = '<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method><signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>'
+        def call(method, args):
+            open(folder + "/told", "a").write(args[3] + "\n")
+            if os.path.exists(folder + "/answer"): GLib.timeout_add(300, lambda: bus.emit_signal(None, path, iface, "ActionInvoked", GLib.Variant("(us)", (7, args[5][0]))) and False)
+            return GLib.Variant("(u)", (7,))
+    elif who == "polkit":
         name, path, iface = "org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority"
         xml = '<method name="CheckAuthorization"><arg type="(sa{sv})" direction="in"/><arg type="s" direction="in"/><arg type="a{ss}" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="(bba{ss})" direction="out"/></method>'
         def call(method, args):
@@ -34,7 +41,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or po
         inv.return_value(call(method, args.unpack()))
     bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>').interfaces[0], on, None, None)
     Gio.bus_own_name_on_connection(bus, name, 0, None, None)
-    if who != "polkit":  # the push that a zone changed
+    if who not in ("polkit", "notices"):  # the push that a zone changed
         last = [None]
         def look():
             now = sorted((f, os.stat(folder + "/" + f).st_mtime_ns) for f in os.listdir(folder) if f.startswith(("offer.", "members")) and not f.endswith(".new"))
@@ -68,7 +75,7 @@ class Computer:
         self.log = open(self.run + "/log", "w"); self.p = None
         for b in ("bus", "system"): self.start(["dbus-daemon", "--session", f"--address=unix:path={self.run}/{b}", "--nofork"])
         until(lambda: os.path.exists(self.run + "/system") and os.path.exists(self.run + "/bus"))
-        self.start([sys.executable, ME, BIN, AUTH, "--fakes", name, T + "/net", f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "polkit", self.run, f"unix:path={self.run}/system"])
+        self.start([sys.executable, ME, BIN, AUTH, "--fakes", name, T + "/net", f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "notices", self.run, f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "polkit", self.run, f"unix:path={self.run}/system"])
         time.sleep(0.6)
     def password(self, p): sh("chpasswd", input=f"{self.name}:{p}\n")
     def start(self, a, **k): return subprocess.Popen(a, env=self.env, user=self.uid, group=self.gid, extra_groups=[], stderr=self.log, stdout=self.log, cwd="/", **k)
@@ -80,7 +87,7 @@ class Computer:
         code = """import sys, json, os
 from gi.repository import Gio, GLib
 b = Gio.bus_get_sync(Gio.BusType.SESSION); m, a = json.loads(sys.argv[1])
-v = {"List": lambda: None, "Do": lambda: GLib.Variant("(ss)", a), "SetAllowed": lambda: GLib.Variant("(b)", a), "Authenticate": lambda: GLib.Variant("(sh)", (a[0], 0))}[m]()
+v = {"List": lambda: None, "Do": lambda: GLib.Variant("(ss)", a), "SetAllowed": lambda: GLib.Variant("(b)", a), "SetShared": lambda: GLib.Variant("(sb)", a), "Users": lambda: None, "Stop": lambda: GLib.Variant("(s)", a), "Authenticate": lambda: GLib.Variant("(sh)", (a[0], 0))}[m]()
 l = None
 if m == "Authenticate": r, w = os.pipe(); os.write(w, a[1].encode()); os.close(w); l = Gio.UnixFDList.new_from_array([r])
 try: r, _ = b.call_with_unix_fd_list_sync("org.projectluma.Files1", "/org/projectluma/Files1", "org.projectluma.Files1", m, v, None, 1, 60000, l, None); print(json.dumps(r.unpack()))
@@ -104,7 +111,7 @@ while True: threading.Thread(target=d.serve_client, args=(s.accept()[0],)).start
 hop = hopd(); until(lambda: os.path.exists("/run/luma-hop/auth.sock"))
 def logs(*a):
     a and sys.__excepthook__(*a)
-    for f in (T + "/maya/log", T + "/sam/log", T + "/hop.log"): print("--", f, "\n", open(f).read()[-2500:], flush=True)
+    for f in (T + "/maya/log", T + "/sam/log", T + "/hop.log"): print("--", f, "\n", open(f).read()[-9000:], flush=True)
 sys.excepthook = logs
 maya, sam = Computer("maya", "right horse"), Computer("sam", "sams own")
 os.makedirs(maya.home + "/Documents"); open(maya.home + "/Documents/a.txt", "w").write("hello"); sh("chown", "-R", "maya:maya", maya.home)
@@ -120,6 +127,40 @@ is_("the first opening needs the password", until(lambda: sam.call("Do", "maya",
 is_("a wrong one", sam.call("Authenticate", "maya", "sams own") == ["password"] and "Documents" not in ls())
 is_("the right one opens it", sam.call("Authenticate", "maya", "right horse") == ["none"] and "Documents" in ls(), ls())
 is_("and it's the real files", sam.py(f"p={at!r}+'/Documents/a.txt'; print(open(p).read()); open(p,'w').write('changed')").startswith("hello") and until(lambda: open(maya.home + "/Documents/a.txt").read() == "changed") and os.stat(maya.home + "/Documents/a.txt").st_uid == maya.uid)
+# Drives. A real disk image cannot be plugged into a container: a small disk in memory, with udev's record of a USB stick.
+def record(node, dev, props): open(f"/run/udev/data/b{dev}", "w").write("".join(f"E:{k}={v}\n" for k, v in props.items()))
+def stick(name, uuid, more=None):
+    """What /sys says of a stick, for the disk mounted at the same moment."""
+    at = f"/run/media/maya/{name}"; os.makedirs(at, exist_ok=True); sh("mount", "-t", "tmpfs", "-o", f"uid={maya.uid},gid={maya.gid},mode=700", name, at)
+    dev = next(l.split()[2] for l in open("/proc/self/mountinfo") if l.split()[4] == at); d = f"/sys/class/block/{name.lower()}1"
+    os.makedirs(d); [open(f"{d}/{f}", "w").write(v) for f, v in (("dev", dev), ("size", "2000000"), ("removable", "1"))]
+    record(name, dev, {"ID_FS_TYPE": "exfat", "ID_FS_USAGE": "filesystem", "ID_FS_UUID": uuid, "ID_FS_LABEL": name, "ID_BUS": "usb", **(more or {})})
+    return at
+sh("mount", "-t", "tmpfs", "sys", "/sys"); os.makedirs("/sys/class/block"); os.makedirs("/run/udev/data", exist_ok=True); os.makedirs("/run/media/maya/devices", exist_ok=True); sh("chown", "-R", "maya:maya", "/run/media/maya")
+def pull(name): sh("umount", "-l", f"/run/media/maya/{name}"); shutil.rmtree(f"/sys/class/block/{name.lower()}1"); os.rmdir(f"/run/media/maya/{name}")
+seen = lambda: {d["name"]: d for d in (sam.device("maya") or {}).get("drives", [])}
+def opened(f, t=15): return until(lambda: sam.call("Do", "maya", "open") == ["none"] and f(seen()), t)
+told = lambda: [l for l in open(maya.run + "/told").read().split("\n") if l] if os.path.exists(maya.run + "/told") else []
+t = time.time(); p = stick("Films", "1111-2222"); open(p + "/film.txt", "w").write("film"); os.chown(p + "/film.txt", maya.uid, maya.gid)
+is_("a stick that is plugged in is there on Sam's PC", opened(lambda d: d.get("Films", {}).get("here")), str(sam.device("maya")))
+is_("with its files", until(lambda: sam.py(f"print(open({at!r} + '/Films/film.txt').read())") == "film"), f"{ls()} {sam.py(f'print(open({at!r} + chr(47) + chr(70))).read()')}")
+is_("told once, with the way out", until(lambda: told() == ["Films is on your other devices too."]), str(told()))
+local = lambda n: next((d for d in maya.list()[1] if d["name"] == n), {})
+is_("and Filer there has its tick", local("Films").get("shared") is True and local("Films").get("path") == p, str(maya.list()[1]))
+pull("Films"); is_("pulled out: not plugged in, not forgotten", opened(lambda d: "Films" in d and not d["Films"]["here"]), str(seen()))
+p = stick("Films", "1111-2222"); is_("plugged in again: there, and nobody is told twice", opened(lambda d: d.get("Films", {}).get("here")) and len(told()) == 1, f"{seen()} {told()}")
+stick("Phone", "3333-4444", {"ID_MTP_DEVICE": "1"})
+is_("a gadget isn't shared by itself", until(lambda: local("Phone").get("why") == "gadget") and local("Phone")["shared"] is False and "Phone" not in seen(), str(maya.list()[1]))
+is_("but when Maya says so", maya.call("SetShared", local("Phone")["id"], True) == [] and opened(lambda d: d.get("Phone", {}).get("here")), str(seen()))
+maya.call("SetShared", local("Films")["id"], False); is_("Films taken back", opened(lambda d: "Films" not in d) and "error" not in str(ls()) and "Films" not in ls(), f"{seen()} {ls()}")
+maya.stop(); maya.service(); is_("both remembered after a restart", opened(lambda d: "Films" not in d and d.get("Phone", {}).get("here")), str(seen()))
+open(maya.run + "/answer", "w").close(); stick("Stick", "5555-6666"); is_("Don't Share in the notification", until(lambda: local("Stick").get("shared") is False) and opened(lambda d: "Stick" not in d), str(maya.list()[1]))
+os.makedirs(maya.home + "/Music"); stick("Music", "7777-8888"); is_("a drive called like a folder doesn't hide it", opened(lambda d: "Music (drive)" in d) and "'Music'" in ls(), f"{seen()} {ls()}")
+maya.stop(); print(sh("mount", "-i", "-o", "remount,ro", "/run/media/maya/Phone").stderr); maya.service()
+is_("a drive that can only be read is there, and says it", opened(lambda d: d.get("Phone", {}).get("note") == "read-only"), str(seen()))
+is_("and refuses to be changed", "Read-only" in sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"), sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"))
+is_("who was let in, and who uses files now", [(d["id"], d["using"]) for d in maya.call("Users")[0]] == [("sam", True)], str(maya.call("Users")))
+for n in ("Phone", "Stick", "Music", "Films"): pull(n)
 # A restart of Sam's computer.
 sam.stop(); sam.env["LUMA_FILES_START"] = "2"; sam.person(False); sam.service()
 is_("after a restart there it asks for the person", until(lambda: sam.call("Do", "maya", "open") == ["confirm"]) and "Documents" not in ls(), str(sam.device("maya")))
@@ -128,10 +169,9 @@ sam.person(True); is_("finger or PIN: open", sam.call("Do", "maya", "confirm") =
 is_("the person was asked for that", "org.projectluma.files.open-device" in open(sam.run + "/asked").read())
 maya.stop(); is_("the service there ends: off here", until(lambda: (sam.device("maya") or {}).get("state") in ("off", "away")) is not None, str(sam.device("maya")))
 maya.service(); is_("it comes back on by itself, and needs no password", until(lambda: sam.call("Do", "maya", "open") == ["none"]) is not None, str(sam.device("maya")))
-key = subprocess.check_output([BIN, "key", "--key", sam.run + "/key"], text=True).strip()
-forget = lambda: maya.py(f"import subprocess; print(subprocess.run([{PROG!r}, 'revoke', '--grants', {maya.home!r} + '/.local/state/luma-device-files/grants.json', '--key-of', {key!r}]).returncode)")
+forget = lambda: maya.call("Stop", "sam")
 t = time.time(); r = [forget(), until(lambda: "Documents" not in ls(), 5), round(time.time() - t, 1), until(lambda: sam.call("Do", "maya", "open") == ["password"])]
-is_("taken back there: ends at once", r[0] == "0" and all(x is not None for x in r[1:]), f"{r} {ls()} {sam.call('Do', 'maya', 'open')} {sam.device('maya')}")
+is_("taken back there: ends at once", r[0] == [] and all(x is not None for x in r[1:]), f"{r} {ls()} {sam.call('Do', 'maya', 'open')} {sam.device('maya')}")
 maya.password("new horse")
 r = sam.call("Authenticate", "maya", "right horse"); is_("after a new password the old one is wrong", r == ["password"], str(r))
 r = sam.call("Authenticate", "maya", "new horse"); is_("and the new one right", r == ["none"], str(r))

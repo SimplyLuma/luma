@@ -5,6 +5,12 @@
 #[cfg(not(feature = "faults"))]
 #[inline(always)]
 pub fn point(_: &str) {}
+#[cfg(not(feature = "faults"))]
+pub fn now() -> &'static str { "" }
+
+/// The clock the test has too, to tell what came first.
+#[cfg(feature = "faults")]
+pub fn now() -> String { let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic); format!(" at {}.{:06}", t.tv_sec, t.tv_nsec / 1000) }
 
 #[cfg(feature = "faults")]
 pub fn point(what: &str) {

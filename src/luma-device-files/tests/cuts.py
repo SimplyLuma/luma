@@ -9,7 +9,7 @@ For each scenario the places in the code (src/fault.rs) are counted once; then i
 way to fail, stopping exactly there. Checked every time: the file is the old or the new version, whole; the app was
 told the truth (no error: the new one is there); nothing hidden stays; and with only a short failure the app sees none.
 """
-import base64, fcntl, hashlib, itertools, json, os, random, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import base64, fcntl, filecmp, hashlib, itertools, json, os, random, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 APP = sys.argv[1] == "--app"
 BIN = os.path.abspath(sys.argv[1])
@@ -179,15 +179,38 @@ class Disk:
         if c.copy: subprocess.run(["dd", "if=" + c.copy, "of=" + c.dev, "bs=1M", "conv=fsync", "status=none"], check=True); c.copy = None
         subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True)
         if "shutdown" in open("/proc/mounts").read().split(c.dir + " ")[1].split("\n")[0]: raise SystemExit("the old disk is still in use")
+    mended = 0
     @classmethod
-    def pull(c):
-        if c.image: c.copy = c.image + ".cut"; subprocess.run(["cp", "--sparse=always", c.image, c.copy], check=True); return
+    def closed(c): return os.statvfs(c.dir).f_flag & os.ST_RDONLY
+    @classmethod
+    def mend(c):
+        subprocess.run(["umount", c.dir], check=True); r = subprocess.run(["fsck.vfat", "-a", c.dev], capture_output=True, text=True)
+        if r.returncode > 1: raise SystemExit("not repaired: " + r.stdout + r.stderr)
+        subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True); c.mended += 1
+    @classmethod
+    def pull(c, program=None):
+        """`program`: it ends with the power. Were it still running while the disk is copied, it would say "that's on the
+        disk" about something the copy doesn't have, and no power cut can do that."""
+        if os.environ.get("SHOW"): print("the power goes at %.6f" % time.monotonic(), flush=True)
+        if c.image:
+            if program:
+                program.send_signal(signal.SIGSTOP)
+                while any(open(f"/proc/{program.pid}/task/{t}/stat").read().rsplit(")", 1)[1].split()[0] != "T" for t in os.listdir(f"/proc/{program.pid}/task")): time.sleep(0.001)
+            c.copy, two = c.image + ".cut", c.image + ".cut2"
+            while True:  # one moment of the disk, not its beginning from before and its end from after a write
+                for x in (c.copy, two): subprocess.run(["cp", "--sparse=always", c.image, x], check=True)
+                filecmp.clear_cache()
+                if filecmp.cmp(c.copy, two, shallow=False): break
+            os.unlink(two); return
         fd = os.open(c.dir, os.O_RDONLY); fcntl.ioctl(fd, 0x8004587D, struct.pack("I", 2)); os.close(fd)  # GOINGDOWN, nothing written down
 def one(name, how, at, keep=False):
     fn, want = SCEN[name]
     long = how in ("long cut",)
     g = Rig(patience=3 if long else 120 if Disk.image else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
-    if how in ("pulled", "drive back"): Disk.again(); os.makedirs(g.home, exist_ok=True)
+    if how in ("pulled", "drive back"):
+        Disk.again()
+        if (Disk.how + Disk.dev).startswith("utf8"): subprocess.run(["umount", Disk.dir]); subprocess.run(["fsck.vfat", "-a", Disk.dev], stdout=subprocess.DEVNULL); Disk.again()  # each run begins on a sound disk
+        os.makedirs(g.home, exist_ok=True)
     if how == "disk full": subprocess.run(["mount", "-t", "tmpfs", "-o", "size=9m", "none", g.home], check=True)
     try:
         if how == "drive back": g.drive = True; os.makedirs(g.d + "/sm"); g.plugged(True)
@@ -215,20 +238,27 @@ def one(name, how, at, keep=False):
                 time.sleep(0.02)
             else: return f"{where}: the drive is still held", where, g
             Disk.again(); g.plugged(True)
-        elif how == "pulled": Disk.pull()
+        elif how == "pulled": Disk.pull(g.server)
         else: os.unlink(here)
         mid = None
         if how in ("cut", "both"): time.sleep(0.4)
         if how == "asleep": time.sleep(0.4); g.server.send_signal(signal.SIGCONT)
         if how == "long cut": a = wait(20); time.sleep(0.1); mid = state(g.home)
         if how == "pulled":  # the program sees errors only; then the drive is plugged in again
-            time.sleep(0.05); g.server.kill(); g.server.wait(); Disk.again()
+            if not Disk.image: time.sleep(0.05)
+            g.server.kill(); g.server.wait(); Disk.again()
             os.unlink(here)
         if how == "disk full": a = wait(20); os.unlink(g.home + "/.luma-files-filler")
         if how in ("killed", "both", "pulled"): g.serve()
         g.relay.open = True
         if how == "asking side killed": wait(20); subprocess.run(["fusermount3", "-uz", g.at], stderr=subprocess.DEVNULL); mid = state(g.home); g.mount(); os.listdir(g.at); time.sleep(0.1)
-        elif a is None: a = wait(130 if Disk.image else 40)
+        elif a is None:
+            end = time.time() + (130 if Disk.image else 40)
+            while a is None and time.time() < end:
+                a = wait(0.3)
+                # FAT has no journal: after a power cut the kernel may find its table damaged and close the disk for
+                # writing. The service has it repaired then (watch.rs, `mend`), here the test does the same.
+                if a is None and how == "pulled" and Disk.closed(): g.server.kill(); g.server.wait(); Disk.mend(); g.serve()
         if a is None and how != "asking side killed": return f"{where}: the app never got an answer", where, g
         # the next look makes the connection again and lets both sides clean up
         for _ in range(60):
@@ -282,5 +312,6 @@ if __name__ == "__main__":
                 bad.append(j); print("BAD", j, r[:400], d, flush=True)
                 if os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)
     for h in HOW: print(f"{h:20}", " ".join(f"{n} {seen[(n, h)]}" for n in names))
+    if Disk.mended: print(f"{Disk.mended} times the disk had to be repaired")
     print(f"{sum(seen.values())} failures made at {len(places)} places in {time.time() - t:.0f} s: {len(bad)} bad")
     sys.exit(bool(bad))

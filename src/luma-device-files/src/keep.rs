@@ -75,14 +75,14 @@ fn copy_to(from: &OwnedFd, dir: &OwnedFd, name: &str, mode: u16) -> Result<(), E
 }
 
 impl Keep {
-    pub fn new(root: &Path, brake: usize) -> std::io::Result<Keep> {
+    /// `p`: the folder it keeps things in.
+    pub fn new(p: &Path, brake: usize) -> std::io::Result<Keep> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let p = root.join(KEPT);
-        if !p.is_dir() { std::fs::DirBuilder::new().mode(0o700).create(&p)?; }
+        if !p.is_dir() { std::fs::DirBuilder::new().mode(0o700).recursive(true).create(p)?; }
         let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(p.join("log.jsonl"))?;
-        let mut k = Keep { dir: rfs::open(&p, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, log: Mutex::new(log),
+        let mut k = Keep { dir: rfs::open(p, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, log: Mutex::new(log),
                   fresh: Default::default(), became: Default::default(), recent: Default::default(), brake, stopped: Default::default() };
-        k.lost_lines(&p)?;
+        k.lost_lines(p)?;
         Ok(k)
     }
 

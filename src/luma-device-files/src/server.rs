@@ -18,7 +18,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const OPEN_FILES: usize = 256;
 const ANSWERS: usize = 4096;
@@ -47,7 +47,16 @@ pub struct Server {
     known: Mutex<std::collections::HashSet<String>>,
     /// What is said about them, also about those that aren't plugged in.
     about: Mutex<Vec<DriveInfo>>,
+    /// Who may come has changed: whoever is connected is looked at again.
+    who: tokio::sync::watch::Sender<()>,
+    /// There is a save that may have to be cleaned up.
+    work: tokio::sync::Notify,
+    /// Who asked for something last, and when.
+    using: Mutex<HashMap<PeerKey, Instant>>,
+    /// Told when a device begins to use files here and when it has been quiet for a minute.
+    pub says: std::sync::OnceLock<Box<dyn Fn(&PeerKey, bool) + Send + Sync>>,
 }
+const QUIET: Duration = Duration::from_secs(60);
 
 type Watch = Arc<Mutex<Option<(OwnedFd, HashMap<i32, Path>)>>>;
 
@@ -56,7 +65,7 @@ async fn block<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 
 impl Server {
     pub fn new(name: String, allowed: Allowed, grants: Option<(Arc<Grants>, Check)>) -> Arc<Server> {
-        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default(), about: Default::default() })
+        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default(), about: Default::default(), who: Default::default(), work: Default::default(), using: Default::default(), says: Default::default() })
     }
     fn door(&self, peer: &PeerKey) -> Door { self.grants.as_ref().map_or(Door::Open, |(g, _)| g.door(&peer.to_hex())) }
     /// In the account, and let in. Asked at every request.
@@ -76,6 +85,7 @@ impl Server {
     /// A disk is there. What was under way on it goes on.
     pub fn add(&self, v: Volume) {
         let v = Arc::new(v);
+        self.work.notify_one();
         for s in v.recover() { self.saves.lock().unwrap().insert((s.peer, s.id), Arc::new(tokio::sync::Mutex::new(s))); }
         self.vols.write().unwrap().push(v);
     }
@@ -126,15 +136,38 @@ impl Server {
             let room = vols.iter().find(|v| v.name == d.name).and_then(|v| rfs::fstatvfs(v.jail.dir(b"").ok()?).ok());
             d.here = room.is_some();
             if let Some(s) = room { (d.size, d.free) = (s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize); if d.free < d.size / 1000 { d.note = "full".into(); } }
+            if vols.iter().any(|v| v.name == d.name && v.jail.fixed) { d.note = "read-only".into(); }
         }
         all
     }
 
-    pub async fn run(self: Arc<Self>, node: Node) {
+    pub fn who_changed(&self) { self.who.send_replace(()); }
+    pub fn revoke(&self, device: &str) { if let Some((g, _)) = &self.grants { if let Err(e) = g.revoke(device) { log::error!("taking {device} back: {e}"); } } self.who_changed(); }
+    /// Somebody asked for a file or changed one. The first time, and once it was quiet for a minute, it is told.
+    fn uses(self: &Arc<Self>, peer: PeerKey) {
+        if self.says.get().is_none() || self.using.lock().unwrap().insert(peer, Instant::now()).is_some() { return; }
         let s = self.clone();
-        tokio::spawn(async move { loop { tokio::time::sleep(Duration::from_secs(10)).await; s.sweep().await; } });
+        tokio::spawn(async move {
+            (s.says.get().unwrap())(&peer, true);
+            loop {
+                let Some(at) = s.using.lock().unwrap().get(&peer).copied() else { return };
+                let left = QUIET.saturating_sub(at.elapsed());
+                // A long copy is one request: its connection is asked for, too.
+                let busy = s.saves.lock().unwrap().iter().any(|(k, v)| k.0 == peer && v.try_lock().map_or(true, |v| v.streams.load(std::sync::atomic::Ordering::Relaxed) > 0));
+                if left.is_zero() && !busy { break; }
+                tokio::time::sleep(left.max(Duration::from_secs(5))).await;
+            }
+            s.using.lock().unwrap().remove(&peer);
+            (s.says.get().unwrap())(&peer, false);
+        });
+    }
+
+    pub async fn run(self: Arc<Self>, node: Node) {
+        // Both sleep until there is something to do.
+        let s = self.clone();
+        tokio::spawn(async move { loop { while s.saves.lock().unwrap().is_empty() { s.work.notified().await; } tokio::time::sleep(Duration::from_secs(10)).await; s.sweep().await; } });
         let s = self.clone(); // a power cut costs a second at most
-        tokio::spawn(async move { loop { tokio::time::sleep(Duration::from_secs(1)).await; let v = s.vols.read().unwrap().clone(); block(move || v.iter().for_each(|v| v.sync())).await; } });
+        tokio::spawn(async move { loop { DIRTY.notified().await; tokio::time::sleep(Duration::from_secs(1)).await; let v = s.vols.read().unwrap().clone(); block(move || v.iter().for_each(|v| v.sync())).await; } });
         while let Some(conn) = node.accept().await {
             log::info!("{} connected ({:?})", conn.peer, conn.route().map(|r| r.label));
             tokio::spawn(self.clone().connection(conn));
@@ -169,14 +202,12 @@ impl Server {
         let guard = { // taken back while it is connected
             let (s, c, was) = (self.clone(), conn.clone(), let_in.clone());
             tokio::spawn(async move {
-                let mut n = 0;
+                let mut news = s.who.subscribe();
                 while (s.allowed)(&c.peer) {
                     // Taken back or stopped while it's in use: everything under way ends. It may come back and ask.
                     let open = s.door(&c.peer) == Door::Open;
                     if was.load(std::sync::atomic::Ordering::Relaxed) && !open { log::info!("{} was let out", c.peer); c.conn.close(2u32.into(), b"taken back"); return; }
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    n += 1;
-                    if n % 8 == 0 && log::log_enabled!(log::Level::Trace) { let p = c.conn.stats().path; log::trace!("rtt {:?} window {} sent {} lost {} setbacks {} mtu {}", p.rtt, p.cwnd, p.sent_packets, p.lost_packets, p.congestion_events, p.current_mtu); }
+                    let _ = tokio::time::timeout(Duration::from_secs(3600), news.changed()).await; // thirty days end without news
                 }
                 log::info!("{} is no longer allowed: closed", c.peer);
                 c.conn.close(1u32.into(), b"not allowed");
@@ -207,10 +238,13 @@ impl Server {
             r => r,
         };
         if !self.open_for(&peer) { return send(&mut tx, &Rsp::Err(libc::EACCES)).await; }
+        // Looking through folders is no use of files, and Filer does it by itself.
+        if matches!(req, Req::Read { .. } | Req::Write { .. } | Req::Change { .. }) { self.uses(peer); }
         match req {
             Req::Read { path, dev, ino, save, off, len } => self.read(peer, tx, path, (dev, ino), save, off, len).await,
             Req::Hello { run, open, .. } => {
                 let_in.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.who_changed();
                 self.runs.lock().unwrap().insert(peer, run);
                 self.forget(peer, |s| s.run != run || !open.contains(&s.id)).await;
                 send(&mut tx, &Rsp::Hello { v: VERSION, name: self.name.clone() }).await
@@ -280,14 +314,14 @@ impl Server {
                 let (v, path) = self.at(&path)?;
                 let (d, n) = v.jail.split_to_change(path)?;
                 rfs::mkdirat(&d, n, Mode::from_raw_mode((mode & 0o777).into()))?;
-                v.dirty.store(true, Relaxed);
+                v.touch();
                 Rsp::Attr(jail::stat_at(&d, n)?)
             }
             Change::Symlink { path, target } => {
                 let (v, path) = self.at(&path)?;
                 let (d, n) = v.jail.split_to_change(path)?;
                 rfs::symlinkat(OsStr::from_bytes(&target), &d, n)?;
-                v.dirty.store(true, Relaxed);
+                v.touch();
                 Rsp::Attr(jail::stat_at(&d, n)?)
             }
             Change::Rename { from, to, keep } => {
@@ -304,7 +338,7 @@ impl Server {
                 }
                 jail::settle(&td, t);
                 rfs::fsync(&td)?; // how most apps save: "done" is said once it survives a power cut
-                v.dirty.store(true, Relaxed);
+                v.touch();
                 let a = jail::stat_at(&td, t)?;
                 v.keep.left(peer, "rename", to, Some(from), &a);
                 Rsp::Attr(a)
@@ -316,7 +350,7 @@ impl Server {
                 for s in mine { let mut s = s.blocking_lock(); if Arc::ptr_eq(&s.vol, &v) && s.path == path && !dir { s.deleted(); } }
                 if dir { rfs::unlinkat(&d, n, AtFlags::REMOVEDIR)?; }
                 else if !v.keep.removed(peer, &d, n, path)? { rfs::unlinkat(&d, n, AtFlags::empty())?; }
-                v.dirty.store(true, Relaxed);
+                v.touch();
                 Rsp::Ok
             }
             Change::Create { path, mode, excl, save } => {
@@ -330,7 +364,7 @@ impl Server {
                 if new || a.size == 0 {
                     let run = self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0);
                     match Save::begin(&v, peer, run, save, &path.to_vec(), true, None, new.then_some(a), 0) {
-                        Ok(s) => { self.saves.lock().unwrap().insert((peer, save), Arc::new(tokio::sync::Mutex::new(s))); }
+                        Ok(s) => { self.saves.lock().unwrap().insert((peer, save), Arc::new(tokio::sync::Mutex::new(s))); self.work.notify_one(); }
                         Err(e) => { if new { let _ = rfs::unlinkat(&d, n, AtFlags::empty()); } return Err(e); }
                     }
                 }
@@ -352,7 +386,7 @@ impl Server {
                     let t = Timespec { tv_sec: s, tv_nsec: ns.min(999_999_999) as _ };
                     rfs::utimensat(&d, n, &Timestamps { last_access: Timespec { tv_sec: 0, tv_nsec: rfs::UTIME_OMIT as _ }, last_modification: t }, AtFlags::SYMLINK_NOFOLLOW)?;
                 }
-                v.dirty.store(true, Relaxed);
+                v.touch();
                 let a = jail::stat_at(&d, n)?;
                 if mtime.is_some() && a.kind == Kind::File { v.keep.left(peer, "is", path, None, &a); }
                 Rsp::Attr(a)
@@ -481,6 +515,7 @@ impl Server {
             };
             if b.is_empty() { break; }
             off += b.len() as u64;
+            self.uses(peer);
             next = piece(off);
             tx.write_chunk(b).await.map_err(io::Error::other)?;
         }
@@ -497,7 +532,7 @@ impl Server {
                 let on = self.at(&path).ok().map(|(v, _)| v);
                 let (s, run) = (self.clone(), self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0));
                 match block(move || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from) }).await {
-                    Ok(s) => { let s = Arc::new(tokio::sync::Mutex::new(s)); self.saves.lock().unwrap().insert((peer, id), s.clone()); s }
+                    Ok(s) => { let s = Arc::new(tokio::sync::Mutex::new(s)); self.saves.lock().unwrap().insert((peer, id), s.clone()); self.work.notify_one(); s }
                     Err(e) => { let e = if matches!(e, Errno::IO | Errno::ROFS | Errno::NXIO) && on.is_some_and(|v| v.gone()) { libc::ENODEV } else { eno(e) }; return send(&mut tx, &Rsp::Err(e)).await; }
                 }
             }

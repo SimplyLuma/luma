@@ -6,8 +6,10 @@
 //! minute after none of that is true.
 use crate::account::{self, Peer};
 use crate::client::Link;
+use crate::drives::{Book, Drive, Why};
 use crate::grants::Door;
 use crate::proto::DriveInfo;
+use crate::watch::{self, Watch};
 use luma_hop_net::{Config, Identity, Node, PeerKey};
 use std::collections::HashMap;
 use std::io;
@@ -28,14 +30,23 @@ struct Device { link: Arc<Link>, name: String, state: State, needs: Door, way: &
 pub type Peers = Arc<Mutex<Vec<Peer>>>;
 
 /// The process that shows this computer's files, while the switch is on.
-struct Serving { child: tokio::process::Child, feed: tokio::process::ChildStdin, port: u16 }
+struct Serving { child: tokio::process::Child, feed: tokio::process::ChildStdin, port: u16, media: Vec<PathBuf> }
 /// Only in a person's session: tests of the other half do without.
 struct Session { key: String, public: PeerKey, door: OwnedFdStd, home: PathBuf, media: PathBuf, state: PathBuf, serving: tokio::sync::Mutex<Option<Serving>>, /// What was last offered, and when.
                  offered: tokio::sync::Mutex<Option<((u16, bool), std::time::Instant)>>, on: std::sync::atomic::AtomicBool, news: tokio::sync::Notify, used: Mutex<std::time::Instant>,
                  /// Who has asked for the list and wants to hear of changes.
                  listeners: Mutex<std::collections::HashSet<String>>,
                  /// Devices that have shared: off now, but not forgotten.
-                 shared: Mutex<std::collections::BTreeSet<String>> }
+                 shared: Mutex<std::collections::BTreeSet<String>>,
+                 plugged: Arc<tokio::sync::Notify>, drives: Mutex<Drives>,
+                 /// Devices that use files here right now, by key.
+                 users: Mutex<std::collections::BTreeSet<String>> }
+/// The drives of this computer, while the switch is on.
+#[derive(Default)]
+struct Drives { book: Book, watch: Watch, now: Vec<Drive>, /// Those that were tried once: whoever closes a disk means it.
+                tried: std::collections::HashSet<String>, /// Those that were repaired, and when: one that is damaged again within the hour is on its way out.
+                mended: HashMap<String, std::time::Instant>, /// Notifications on the screen, and the drive each is about.
+                asked: HashMap<u32, String> }
 
 struct Service { id: Mutex<Option<Identity>>, node: tokio::sync::Mutex<Option<Node>>, members: Peers, session: Option<Session>, place: PathBuf, patience: Duration, start: u64, open: Mutex<HashMap<String, Device>>, bus: std::sync::OnceLock<zbus::Connection> }
 #[derive(Clone)]
@@ -156,7 +167,34 @@ impl Files1 {
                 ("id".into(), val(id.as_str())), ("name".into(), val(p.name.as_str())), ("kind".into(), val(p.kind.as_str())), ("seen".into(), val(p.seen)), ("owner".into(), val("")), ("state".into(), val(state)), ("needs".into(), val(d.map_or("none", |d| door(d.needs)))),
                 ("way".into(), val(d.map_or("", |d| d.way))), ("path".into(), val(at.to_string_lossy().as_ref())), ("drives".into(), val(drives))])
         }).collect();
-        (all, vec![], s.session.as_ref().is_some_and(|s| s.on.load(Relaxed)))
+        (all, s.session.as_ref().map_or(vec![], |x| x.local()), s.session.as_ref().is_some_and(|s| s.on.load(Relaxed)))
+    }
+    /// "On My Other Devices" at a drive of this computer: its number in `List`.
+    async fn set_shared(&self, drive: &str, on: bool) -> zbus::fdo::Result<()> {
+        let s = &self.0;
+        s.asked();
+        let Some(x) = &s.session else { return Err(zbus::fdo::Error::NotSupported("no session".into())) };
+        x.say(drive, on).ok_or_else(|| failed("no such drive"))?;
+        x.plugged.notify_one();
+        Ok(())
+    }
+    /// The devices that were let in here: id, name, since (seconds), using (now).
+    async fn users(&self) -> Vec<Dict> { self.0.asked(); self.0.users() }
+    /// It has to ask again, and what it does now ends: Stop, and "Remove access".
+    async fn stop(&self, id: &str) -> zbus::fdo::Result<()> {
+        let s = &self.0;
+        s.asked();
+        let (Some(x), Some(k)) = (&s.session, s.key_of(id)) else { return Err(failed("no such device")) };
+        // The process that serves writes it down itself. While it doesn't run nobody else does.
+        let mut now = x.serving.lock().await;
+        match now.as_mut() {
+            Some(p) => { use tokio::io::AsyncWriteExt; let l = format!("{}\n", serde_json::to_string(&crate::News { revoke: Some(k), ..Default::default() }).map_err(failed)?); p.feed.write_all(l.as_bytes()).await.map_err(failed)?; }
+            None => crate::grants::Grants::open(x.state.join("grants.json")).revoke(&k).map_err(failed)?,
+        }
+        drop(now);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        s.changed().await;
+        Ok(())
     }
     /// open, confirm. What it needs afterwards.
     #[zbus(name = "Do")]
@@ -196,6 +234,7 @@ impl Files1 {
         if on { std::fs::write(&flag, b"").map_err(failed)?; } else if let Err(e) = std::fs::remove_file(&flag) { if e.kind() != io::ErrorKind::NotFound { return Err(failed(e)); } }
         x.on.store(on, Relaxed);
         s.serve(bus).await.map_err(failed)?;
+        x.news.notify_one(); // the drives with it
         s.changed().await;
         Ok(())
     }
@@ -209,12 +248,17 @@ impl Service {
     fn asked(&self) { if let Some(s) = &self.session { *s.used.lock().unwrap() = std::time::Instant::now(); } }
 
     /// `serve` runs exactly while the switch is on, and knows who may come. Told to the account's devices.
-    async fn serve(&self, bus: &zbus::Connection) -> io::Result<()> {
+    async fn serve(self: &Arc<Self>, bus: &zbus::Connection) -> io::Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let Some(x) = &self.session else { return Ok(()) };
         let mut now = x.serving.lock().await;
+        let disks = x.disks();
+        // It is confined to these places once and for all. A drive somewhere else needs a new process.
+        let media: Vec<PathBuf> = [x.media.clone()].into_iter().chain(["/mnt", "/media", "/srv"].iter().map(PathBuf::from)).filter_map(|p| p.canonicalize().ok()).collect(); // one that isn't there yet can't be named
+        let more: Vec<PathBuf> = disks.iter().map(|d| d.path.clone()).filter(|p| !p.as_os_str().is_empty() && !media.iter().any(|m| p.starts_with(m))).collect();
+        if now.as_ref().is_some_and(|s| disks.iter().any(|d| !d.path.as_os_str().is_empty() && !s.media.iter().any(|m| d.path.starts_with(m)))) { if let Some(s) = now.take() { s.end().await; } }
         if !x.on.load(Relaxed) {
-            if let Some(mut s) = now.take() { drop(s.feed); let _ = tokio::time::timeout(Duration::from_secs(2), s.child.wait()).await; let _ = s.child.kill().await; }
+            if let Some(s) = now.take() { s.end().await; }
         } else {
             if now.as_mut().is_some_and(|s| !matches!(s.child.try_wait(), Ok(None))) { log::error!("the files' process ended by itself: started anew"); *now = None; }
             if now.is_none() {
@@ -230,14 +274,23 @@ impl Service {
                 let mut child = c.spawn()?;
                 let mut feed = child.stdin.take().unwrap();
                 let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-                let start = crate::Start { key: x.key.clone(), name, home: x.home.clone(), media: vec![x.media.clone()], state: x.state.clone() };
+                let start = crate::Start { key: x.key.clone(), name, home: x.home.clone(), media: media.iter().chain(&more).cloned().collect(), state: x.state.clone() };
+                let media = start.media.clone();
                 feed.write_all(format!("{}\n", serde_json::to_string(&start)?).as_bytes()).await?;
                 let mut out = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
                 let port = tokio::time::timeout(Duration::from_secs(20), out.next_line()).await.map_err(io::Error::other)??.and_then(|l| l.strip_prefix("port ")?.parse().ok()).ok_or_else(|| io::Error::other("the files' process didn't start"))?;
-                *now = Some(Serving { child, feed, port });
+                *now = Some(Serving { child, feed, port, media });
+                x.users.lock().unwrap().clear();
+                // Who uses files here, as it says.
+                let me = self.clone();
+                tokio::spawn(async move { while let Ok(Some(l)) = out.next_line().await {
+                    let Some((what, key)) = l.split_once(' ') else { continue };
+                    { let x = me.session.as_ref().unwrap(); if what == "hurt" { x.plugged.notify_one(); continue; } let mut u = x.users.lock().unwrap(); if what == "uses" { u.insert(key.into()); } else { u.remove(key); } }
+                    me.changed().await;
+                } });
             }
             let members = self.members.lock().unwrap().iter().filter_map(|p| Some(crate::Member { key: p.key?.to_hex(), device: p.device.clone(), name: p.name.clone() })).collect();
-            let line = format!("{}\n", serde_json::to_string(&crate::News { members: Some(members), ..Default::default() })?);
+            let line = format!("{}\n", serde_json::to_string(&crate::News { members: Some(members), drives: Some(disks), ..Default::default() })?);
             now.as_mut().unwrap().feed.write_all(line.as_bytes()).await?;
         }
         let port = match &*now { Some(s) => Some((s.port, true)), None => { let n = self.node.lock().await; n.as_ref().map(|n| (n.local().port, false)) } };
@@ -249,6 +302,49 @@ impl Service {
         }
         Ok(())
     }
+    fn users(&self) -> Vec<Dict> {
+        let Some(x) = &self.session else { return vec![] };
+        let (now, m) = (x.users.lock().unwrap().clone(), self.members.lock().unwrap());
+        crate::grants::Grants::open(x.state.join("grants.json")).all().into_iter().filter_map(|(k, since)| {
+            let p = m.iter().find(|p| p.key.is_some_and(|q| q.to_hex() == k))?;
+            Some(HashMap::from([("id".into(), val(p.device.as_str())), ("name".into(), val(p.name.as_str())), ("kind".into(), val(p.kind.as_str())), ("since".into(), val(since)), ("using".into(), val(now.contains(&k)))]))
+        }).collect()
+    }
+    fn key_of(&self, id: &str) -> Option<String> { self.members.lock().unwrap().iter().find(|p| p.device == id)?.key.map(|k| k.to_hex()) }
+
+    /// The drives, from the moment the switch is on until it is off.
+    async fn drives(self: Arc<Self>, bus: zbus::Connection) {
+        use futures_util::StreamExt;
+        let x = self.session.as_ref().unwrap();
+        let answers = async {
+            let rule = "type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'";
+            let Ok(mut heard) = zbus::MessageStream::for_match_rule(rule, &bus, Some(8)).await else { return std::future::pending().await };
+            while let Some(m) = heard.next().await {
+                let Some((id, what)) = m.ok().and_then(|m| m.body().deserialize::<(u32, String)>().ok()) else { continue };
+                let drive = x.drives.lock().unwrap().asked.remove(&id);
+                if let (Some(d), "dont") = (drive, what.as_str()) { x.say(&d, false); x.plugged.notify_one(); }
+            }
+        };
+        let looks = async {
+            loop {
+                let me = self.clone();
+                let (changed, tell, shut) = tokio::task::spawn_blocking(move || me.session.as_ref().unwrap().look()).await.unwrap_or_default();
+                for node in shut { if watch::open(&node).await { x.plugged.notify_one(); } }
+                if changed { if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); } self.changed().await; }
+                if let Some(node) = x.hurt() {
+                    self.serve(&bus).await.inspect_err(|e| log::error!("serving: {e}")).ok(); // it lets go of it
+                    match watch::mend(&node).await { Ok(true) => log::info!("{node} is repaired"), r => log::error!("{node} can't be repaired: {r:?}") }
+                    x.plugged.notify_one();
+                    x.drives.lock().unwrap().now.clear(); // whatever came of it is news
+                }
+                for d in tell { if let Some(id) = notify(&bus, &d).await { x.drives.lock().unwrap().asked.insert(id, d.id); } }
+                x.plugged.notified().await;
+                tokio::time::sleep(Duration::from_millis(400)).await; // plugging in is several events
+            }
+        };
+        tokio::select! { _ = watch::hear(x.plugged.clone()) => {}, _ = answers => {}, _ = looks => {} }
+    }
+
     /// The list again, from Connect. A device that is no longer in the account is out at once.
     async fn refresh(self: &Arc<Self>, bus: &zbus::Connection) {
         let (Some(x), Some(mut new)) = (&self.session, account::read(bus).await) else { return };
@@ -286,8 +382,14 @@ impl Service {
         tokio::spawn(async move { while let Some(m) = heard.next().await {
             if m.is_ok_and(|m| m.header().member().is_some_and(|n| matches!(n.as_str(), "FilesPeersChanged" | "StateChanged"))) { me.session.as_ref().unwrap().news.notify_one(); }
         } });
+        let mut drives: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             self.refresh(&bus).await;
+            match (x.on.load(Relaxed), &drives) {
+                (true, None) => drives = Some(tokio::spawn(self.clone().drives(bus.clone()))),
+                (false, Some(d)) => { d.abort(); drives = None; x.drives.lock().unwrap().now.clear(); }
+                _ => {}
+            }
             if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); }
             let mut busy = x.on.load(Relaxed) || !self.open.lock().unwrap().is_empty();
             if !busy {
@@ -309,6 +411,80 @@ impl Service {
     }
 }
 
+impl Serving {
+    async fn end(mut self) { drop(self.feed); let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await; let _ = self.child.kill().await; }
+}
+
+impl Session {
+    /// What is plugged in now: whether that's news, what the person should hear about, and disks inside this computer that nobody has opened yet.
+    fn look(&self) -> (bool, Vec<Drive>, Vec<String>) {
+        let mut d = self.drives.lock().unwrap();
+        // What another person at this computer plugged in is theirs.
+        let facts: Vec<_> = d.watch.look().into_iter().filter(|f| !f.at.starts_with("/run/media/") || std::path::Path::new(&f.at).starts_with(&self.media)).collect();
+        let user = std::env::var("USER").unwrap_or_default();
+        let full = std::fs::read_to_string("/etc/passwd").ok().and_then(|p| Some(p.lines().find(|l| l.split(':').next() == Some(&user))?.split(':').nth(4)?.split(',').next()?.to_string())).unwrap_or_default();
+        let was = d.book.clone();
+        let (now, tell) = d.book.look(crate::keep::now() / 1000, &facts, &[&user, &full]);
+        let shut = now.iter().filter(|x| x.here && x.shared && x.at.is_empty() && facts.iter().any(|f| f.node == x.node && !crate::drives::can_be_pulled(f)) && !d.tried.contains(&x.id)).map(|x| (x.id.clone(), x.node.clone())).collect::<Vec<_>>();
+        for (id, _) in &shut { d.tried.insert(id.clone()); }
+        if d.book.differs(&was) { self.write(&d.book); }
+        let changed = d.now != now;
+        d.now = now;
+        (changed, tell, shut.into_iter().map(|(_, n)| n).collect())
+    }
+    /// A drive that needs a repair and gets one now. FAT and its like have no journal: without this one power cut would
+    /// leave it closed until somebody knows what to do. Others are left alone.
+    fn hurt(&self) -> Option<String> {
+        let mut d = self.drives.lock().unwrap();
+        let i = d.now.iter().position(|x| x.hurt && !x.at.is_empty() && !d.mended.get(&x.id).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)))?;
+        let (id, node) = (d.now[i].id.clone(), d.now[i].node.clone());
+        d.mended.insert(id, std::time::Instant::now());
+        d.now[i].at.clear();
+        Some(node)
+    }
+    fn write(&self, b: &Book) {
+        let (f, t) = (self.state.join("drives.json"), self.state.join("drives.new"));
+        if let Err(e) = serde_json::to_vec(b).map_err(io::Error::other).and_then(|b| std::fs::write(&t, b)).and_then(|_| std::fs::rename(&t, &f)) { log::error!("what was said about drives isn't kept: {e}"); }
+    }
+    /// What the person says about a drive: by its number, or by /dev/... as Filer knows it.
+    fn say(&self, drive: &str, share: bool) -> Option<()> {
+        let mut d = self.drives.lock().unwrap();
+        let id = d.now.iter().find(|x| x.id == drive || x.here && !x.node.is_empty() && drive.strip_prefix("/dev/") == Some(&x.node)).map(|x| x.id.clone())?;
+        d.book.set(&id, share);
+        self.write(&d.book);
+        Some(())
+    }
+    /// A drive called like a folder in the person's home would hide that folder.
+    fn shown(&self, name: &str) -> String { if self.home.join(name).symlink_metadata().is_ok() { format!("{name} (drive)") } else { name.into() } }
+    /// For the other devices.
+    fn disks(&self) -> Vec<crate::Disk> {
+        self.drives.lock().unwrap().now.iter().filter(|d| d.shared || d.locked && d.off.is_none()).map(|d| crate::Disk { name: self.shown(&d.name), path: d.at.clone().into(), kind: d.kind.into(), size: d.size,
+            note: if d.locked { "locked" } else if d.hurt { "damaged" } else if d.here && d.at.is_empty() { "closed" } else { "" }.into() }).collect()
+    }
+    /// For Filer and Settings here.
+    fn local(&self) -> Vec<Dict> {
+        self.drives.lock().unwrap().now.iter().map(|d| HashMap::from([
+            ("id".into(), val(if d.here && !d.node.is_empty() { format!("/dev/{}", d.node) } else { d.id.clone() })), ("key".into(), val(d.id.as_str())), ("name".into(), val(d.name.as_str())), ("kind".into(), val(d.kind)),
+            ("path".into(), val(d.at.as_str())), ("here".into(), val(d.here)), ("shared".into(), val(d.shared)), ("locked".into(), val(d.locked)), ("size".into(), val(d.size)),
+            ("why".into(), val(match d.off { None => "", Some(Why::Gadget) => "gadget", Some(Why::Installer) => "installer", Some(Why::OtherSystem) => "other-system", Some(Why::Network) => "network", Some(Why::Disc) => "disc", Some(Why::Image) => "image" }))])).collect()
+    }
+}
+
+/// The few words this service says itself, in the person's language.
+fn say(en: &str) -> String {
+    let l = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+    if !l.starts_with("pl") { return en.into(); }
+    match en { "%s is on your other devices too." => "%s jest też na innych Twoich urządzeniach.", "Don't Share" => "Nie udostępniaj", _ => en }.into()
+}
+/// Once for each drive: that it is there on the other devices, and the way out.
+async fn notify(bus: &zbus::Connection, d: &Drive) -> Option<u32> {
+    let icon = match d.kind { "card" => "media-flash", "usb" => "media-removable", _ => "drive-harddisk" };
+    let hints = HashMap::from([("desktop-entry", Value::from("org.gnome.Nautilus"))]);
+    bus.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "Notify",
+        &("Filer", 0u32, icon, say("%s is on your other devices too.").replace("%s", &d.name), "", vec!["dont".to_string(), say("Don't Share")], hints, -1i32)).await
+        .inspect_err(|e| log::info!("a notification: {e}")).ok()?.body().deserialize().ok()
+}
+
 /// What a person's session starts: `luma-device-files service`.
 pub fn session() -> io::Result<()> {
     let door = crate::auth::open_door()?;
@@ -326,7 +502,8 @@ pub fn session() -> io::Result<()> {
         let mut place = media.join("devices");
         if !place.is_dir() { place = env("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("no place"))?.join("luma-devices"); std::fs::create_dir_all(&place)?; }
         let shared = std::fs::read(state.join("shared.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let x = Session { key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared) };
+        let book: Book = std::fs::read(state.join("drives.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared) };
         let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default() });
         let _ = s.bus.set(bus.clone());
         s.refresh(&bus).await; // before the name: the first list is a true one

@@ -52,6 +52,7 @@ pub struct Link {
     /// Files made here, by (dev, ino).
     made: Mutex<std::collections::HashSet<(u64, u64)>>,
     pub up: Notify,
+    fresh: Arc<Notify>,
     pub times: AtomicU64,
 }
 
@@ -62,15 +63,25 @@ fn refused(c: &Conn) -> bool {
 }
 fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 
+impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), fresh: Default::default(), times: 0.into() });
+        // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(20)).await;
                 let Some(l) = w.upgrade() else { return };
-                if l.used.lock().unwrap().elapsed() > IDLE { if let Some(c) = l.conn.lock().await.take() { c.conn.close(0u32.into(), b"idle"); } }
+                if l.conn.lock().await.is_none() {
+                    let up = l.fresh.clone();
+                    drop(l); // it may end while nobody is there
+                    up.notified().await;
+                    continue;
+                }
+                let left = IDLE.saturating_sub(l.used.lock().unwrap().elapsed());
+                if left.is_zero() { if let Some(c) = l.conn.lock().await.take() { c.conn.close(0u32.into(), b"idle"); } continue; }
+                drop(l);
+                tokio::time::sleep(left + Duration::from_millis(100)).await;
             }
         });
         l
@@ -94,6 +105,7 @@ impl Link {
                     *c = Some(new.clone());
                     self.times.fetch_add(1, Ordering::Relaxed);
                     self.up.notify_waiters();
+                    self.fresh.notify_one();
                     return Ok(new);
                 }
                 Ok(Err(e)) => log::debug!("connect: {e}"),
@@ -468,7 +480,7 @@ async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Qu
             let mut sent = match &first { Rsp::Done { seq, .. } => (*seq).max(early), Rsp::Err(libc::ENODEV) => { tokio::time::sleep(Duration::from_millis(500)).await; return Err(io::Error::other("its drive isn't plugged in")) } Rsp::Err(e) => return Ok(Err(*e)), _ => return Ok(Err(libc::EIO)) };
             { // what the other side no longer has must still be here
                 let mut q = st.0.lock().unwrap();
-                if sent < from { return Ok(Err(libc::ESTALE)); }
+                if sent < from { log::debug!("save {id:x}: safe up to {from} here, {sent} there"); return Ok(Err(libc::ESTALE)); }
                 answer(&mut q, first);
             }
             st.2.notify_waiters();

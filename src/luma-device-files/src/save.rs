@@ -40,7 +40,7 @@ pub struct Volume {
     pub keep: Keep,
     saves: OwnedFd,
     /// Something changed since the disk was last told to write everything down.
-    pub dirty: AtomicBool,
+    dirty: AtomicBool,
     /// Pulled out: nothing more is asked of it. What was under way goes on when it is plugged in again.
     pub away: AtomicBool,
     dev: u64,
@@ -102,13 +102,25 @@ fn time(f: &File, (s, ns): (i64, u32)) -> Result<(), Errno> {
     rfs::futimens(f, &Timestamps { last_access: Timespec { tv_sec: 0, tv_nsec: rfs::UTIME_OMIT as _ }, last_modification: Timespec { tv_sec: s, tv_nsec: ns.min(999_999_999) as _ } })
 }
 
+/// Where a drive that can only be read has what other drives keep on themselves. Nothing is ever put there.
+pub static SPARE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Told the name of a drive that needs a repair.
+pub static HURT: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+pub static DIRTY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 impl Volume {
     pub fn new(root: &std::path::Path, name: String, brake: usize) -> io::Result<Volume> {
         use std::os::unix::fs::DirBuilderExt;
         let root = root.canonicalize()?;
-        let keep = Keep::new(&root, brake)?;
-        let s = root.join(KEPT).join("saves");
-        let jail = Jail::new(&root)?;
+        let mut jail = Jail::new(&root)?;
+        let mut kept = root.join(KEPT);
+        let keep = match (Keep::new(&kept, brake), SPARE.get()) {
+            // A card with its lock on, a Windows disk that wasn't shut down, a disk where this person may only look.
+            (Err(e), Some(s)) if matches!(e.raw_os_error(), Some(libc::EROFS | libc::EACCES | libc::EPERM)) => { jail.fixed = true; kept = s.clone(); Keep::new(&kept, brake)? }
+            (k, _) => k?,
+        };
+        let s = kept.join("saves");
         if !s.is_dir() {
             std::fs::DirBuilder::new().mode(0o700).create(&s)?;
             // FAT keeps a folder that nobody can read when the power goes just after. Elsewhere this would only take long.
@@ -120,8 +132,15 @@ impl Volume {
     /// Whether an error means that the disk is no longer there. Btrfs has made-up device numbers: there the list says it.
     pub fn gone(&self) -> bool {
         let (a, b) = (rfs::major(self.dev), rfs::minor(self.dev));
-        if a != 0 && !jail::made_up(self.dev) && !std::path::Path::new(&format!("/sys/dev/block/{a}:{b}")).exists() { self.away.store(true, Ordering::Relaxed); }
+        if a != 0 && !jail::made_up(self.dev) && !std::path::Path::new(&format!("/sys/dev/block/{a}:{b}")).exists() || self.hurt() { self.away.store(true, Ordering::Relaxed); }
         self.away.load(Ordering::Relaxed)
+    }
+    /// The system lets nobody write to it any more: it found the disk's own tables damaged, as FAT's are after the power
+    /// went. The service has it repaired; until then it counts as not plugged in, so who saves waits.
+    fn hurt(&self) -> bool {
+        let now = !self.jail.fixed && self.jail.dir(b"").is_ok_and(|d| rfs::fstatvfs(d).is_ok_and(|s| s.f_flag.contains(rfs::StatVfsMountFlags::RDONLY)));
+        if now && !self.away.load(Ordering::Relaxed) { log::error!("{}: the system has closed it for writing: it needs a repair", self.name); if let Some(f) = HURT.get() { f(&self.name); } }
+        now
     }
     /// The errors come first, the news that it was pulled out a moment later.
     pub fn gone_soon(&self) -> bool { (0..20).any(|_| self.gone() || { std::thread::sleep(Duration::from_millis(100)); false }) }
@@ -134,7 +153,7 @@ impl Volume {
     }
     /// An empty file with this name, only if there is none.
     pub fn create(&self, d: &OwnedFd, n: &OsStr, mode: u16) -> Result<(), Errno> {
-        self.dirty.store(true, Ordering::Relaxed);
+        self.touch();
         self.room(4096, || rfs::openat(d, n, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::from_raw_mode((mode & 0o777).into()))).map(|_| ())
     }
     fn note(&self, n: &Note, sync: bool) -> Result<(), Errno> {
@@ -151,6 +170,8 @@ impl Volume {
         r
     }
     fn rm(&self, name: &str) { let _ = rfs::unlinkat(&self.saves, name, AtFlags::empty()); }
+    /// Something was changed that isn't on the disk yet.
+    pub fn touch(&self) { if !self.dirty.swap(true, Ordering::Relaxed) { DIRTY.notify_one(); } }
     pub fn sync(&self) { if self.dirty.swap(false, Ordering::Relaxed) { let _ = rfs::syncfs(&self.saves); } }
 
     /// The file as it is now, whole and on the disk. It may be further than the checkpoint: what is sent again fits all the same.
@@ -186,6 +207,8 @@ impl Volume {
         }
         for n in &names {
             let id = n.split('.').next().unwrap_or("");
+            // Written down only in part when the power went.
+            if n.ends_with("new") { self.rm(n); continue; }
             if !out.iter().any(|s: &Save| format!("{:016x}", s.id) == id) && !keep.iter().any(|k| k == id) { self.rm(n); }
         }
         self.sync();
@@ -344,6 +367,7 @@ impl Save {
     /// Goes on with what `<id>.save` says.
     fn again(vol: &Arc<Volume>, n: Note) -> Result<Save, Errno> {
         let peer = PeerKey(n.peer);
+        log::debug!("save {:x}: from before, safe up to {} since {}, done {}{}", n.id, n.safe, n.from, n.done, crate::fault::now());
         let (dir, name) = vol.jail.split(&n.path)?;
         let (mut finished, mut undo) = (None, None);
         if n.part.is_none() {
@@ -427,7 +451,7 @@ impl Save {
     fn editing(&mut self) -> Result<(), Errno> {
         self.fin = None;
         self.time = None;
-        self.vol.dirty.store(true, Ordering::Relaxed);
+        self.vol.touch();
         if self.part || self.undo.is_some() || self.gone { return Ok(()); }
         self.base = Some(jail::stat_fd(&*self.file)?);
         let v = self.vol.clone();
@@ -524,7 +548,7 @@ impl Save {
         let _ = sync;
         if jail::loose(self.last.dev) || v.jail.loose { rfs::fsync(&*self.file)?; }
         rfs::fsync(&self.dir)?;
-        v.dirty.store(true, Ordering::Relaxed);
+        v.touch();
         self.last = jail::stat_fd(&*self.file)?;
         v.keep.made(self.peer, self.last.id());
         v.keep.left(self.peer, if hold.is_some() || kept_as.is_some() || self.base.is_none() { "new" } else { "is" }, &self.path, None, &self.last);
@@ -558,6 +582,7 @@ impl Save {
             if v.note_on(&noted, &n, true).is_err() { return false; }
             point("checkpoint");
             safe.fetch_max(seq, Ordering::Relaxed);
+            log::debug!("save {:x}: safe up to {seq}{}", n.id, crate::fault::now());
             true
         })
     }
@@ -578,7 +603,7 @@ impl Save {
             }
             self.err.get_or_insert(libc::ESTALE);
         }
-        self.vol.dirty.store(true, Ordering::Relaxed);
+        self.vol.touch();
     }
     /// The save ends here, finished or not.
     pub fn drop_all(&mut self) {

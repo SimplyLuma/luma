@@ -19,6 +19,8 @@ pub struct Facts {
     pub removable: bool,
     /// Where it is mounted, if it is; "" when not.
     pub at: String,
+    /// Mounted for writing, closed by the system since: its tables are damaged.
+    pub hurt: bool,
     /// File system type from the mount table: network places have no udev record.
     pub mounted_as: String,
     /// Names at the top of the disk, those in `Users` or `home` as `Users/maya`.
@@ -65,16 +67,23 @@ fn more_than_a_disk(interfaces: &str) -> bool {
 
 fn plain(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
 
+pub fn network(kind: &str) -> bool { ["nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "davfs", "fuse.rclone", "ceph", "9p", "afs"].contains(&kind) }
+/// A place the system itself lives in.
+pub fn system_place(at: &str) -> bool {
+    let under = |d: &str| at == d || at.strip_prefix(d).is_some_and(|r| r.starts_with('/'));
+    at == "/" || at == "/home" || ["/boot", "/efi", "/sysroot", "/ostree", "/usr", "/etc", "/opt", "/root", "/nix", "/run", "/var"].iter().any(|d| under(d)) && !["/run/media/", "/var/mnt/", "/var/home/", "/var/srv/", "/var/run/media/"].iter().any(|d| at.starts_with(d))
+}
+
 /// `me`: this person's user name and full name.
 pub fn class(f: &Facts, me: &[&str]) -> Class {
     use Class::*;
     let (fs, usage) = (get(&f.own, "ID_FS_TYPE"), get(&f.own, "ID_FS_USAGE"));
     let top = |n: &str| f.top.iter().any(|t| t.eq_ignore_ascii_case(n));
     let kind = if f.mounted_as.is_empty() { fs } else { f.mounted_as.as_str() };
-    if ["nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "davfs", "fuse.rclone", "ceph", "9p", "afs"].contains(&kind) { return Off(Why::Network); }
+    if network(kind) { return Off(Why::Network); }
     // Part of something else, or of the system that runs here.
     if ["swap", "LVM2_member", "linux_raid_member", "ddf_raid_member", "isw_raid_member", "zfs_member", "bcache", "squashfs", "erofs"].contains(&fs) || f.node.starts_with("zram") || f.node.starts_with("nbd") { return Part; }
-    if ["/", "/boot", "/boot/efi", "/sysroot", "/usr", "/var", "/etc", "/home", "/var/home"].contains(&f.at.as_str()) || get(&f.own, "UDISKS_IGNORE") == "1" { return Part; }
+    if system_place(&f.at) || get(&f.own, "UDISKS_IGNORE") == "1" { return Part; }
     if SYSTEM_PARTS.contains(&get(&f.own, "ID_PART_ENTRY_TYPE").to_ascii_lowercase().as_str()) { return Part; }
     if usage.is_empty() && f.at.is_empty() { return Part; } // no file system, an empty card reader
     if get(&f.own, "ID_CDROM") == "1" { return Off(Why::Disc); }
@@ -102,6 +111,7 @@ pub fn class(f: &Facts, me: &[&str]) -> Class {
 /// The same drive on another port, in another reader, locked or unlocked. None: nothing about it lasts.
 pub fn identity(f: &Facts) -> Option<String> {
     let id = |m: &HashMap<String, String>| { let u = get(m, "ID_FS_UUID"); if u.is_empty() || u.bytes().all(|b| b == b'0' || b == b'-') { None } else { Some(u.to_string()) } };
+    if network(&f.mounted_as) { return Some(format!("net:{}", f.node)); }
     if let Some(l) = f.below.iter().find(|b| get(b, "ID_FS_USAGE") == "crypto").and_then(id) { return Some(format!("lock:{l}")); }
     if get(&f.own, "ID_FS_USAGE") == "crypto" { return id(&f.own).map(|u| format!("lock:{u}")); }
     match (id(&f.own), get(&f.own, "ID_PART_ENTRY_UUID")) {
@@ -115,8 +125,15 @@ pub fn identity(f: &Facts) -> Option<String> {
 
 pub fn can_be_pulled(f: &Facts) -> bool { f.removable || !f.usb.is_empty() || get(&f.own, "ID_BUS") == "usb" || get(&f.own, "ID_DRIVE_FLASH_SD") == "1" || f.node.starts_with("mmcblk") && f.removable }
 
+fn kind(f: &Facts) -> &'static str {
+    let model = get(&f.usb, "ID_MODEL").to_lowercase();
+    if get(&f.own, "ID_DRIVE_FLASH_SD") == "1" || f.node.starts_with("mmcblk") || f.removable && !f.usb.is_empty() && (model.contains("reader") || model.contains("sd/mmc") || model.contains("crw")) { "card" }
+    else if !f.usb.is_empty() && f.removable { "usb" } else { "disk" }
+}
+
 /// What people call it: its own name, else the maker's, else the size.
 pub fn name(f: &Facts) -> String {
+    if network(&f.mounted_as) { if let Some(n) = f.node.trim_end_matches('/').rsplit(['/', ':']).find(|n| !n.is_empty()) { return n.into(); } }
     let label = get(&f.own, "ID_FS_LABEL").trim();
     if !label.is_empty() && !["new volume", "volume", "no name", "untitled", "usb drive", "root", "data"].contains(&label.to_lowercase().as_str()) { return label.replace('/', "-"); }
     let m = [&f.own, &f.usb].into_iter().chain(&f.below).map(|p| get(p, "ID_MODEL").replace('_', " ")).find(|m| !m.trim().is_empty()).unwrap_or_default();
@@ -138,10 +155,14 @@ pub struct Known {
     pub seen: u64,
     pub size: u64,
     pub off: Option<Why>,
+    #[serde(default)]
+    pub kind: String,
 }
+impl Known { fn kind(&self) -> &'static str { match self.kind.as_str() { "usb" => "usb", "card" => "card", _ => "disk" } } }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Drive { pub id: String, pub name: String, pub at: String, pub shared: bool, pub locked: bool, pub here: bool, pub off: Option<Why>, pub size: u64 }
+pub struct Drive { pub id: String, pub name: String, pub at: String, pub shared: bool, pub locked: bool, /// Its icon: usb, card or disk.
+                   pub kind: &'static str, pub hurt: bool, pub node: String, pub here: bool, pub off: Option<Why>, pub size: u64 }
 
 /// Every drive this computer has seen, by identity; a small file in the person's own settings.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -168,10 +189,11 @@ impl Book {
             }
             let off = if let Class::Off(w) = c { Some(w) } else { None };
             let new = !self.drives.contains_key(&id);
-            let k = self.drives.entry(id.clone()).or_insert_with(|| Known { name: String::new(), share: None, told: false, seen: now, size: f.size, off });
+            let k = self.drives.entry(id.clone()).or_insert_with(|| Known { name: String::new(), share: None, told: false, seen: now, size: f.size, off, kind: String::new() });
             // The name stays when only the port or the lock changed; a new label is a new name.
             if k.name.is_empty() || c != Class::Locked && !get(&f.own, "ID_FS_LABEL").is_empty() { k.name = name(f); }
             (k.seen, k.size) = (now, f.size);
+            k.kind = kind(f).into();
             // What it is can be told only with its content in view; locked says nothing new.
             if c != Class::Locked { k.off = off; }
             let locked = c == Class::Locked;
@@ -179,7 +201,7 @@ impl Book {
             let mut name = k.name.clone();
             let mut n = 2;
             while out.iter().any(|o| o.name.eq_ignore_ascii_case(&name)) { name = format!("{} {n}", k.name); n += 1; }
-            let d = Drive { id, name, at: f.at.clone(), shared, locked, here: true, off: k.off, size: f.size };
+            let d = Drive { id, name, at: f.at.clone(), shared, locked, kind: kind(f), hurt: f.hurt, node: f.node.clone(), here: true, off: k.off, size: f.size };
             if shared && !k.told && k.share.is_none() && can_be_pulled(f) && !f.at.is_empty() { k.told = true; tell.push(d.clone()); }
             let _ = new;
             out.push(d);
@@ -187,9 +209,13 @@ impl Book {
         self.drives.retain(|_, k| now.saturating_sub(k.seen) < REMEMBER || k.share.is_some());
         for (id, k) in &self.drives {
             if out.iter().any(|o| o.id == *id) || now.saturating_sub(k.seen) >= REMEMBER { continue; }
-            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, here: false, off: k.off, size: k.size });
+            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, kind: k.kind(), hurt: false, node: String::new(), here: false, off: k.off, size: k.size });
         }
         (out, tell)
+    }
+    /// Whether anything is new that has to last. That a drive is still here is written down once an hour.
+    pub fn differs(&self, was: &Book) -> bool {
+        self.drives.len() != was.drives.len() || self.drives.iter().any(|(id, k)| was.drives.get(id).is_none_or(|w| k.seen.saturating_sub(w.seen) > 3600 || Known { seen: 0, ..k.clone() } != Known { seen: 0, ..w.clone() }))
     }
     /// The tick in Filer, the switch in Settings, "Don't Share" in the notification.
     pub fn set(&mut self, id: &str, share: bool) { if let Some(k) = self.drives.get_mut(id) { k.share = Some(share); k.told = true; } }

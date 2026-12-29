@@ -81,7 +81,8 @@ pub fn link(root: &[u8], path: &[u8], target: &[u8]) -> Option<Vec<u8>> {
 
 pub type Res<T> = Result<T, Errno>;
 
-pub struct Jail { root: OwnedFd, pub loose: bool }
+pub struct Jail { root: OwnedFd, pub loose: bool, /// It can only be read.
+                  pub fixed: bool }
 
 fn resolve() -> ResolveFlags {
     ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
@@ -96,7 +97,7 @@ impl Jail {
         let root = rfs::open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?;
         learn(&root);
         let loose = stat_fd(&root).is_ok_and(|a| loose(a.dev));
-        Ok(Jail { root, loose })
+        Ok(Jail { root, loose, fixed: false })
     }
     /// FAT has a second, short name for each file ("LUMA-F~1") that no list shows. Only names from the list count, or
     /// closed places would have a back door.
@@ -112,7 +113,7 @@ impl Jail {
         Ok(())
     }
     /// `split`, for a change.
-    pub fn split_to_change<'a>(&self, path: &'a [u8]) -> Res<(OwnedFd, &'a OsStr)> { if fixed(path) { return Err(Errno::PERM); } self.split(path) }
+    pub fn split_to_change<'a>(&self, path: &'a [u8]) -> Res<(OwnedFd, &'a OsStr)> { if self.fixed { return Err(Errno::ROFS); } if fixed(path) { return Err(Errno::PERM); } self.split(path) }
     fn check(path: &[u8]) -> Res<()> {
         if path.is_empty() || (path.len() <= 4096 && path.split(|b| *b == b'/').all(good_name)) && !closed(path) { Ok(()) } else { Err(Errno::PERM) }
     }

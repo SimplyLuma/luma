@@ -5,7 +5,6 @@
 mod account;
 mod auth;
 mod client;
-#[allow(dead_code)] // the daemon that feeds it comes with step 5
 mod drives;
 mod fault;
 mod fs;
@@ -16,6 +15,7 @@ mod proto;
 mod save;
 mod server;
 mod service;
+mod watch;
 
 use luma_hop_net::{Config, Identity, Node, PeerKey};
 use std::collections::HashMap;
@@ -78,11 +78,12 @@ fn checker(test: Option<String>) -> server::Check {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Start { key: String, name: String, home: PathBuf, media: Vec<PathBuf>, state: PathBuf }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
-struct News { #[serde(default)] members: Option<Vec<Member>>, #[serde(default)] drives: Option<Vec<Disk>> }
+struct News { #[serde(default)] members: Option<Vec<Member>>, #[serde(default)] drives: Option<Vec<Disk>>, /// A device's key: it has to ask again.
+              #[serde(default)] revoke: Option<String> }
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct Member { key: String, device: String, name: String }
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
-struct Disk { name: String, path: PathBuf, kind: String, note: String }
+struct Disk { name: String, path: PathBuf, kind: String, note: String, #[serde(default)] size: u64 }
 
 /// The descriptor on which `serve --feed` reaches luma-hop-auth.
 const DOOR: i32 = 3;
@@ -99,18 +100,22 @@ fn feed() -> std::io::Result<()> {
     let ok: server::Allowed = { let w = who.clone(); Arc::new(move |k| w.lock().unwrap().contains_key(k)) };
     let check: server::Check = { let w = who.clone(); Arc::new(move |k: &PeerKey, p: &[u8]| { let m = w.lock().unwrap().get(k).cloned().ok_or(std::io::ErrorKind::PermissionDenied)?; way.check(&m.device, &m.name, p) }) };
     let s = server::Server::new(start.name, ok.clone(), Some((Arc::new(grants::Grants::open(start.state.join("grants.json"))), check)));
+    let _ = save::SPARE.set(start.state.join("read-only"));
     s.add(save::Volume::new(&start.home, String::new(), 500)?);
     let own = |p: &str| PathBuf::from(p);
     if !confine(&start.home, Some(&start.state), &start.media, &[&own("/proc"), &own("/etc"), &own("/dev/null"), &own("/sys/dev/block")]).is_ok_and(|on| on) { return Err(Error::other("this system can't confine it: not serving")); }
+    let _ = s.says.set(Box::new(|k, on| { let _ = writeln!(std::io::stdout(), "{} {}", if on { "uses" } else { "quiet" }, k.to_hex()); }));
+    let _ = save::HURT.set(Box::new(|n| { let _ = writeln!(std::io::stdout(), "hurt {n}"); }));
     // After `confine`: threads inherit it.
     let news = s.clone();
     std::thread::spawn(move || {
         for l in lines.map_while(Result::ok) {
             let Ok(n) = serde_json::from_str::<News>(&l) else { log::error!("a line that can't be read"); continue };
-            if let Some(m) = n.members { *who.lock().unwrap() = m.into_iter().filter_map(|m| Some((PeerKey::from_hex(&m.key)?, m))).collect(); }
+            if let Some(m) = n.members { *who.lock().unwrap() = m.into_iter().filter_map(|m| Some((PeerKey::from_hex(&m.key)?, m))).collect(); news.who_changed(); }
+            if let Some(k) = n.revoke { news.revoke(&k); }
             if let Some(d) = n.drives {
                 news.drives(&d.iter().filter(|d| !d.path.as_os_str().is_empty()).map(|d| (d.name.clone(), d.path.clone())).collect::<Vec<_>>(), 500);
-                news.about(d.into_iter().map(|d| proto::DriveInfo { name: d.name, kind: d.kind, note: d.note, ..Default::default() }).collect());
+                news.about(d.into_iter().map(|d| proto::DriveInfo { name: d.name, kind: d.kind, note: d.note, size: d.size, ..Default::default() }).collect());
             }
         }
         std::process::exit(0);
@@ -163,6 +168,8 @@ fn main() -> std::io::Result<()> {
             };
             let also = grants.as_ref().map(|_| PathBuf::from(need("--grants")).parent().unwrap().to_path_buf());
             let s = server::Server::new(need("--name"), ok.clone(), grants);
+            // Here files say who may come, not the service.
+            { let s = s.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(250)); s.who_changed(); }); }
             let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
             if let Some(f) = opt("--drives") {
                 // Until the daemon that feeds `drives::Book` is there: the list from a file, looked at twice a second.

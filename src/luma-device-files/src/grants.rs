@@ -92,6 +92,8 @@ impl Grants {
         // A clock set back must not make 30 days longer.
         if i.starts.get(device) != Some(&p.start) || t.saturating_sub(p.confirmed) > CONFIRM_AGAIN || t + 86400 < p.confirmed { Door::Confirm } else { Door::Open }
     }
+    /// Who was let in, and when.
+    pub fn all(&self) -> Vec<(String, u64)> { let mut i = self.inner.lock().unwrap(); self.fresh(&mut i); i.file.pairs.iter().map(|(k, p)| (k.clone(), p.since)).collect() }
     /// The round a password check begins in.
     pub fn round(&self, device: &str) -> u64 { let mut i = self.inner.lock().unwrap(); self.fresh(&mut i); i.file.rounds.get(device).copied().unwrap_or(0) }
     /// The answer to a password that was passed on in `round`.
