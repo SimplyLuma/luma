@@ -177,8 +177,20 @@ async function steps() {
     const second = Main.layoutManager.monitors[1];
     const there = await color(second.x + second.width / 2, second.y + 300);
     check(there === '255,0,0', `the new monitor shows it: ${there}`);
+    // A slideshow asks for its next picture while the monitor goes: the
+    // background hasn't counted the monitors again yet.
+    let next = null;
+    const asks = Main.layoutManager.connect('monitors-changed',
+        () => (next ??= background().load_image(Gio.File.new_for_path(tall), Style.ZOOM)));
     remove();
     check(await until(() => Main.layoutManager.monitors.length === 1), 'the 4K monitor goes');
+    Main.layoutManager.disconnect(asks);
+    await until(() => next?.is_loaded());
+    const slide = next?.get_texture();
+    check(slide?.get_width() === 1920 && slide.get_height() === 1080,
+        `the next slide is for the monitor that is left: ${slide?.get_width()}x${slide?.get_height()}`);
+    const [, log] = GLib.file_get_contents(`${OUT}/shell.log`);
+    check(!new TextDecoder().decode(log).includes('meta_display_get_monitor_'), 'and no monitor that is gone was asked for');
     await wait(3000);
     const back = await sizeOf(red, Style.ZOOM);
     check(back === '1920x1080', `the picture for the monitor that is left: ${back}`);
