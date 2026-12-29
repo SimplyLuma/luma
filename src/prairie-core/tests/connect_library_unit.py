@@ -105,7 +105,8 @@ class TwoAccounts:
         account = self._of(url, token)
         if url.endswith("/sync/account"):
             named = {} if self.nameless else {"dav_username": f"u{account.number}"}
-            return {"account": {"name": "Fixture"}, "overview": {"devices": [{"id": d} for d in account.devices]}, **named}
+            return {"account": {"name": "Fixture"}, "overview": {"devices": [
+                {"id": d, "services": [{"id": "notes", "last_success_at": 1}]} for d in account.devices]}, **named}      # not a new account (connect_start.py)
         if "/collaboration" in url:
             raise sync.HubResponseError(404, "Not Found")
         if url.endswith(PLACES):

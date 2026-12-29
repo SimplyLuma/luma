@@ -27,7 +27,9 @@ def connect_problem(problem):
     """Keep older native broker replies consistent with the installed UI."""
     if isinstance(problem, str) and 'enrolment code' in problem:
         return 'That code isn’t right, was already used, or is older than ten minutes. Check it, or get a new one.'
-    return problem.replace('Luma Cloud', 'Luma Connect') if isinstance(problem, str) else problem
+    if isinstance(problem, str) and 'Re-enrol' in problem:
+        return 'This computer isn’t in your devices any more. Sign in to bring it back. Everything on it is still here.'
+    return problem.removeprefix('luma-connect-sync: ').replace('Luma Cloud', 'Luma Connect') if isinstance(problem, str) else problem
 
 
 def command():
@@ -97,6 +99,7 @@ class CloudSync:
 
     def __init__(self):
         self._lock = threading.Lock()
+        self.asks = False       # whether the engine knows --asks: its status says start_pending
 
     @property
     def available(self):
@@ -145,12 +148,14 @@ class CloudSync:
             elif arguments == ['invite']: request = {'operation':'invite','values':{}}
             elif len(arguments) == 3 and arguments[0] == 'service':
                 request = {'operation':'service','values':{'id':arguments[1],'enabled':arguments[2]=='on'}}
+            elif len(arguments) == 2 and arguments[0] == 'start':
+                request = {'operation':'start','values':{'on':arguments[1]=='on'}}
             elif arguments[:1] == ['sign-out']:
                 request = {'operation':'sign-out','values':{'device':arguments[2] if len(arguments)==3 else ''}}
             elif arguments == ['profile','set','--stdin','--json']:
                 request = {'operation':'profile','values':json.loads(input_text)}
-            elif (len(arguments)==7 or len(arguments)==8 and arguments[-1]=='--force') and arguments[:3] == ['enrol','--hub',DEFAULT_HUB] and arguments[3]=='--code' and arguments[5]=='--name':
-                request = {'operation':'connect','values':{'code':arguments[4],'name':arguments[6]}}
+            elif arguments[7:] in ([],['--force'],['--force','--asks']) and arguments[:3] == ['enrol','--hub',DEFAULT_HUB] and arguments[3]=='--code' and arguments[5]=='--name':
+                request = {'operation':'connect','values':{'code':arguments[4],'name':arguments[6],**({'asks':True} if '--asks' in arguments else {})}}
             else: raise ValueError('Unsupported cloud operation')
             from .connect_cloud_contract import command_plan
             command_plan(request)  # same typed boundary, never a sandbox CLI fallback
@@ -184,6 +189,7 @@ class CloudSync:
                     report = json.loads(out)
                     if isinstance(report, dict):
                         report['problem'] = connect_problem(report.get('problem'))
+                        self.asks = 'start_pending' in report
                 except ValueError:
                     problem = 'Luma Connect sync gave an answer this app does not understand.'
             callback(report, problem)
@@ -202,6 +208,10 @@ class CloudSync:
         """The answer to "Sync what’s on this computer?": "adopt" or "keep", for what was shown. callback(problem)."""
         self._run([choice, '--account', shown['account'], '--device', shown['device'], '--services', ','.join(services)], 300,
                   lambda code, problem, _out: (callback(problem), False)[1])
+
+    def answer_start(self, on, callback):
+        """The answer to "Bring your things to your other devices?". callback(problem)."""
+        self._run(['start', 'on' if on else 'later'], 300, lambda code, problem, _out: (callback(problem), False)[1])
 
     def sync_now(self, callback):
         self._run(['push'], 300, lambda code, problem, _out: (callback(problem), False)[1])
@@ -235,5 +245,6 @@ class CloudSync:
         self._run(['invite'], 60, done)
 
     def connect(self, code, name, callback):
-        arguments = ['enrol', '--hub', DEFAULT_HUB, '--code', re.sub(r'\s+', '', code).upper(), '--name', name or device_name(), '--force']
+        arguments = ['enrol', '--hub', DEFAULT_HUB, '--code', re.sub(r'\s+', '', code).upper(), '--name', name or device_name(), '--force',
+                     *(['--asks'] if self.asks else [])]     # this app has the page that asks (connect_welcome)
         self._run(arguments, 60, lambda code_, problem, _out: (callback(problem), False)[1])

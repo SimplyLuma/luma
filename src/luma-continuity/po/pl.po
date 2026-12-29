@@ -1,0 +1,359 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-connect\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: luma_continuity/application.py:1270
+msgid "Keep your recovery key first"
+msgstr "Najpierw zachowaj klucz odzyskiwania"
+
+#: luma_continuity/application.py:1271
+msgid "You chose Later for it. If you lose your devices or sign out of the last one without it, what you synced can’t come back."
+msgstr "Wybrano „Później”. Jeśli bez niego stracisz urządzenia albo wylogujesz się z ostatniego, zsynchronizowanych rzeczy nie da się odzyskać."
+
+#: luma_continuity/application.py:1272
+msgid "Continue Without"
+msgstr "Kontynuuj bez klucza"
+
+#: luma_continuity/application.py:1272 luma_continuity/connect_overview.py:141
+#: luma_continuity/connect_pages.py:837
+msgid "Show Key…"
+msgstr "Pokaż klucz…"
+
+#: luma_continuity/connect_overview.py:140
+#: luma_continuity/connect_welcome.py:545
+msgid "Keep your recovery key"
+msgstr "Zachowaj klucz odzyskiwania"
+
+#: luma_continuity/connect_overview.py:141
+msgid "If you lose all your devices, it’s the only way back."
+msgstr "Jeśli stracisz wszystkie urządzenia, to jedyna droga powrotu."
+
+#: luma_continuity/connect_overview.py:160
+msgid "One step left"
+msgstr "Został jeden krok"
+
+#: luma_continuity/connect_overview.py:161
+msgid "Your other device approved. Compare the code here, then Sync starts."
+msgstr "Drugie urządzenie wyraziło zgodę. Porównaj tu kod, a synchronizacja się zacznie."
+
+#: luma_continuity/connect_overview.py:161
+msgid "Compare…"
+msgstr "Porównaj…"
+
+#: luma_continuity/connect_overview.py:163
+msgid "Waiting for approval"
+msgstr "Czekanie na zgodę"
+
+#: luma_continuity/connect_overview.py:164
+msgid "Choose Approve on one of your other devices."
+msgstr "Wybierz „Zatwierdź” na jednym z pozostałych urządzeń."
+
+#: luma_continuity/connect_overview.py:164
+msgid "Show Code…"
+msgstr "Pokaż kod…"
+
+#: luma_continuity/connect_overview.py:165
+msgid "Sync is off"
+msgstr "Synchronizacja jest wyłączona"
+
+#: luma_continuity/connect_overview.py:168
+msgid "Turn it on and your apps, settings and passwords follow you too."
+msgstr "Po włączeniu Twoje aplikacje, ustawienia i hasła też będą z Tobą."
+
+#: luma_continuity/connect_overview.py:170
+msgid "Your things are only on this device."
+msgstr "Twoje rzeczy są tylko na tym urządzeniu."
+
+#: luma_continuity/connect_overview.py:167
+#: luma_continuity/connect_welcome.py:440
+#: luma_continuity/connect_welcome.py:517
+msgid "Turn On"
+msgstr "Włącz"
+
+#: luma_continuity/connect_welcome.py
+msgid "Turning On…"
+msgstr "Włączanie…"
+
+#: luma_continuity/connect_pages.py:836 luma_continuity/connect_welcome.py:690
+msgid "Recovery key"
+msgstr "Klucz odzyskiwania"
+
+#: luma_continuity/connect_pages.py:836
+msgid "Not kept yet · the only way back if you lose every device"
+msgstr "Jeszcze niezachowany · jedyna droga powrotu, gdy stracisz wszystkie urządzenia"
+
+#: luma_continuity/connect_welcome.py:22
+msgid "Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
+msgstr "Ustawienia, hasła, sieci Wi-Fi, aplikacje i schowek też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty, kalendarz, zadania i inne listy nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
+
+#: luma_continuity/connect_welcome.py:24
+msgid "Your settings, Wi-Fi and apps follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
+msgstr "Ustawienia, sieci Wi-Fi i aplikacje też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty, kalendarz, zadania i inne listy nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
+
+#: luma_continuity/connect_welcome.py:27
+msgid "Use this tablet from your other devices"
+msgstr "Używaj tego tabletu z innych urządzeń"
+
+#: luma_continuity/connect_welcome.py:27
+msgid "Use this computer from your other devices"
+msgstr "Używaj tego komputera z innych urządzeń"
+
+#: luma_continuity/connect_welcome.py:32
+msgid "You’re offline. Try again when you’re connected."
+msgstr "Brak połączenia. Spróbuj ponownie, gdy będzie internet."
+
+#: luma_continuity/connect_welcome.py:33
+msgid "Sign in to Luma Connect first."
+msgstr "Najpierw zaloguj się do Luma Connect."
+
+#: luma_continuity/connect_welcome.py:34 luma_continuity/connect_welcome.py:35
+#: luma_continuity/connect_welcome.py:36
+msgid "Those words don’t match your recovery key."
+msgstr "Te słowa nie pasują do Twojego klucza odzyskiwania."
+
+#: luma_continuity/connect_welcome.py:37
+msgid "A newer key was made since, so these words don’t work any more. Close this and show the key again."
+msgstr "Od tego czasu powstał nowszy klucz, więc te słowa już nie działają. Zamknij to i pokaż klucz jeszcze raz."
+
+#: luma_continuity/connect_welcome.py:38
+msgid "This device was removed before. One of your other devices has to approve it."
+msgstr "To urządzenie zostało wcześniej usunięte. Musi je zatwierdzić jedno z pozostałych urządzeń."
+
+#: luma_continuity/connect_welcome.py:47
+msgid "That didn’t finish. Try again."
+msgstr "Nie udało się dokończyć. Spróbuj ponownie."
+
+#: luma_continuity/connect_welcome.py:95
+msgid "Sync"
+msgstr "Synchronizacja"
+
+#: luma_continuity/connect_welcome.py:96
+msgid "Notes, contacts, calendar and tasks on all your devices."
+msgstr "Notatki, kontakty, kalendarz i zadania na każdym urządzeniu."
+
+#: luma_continuity/connect_welcome.py:99
+msgid "Photos"
+msgstr "Zdjęcia"
+
+#: luma_continuity/connect_welcome.py:100
+msgid "Already on. They aren’t encrypted yet, so Luma could see them."
+msgstr "Już włączone. Nie są jeszcze szyfrowane, więc Luma mogłaby je zobaczyć."
+
+#: luma_continuity/connect_welcome.py:101
+msgid "Not yet. They stay here until they’re encrypted."
+msgstr "Jeszcze nie. Zostają tutaj, dopóki nie będą szyfrowane."
+
+#: luma_continuity/connect_welcome.py
+msgid "Encrypted before they leave, so only you can open them."
+msgstr "Szyfrowane, zanim opuszczą urządzenie, więc tylko Ty możesz je otworzyć."
+
+#: luma_continuity/connect_welcome.py
+msgid "On elsewhere. They aren’t encrypted yet, so Luma could see them."
+msgstr "Włączone na innych urządzeniach. Nie są jeszcze zaszyfrowane, więc Luma mogłaby je zobaczyć."
+
+#: luma_continuity/connect_welcome.py:104
+msgid "See and control its screen. You enter its password each time."
+msgstr "Zobacz jego ekran i steruj nim. Za każdym razem podajesz jego hasło."
+
+#: luma_continuity/connect_welcome.py
+msgid "Not while it signs in without your password."
+msgstr "Nie, dopóki logowanie odbywa się bez hasła."
+
+#: luma_continuity/connect_welcome.py:140
+#, python-brace-format
+msgid "Luma recovery key for {account}"
+msgstr "Klucz odzyskiwania Luma: {account}"
+
+#: luma_continuity/connect_welcome.py:140
+#: luma_continuity/connect_welcome.py:582
+#: luma_continuity/connect_welcome.py:587
+msgid "Luma recovery key"
+msgstr "Klucz odzyskiwania Luma"
+
+#: luma_continuity/connect_welcome.py:141
+msgid "If you lose all your devices, these words bring everything back."
+msgstr "Jeśli stracisz wszystkie urządzenia, te słowa przywrócą wszystko."
+
+#: luma_continuity/connect_welcome.py:142
+msgid "Whoever has them can read what you sync. Keep them somewhere safe."
+msgstr "Kto je ma, może odczytać to, co synchronizujesz. Trzymaj je w bezpiecznym miejscu."
+
+#: luma_continuity/connect_welcome.py:150
+#, python-brace-format
+msgid "{devices} and {last}"
+msgstr "{devices} i {last}"
+
+#: luma_continuity/connect_welcome.py:159
+msgid "Sync isn’t on yet"
+msgstr "Synchronizacja nie jest jeszcze włączona"
+
+#: luma_continuity/connect_welcome.py:159
+#: luma_continuity/connect_welcome.py:169
+msgid "Use Recovery Key"
+msgstr "Użyj klucza odzyskiwania"
+
+#: luma_continuity/connect_welcome.py:159
+msgid "Ask Again"
+msgstr "Zapytaj ponownie"
+
+#: luma_continuity/connect_welcome.py:160
+msgid "One of your devices said no."
+msgstr "Jedno z Twoich urządzeń odmówiło."
+
+#: luma_continuity/connect_welcome.py:160
+msgid "The codes weren’t the same, so nothing was shared."
+msgstr "Kody się różniły, więc nic nie zostało udostępnione."
+
+#: luma_continuity/connect_welcome.py:161
+msgid "None of your devices answered. Turn one of them on, then ask again."
+msgstr "Żadne urządzenie nie odpowiedziało. Włącz jedno z nich i zapytaj ponownie."
+
+#: luma_continuity/connect_welcome.py:163
+msgid "Was it this code?"
+msgstr "Czy to był ten kod?"
+
+#: luma_continuity/connect_welcome.py:163
+msgid "It Was Different"
+msgstr "Był inny"
+
+#: luma_continuity/connect_welcome.py:164
+msgid "Same Code"
+msgstr "Ten sam kod"
+
+#: luma_continuity/connect_welcome.py:164
+msgid "Your other device approved. If it showed this code, everything starts now."
+msgstr "Drugie urządzenie wyraziło zgodę. Jeśli pokazało ten kod, wszystko zaraz się zacznie."
+
+#: luma_continuity/connect_welcome.py:166
+msgid "Almost there"
+msgstr "Prawie gotowe"
+
+#: luma_continuity/connect_welcome.py:166
+msgid "Your things are on their way."
+msgstr "Twoje rzeczy są już w drodze."
+
+#: luma_continuity/connect_welcome.py:167
+#, python-brace-format
+msgid "{devices} is asking now."
+msgstr "Pytanie jest teraz na urządzeniu: {devices}."
+
+#: luma_continuity/connect_welcome.py
+#, python-brace-format
+msgid "Your other {device} is asking now."
+msgstr "Pyta teraz drugie urządzenie o nazwie {device}."
+
+#: luma_continuity/connect_welcome.py:167
+#, python-brace-format
+msgid "{devices} are asking now."
+msgstr "Pytanie jest teraz na urządzeniach: {devices}."
+
+#: luma_continuity/connect_welcome.py:168
+msgid "Your other devices are asking now."
+msgstr "Pytanie jest teraz na pozostałych urządzeniach."
+
+#: luma_continuity/connect_welcome.py:169
+msgid "Say yes on another device"
+msgstr "Potwierdź na innym urządzeniu"
+
+#: luma_continuity/connect_welcome.py:169
+msgid "Hide"
+msgstr "Ukryj"
+
+#: luma_continuity/connect_welcome.py:170
+msgid "The code appears here when one of them is on."
+msgstr "Kod pojawi się tutaj, gdy któreś z nich będzie włączone."
+
+#: luma_continuity/connect_welcome.py:170
+msgid "Choose Approve on one of them if it shows this code."
+msgstr "Wybierz „Zatwierdź” na jednym z nich, jeśli widać na nim ten kod."
+
+#: luma_continuity/connect_welcome.py:171
+msgid "Choose Approve there if it shows this code."
+msgstr "Wybierz tam „Zatwierdź”, jeśli widać ten kod."
+
+#: luma_continuity/connect_welcome.py:172
+msgid "Waiting for your answer. You can go on working."
+msgstr "Czekanie na odpowiedź. Możesz dalej pracować."
+
+#: luma_continuity/connect_welcome.py:422
+msgid "What should follow you?"
+msgstr "Co ma być zawsze z Tobą?"
+
+#: luma_continuity/connect_welcome.py:422
+msgid "You can change this at any time."
+msgstr "Możesz to zmienić w każdej chwili."
+
+#: luma_continuity/connect_welcome.py:440
+msgid "Not Now"
+msgstr "Nie teraz"
+
+#: luma_continuity/connect_welcome.py:482
+msgid "Without the password, your other devices can’t use this one. Everything else is on."
+msgstr "Bez hasła inne urządzenia nie mogą używać tego. Cała reszta jest włączona."
+
+#: luma_continuity/connect_welcome.py
+msgid "Your other devices can’t use this one yet. Everything else is on."
+msgstr "Inne urządzenia nie mogą jeszcze używać tego. Cała reszta jest włączona."
+
+#: luma_continuity/connect_welcome.py:545
+msgid "If you lose all your devices, these 24 words bring everything back. Luma never sees them."
+msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa przywrócą wszystko. Luma nigdy ich nie widzi."
+
+#: luma_continuity/connect_welcome.py:559
+msgid "If you wrote down earlier words, throw them away."
+msgstr "Jeśli wcześniej zapisano inne słowa, wyrzuć je."
+
+#: luma_continuity/connect_welcome.py:561
+#, python-brace-format
+msgid "With this new key, you’ll have to approve {devices} again."
+msgstr "Po zmianie klucza trzeba ponownie zatwierdzić: {devices}."
+
+#: luma_continuity/connect_welcome.py:564
+msgid "Print"
+msgstr "Drukuj"
+
+#: luma_continuity/connect_welcome.py:565
+msgid "Save to a file"
+msgstr "Zapisz do pliku"
+
+#: luma_continuity/connect_welcome.py:567
+msgid "Later"
+msgstr "Później"
+
+#: luma_continuity/connect_welcome.py:567
+msgid "I Have It"
+msgstr "Mam go"
+
+#: luma_continuity/connect_welcome.py:581
+msgid "The key wasn’t saved. Try another folder."
+msgstr "Klucz nie został zapisany. Wybierz inny folder."
+
+#: luma_continuity/connect_welcome.py:582
+msgid "Save your recovery key"
+msgstr "Zapisz klucz odzyskiwania"
+
+#: luma_continuity/connect_welcome.py:600
+msgid "The key wasn’t printed. Save it to a file, or write the words down."
+msgstr "Klucz nie został wydrukowany. Zapisz go do pliku albo przepisz słowa."
+
+#: luma_continuity/connect_welcome.py:687
+msgid "Type your recovery key"
+msgstr "Wpisz klucz odzyskiwania"
+
+#: luma_continuity/connect_welcome.py:687
+msgid "The 24 words you kept when you first turned this on."
+msgstr "24 słowa zachowane przy pierwszym włączeniu."
+
+#: luma_continuity/connect_welcome.py:696
+msgid "Back"
+msgstr "Wstecz"
+
+#: luma_continuity/connect_welcome.py:696
+msgid "Continue"
+msgstr "Dalej"

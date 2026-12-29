@@ -34,6 +34,8 @@ from luma_appkit import (
 from luma_appkit.action_bubble import MenuItem
 from luma_appkit.structure_adapt import WidthWatch, window_tier, window_width
 
+from . import off_here
+
 #: v71 Notes folds its sidebar at 720 (@container win (max-width: 720px) { .nside { display: none } }).
 COMPACT_MAX = 720
 
@@ -154,6 +156,11 @@ class NotesPhone:
         self.phone_folder_button.connect('clicked', lambda _b: self._phone_folders())
         head.append(self.phone_folder_button)
         self.phone_list.append(head)
+        if not self.fixture:
+            line = self.off_here_phone = off_here.row('notes')
+            if line is not None:            # first in the list, as wide as the cards
+                line.set_name('nt-phone-off-here')
+                self.phone_list.append(line)
         self.phone_cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.phone_cards.set_name('nt-phone-cards')
         self.phone_list.append(self.phone_cards)

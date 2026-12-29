@@ -38,6 +38,7 @@ from .photos_backend import APPLICATION_ID,IMAGE_SUFFIXES,VIDEO_SUFFIXES,PhotoLi
 from .photos_content import decode_photo,decode_face,decode_square,prepare_print_pdf,decode_export_photo,edited_photo_node
 from .photos_data import NAVIGATION,groups_for,memories_for,photo_count_label
 from .photos_state import PAGE_SIZE,PhotosState,source_from_environment
+from . import off_here
 from .photos_video import VideoDialog
 
 WIDGET_NAMES=('ph-sidebar','ph-island','ph-title','ph-body','ph-action-center','ph-corner',
@@ -350,6 +351,9 @@ class PhotosWindow(AppWindow):
             self._render_sidebar()
             if self.state.current:self._render_viewer()
             else:self._render_library()
+            if not self.state.fixture and self.state.records and not hasattr(self,'off_here'):
+                # Only here it is known whose photos these are; without any, Import is what the window is about.
+                self.off_here=off_here.over(self.overlay,'photos')
             if not self.state.fixture and not getattr(self,'_scan_started',False):
                 self._scan_started=True
                 self._begin_scan()

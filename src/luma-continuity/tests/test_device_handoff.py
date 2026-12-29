@@ -114,6 +114,15 @@ class HandoffTests(unittest.TestCase):
         self.model.refresh()
         self.assertEqual(len(self.token_requests()), 1)
 
+    def test_the_new_sign_in_is_noted_before_it_is_stored_and_only_then(self):
+        noted = []
+        self.handoff.new_sign_in = lambda who: noted.append((who['subject'], self.stored, self.seal.exists()))
+        self.model.refresh()
+        self.assertEqual(noted, [('fixture-subject', None, True)])
+        self.stored['expires_at'] = 0
+        self.model.refresh(); self.model.refresh()
+        self.assertEqual(len(noted), 1)     # a renewal is no new sign-in
+
     def test_renewal_keeps_the_device_client(self):
         self.model.refresh()
         self.stored['expires_at'] = 0
