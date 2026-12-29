@@ -608,7 +608,7 @@ index 1900ad9..dcb924e 100644
  
      fd = g_open (path, O_PATH | O_NOFOLLOW, 0);
 diff --git a/src/nautilus-file.c b/src/nautilus-file.c
-index 787f42f..8ea7cae 100644
+index 787f42f..830fa5a 100644
 --- a/src/nautilus-file.c
 +++ b/src/nautilus-file.c
 @@ -21,6 +21,7 @@
@@ -619,7 +619,24 @@ index 787f42f..8ea7cae 100644
  #include "nautilus-file.h"
  #include "nautilus-filer-fixture.h"
  
-@@ -7318,6 +7319,9 @@ char *
+@@ -4603,6 +4604,16 @@ nautilus_file_should_show_thumbnail (NautilusFile *file)
+         return FALSE;
+     }
+ 
++    /* A folder of photos on another device would use up limited data by being looked at. */
++    if (!nautilus_file_has_thumbnail (file) && nautilus_file_get_size (file) > 300 * 1000)
++    {
++        g_autoptr (GFile) location = nautilus_file_get_location (file);
++        if (filer_devices_costs (filer_devices_get (), location) != NULL)
++        {
++            return FALSE;
++        }
++    }
++
+     if (show_file_thumbs != NAUTILUS_SPEED_TRADEOFF_NEVER &&
+         file->details->has_preview_icon)
+     {
+@@ -7318,6 +7329,9 @@ char *
  nautilus_file_get_volume_name (NautilusFile *file)
  {
      g_autoptr (GFile) location = nautilus_file_get_location (file);
