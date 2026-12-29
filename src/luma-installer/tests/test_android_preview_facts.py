@@ -32,7 +32,7 @@ class AndroidPreviewFacts(unittest.TestCase):
         self.assertEqual(report.architecture,'arm64-v8a')
         self.assertEqual(report.warnings,('Choose an x86 or universal build for this device.',))
         self.assertEqual(report.details['Package identifier'],'org.fdroid.fdroid')
-        self.assertFalse(report.verified)
+        self.assertEqual(report.signature.state.value,'unchecked')
         self.apk.inspect_android_package.assert_called_once_with(Path('/owned/download.apk'),4096)
 
     def test_optional_metadata_failure_keeps_validated_package_and_abi_advice(self):

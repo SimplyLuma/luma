@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
+from ..names import reads_as_luma, safe_name
 from ..providers import App, Release, Screenshot
 
 __all__ = [
@@ -71,6 +72,14 @@ class CategoryInfo:
     photo: str
 
 
+def _name_maker(work) -> None:
+    """A Look's or a Tweak's maker, as `providers.App` does it: the name cleaned, and no "Verified" beside
+    a name that says Luma."""
+    object.__setattr__(work, "by", safe_name(work.by))
+    if work.seal == "verified" and reads_as_luma(work.by):
+        object.__setattr__(work, "seal", "community")
+
+
 @dataclass(frozen=True)
 class Look:
     id: str
@@ -87,6 +96,9 @@ class Look:
     theme: str = ""    # luma · cupertino · redmond · exile · 95
     swatch: tuple[str, ...] = ()
     ink: bool = False
+
+    def __post_init__(self) -> None:
+        _name_maker(self)
 
 
 @dataclass(frozen=True)
@@ -107,6 +119,9 @@ class Tweak:
     users: int = 0
     hue: int = 0
     on: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _name_maker(self)
 
 
 @dataclass(frozen=True)
@@ -202,7 +217,8 @@ class Item:
 
 
 def seal_of(app: App) -> str:
-    if app.developer == "Luma":
+    """From what the signed catalogue proves, never from the developer's name."""
+    if app.tier == "luma":
         return "luma"
     return "verified" if app.developer_verified else "community"
 
@@ -240,6 +256,9 @@ class World:
     looks_in_use: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: Where files the fixture names live (icons, marks, shots, art).
     assets: Path | None = None
+    #: Luma's own apps are on every device that can run them, unless `removed` (the fixture). Off, `installed`
+    #: says what is on a device for Luma's apps as for any other.
+    come_with_luma: bool = False
     #: Luma's own apps a person removed from a device (they otherwise come with Luma).
     removed: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: Luma's own apps the Library lists (all of Luma's apps come with Luma; these are the ones kept in view).
@@ -302,7 +321,7 @@ class World:
     def on_devices(self, item: Item) -> tuple[str, ...]:
         """The devices it is installed on (or, for a Look, in use on; a Tweak, on)."""
         if item.kind == "app":
-            if item.app is not None and item.app.developer == "Luma":
+            if self.come_with_luma and item.seal == "luma":
                 # Luma's own apps come with Luma: on every device that can run them, unless removed.
                 gone = self.removed.get(item.id, ())
                 return tuple(d.id for d in self.devices if d.form in item.runs and d.id not in gone)
@@ -325,7 +344,7 @@ class World:
     def with_on(self, item: Item, device_id: str, on: bool) -> "World":
         """The world after installing (or uninstalling) `item` on a device."""
         if item.kind == "app":
-            if item.app is not None and item.app.developer == "Luma":
+            if self.come_with_luma and item.seal == "luma":
                 # Luma's own apps follow `runs`; removing one records it as gone from that device.
                 gone = dict(self.removed)
                 gone[item.id] = tuple(d for d in gone.get(item.id, ()) if d != device_id) + (() if on else (device_id,))
@@ -384,7 +403,7 @@ def _app(raw: dict, runs: dict) -> App:
         rating_distribution=tuple(rating.get("dist", ())),
         screenshots=tuple(Screenshot(url=key) for key in shots), shot_keys=shots, releases=releases,
         homepage=raw.get("site", ""), developer_verified="organization" if raw.get("verified") else "",
-        tier="luma" if raw.get("dev") == "Luma" else ("verified" if raw.get("verified") else "listed"),
+        tier="luma" if raw.get("pk") in ("luma", "system") else ("verified" if raw.get("verified") else "listed"),
         runs=tuple(runs.get(raw["id"], ())), mark=mark.get("file", ""), mark_colour=mark.get("bg", ""),
         package_kind=raw.get("pk", ""), size_label=raw.get("size", ""),
         reviews=tuple(tuple(r) for r in raw.get("reviews", ())), reach=tuple(tuple(r) for r in raw.get("reach", ())),
@@ -443,4 +462,4 @@ def load_fixture(path: str | Path, *, here: str = "xps") -> World:
                  matched=tuple(data.get("matched", ())), pending=pending, done=done, auto=dict(data.get("auto", {})),
                  system=system, story=story, looks_in_use=in_use, assets=path.parent,
                  switching=tuple((name, tuple(ids)) for name, ids in data.get("switching", ())),
-                 kept=tuple(data.get("kept", ("tide", "photos", "messages", "write", "notes"))))
+                 come_with_luma=True, kept=tuple(data.get("kept", ("tide", "photos", "messages", "write", "notes"))))

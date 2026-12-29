@@ -1,6 +1,6 @@
 # Mutter's side
 
-`luma-borrow-host-v1.xml` is the interface, `patches/mutter/0073-*` the implementation
+`luma-borrow-host-v1.xml` is the interface, `patches/mutter/0076-*` the implementation
 (`meta-borrow.c`, `meta-borrow-seat.c`, `mutter:borrow` test).
 
 **Who may use it:** `meta_borrow_client_allowed()`. The peer's group as the kernel reports it

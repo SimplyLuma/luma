@@ -1,0 +1,30 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Fri, 25 Dec 2026 19:36:24 -0500
+Subject: [PATCH] Power: keep the time left at a battery's normal full charge
+
+A healthy battery can hold a little more than the last full capacity it
+reported, so right after unplugging the time left was missing. Allow a tenth
+more. Also leave the time out past two days, as Quick Options does: some
+batteries report estimates without end.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+diff --git a/shell/cc-luma-live-power.c b/shell/cc-luma-live-power.c
+--- a/shell/cc-luma-live-power.c
++++ b/shell/cc-luma-live-power.c
+@@ -175,9 +175,12 @@ publish (gpointer data)
+       gint64 seconds = prop_int (self->display, "TimeToEmpty");
+       double energy = prop_double (self->display, "Energy");
+       double full = prop_double (self->display, "EnergyFull");
+-      /* A faulty charge counter can put the remaining energy above the
+-       * battery's full capacity. Its time to empty is then unreliable. */
+-      if (full > 0 && energy > full)
++      /* A faulty charge counter can put the remaining energy far above the
++       * battery's full capacity. Its time to empty is then unreliable. A
++       * healthy battery can read a little above full once it's charged: up
++       * to a tenth more only makes the time that much too long. Past two
++       * days it's no forecast either, the limit Quick Options has. */
++      if ((full > 0 && energy > full * 1.1) || seconds > 48 * 60 * 60)
+         seconds = 0;
+       time = seconds > 0 ? duration (seconds) : NULL;
+       remaining = time ? g_strdup_printf (_("About %s left"), time) : g_strdup ("");

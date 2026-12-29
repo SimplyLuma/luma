@@ -1,0 +1,950 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 12:00:00 +0000
+Subject: [PATCH] Settings: Nearby is about the service that receives the files
+
+The page read and set luma-nearbyd, which only beams. Files are received by
+luma-nearby-hand, with a choice of its own: with "Nobody" here, others could
+still send, and "Ask before receiving", Blocked and the saved devices were
+those of Beam.
+
+- The page shows and sets luma-nearby-hand, as Quick Options does. Nobody, My
+  devices and Contacts still hold for Beam too; Everyone no longer opens Beam,
+  which on a desktop stayed open for good. If Beam is still seen by more, the
+  page says so.
+- Who can send: the devices saved as yours or another person's. Being signed
+  in to the same account or in the address book isn't enough. Your own devices
+  never have to ask; the page says that as well.
+- With no saved device, only Everyone lets anything in, and that's said.
+- Where files go is always shown. Photos go there too.
+- "Use a code" asked the wrong service and failed, and there's nowhere to type
+  a code yet. The row is left out until there is.
+- A blocked device can't send, but it can still see this one with Everyone.
+- A long device name in one word widened the page on a phone, and the line under
+  the title was cut there.
+- "Who can see this Studio laptop" is "Who can see Studio laptop".
+---
+ shell/cc-luma-live-nearby.c   | 242 +++++++++++++++++++++++++++++++-----------
+ shell/cc-luma-view-nearby.c   |  85 +++++++++------
+ shell/meson.build             |   2 +-
+ shell/test-luma-live-nearby.c | 197 +++++++++++++++++++---------------
+ 4 files changed, 345 insertions(+), 181 deletions(-)
+
+diff --git a/shell/cc-luma-live-nearby.c b/shell/cc-luma-live-nearby.c
+index fb18bb3499..8dbea66d3e 100644
+--- a/shell/cc-luma-live-nearby.c
++++ b/shell/cc-luma-live-nearby.c
+@@ -1,14 +1,19 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+-/* Live Nearby (ADR-059, docs/beam/api.md §4): Settings › Nearby from luma-nearbyd.
+- *   org.projectluma.Nearby1        Reach, ReachRevertsAt, AskFirst, Device; GetTrusted, again on
+- *                                  DevicesChanged
+- *   org.projectluma.Nearby1.Hand   ShowCode (the one-time code; same name and object)
++/* Live Nearby (ADR-059, docs/beam/api.md §4): Settings › Nearby. Until luma-nearbyd serves sharing
++ * itself, two services share the name:
++ *   org.projectluma.Nearby1.Hand   luma-nearby-hand, which offers and receives the files: Reach,
++ *                                  ReachRevertsAt, AskFirst, DeviceName; GetTrusted, again on
++ *                                  TrustedChanged. What the page says is this service's state, the
++ *                                  same as in Quick Options.
++ *   org.projectluma.Nearby1        luma-nearbyd, which only beams, and is seen for it: Reach;
++ *                                  GetTrusted, again on DevicesChanged
+  * published as nearbyOwned, nearbyReach, nearbyLeft (m:ss while everyone counts down), nearbyAsk,
+- * nearbyDevice, nearbyCode and CFNEARBY { saved, blocked }. Where received files go and the
+- * bridges are org.projectluma.nearby save-folder, bridges and experimental-bridges; while no
+- * installed package ships that schema those rows are left out.
+- * Writes: nearbyReach SetReach, nearbyAsk SetAskFirst, nearbyForget Forget, nearbyUnblock Unblock,
+- * nearbyShowCode ShowCode. */
++ * nearbyDevice, nearbyBeam (Beam is still seen by more than nearbyReach says), nearbyCode and
++ * CFNEARBY { saved, blocked } of both, their ids as "hand:ID" and "beam:ID". The bridges and another
++ * folder for received files are org.projectluma.nearby bridges, experimental-bridges and save-folder;
++ * while no installed package ships that schema the switches are left out and files go to Downloads.
++ * Writes: nearbyReach SetReach on both (Beam is never opened to everyone here, its own page does
++ * that), nearbyAsk SetAskFirst, nearbyForget Forget, nearbyUnblock Unblock, nearbyShowCode ShowCode. */
+ #include "cc-luma-live-gsettings.h"
+ 
+ #include <glib/gi18n.h>
+@@ -17,7 +22,8 @@
+ #define NEARBY_BUS "org.projectluma.Nearby1"
+ #define NEARBY_PATH "/org/projectluma/Nearby1"
+ #define NEARBY_IFACE "org.projectluma.Nearby1"
+-#define HAND_IFACE "org.projectluma.Nearby1.Hand"
++#define HAND_BUS "org.projectluma.Nearby1.Hand"
++#define HAND_IFACE HAND_BUS
+ 
+ static const char * const pages[] = { "nearby", "nearby-blocked", NULL };
+ 
+@@ -30,10 +36,11 @@ typedef struct {
+   CcLumaFixture *model;
+   GCancellable *cancel;
+   GDBusConnection *bus;
+-  GDBusProxy *proxy;
++  GDBusProxy *hand, *beam;
++  GVariant *hand_devices, *beam_devices;
+   CcLumaGsTable *table;
+   GSettings *settings;   /* org.projectluma.nearby, when installed: save-folder */
+-  guint watch, devices_signal, tick;
++  guint hand_watch, beam_watch, hand_signal, beam_signal, tick;
+   gboolean ready;
+ } Nearby;
+ 
+@@ -45,12 +52,19 @@ mark_ready (Nearby *s)
+   cc_luma_live_ready (s->model, ADAPTER);
+ }
+ 
+-/* save-folder: a path; empty is Downloads. The row shows the folder's name. */
++/* save-folder: a path; empty (or no schema) is the person's download folder, by the name it has on
++ * disk. The row shows the folder's name. */
+ static void
+ publish_folder (Nearby *s)
+ {
+   g_autofree char *path = s->settings ? g_settings_get_string (s->settings, "save-folder") : NULL;
+-  g_autofree char *name = path && *path ? g_path_get_basename (path) : g_strdup (_("Downloads"));
++  if (!path || !*path)
++    {
++      const char *downloads = g_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
++      g_free (path);
++      path = g_strdup (downloads && !g_str_equal (downloads, g_get_home_dir ()) ? downloads : "Downloads"); /* i18n: ignore */
++    }
++  g_autofree char *name = g_path_get_basename (path);
+   cc_luma_fixture_publish_string (s->model, "nearbyFolder", name);
+ }
+ 
+@@ -61,9 +75,9 @@ folder_changed (GSettings *settings, const char *key, gpointer data)
+ }
+ 
+ static GVariant *
+-prop (Nearby *s, const char *name, const GVariantType *type)
++prop (GDBusProxy *proxy, const char *name, const GVariantType *type)
+ {
+-  GVariant *value = s->proxy ? g_dbus_proxy_get_cached_property (s->proxy, name) : NULL;
++  GVariant *value = proxy ? g_dbus_proxy_get_cached_property (proxy, name) : NULL;
+   if (value && !g_variant_is_of_type (value, type)) g_clear_pointer (&value, g_variant_unref);
+   return value;
+ }
+@@ -72,8 +86,8 @@ static gboolean
+ publish_left (gpointer data)
+ {
+   Nearby *s = data;
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+-  g_autoptr (GVariant) at = prop (s, "ReachRevertsAt", G_VARIANT_TYPE_INT64);
++  g_autoptr (GVariant) reach = prop (s->hand, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
++  g_autoptr (GVariant) at = prop (s->hand, "ReachRevertsAt", G_VARIANT_TYPE_INT64);
+   gint64 left = at && reach && g_str_equal (g_variant_get_string (reach, NULL), "everyone") ?
+                 g_variant_get_int64 (at) - g_get_real_time () / G_USEC_PER_SEC : 0;
+   g_autofree char *text = left > 0 ? g_strdup_printf ("%d:%02d", (int) (left / 60), (int) (left % 60)) : g_strdup ("");
+@@ -87,52 +101,98 @@ publish_left (gpointer data)
+ static void
+ publish_props (Nearby *s)
+ {
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+-  g_autoptr (GVariant) ask = prop (s, "AskFirst", G_VARIANT_TYPE_BOOLEAN);
+-  g_autoptr (GVariant) device = prop (s, "Device", G_VARIANT_TYPE_VARDICT); /* i18n: ignore */
+-  const char *name = NULL;
+-  if (device) g_variant_lookup (device, "name", "&s", &name);
+-  cc_luma_fixture_publish_string (s->model, "nearbyReach", reach ? g_variant_get_string (reach, NULL) : "");
++  g_autoptr (GVariant) reach = prop (s->hand, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
++  g_autoptr (GVariant) ask = prop (s->hand, "AskFirst", G_VARIANT_TYPE_BOOLEAN);
++  g_autoptr (GVariant) name = prop (s->hand, "DeviceName", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) beam = prop (s->beam, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
++  const char *files = reach ? g_variant_get_string (reach, NULL) : "", *screen = beam ? g_variant_get_string (beam, NULL) : "nobody";
++  cc_luma_fixture_publish_string (s->model, "nearbyReach", files);
+   cc_luma_fixture_publish_boolean (s->model, "nearbyAsk", ask && g_variant_get_boolean (ask));
+-  cc_luma_fixture_publish_string (s->model, "nearbyDevice", name ? name : "");
++  cc_luma_fixture_publish_string (s->model, "nearbyDevice", name ? g_variant_get_string (name, NULL) : "");
++  cc_luma_fixture_publish_boolean (s->model, "nearbyBeam", *files && !g_str_equal (files, "everyone") &&
++    (g_str_equal (screen, "everyone") || (g_str_equal (files, "nobody") && !g_str_equal (screen, "nobody"))));
+   g_clear_handle_id (&s->tick, g_source_remove);
+   publish_left (s);
+ }
+ 
++/* A list's devices into saved and blocked; the id says which service to ask about the device. */
+ static void
+-publish_devices (Nearby *s, GVariant *list)
++add_devices (GVariant *list, const char *service, JsonArray *saved, JsonArray *blocked)
+ {
+-  g_autoptr (JsonObject) nearby = json_object_new ();
+-  JsonArray *saved = json_array_new (), *blocked = json_array_new ();
+   for (gsize i = 0; list && i < g_variant_n_children (list); i++)
+     {
+       g_autoptr (GVariant) device = g_variant_get_child_value (list, i);
+-      const char *trust = "";
++      const char *trust = "", *id = "", *name = "", *kind = "";
+       g_variant_lookup (device, "trust", "&s", &trust);
+-      if (g_str_equal (trust, "blocked")) json_array_add_element (blocked, json_gvariant_serialize (device));
+-      else if (g_str_equal (trust, "known")) json_array_add_element (saved, json_gvariant_serialize (device));
++      g_variant_lookup (device, "id", "&s", &id);
++      g_variant_lookup (device, "name", "&s", &name);
++      g_variant_lookup (device, "kind", "&s", &kind);
++      JsonArray *to = g_str_equal (trust, "blocked") ? blocked :
++        g_str_equal (trust, "known") || g_str_equal (trust, "contact") || g_str_equal (trust, "my-device") ? saved : NULL;
++      if (!to) continue;
++      g_autofree char *key = g_strconcat (service, ":", id, NULL);
++      JsonObject *d = json_object_new ();
++      json_object_set_string_member (d, "id", key);
++      json_object_set_string_member (d, "name", name);
++      json_object_set_string_member (d, "kind", kind);
++      json_object_set_string_member (d, "trust", trust);
++      json_array_add_object_element (to, d);
+     }
++}
++
++static void
++publish_devices (Nearby *s)
++{
++  g_autoptr (JsonObject) nearby = json_object_new ();
++  JsonArray *saved = json_array_new (), *blocked = json_array_new ();
++  add_devices (s->hand_devices, "hand", saved, blocked);
++  add_devices (s->beam_devices, "beam", saved, blocked);
+   json_object_set_array_member (nearby, "saved", saved);
+   json_object_set_array_member (nearby, "blocked", blocked);
+   g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), json_object_ref (nearby));
+   cc_luma_fixture_publish_data (s->model, "CFNEARBY", node);
+ }
+ 
+-static void
+-got_trusted (GObject *source, GAsyncResult *result, gpointer data)
++static GVariant *
++trusted_list (GObject *source, GAsyncResult *result, gboolean *cancelled)
+ {
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+-  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+-  g_autoptr (GVariant) list = reply ? g_variant_get_child_value (reply, 0) : NULL;
+-  publish_devices (data, list);
++  *cancelled = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
++  return reply ? g_variant_get_child_value (reply, 0) : NULL;
++}
++
++static void
++got_hand_devices (GObject *source, GAsyncResult *result, gpointer data)
++{
++  gboolean cancelled;
++  g_autoptr (GVariant) list = trusted_list (source, result, &cancelled);
++  if (cancelled) return;
++  Nearby *s = data;
++  g_clear_pointer (&s->hand_devices, g_variant_unref);
++  s->hand_devices = g_steal_pointer (&list);
++  publish_devices (s);
++}
++
++static void
++got_beam_devices (GObject *source, GAsyncResult *result, gpointer data)
++{
++  gboolean cancelled;
++  g_autoptr (GVariant) list = trusted_list (source, result, &cancelled);
++  if (cancelled) return;
++  Nearby *s = data;
++  g_clear_pointer (&s->beam_devices, g_variant_unref);
++  s->beam_devices = g_steal_pointer (&list);
++  publish_devices (s);
+ }
+ 
+ static void
+ read_devices (Nearby *s)
+ {
+-  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, "GetTrusted", NULL,
+-                          G_VARIANT_TYPE ("(aa{sv})"), G_DBUS_CALL_FLAGS_NONE, 10000, s->cancel, got_trusted, s);
++  g_dbus_connection_call (s->bus, HAND_BUS, NEARBY_PATH, HAND_IFACE, "GetTrusted", NULL, G_VARIANT_TYPE ("(aa{sv})"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_hand_devices, s);
++  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, "GetTrusted", NULL, G_VARIANT_TYPE ("(aa{sv})"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_beam_devices, s);
+ }
+ 
+ static void
+@@ -149,40 +209,72 @@ props_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated, gpointer
+ }
+ 
+ static void
+-got_proxy (GObject *source, GAsyncResult *result, gpointer data)
++got_hand (GObject *source, GAsyncResult *result, gpointer data)
+ {
+   g_autoptr (GError) error = NULL;
+   GDBusProxy *proxy = g_dbus_proxy_new_finish (result, &error);
+   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+   Nearby *s = data;
+-  g_clear_object (&s->proxy);
+-  s->proxy = proxy;
++  g_clear_object (&s->hand);
++  s->hand = proxy;
+   if (proxy) g_signal_connect (proxy, "g-properties-changed", G_CALLBACK (props_changed), s);
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
++  g_autoptr (GVariant) reach = prop (proxy, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+   publish_props (s);
+   cc_luma_fixture_publish_boolean (s->model, "nearbyOwned", reach != NULL);
+   mark_ready (s);
+ }
+ 
+ static void
+-appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++got_beam (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusProxy *proxy = g_dbus_proxy_new_finish (result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Nearby *s = data;
++  g_clear_object (&s->beam);
++  s->beam = proxy;
++  if (proxy) g_signal_connect (proxy, "g-properties-changed", G_CALLBACK (props_changed), s);
++  publish_props (s);
++}
++
++static void
++hand_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
+ {
+   Nearby *s = data;
+-  g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_NONE, NULL, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, s->cancel, got_proxy, s);
++  g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, HAND_BUS, NEARBY_PATH, HAND_IFACE, s->cancel, got_hand, s);
+   read_devices (s);
+ }
+ 
+ static void
+-vanished (GDBusConnection *bus, const char *name, gpointer data)
++hand_vanished (GDBusConnection *bus, const char *name, gpointer data)
+ {
+   Nearby *s = data;
+-  g_clear_object (&s->proxy);
++  g_clear_object (&s->hand);
++  g_clear_pointer (&s->hand_devices, g_variant_unref);
+   cc_luma_fixture_publish_boolean (s->model, "nearbyOwned", FALSE);
+   publish_props (s);
+-  publish_devices (s, NULL);
++  publish_devices (s);
+   mark_ready (s);
+ }
+ 
++static void
++beam_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++  Nearby *s = data;
++  g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_NONE, NULL, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, s->cancel, got_beam, s);
++  read_devices (s);
++}
++
++static void
++beam_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++  Nearby *s = data;
++  g_clear_object (&s->beam);
++  g_clear_pointer (&s->beam_devices, g_variant_unref);
++  publish_props (s);
++  publish_devices (s);
++}
++
+ static void
+ call_done (GObject *source, GAsyncResult *result, gpointer data)
+ {
+@@ -215,7 +307,7 @@ static gboolean
+ nearby_write (gpointer state, const char *key, JsonNode *value, GError **error)
+ {
+   Nearby *s = state;
+-  const char *iface = NEARBY_IFACE, *method = NULL, *text = value_string (value);
++  const char *bus = HAND_BUS, *iface = HAND_IFACE, *method = NULL, *text = value_string (value);
+   const GVariantType *reply = NULL;
+   GVariant *args = NULL;
+   if (cc_luma_gs_table_covers (s->table, key)) return cc_luma_gs_table_write (s->table, key, value, error);
+@@ -227,17 +319,32 @@ nearby_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   else if (g_str_equal (key, "nearbyReach") && text &&
+            (g_str_equal (text, "nobody") || g_str_equal (text, "my-devices") || g_str_equal (text, "contacts") || g_str_equal (text, "everyone")))
+     { method = "SetReach"; args = g_variant_new ("(s)", text); }
+-  else if (g_str_equal (key, "nearbyForget") && text) { method = "Forget"; args = g_variant_new ("(s)", text); } /* i18n: ignore */
+-  else if (g_str_equal (key, "nearbyUnblock") && text) { method = "Unblock"; args = g_variant_new ("(s)", text); } /* i18n: ignore */
+-  else if (g_str_equal (key, "nearbyShowCode")) { iface = HAND_IFACE; method = "ShowCode"; reply = G_VARIANT_TYPE ("(s)"); }
+-  if (!method || !s->proxy)
++  else if ((g_str_equal (key, "nearbyForget") || g_str_equal (key, "nearbyUnblock")) && text &&
++           (g_str_has_prefix (text, "hand:") || g_str_has_prefix (text, "beam:")))
++    {
++      method = g_str_equal (key, "nearbyForget") ? "Forget" : "Unblock"; /* i18n: ignore */
++      args = g_variant_new ("(s)", text + 5);
++      if (*text == 'b') { bus = NEARBY_BUS; iface = NEARBY_IFACE; }
++    }
++  else if (g_str_equal (key, "nearbyShowCode")) { method = "ShowCode"; reply = G_VARIANT_TYPE ("(s)"); }
++  if (!method || !s->hand)
+     {
+       if (args) g_variant_unref (g_variant_ref_sink (args));
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->proxy ? _("Invalid Nearby setting: %s") : _("Nearby isn’t running"), key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->hand ? _("Invalid Nearby setting: %s") : _("Nearby isn’t running"), key);
+       return FALSE;
+     }
+-  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, iface, method, args, reply, G_DBUS_CALL_FLAGS_NONE,
++  g_dbus_connection_call (s->bus, bus, NEARBY_PATH, iface, method, args, reply, G_DBUS_CALL_FLAGS_NONE,
+                           10000, s->cancel, call_done, s);
++  if (g_str_equal (key, "nearbyReach") && s->beam)
++    {
++      /* "can’t be seen" holds for Beam too, and what closed it opens it again. Everyone leaves Beam as it is:
++       * on a desktop luma-nearbyd doesn't take it back after ten minutes. */
++      g_autoptr (GVariant) now = prop (s->beam, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
++      const char *beam = !g_str_equal (text, "everyone") ? text :
++                         now && g_str_equal (g_variant_get_string (now, NULL), "nobody") ? "contacts" : NULL;
++      if (beam) g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, "SetReach", g_variant_new ("(s)", beam), NULL,
++                                        G_DBUS_CALL_FLAGS_NONE, 10000, s->cancel, call_done, s);
++    }
+   return TRUE;
+ }
+ 
+@@ -267,15 +374,19 @@ nearby_start (CcLumaFixture *model)
+   cc_luma_fixture_publish_boolean (model, "nearbyOwned", FALSE);
+   cc_luma_fixture_publish_string (model, "nearbyCode", "");
+   publish_props (s);
+-  publish_devices (s, NULL);
++  publish_devices (s);
+   for (guint i = 0; i < 5; i++)
+     cc_luma_fixture_own_key (model, (const char * const[]) { "nearbyReach", "nearbyAsk", "nearbyForget", "nearbyUnblock", "nearbyShowCode" }[i]);
+   s->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+   if (!s->bus) { mark_ready (s); return s; }
+-  s->devices_signal = g_dbus_connection_signal_subscribe (s->bus, NEARBY_BUS, NEARBY_IFACE, "DevicesChanged", NEARBY_PATH, NULL,
+-                                                          G_DBUS_SIGNAL_FLAGS_NONE, devices_changed, s, NULL);
+-  /* luma-nearbyd is D-Bus activated (org.projectluma.Nearby1.service) */
+-  s->watch = g_bus_watch_name_on_connection (s->bus, NEARBY_BUS, G_BUS_NAME_WATCHER_FLAGS_AUTO_START, appeared, vanished, s, NULL);
++  s->hand_signal = g_dbus_connection_signal_subscribe (s->bus, HAND_BUS, HAND_IFACE, "TrustedChanged", NEARBY_PATH, NULL,
++                                                       G_DBUS_SIGNAL_FLAGS_NONE, devices_changed, s, NULL);
++  s->beam_signal = g_dbus_connection_signal_subscribe (s->bus, NEARBY_BUS, NEARBY_IFACE, "DevicesChanged", NEARBY_PATH, NULL,
++                                                       G_DBUS_SIGNAL_FLAGS_NONE, devices_changed, s, NULL);
++  /* luma-nearbyd is D-Bus activated (org.projectluma.Nearby1.service); luma-nearby-hand starts with the
++   * session, and like the Shell this page doesn't start it for someone who turned it off. */
++  s->beam_watch = g_bus_watch_name_on_connection (s->bus, NEARBY_BUS, G_BUS_NAME_WATCHER_FLAGS_AUTO_START, beam_appeared, beam_vanished, s, NULL);
++  s->hand_watch = g_bus_watch_name_on_connection (s->bus, HAND_BUS, G_BUS_NAME_WATCHER_FLAGS_NONE, hand_appeared, hand_vanished, s, NULL);
+   return s;
+ }
+ 
+@@ -285,9 +396,16 @@ nearby_stop (gpointer state)
+   Nearby *s = state;
+   g_cancellable_cancel (s->cancel);
+   g_clear_handle_id (&s->tick, g_source_remove);
+-  if (s->watch) g_bus_unwatch_name (s->watch);
+-  if (s->devices_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->devices_signal);
+-  g_clear_object (&s->proxy);
++  if (s->hand_watch) g_bus_unwatch_name (s->hand_watch);
++  if (s->beam_watch) g_bus_unwatch_name (s->beam_watch);
++  if (s->hand_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->hand_signal);
++  if (s->beam_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->beam_signal);
++  if (s->hand) g_signal_handlers_disconnect_by_data (s->hand, s);
++  if (s->beam) g_signal_handlers_disconnect_by_data (s->beam, s);
++  g_clear_object (&s->hand);
++  g_clear_object (&s->beam);
++  g_clear_pointer (&s->hand_devices, g_variant_unref);
++  g_clear_pointer (&s->beam_devices, g_variant_unref);
+   g_clear_object (&s->settings);
+   g_clear_object (&s->bus);
+   g_clear_object (&s->cancel);
+diff --git a/shell/cc-luma-view-nearby.c b/shell/cc-luma-view-nearby.c
+index 11a4c99da3..c3cf8eb3dc 100644
+--- a/shell/cc-luma-view-nearby.c
++++ b/shell/cc-luma-view-nearby.c
+@@ -2,7 +2,7 @@
+ /* Settings › Nearby (ADR-059; design-center mockups/nearby/settings.html): who can see this device,
+  * receiving (Ask before receiving, where files go), other devices (the bridges), devices you saved,
+  * Use a code and Blocked (nearby-blocked). Drawn from nearby* keys and CFNEARBY, which
+- * cc-luma-live-nearby.c keeps from luma-nearbyd's org.projectluma.Nearby1. */
++ * cc-luma-live-nearby.c keeps from luma-nearby-hand and luma-nearbyd. */
+ #include "cc-luma-rows.h"
+ 
+ #include <glib/gi18n.h>
+@@ -26,6 +26,30 @@ static void act (View *v, const char *key, JsonNode *value)
+   if (!cc_luma_fixture_write (v->model, key, owned, &error)) cc_luma_view_report_error (v, error);
+ }
+ 
++static const char *device_name (JsonObject *d)
++{
++  const char *name = json_object_get_string_member_with_default (d, "name", "");
++  return *name ? name : _("Unnamed device");
++}
++
++static const char *device_icon (const char *kind)
++{
++  static const char * const icons[] = { "computer", "laptop", "handheld", "smartphone", "phone", "smartphone", "tablet", "tablet", "tv", "tv",
++    "speaker", "speaker", NULL };
++  for (guint i = 0; kind && icons[i]; i += 2)
++    if (g_str_equal (kind, icons[i])) return icons[i + 1];
++  return "smartphone";
++}
++
++/* A device's row; its name is whatever its owner typed: one long word breaks rather than widen a phone's page. */
++static void device_row (GtkBox *card, JsonObject *d, const char *how, GtkWidget *button)
++{
++  GtkWidget *row = cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
++                           device_name (d), how, button, FALSE);
++  GtkWidget *text = gtk_widget_get_next_sibling (gtk_widget_get_first_child (row));
++  gtk_label_set_wrap_mode (GTK_LABEL (gtk_widget_get_first_child (text)), PANGO_WRAP_WORD_CHAR);
++}
++
+ static void device_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+@@ -71,15 +95,6 @@ static GtkWidget *device_button (View *v, const char *label, const char *key, co
+   return b;
+ }
+ 
+-static const char *device_icon (const char *kind)
+-{
+-  static const char * const icons[] = { "computer", "laptop", "handheld", "smartphone", "tablet", "tablet", "tv", "tv",
+-    "speaker", "speaker", NULL };
+-  for (guint i = 0; kind && icons[i]; i += 2)
+-    if (g_str_equal (kind, icons[i])) return icons[i + 1];
+-  return "smartphone";
+-}
+-
+ /* The mockup's navigation trail: value (.val) and chevron (.go), 8 px apart as .cfc's gap. */
+ static GtkWidget *nav_trail (const char *value)
+ {
+@@ -109,21 +124,23 @@ static void nearby_page (View *v)
+   const char *reach = cc_luma_view_text (v, "nearbyReach"), *left = cc_luma_view_text (v, "nearbyLeft");
+   const char *name = cc_luma_view_text (v, "nearbyDevice");
+   gboolean everyone = g_str_equal (reach, "everyone"), live = cc_luma_fixture_is_live (v->model);
+-  cf_header (v, _("Nearby"), _("Send and receive files, links and text with devices around you."), NULL);
++  cf_header (v, _("Nearby"), _("Share files, links and text nearby"), NULL);
+ 
++  /* Beam is seen by more than the choice here says: "can’t be seen" would be wrong then */
++  gboolean beam = cc_luma_view_flag (v, "nearbyBeam");
+   /* whole sentences: "this phone" and a name take different words around them in some languages */
+   g_autofree char *heading = v->phone ? g_strdup (_("Who can see this phone")) : *name ?
+-    g_strdup_printf (_("Who can see this %s"), name) :
++    g_strdup_printf (_("Who can see %s"), name) :
+     g_strdup (_("Who can see this computer"));
+-  g_autofree char *nobody = v->phone ? g_strdup (_("This phone can’t be seen")) : *name ?
+-    g_strdup_printf (_("This %s can’t be seen"), name) :
++  g_autofree char *nobody = beam ? g_strdup (_("Nobody can send you anything")) : v->phone ? g_strdup (_("This phone can’t be seen")) : *name ?
++    g_strdup_printf (_("%s can’t be seen"), name) :
+     g_strdup (_("This computer can’t be seen"));
+   g_autofree char *counting = *left ? g_strdup_printf (_("%s left · then it goes back"), left) : NULL;
+-  GtkBox *card = cf_group (v, heading, NULL);
++  GtkBox *card = cf_group (v, heading, beam ? _("It can still be found with Beam. Change that in Displays, under Beam.") : NULL);
+   const char *choices[][3] = {
+     { "nobody", _("Nobody"), nobody },
+-    { "my-devices", _("My devices"), _("Only devices signed in to your Luma account") },
+-    { "contacts", _("Contacts"), _("People in your contacts, and your devices") },
++    { "my-devices", _("My devices"), _("Only devices you saved as yours") },
++    { "contacts", _("Contacts"), _("Only devices you saved, yours and other people’s") },
+     { "everyone", _("Everyone for 10 minutes"), counting ? counting : _("Anyone nearby can ask to send you something, then it goes back") },
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (choices); i++)
+@@ -141,17 +158,19 @@ static void nearby_page (View *v)
+     }
+ 
+   card = cf_group (v, _("Receiving"), NULL);
+-  GtkWidget *ask = cf_sw (v, card, "nearbyAsk", _("Ask before receiving"), _("From contacts. From everyone, it always asks."), cf_lead_icon ("user-round"));
++  GtkWidget *ask = cf_sw (v, card, "nearbyAsk", _("Ask before receiving"), _("From contacts. Your own devices never ask, strangers always do."), cf_lead_icon ("user-round"));
+   if (everyone) gtk_widget_set_sensitive (ask, FALSE);
+   if (!live || cc_luma_view_flag (v, "nearbyFolderOwned"))
+-    nav_value (v, card, "folder", _("Save received files to"), _("Photos go to Photos, everything else here"),
++    nav_value (v, card, "folder", _("Save received files to"), NULL,
+                cc_luma_view_text (v, "nearbyFolder"), G_CALLBACK (choose_folder));
++  else
++    cf_row (card, cf_lead_icon ("folder"), _("Save received files to"), NULL, cf_value (cc_luma_view_text (v, "nearbyFolder"), FALSE), FALSE);
+ 
+   if (!live || cc_luma_view_flag (v, "nearbyBridgesOwned"))
+     {
+-      g_autofree char *found = v->phone ? g_strdup (_("They can find this phone when it’s set to Contacts or Everyone")) : *name ?
+-        g_strdup_printf (_("They can find this %s when it’s set to Contacts or Everyone"), name) :
+-        g_strdup (_("They can find this computer when it’s set to Contacts or Everyone"));
++      g_autofree char *found = v->phone ? g_strdup (_("They can find this phone when it’s set to Everyone")) : *name ?
++        g_strdup_printf (_("They can find %s when it’s set to Everyone"), name) :
++        g_strdup (_("They can find this computer when it’s set to Everyone"));
+       card = cf_group (v, _("Other devices"), NULL);
+       cf_sw (v, card, "nearbyBridges", _("Phones and computers that aren’t Luma"), found, cf_lead_icon ("smartphone"));
+       /* settable at any reach: the bridge runs only while reach is Everyone, as its line says */
+@@ -163,12 +182,18 @@ static void nearby_page (View *v)
+   for (guint i = 0; saved && i < json_array_get_length (saved); i++)
+     {
+       JsonObject *d = json_array_get_object_element (saved, i);
+-      cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
+-              json_object_get_string_member_with_default (d, "name", ""), json_object_get_string_member_with_default (d, "how", _("Saved with a code")),
+-              device_button (v, _("Forget"), "nearbyForget", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++      const char *trust = json_object_get_string_member_with_default (d, "trust", "");
++      const char *how = g_str_equal (trust, "my-device") ? _("Yours. What it sends comes in without asking.") :
++                        g_str_equal (trust, "contact") ? _("Another person’s") : _("Saved with a code");
++      device_row (card, d, json_object_get_string_member_with_default (d, "how", how),
++                  device_button (v, _("Forget"), "nearbyForget", json_object_get_string_member_with_default (d, "id", "")));
+     }
++  if (!saved || !json_array_get_length (saved))
++    cf_row (card, NULL, _("No saved devices"), _("For now, others can send you something only with Everyone"), NULL, FALSE);
+   const char *code = cc_luma_view_text (v, "nearbyCode");
+-  if (*code)
++  /* Nothing calls the service's EnterCode yet: a code shown here couldn't be typed anywhere, and this device
++   * would only be open to everyone's eyes for two minutes. The row comes back with the place to type it. */
++  if (!live && *code)
+     {
+       /* the code this device shows for 2 minutes: one well per digit (Nearby1.Hand ShowCode) */
+       GtkWidget *wells = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+@@ -184,7 +209,7 @@ static void nearby_page (View *v)
+       gtk_accessible_update_property (GTK_ACCESSIBLE (wells), GTK_ACCESSIBLE_PROPERTY_LABEL, code, -1);
+       cf_row (card, cf_lead_icon ("hash"), _("Use a code"), _("On the other device, open Nearby and type this code."), wells, FALSE);
+     }
+-  else
++  else if (!live)
+     nav_value (v, card, "hash", _("Use a code"), _("For a device that can’t see this one"), NULL, G_CALLBACK (show_code));
+   JsonArray *blocked = devices (v, "blocked");
+   guint n = blocked ? json_array_get_length (blocked) : 0;
+@@ -196,15 +221,13 @@ static void nearby_page (View *v)
+ 
+ static void blocked_page (View *v)
+ {
+-  cf_header (v, _("Blocked"), _("They can’t see this device or send it anything."), NULL);
++  cf_header (v, _("Blocked"), _("They can’t send anything to this device."), NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   JsonArray *blocked = devices (v, "blocked");
+   for (guint i = 0; blocked && i < json_array_get_length (blocked); i++)
+     {
+       JsonObject *d = json_array_get_object_element (blocked, i);
+-      cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
+-              json_object_get_string_member_with_default (d, "name", ""), NULL,
+-              device_button (v, _("Unblock"), "nearbyUnblock", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++      device_row (card, d, NULL, device_button (v, _("Unblock"), "nearbyUnblock", json_object_get_string_member_with_default (d, "id", "")));
+     }
+   if (!blocked || !json_array_get_length (blocked))
+     cf_row (card, NULL, _("No blocked devices"), NULL, NULL, FALSE);
+diff --git a/shell/meson.build b/shell/meson.build
+index b5c94bf77d..d235f1a381 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -459,7 +459,7 @@ live_beam_test = executable('test-luma-live-beam',
+ test('luma-settings-live-beam', live_beam_test, timeout: 60,
+   env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
+ # Nearby (0122): Settings › Nearby against a stand-in Nearby1 + Nearby1.Hand on a private bus:
+-# reach, Ask before receiving, Use a code, Forget and Unblock reach their calls and are read back.
++# reach, Ask before receiving, Forget and Unblock reach the right service and are read back.
+ live_nearby_test = executable('test-luma-live-nearby',
+   ['test-luma-live-nearby.c', 'cc-luma-live-nearby.c', 'cc-luma-live-gsettings.c'] + fixture_view_sources + generated_sources,
+   include_directories: top_inc, dependencies: fixture_view_deps)
+diff --git a/shell/test-luma-live-nearby.c b/shell/test-luma-live-nearby.c
+index 3d4b9fe11d..d80029da5c 100644
+--- a/shell/test-luma-live-nearby.c
++++ b/shell/test-luma-live-nearby.c
+@@ -1,10 +1,11 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+-/* Settings › Nearby (0122) against a stand-in luma-nearbyd (org.projectluma.Nearby1 and
+- * Nearby1.Hand on the same name and object) on a private bus. Each row is used as a person
+- * would and must reach the service as its call, change it there, and come back into the page:
+- * Who can see this computer (SetReach; Everyone counts down from ReachRevertsAt), Ask before
+- * receiving (SetAskFirst), Use a code (Hand ShowCode, its digits drawn), a saved device's
+- * Forget (Forget) and, on Blocked, Unblock (Unblock), each list read again from GetTrusted. */
++/* Settings › Nearby (0122) against stand-ins of luma-nearby-hand (org.projectluma.Nearby1.Hand, which
++ * offers and receives the files) and luma-nearbyd (org.projectluma.Nearby1, which beams) on a private
++ * bus. Each row is used as a person would and must reach the service it is about, change it there, and
++ * come back into the page: who can see this device (SetReach on both; Everyone counts down from the
++ * sharing service's ReachRevertsAt and doesn't open Beam; Nobody while Beam is still seen says so), Ask
++ * before receiving, a saved device's Forget and, on Blocked, Unblock, each at the service that has the
++ * device, and each list read again. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-view.h"
+ #include <gio/gio.h>
+@@ -18,34 +19,41 @@ static gboolean ready;
+ void cc_luma_live_ready (CcLumaFixture *model, const char *adapter) { ready |= g_str_equal (adapter, "nearby"); }
+ 
+ #define BUS "org.projectluma.Nearby1"
++#define HAND "org.projectluma.Nearby1.Hand"
+ #define PATH "/org/projectluma/Nearby1"
+ 
+ static const char xml[] =
+   "<node><interface name='org.projectluma.Nearby1'>"
+-  "<property name='Version' type='u' access='read'/><property name='Device' type='a{sv}' access='read'/>"
+-  "<property name='Reach' type='s' access='read'/><property name='ReachRevertsAt' type='x' access='read'/>"
+-  "<property name='AskFirst' type='b' access='read'/>"
++  "<property name='Reach' type='s' access='read'/>"
+   "<method name='SetReach'><arg type='s' direction='in'/></method>"
+-  "<method name='SetAskFirst'><arg type='b' direction='in'/></method>"
+   "<method name='GetTrusted'><arg type='aa{sv}' direction='out'/></method>"
+   "<method name='Forget'><arg type='s' direction='in'/></method>"
+   "<method name='Unblock'><arg type='s' direction='in'/></method>"
+   "<signal name='DevicesChanged'><arg type='aa{sv}'/><arg type='as'/></signal>"
+   "</interface><interface name='org.projectluma.Nearby1.Hand'>"
+-  "<method name='ShowCode'><arg type='s' direction='out'/></method>"
++  "<property name='Reach' type='s' access='read'/><property name='ReachRevertsAt' type='x' access='read'/>"
++  "<property name='AskFirst' type='b' access='read'/><property name='DeviceName' type='s' access='read'/>"
++  "<method name='SetReach'><arg type='s' direction='in'/></method>"
++  "<method name='SetAskFirst'><arg type='b' direction='in'/></method>"
++  "<method name='GetTrusted'><arg type='aa{sv}' direction='out'/></method>"
++  "<method name='Forget'><arg type='s' direction='in'/></method>"
++  "<method name='Unblock'><arg type='s' direction='in'/></method>"
++  "<signal name='TrustedChanged'/>"
+   "</interface></node>";
+ 
+ typedef struct {
+   GDBusConnection *bus;
+   GPtrArray *calls;
+-  gboolean ask, forgotten, unblocked;
++  GHashTable *gone;      /* ids forgotten or unblocked */
++  gboolean ask;
+   gint64 reverts;
+-  char *reach;
++  char *reach, *beam;
+ } Service;
+ 
+ static void
+-add_device (GVariantBuilder *b, const char *id, const char *name, const char *kind, const char *trust)
++add_device (Service *s, GVariantBuilder *b, const char *id, const char *name, const char *kind, const char *trust)
+ {
++  if (g_hash_table_contains (s->gone, id)) return;
+   g_variant_builder_open (b, G_VARIANT_TYPE_VARDICT);
+   g_variant_builder_add (b, "{sv}", "id", g_variant_new_string (id));
+   g_variant_builder_add (b, "{sv}", "name", g_variant_new_string (name));
+@@ -55,13 +63,17 @@ add_device (GVariantBuilder *b, const char *id, const char *name, const char *ki
+ }
+ 
+ static GVariant *
+-trusted (Service *s)
++trusted (Service *s, gboolean hand)
+ {
+   GVariantBuilder b;
+   g_variant_builder_init (&b, G_VARIANT_TYPE ("aa{sv}"));
+-  add_device (&b, "surface", "Surface Pro 11", "laptop", "known");
+-  if (!s->forgotten) add_device (&b, "pixel", "Pixel 9", "handheld", "known");
+-  if (!s->unblocked) add_device (&b, "tablet", "Galaxy Tab", "tablet", "blocked");
++  if (hand)
++    {
++      add_device (s, &b, "tab", "Kitchen tablet", "tablet", "my-device");
++      add_device (s, &b, "pocket", "Pocket", "phone", "contact");
++      add_device (s, &b, "noname", "", "unknown", "blocked");
++    }
++  else add_device (s, &b, "wall", "Wall screen", "tv", "known");
+   return g_variant_builder_end (&b);
+ }
+ 
+@@ -70,27 +82,35 @@ get_property (GDBusConnection *bus, const char *sender, const char *path, const
+               GError **error, gpointer data)
+ {
+   Service *s = data;
+-  if (g_str_equal (name, "Version")) return g_variant_new_uint32 (1);
+-  if (g_str_equal (name, "Reach")) return g_variant_new_string (s->reach);
++  if (g_str_equal (name, "Reach")) return g_variant_new_string (g_str_equal (iface, HAND) ? s->reach : s->beam);
+   if (g_str_equal (name, "ReachRevertsAt")) return g_variant_new_int64 (s->reverts);
+   if (g_str_equal (name, "AskFirst")) return g_variant_new_boolean (s->ask);
+-  if (g_str_equal (name, "Device"))
+-    {
+-      GVariantBuilder b;
+-      g_variant_builder_init (&b, G_VARIANT_TYPE_VARDICT);
+-      g_variant_builder_add (&b, "{sv}", "id", g_variant_new_string ("SHA256:stand-in"));
+-      g_variant_builder_add (&b, "{sv}", "name", g_variant_new_string ("Nick’s XPS"));
+-      g_variant_builder_add (&b, "{sv}", "kind", g_variant_new_string ("laptop"));
+-      return g_variant_builder_end (&b);
+-    }
++  if (g_str_equal (name, "DeviceName")) return g_variant_new_string ("Studio laptop");
+   return NULL;
+ }
+ 
+ static void
+-changed (Service *s, GVariantBuilder *props)
++changed (Service *s, const char *iface, GVariantBuilder *props)
+ {
+   g_dbus_connection_emit_signal (s->bus, NULL, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+-                                 g_variant_new ("(sa{sv}as)", "org.projectluma.Nearby1", props, NULL), NULL);
++                                 g_variant_new ("(sa{sv}as)", iface, props, NULL), NULL);
++}
++
++static void
++set_reach (Service *s, const char *iface, const char *reach)
++{
++  GVariantBuilder props;
++  g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
++  char **to = g_str_equal (iface, HAND) ? &s->reach : &s->beam;
++  g_free (*to);
++  *to = g_strdup (reach);
++  g_variant_builder_add (&props, "{sv}", "Reach", g_variant_new_string (reach));
++  if (to == &s->reach)
++    {
++      s->reverts = g_str_equal (reach, "everyone") ? g_get_real_time () / G_USEC_PER_SEC + 600 : 0;
++      g_variant_builder_add (&props, "{sv}", "ReachRevertsAt", g_variant_new_int64 (s->reverts));
++    }
++  changed (s, iface, &props);
+ }
+ 
+ static void
+@@ -98,52 +118,36 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+       GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
+ {
+   Service *s = data;
++  gboolean hand = g_str_equal (iface, HAND);
+   if (g_str_equal (method, "GetTrusted"))
+     {
+-      g_dbus_method_invocation_return_value (invocation, g_variant_new_tuple ((GVariant *[]) { trusted (s) }, 1));
++      g_dbus_method_invocation_return_value (invocation, g_variant_new_tuple ((GVariant *[]) { trusted (s, hand) }, 1));
+       return;
+     }
+   g_autofree char *args = g_variant_print (parameters, FALSE);
+   g_ptr_array_add (s->calls, g_strdup_printf ("%s.%s %s", iface, method, args));
+-  if (g_str_equal (method, "ShowCode"))
+-    {
+-      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "418207"));
+-      return;
+-    }
+-  GVariantBuilder props;
+-  g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
++  g_dbus_method_invocation_return_value (invocation, NULL);
+   if (g_str_equal (method, "SetReach"))
+     {
+-      g_free (s->reach);
+-      g_variant_get (parameters, "(s)", &s->reach);
+-      s->reverts = g_str_equal (s->reach, "everyone") ? g_get_real_time () / G_USEC_PER_SEC + 600 : 0;
+-      g_variant_builder_add (&props, "{sv}", "Reach", g_variant_new_string (s->reach));
+-      g_variant_builder_add (&props, "{sv}", "ReachRevertsAt", g_variant_new_int64 (s->reverts));
++      const char *reach;
++      g_variant_get (parameters, "(&s)", &reach);
++      set_reach (s, iface, reach);
+     }
+   else if (g_str_equal (method, "SetAskFirst"))
+     {
++      GVariantBuilder props;
++      g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
+       g_variant_get (parameters, "(b)", &s->ask);
+       g_variant_builder_add (&props, "{sv}", "AskFirst", g_variant_new_boolean (s->ask));
++      changed (s, iface, &props);
+     }
+-  else if (g_str_equal (method, "Forget") || g_str_equal (method, "Unblock"))
+-    {
+-      const char *id;
+-      g_variant_get (parameters, "(&s)", &id);
+-      if (g_str_equal (method, "Forget") && g_str_equal (id, "pixel")) s->forgotten = TRUE;
+-      if (g_str_equal (method, "Unblock") && g_str_equal (id, "tablet")) s->unblocked = TRUE;
+-    }
+-  g_dbus_method_invocation_return_value (invocation, NULL);
+-  if (g_str_equal (method, "Forget") || g_str_equal (method, "Unblock"))
++  else
+     {
+-      const char *removed[] = { g_str_equal (method, "Forget") ? "pixel" : "tablet", NULL };
+-      GVariantBuilder none;
+-      g_variant_builder_init (&none, G_VARIANT_TYPE ("aa{sv}"));
+-      g_dbus_connection_emit_signal (bus, NULL, PATH, "org.projectluma.Nearby1", "DevicesChanged",
+-                                     g_variant_new ("(aa{sv}^as)", &none, removed), NULL);
+-      g_variant_builder_clear (&props);
++      char *id;
++      g_variant_get (parameters, "(s)", &id);
++      g_hash_table_add (s->gone, id);
++      if (hand) g_dbus_connection_emit_signal (bus, NULL, PATH, HAND, "TrustedChanged", NULL, NULL);
+     }
+-  else
+-    changed (s, &props);
+ }
+ 
+ static const GDBusInterfaceVTable vtable = { .method_call = call, .get_property = get_property };
+@@ -323,7 +327,9 @@ test_live (void)
+ 
+   Service s = { 0 };
+   s.calls = g_ptr_array_new_with_free_func (g_free);
++  s.gone = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   s.reach = g_strdup ("contacts");
++  s.beam = g_strdup ("contacts");
+   s.ask = TRUE;
+   s.bus = g_dbus_connection_new_for_address_sync (address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+                                                   G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, NULL);
+@@ -331,10 +337,13 @@ test_live (void)
+   g_autoptr (GDBusNodeInfo) info = g_dbus_node_info_new_for_xml (xml, NULL);
+   g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[0], &vtable, &s, NULL, NULL), >, 0);
+   g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[1], &vtable, &s, NULL, NULL), >, 0);
+-  g_autoptr (GVariant) owned = g_dbus_connection_call_sync (s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+-                                                            "RequestName", g_variant_new ("(su)", BUS, 4), NULL,
+-                                                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+-  g_assert_nonnull (owned);
++  for (guint i = 0; i < 2; i++)
++    {
++      g_autoptr (GVariant) owned = g_dbus_connection_call_sync (s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                                                "RequestName", g_variant_new ("(su)", i ? BUS : HAND, 4), NULL,
++                                                                G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++      g_assert_nonnull (owned);
++    }
+ 
+   g_autoptr (JsonNode) root = json_from_string (structure, NULL);
+   g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (root);
+@@ -348,15 +357,19 @@ test_live (void)
+ 
+   adw_init ();
+   GtkWidget *view = show (model, "nearby");
+-  g_assert_nonnull (label (view, "Who can see this Nick’s XPS"));
++  g_assert_nonnull (label (view, "Who can see Studio laptop"));
+   g_assert_true (radio_on ("Contacts"));
+   g_assert_true (switch_on (view, "nearbyAsk"));
+-  g_assert_nonnull (device_control (view, "pixel"));
++  g_assert_nonnull (label (view, "Yours. What it sends comes in without asking."));
++  g_assert_nonnull (label (view, "Another person’s"));
+   g_assert_nonnull (label (view, "1 device"));
++  /* No place to type a code yet, so none is offered. */
++  g_assert_null (button_anywhere ("Use a code"));
+ 
+   /* Who can see › My devices: SetReach, read back into the check mark. */
+   click (button_anywhere ("My devices"));
+-  wait_call (&s, "org.projectluma.Nearby1.SetReach ('my-devices',)");
++  wait_call (&s, "org.projectluma.Nearby1.Hand.SetReach ('my-devices',)");
++  g_assert_true (called (&s, "org.projectluma.Nearby1.SetReach ('my-devices',)"));
+   g_assert_cmpstr (s.reach, ==, "my-devices");
+   g_assert_cmpstr (text (model, "nearbyReach"), ==, "my-devices");
+   g_assert_true (radio_on ("My devices"));
+@@ -364,42 +377,50 @@ test_live (void)
+ 
+   /* Everyone for 10 minutes: SetReach, and the row counts down from ReachRevertsAt. */
+   click (button_anywhere ("Everyone for 10 minutes"));
+-  wait_call (&s, "org.projectluma.Nearby1.SetReach ('everyone',)");
++  wait_call (&s, "org.projectluma.Nearby1.Hand.SetReach ('everyone',)");
++  g_assert_false (called (&s, "org.projectluma.Nearby1.SetReach ('everyone',)"));
+   g_assert_true (radio_on ("Everyone for 10 minutes"));
+   const char *left = text (model, "nearbyLeft");
+   g_assert_true (g_str_equal (left, "10:00") || g_str_equal (left, "9:59") || g_str_equal (left, "9:58"));
+   g_autofree char *counting = g_strdup_printf ("%s left · then it goes back", left);
+   g_assert_nonnull (label (view, counting));
+   click (button_anywhere ("Nobody"));
+-  wait_call (&s, "org.projectluma.Nearby1.SetReach ('nobody',)");
++  wait_call (&s, "org.projectluma.Nearby1.Hand.SetReach ('nobody',)");
++  g_assert_true (called (&s, "org.projectluma.Nearby1.SetReach ('nobody',)"));
+   g_assert_cmpstr (text (model, "nearbyLeft"), ==, "");
+   g_assert_true (radio_on ("Nobody"));
++  g_assert_nonnull (label (view, "Studio laptop can’t be seen"));
++
++  /* Beam opened on its own page: "can’t be seen" would be wrong. */
++  set_reach (&s, BUS, "contacts");
++  spin (300);
++  g_assert_null (label (view, "Studio laptop can’t be seen"));
++  g_assert_nonnull (label (view, "Nobody can send you anything"));
++  g_assert_nonnull (label (view, "It can still be found with Beam. Change that in Displays, under Beam."));
+ 
+   /* Ask before receiving: SetAskFirst, the switch read back. */
+   toggle (view, "nearbyAsk");
+-  wait_call (&s, "org.projectluma.Nearby1.SetAskFirst (false,)");
++  wait_call (&s, "org.projectluma.Nearby1.Hand.SetAskFirst (false,)");
+   g_assert_false (s.ask);
+   g_assert_false (switch_on (view, "nearbyAsk"));
+ 
+-  /* Use a code: Hand ShowCode, one well per digit. */
+-  click (button_anywhere ("Use a code"));
+-  wait_call (&s, "org.projectluma.Nearby1.Hand.ShowCode ()");
+-  g_assert_cmpstr (text (model, "nearbyCode"), ==, "418207");
+-  g_assert_nonnull (label (view, "8"));
+-  g_assert_nonnull (label (view, "On the other device, open Nearby and type this code."));
+-
+-  /* A saved device's Forget: Forget, the list read again without it. */
+-  click (device_control (view, "pixel"));
+-  wait_call (&s, "org.projectluma.Nearby1.Forget ('pixel',)");
+-  g_assert_null (device_control (view, "pixel"));
+-  g_assert_nonnull (device_control (view, "surface"));
++  /* A saved device's Forget goes to the service that saved it; the list is read again without it. */
++  click (device_control (view, "hand:pocket"));
++  wait_call (&s, "org.projectluma.Nearby1.Hand.Forget ('pocket',)");
++  g_assert_null (device_control (view, "hand:pocket"));
++  g_assert_null (label (view, "No saved devices"));
++  click (device_control (view, "beam:wall"));
++  wait_call (&s, "org.projectluma.Nearby1.Forget ('wall',)");
++  click (device_control (view, "hand:tab"));
++  wait_call (&s, "org.projectluma.Nearby1.Hand.Forget ('tab',)");
++  g_assert_nonnull (label (view, "No saved devices"));
+ 
+   /* Blocked › Unblock: Unblock, the page empties, Nearby's count reads None. */
+   GtkWidget *blocked = show (model, "nearby-blocked");
+-  g_assert_nonnull (label (blocked, "Galaxy Tab"));
+-  click (device_control (blocked, "tablet"));
+-  wait_call (&s, "org.projectluma.Nearby1.Unblock ('tablet',)");
+-  g_assert_null (device_control (blocked, "tablet"));
++  g_assert_nonnull (label (blocked, "Unnamed device"));
++  click (device_control (blocked, "hand:noname"));
++  wait_call (&s, "org.projectluma.Nearby1.Hand.Unblock ('noname',)");
++  g_assert_null (device_control (blocked, "hand:noname"));
+   g_assert_nonnull (label (blocked, "No blocked devices"));
+   g_assert_nonnull (label (view, "None"));
+ 
+@@ -408,7 +429,9 @@ test_live (void)
+   spin (100);
+   cc_luma_adapter_nearby.stop (state);
+   g_ptr_array_unref (s.calls);
++  g_hash_table_unref (s.gone);
+   g_free (s.reach);
++  g_free (s.beam);
+ }
+ 
+ int
+-- 
+luma

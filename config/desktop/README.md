@@ -20,6 +20,10 @@ running design VM is only a preview surface.
   in their own `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` or `gtk-4.0/settings.ini`.
 - Values are defaults, not locks. A person can change them through GNOME
   Settings or the extension's supported preferences interface.
+- `luma-fingerprint-sign-in` turns authselect's `with-fingerprint` on when the
+  first finger is enrolled, once per computer, and never where PAM was changed
+  by hand. `EARLIER_FINGERS` in its unit says whether a finger from before the
+  update counts. An interactive installation has the feature on from the start.
 - No login script, autostart command, timer, or boot-time mutation applies
   these preferences.
 

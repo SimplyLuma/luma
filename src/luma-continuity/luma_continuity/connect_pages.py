@@ -306,16 +306,22 @@ class OverviewMixin:
         if self.ov_bus is None or self.closed or (self.ov and self._unseen()):
             return
         self.ov_serial += 1
-        serial, answers = self.ov_serial, {}
+        serial, answers, out = self.ov_serial, {}, []
         calls = (("state", SYNC_BUS, "GetState"), ("devices", OVERVIEW, "GetDevices"), ("categories", OVERVIEW, "GetCategories"),
                  ("storage", OVERVIEW, "GetStorage"), ("progress", OVERVIEW, "GetProgress"))
 
         def got(connection, result, key):
             try:
                 answers[key] = json.loads(connection.call_finish(result).unpack()[0])
-            except (GLib.Error, ValueError):
+            except (GLib.Error, ValueError) as error:
                 answers[key] = None
+                if key == "state" and str(Gio.DBusError.get_remote_error(error) if isinstance(error, GLib.Error) else "").endswith(".SignedOut"):
+                    out.append(True)
             if len(answers) == len(calls) and serial == self.ov_serial and not self.closed:
+                if out and self.ov:         # signed out here: nothing of that account stays on screen
+                    self.ov = None
+                    self._update()
+                    return
                 if answers["state"] is None or answers["devices"] is None or answers["categories"] is None:
                     return      # no Connect Sync here (or not signed in): the places Connect had stay
                 answers["storage"] = answers["storage"] or {"used": 0, "quota": 0, "kinds": []}
@@ -356,6 +362,8 @@ class OverviewMixin:
     def _ov_categories(self) -> list[dict]:
         """The service's list, with Connect1's clipboard (Between devices) before Continue when this device has it."""
         rows = list(self.ov["categories"])
+        if not V.sync_on(self.ov["state"]):         # what waits for Sync is said once, at the top
+            rows = [r for r in rows if r.get("engine") in {"prairie", "connect1"}]
         item = next((i for i in ((self.state or {}).get("sync") or {}).get("items") or [] if i.get("id") == "clipboard"), None)
         if item is not None and item.get("available", True) and not any(r["id"] == "clipboard" for r in rows):
             me = self._ov_me()["device"]
@@ -396,6 +404,11 @@ class OverviewMixin:
 
     def _ov_issues(self) -> list[dict]:
         return [*self._held_rows(), *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
+
+    @staticmethod
+    def _ov_word() -> str:
+        from luma_appkit import device_noun
+        return device_noun()
 
     def _ov_mode(self) -> str:
         if self.compact:
@@ -521,7 +534,7 @@ class OverviewMixin:
     def _ov_hero(self, box: Gtk.Box) -> None:
         state, storage = self.ov["state"], V.storage_line(self.ov["storage"])
         hero = V.hero(state, self.ov["progress"] if not self.syncing_now else {**self.ov["progress"], "items": [1]},
-                      len(self._ov_issues()))
+                      len(self._ov_issues()), here=self._ov_word())
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("cn-hero")
         card.set_name("cn-hero")
@@ -536,6 +549,9 @@ class OverviewMixin:
         if hero["line"]:
             words.append(label(hero["line"], "cn-hero-line", "cn-dim", wrap=True))
         line.append(words)
+        if hero.get("action"):
+            title, page = hero["action"]
+            line.append(self._ov_button(title, lambda: self._ov_settings(page), primary=True))
         card.append(line)
         if storage["quota"] != "0 MB":
             quota = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -551,11 +567,12 @@ class OverviewMixin:
             quota.append(text)
             card.append(quota)
         box.append(card)
-        count = len(self.ov["devices"])
+        if not self.ov["devices"]:
+            return
         lock = Gtk.Box()
         lock.add_css_class("cn-lock")
         lock.append(glyph("lock", 14))
-        lock.append(label(f"{count} {'device' if count == 1 else 'devices'} · only they can read what syncs", "cn-12", "cn-dim"))
+        lock.append(label(V.reads_line(self.ov["devices"]), "cn-12", "cn-dim", wrap=True))
         box.append(lock)
 
     def _ov_device_card(self, device: dict) -> Gtk.Widget:
@@ -638,9 +655,10 @@ class OverviewMixin:
         scroller, box = self._ov_page_box()
         self._ov_hero(box)
         mode = self._ov_mode()
-        section = self._ov_group(box, "Devices")
-        section.append(self._ov_grid([self._ov_device_card(d) for d in self.ov["devices"]],
-                                     4 if mode == "wide" else 2, "cn-devices"))
+        if self.ov["devices"]:
+            section = self._ov_group(box, "Devices")
+            section.append(self._ov_grid([self._ov_device_card(d) for d in self.ov["devices"]],
+                                         4 if mode == "wide" else 2, "cn-devices"))
         found = self._ov_issues()
         if found:
             card = self._ov_card(self._ov_group(box, "Needs a look"))
@@ -733,7 +751,7 @@ class OverviewMixin:
             action = self._confirm_sign_out_here
         else:
             leave = self._ov_row(card, None, "Remove from account…", "It stops syncing. Nothing on it is deleted.")
-            action = lambda d=device: self._ov_remove(d)
+            action = lambda: self._ov_settings("sync")      # Settings asks what goes with it (the recovery key)
         leave.get_last_child().get_first_child().add_css_class("cn-red")
         click = Gtk.GestureClick()
         click.connect("released", lambda *_a: action())
@@ -747,7 +765,25 @@ class OverviewMixin:
         portrait = Avatar(self._account_name())
         portrait.add_css_class("cn-av")
         count = len(self.ov["devices"])
-        self._ov_header(box, portrait, self._account_name(), [f"Luma account · {count} {'device' if count == 1 else 'devices'}"])
+        self._ov_header(box, portrait, self._account_name(), ["Luma account" + (f" · {count} {'device' if count == 1 else 'devices'}" if count else "")])
+        if storage["quota"] != "0 MB":
+            self._ov_storage(box, storage)
+        me = self._ov_me()
+        if V.sync_on(state):
+            self._ov_recovery(box, state)
+        card = self._ov_card(self._ov_group(box, None))
+        chevron = glyph("chevron-right", 15)
+        chevron.add_css_class("cn-dim")
+        on = V.sync_on(state)
+        row = self._ov_row(card, face("cn-ri", "sliders-horizontal", 16), f"Sync on {me['name']}" if on else "Sync",
+                           "Turn it off in Settings › Luma account" if on else "Off · turn it on in Settings",
+                           trail=[chevron])
+        click = Gtk.GestureClick()
+        click.connect("released", lambda *_a: self._ov_settings("sync" if on else "join"))
+        row.add_controller(click)
+        return scroller
+
+    def _ov_storage(self, box: Gtk.Box, storage: dict) -> None:
         section = self._ov_group(box, "Storage")
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("cn-hero")
@@ -780,26 +816,17 @@ class OverviewMixin:
                 legend.append(item)
             card.append(legend)
         section.append(card)
+
+    def _ov_recovery(self, box: Gtk.Box, state: dict) -> None:
         card = self._ov_card(self._ov_group(box, "Recovery key"))
         saved = (state.get("recovery") or {}).get("saved_at")
         self._ov_row(card, face("cn-ri", "key-round", 16), "Recovery key",
-                     f"Saved {V.ago(saved)}" if saved else "Not saved yet · the only way back if you lose every device",
-                     tone="" if saved else "wait",
-                     trail=[self._ov_button("Show…" if saved else "Save key…", lambda: self._ov_settings("recovery"),
-                                            primary=not saved)])
+                     f"Saved {V.ago(saved)}" if saved      # turning Sync on asks for it, on the first device only
+                     else "The words you saved when you first turned on Sync · the only way back if you lose every device",
+                     trail=[self._ov_button("Show…", lambda: self._ov_settings("recovery"))])
         self._ov_row(card, face("cn-ri", "refresh-cw", 16), "Replace recovery key",
                      "Every device keeps syncing; the old words stop working",
                      trail=[self._ov_button("Replace…", lambda: self._ov_settings("recovery"))])
-        card = self._ov_card(self._ov_group(box, None))
-        me = self._ov_me()
-        chevron = glyph("chevron-right", 15)
-        chevron.add_css_class("cn-dim")
-        row = self._ov_row(card, face("cn-ri", "sliders-horizontal", 16), f"Sync on {me['name']}",
-                           "Turn it off in Settings › Luma account", trail=[chevron])
-        click = Gtk.GestureClick()
-        click.connect("released", lambda *_a: self._ov_settings("sync"))
-        row.add_controller(click)
-        return scroller
 
     # ── the action bar ─────────────────────────────────────────────────────
     def ov_bar(self) -> None:
@@ -958,20 +985,30 @@ class OverviewMixin:
         self._ov_settings("sync")
 
     def _ov_settings(self, page: str) -> None:
-        try:
-            Gio.Subprocess.new(["gnome-control-center", "luma-account" if page != "system" else "system"], Gio.SubprocessFlags.NONE)
-        except GLib.Error:
-            self._say("Settings didn’t open.")
+        """Settings › System, or its Sync page: "sync" ("recovery" is its last group) or "join" (with the sheet that joins).
+        This app is a sandbox and can't start Settings: the service opens it."""
+        page = page if page in {"system", "join"} else "sync"
+        context = self.get_display().get_app_launch_context()
+        token = context.get_startup_notify_id(None, []) or ""
 
-    def _ov_remove(self, device: dict) -> None:
-        dialog = Adw.AlertDialog(heading=f"Remove {device['name']}?",
-                                 body="It stops syncing with your account. Nothing on it is deleted.")
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("remove", "Remove")
-        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_close_response("cancel")
-        dialog.connect("response", lambda _d, r: r == "remove" and self._ov_call("RemoveDevice", "(sb)", (device["device"], False)))
-        dialog.present(self)
+        def opened(connection, result):
+            try:
+                connection.call_finish(result)
+            except GLib.Error:
+                self._ov_settings_here(page)
+        if self.ov_bus is None:
+            self._ov_settings_here(page)
+            return
+        self.ov_bus.call(SYNC_BUS, SYNC_PATH, SYNC_BUS, "OpenSettings", GLib.Variant("(ss)", (page, token)), None,
+                         Gio.DBusCallFlags.NONE, 25000, None, opened)
+
+    def _ov_settings_here(self, page: str) -> None:
+        """Without a service that opens Settings (an older system): started from here, or said in words."""
+        route = {"system": ["system"], "join": ["users", "sync", "join"]}.get(page, ["users", "sync"])
+        try:
+            Gio.Subprocess.new(["gnome-control-center", *route], Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            self._say("Open Settings and choose System." if page == "system" else "Open Settings, choose your name, then Sync.")
 
     def _ov_do(self, action: tuple) -> None:
         kind, value = action

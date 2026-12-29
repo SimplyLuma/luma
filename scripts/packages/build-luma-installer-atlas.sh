@@ -54,7 +54,7 @@ mkdir -p "$work_dir/source/brand"
 install -m 0644 "$repo_root/website/public/brand/luma-wordmark.svg" "$work_dir/source/brand/luma-wordmark.svg"
 install -m 0644 "$repo_root/config/desktop/inputs.env" "$work_dir/source/config-desktop/inputs.env"
 
-for source in atlas-probe atlas-media atlas-viewer atlas-viewer-fallback; do
+for source in atlas-probe atlas-media atlas-boot-others atlas-viewer atlas-viewer-fallback; do
   install -m 0755 "$source_dir/libexec/$source" "$rpmbuild_dir/SOURCES/$source"
 done
 install -m 0644 "$source_dir/config/90-luma-atlas.conf" "$rpmbuild_dir/SOURCES/"
@@ -62,7 +62,7 @@ install -m 0755 "$source_dir/runtime/webui-desktop" "$rpmbuild_dir/SOURCES/"
 install -m 0755 "$source_dir/runtime/cockpit-coproc-wrapper.sh" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$source_dir/runtime/webui-cockpit-ws.service" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$source_dir/upstream/LICENSE.anaconda-webui" "$rpmbuild_dir/SOURCES/"
-install -m 0644 "$source_dir/test/python/test_atlas_media.py" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$source_dir/test/python/test_atlas_media.py" "$source_dir/test/python/test_atlas_boot_others.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$source_dir/README.md" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$source_dir/src/data/app-collections.json" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/luma-installer-atlas.spec" "$rpmbuild_dir/SPECS/"
@@ -96,6 +96,7 @@ export LUMA_RPM_BUILDER_NAME=${LUMA_RPM_BUILDER_NAME:-luma-atlas-rpm-builder-f44
   test -f "$verify/usr/share/cockpit/anaconda-webui/manifest.json"
   test -x "$verify/usr/libexec/luma-installer-atlas/atlas-probe"
   test -x "$verify/usr/libexec/luma-installer-atlas/atlas-media"
+  test -x "$verify/usr/libexec/luma-installer-atlas/atlas-boot-others"
   test -x "$verify/usr/libexec/luma-installer-atlas/atlas-viewer"
   test -x "$verify/usr/libexec/luma-installer-atlas/atlas-viewer-fallback"
   grep -q atlas-viewer "$verify/usr/libexec/anaconda/webui-desktop"

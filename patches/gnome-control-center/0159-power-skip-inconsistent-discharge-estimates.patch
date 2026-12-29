@@ -1,0 +1,26 @@
+From: Murat ANGIN <45319425+muratangin187@users.noreply.github.com>
+Subject: [PATCH] Power: omit time to empty if the charge exceeds full capacity
+
+On a Titan 2 Elite the display device reported 291 Wh with a full
+capacity of 18.6 Wh. Keep the existing status without a duration until
+the readings agree again. Leave devices without capacity data alone.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright 2026 Murat Angin
+
+diff --git a/shell/cc-luma-live-power.c b/shell/cc-luma-live-power.c
+--- a/shell/cc-luma-live-power.c
++++ b/shell/cc-luma-live-power.c
+@@ -173,6 +173,12 @@
+   if (state == STATE_DISCHARGING || state == STATE_PENDING_DISCHARGE)
+     {
+       gint64 seconds = prop_int (self->display, "TimeToEmpty");
++      double energy = prop_double (self->display, "Energy");
++      double full = prop_double (self->display, "EnergyFull");
++      /* A faulty charge counter can put the remaining energy above the
++       * battery's full capacity. Its time to empty is then unreliable. */
++      if (full > 0 && energy > full)
++        seconds = 0;
+       time = seconds > 0 ? duration (seconds) : NULL;
+       remaining = time ? g_strdup_printf (_("About %s left"), time) : g_strdup ("");
+       status = time ? g_strdup_printf (_("On battery · about %s left"), time) : g_strdup (_("On battery"));
