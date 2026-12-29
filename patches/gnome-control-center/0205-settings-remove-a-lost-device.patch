@@ -1,0 +1,133 @@
+From 6bfd648c0803821f3acce106513076d458f673b7 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 19:08:57 -0600
+Subject: [PATCH] Settings: removing a device from Sync asks whether it is lost
+ or stolen
+
+Then the old recovery words end at once: the new ones are on screen, count
+already, and the person is told to change the password too.
+---
+ shell/cc-luma-view-sync.c      | 27 +++++++++++++++++++++++----
+ shell/test-luma-connect-sync.c | 18 ++++++++++++++++++
+ 2 files changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 83b0d48..3e5d6b2 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -524,6 +524,7 @@ typedef struct {
+   int check[3];             /* 1-based positions to type back */
+   gboolean ticked, setup, finished, capture;
+   gboolean asked;           /* the new key: the person replaced it, no device was removed */
++  gboolean lost;            /* the new key: a lost device was removed, the old words are over */
+   gboolean approved;        /* joining: the other device approved; the answer here is missing */
+   gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
+   char *typed[3];
+@@ -536,6 +537,7 @@ typedef struct {
+ } Sheet;
+ 
+ static void sheet_draw (Sheet *s);
++static void change_password_clicked (GtkButton *b, Sheet *s);
+ 
+ static void
+ sheet_free (Sheet *s)
+@@ -883,6 +885,18 @@ draw_key (Sheet *s, gboolean phone)
+   gtk_box_append (GTK_BOX (tools), save);
+   gtk_box_append (GTK_BOX (tools), print);
+   gtk_box_append (GTK_BOX (s->card), tools);
++  if (fresh && s->lost)
++    {
++      GtkWidget *say = wrap (label (_("Change your Luma password too: it may be saved on the lost device."), "cs-p"));
++      gtk_widget_set_margin_top (say, TVPX (16));
++      gtk_widget_set_margin_bottom (say, TVPX (8));
++      GtkWidget *change = luma_text_button_new (_("Change password…"), "lock", "fill");
++      luma_text_button_set_small (GTK_BUTTON (change), TRUE);
++      gtk_widget_set_halign (change, GTK_ALIGN_START);
++      g_signal_connect (change, "clicked", G_CALLBACK (change_password_clicked), s);
++      gtk_box_append (GTK_BOX (s->card), say);
++      gtk_box_append (GTK_BOX (s->card), change);
++    }
+   GtkWidget *row = NULL;
+   if (show)
+     {
+@@ -2062,8 +2076,11 @@ remove_done (GObject *source, GAsyncResult *result, gpointer data)
+       g_variant_get (reply, "(^a&s)", &words);
+       if (words && words[0])
+         {
++          /* Lost or stolen: the old words are over already, and the password may be with the device. */
++          gboolean lost = g_object_get_data (G_OBJECT (root), "cs-removed-lost") != NULL;
+           Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
+-          s->coming = TRUE;
++          s->coming = !lost;
++          s->lost = lost;
+           s->words = g_strdupv ((char **) words);
+           sheet_present (s);
+         }
+@@ -2078,7 +2095,8 @@ remove_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *ro
+   const char *device = g_object_get_data (G_OBJECT (dialog), "cs-device");
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v || !device || !live (v)) return;
+-  sync_call ("RemoveDevice", g_variant_new ("(sb)", device, FALSE), "(as)", NULL, remove_done, g_object_ref (root));
++  g_object_set_data (G_OBJECT (root), "cs-removed-lost", GINT_TO_POINTER (checked));
++  sync_call ("RemoveDevice", g_variant_new ("(sb)", device, checked), "(as)", NULL, remove_done, g_object_ref (root));
+ }
+ 
+ static void
+@@ -2088,7 +2106,7 @@ remove_clicked (GtkButton *button, View *v)
+   g_autofree char *title = g_strdup_printf (_("Remove %s from Sync?"), name);
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+     _("It keeps what it has but won’t get anything new. Your other devices get new keys."), _("Remove"),
+-    g_object_get_data (G_OBJECT (button), "cs-icon"), NULL);
++    g_object_get_data (G_OBJECT (button), "cs-icon"), _("It’s lost or stolen: your recovery key changes now"));
+   g_object_set_data_full (G_OBJECT (dialog), "cs-device", g_strdup (g_object_get_data (G_OBJECT (button), "cs-device")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (remove_confirmed), v->root, 0);
+ }
+@@ -3016,7 +3034,7 @@ cc_luma_view_sync_request (GtkWidget *root, const char *what)
+ }
+ 
+ /* Conform capture (fixture only): the sheet alone as the window,
+- * LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|wait|tampered|enter|key|denied|newkey|newkey-ticked. */
++ * LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|wait|tampered|enter|key|denied|newkey|newkey-ticked|newkey-lost. */
+ GtkWidget *
+ cc_luma_view_sync_capture (GtkApplication *app, CcLumaFixture *model, const char *step)
+ {
+@@ -3031,6 +3049,7 @@ cc_luma_view_sync_capture (GtkApplication *app, CcLumaFixture *model, const char
+   gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
+   Sheet *s = fixture_sheet (sync, NULL, which);
+   s->ticked = g_str_equal (step, "ticked") || g_str_equal (step, "newkey-ticked");
++  s->lost = g_str_equal (step, "newkey-lost");
+   const char *join_state = g_str_equal (step, "denied") ? "denied" : g_str_equal (step, "wait") ? "confirmed"
+                          : g_str_equal (step, "tampered") ? "tampered" : NULL;
+   if (join_state) { g_free (s->join_state); s->join_state = g_strdup (join_state); }
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index de980ca..5a9606d 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -512,6 +512,24 @@ test_live (void)
+   g_assert_null (named (window, "cs-sheet"));
+   spin (300);
+ 
++  /* Lost or stolen, ticked in the question: the new words count at once, and the password is worth a change. */
++  g_ptr_array_set_size (s.calls, 0);
++  WAIT_FOR (named (view, "cs-device-d2"));
++  CLICK_UNTIL (button (named (view, "cs-device-d2"), "Remove…"), button_anywhere ("Remove"));
++  spin (300);
++  GtkWidget *lost = button_anywhere ("It’s lost or stolen: your recovery key changes now");
++  g_assert_true (GTK_IS_CHECK_BUTTON (lost));
++  gtk_check_button_set_active (GTK_CHECK_BUTTON (lost), TRUE);
++  click (button_anywhere ("Remove"));
++  wait_call (&s, "RemoveDevice ('d2', true)");
++  card = sheet (window);
++  g_assert_nonnull (card);
++  g_assert_false (says (card, "Until then your old words still work"));
++  g_assert_true (says (card, "Change your Luma password too"));
++  click (button (card, "Later"));
++  WAIT_FOR (!named (window, "cs-sheet"));
++  spin (300);
++
+   /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
+   s.enabled = FALSE;
+   s.member_off = TRUE;
+-- 
+2.54.0 (Apple Git-157)
+
