@@ -267,6 +267,19 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
+#: What Wine lists beside a file dialog and nobody looks for there: "/", its trash, its control panel.
+_NOT_LISTED = tuple(f"Explorer\\\\{place}\\\\Namespace\\\\{{{name}}}" for place, name in (
+    ("Desktop", "9D20AAE8-0625-44B0-9CA7-71889C2254D9"), ("Desktop", "645FF040-5081-101B-9F08-00AA002F954E"),
+    ("MyComputer", "21EC2020-3AEA-1069-A2DD-08002B30309D")))
+
+
+def _tidy(prefix: Path) -> None:
+    from .prefix import without_sections
+    path = prefix / "system.reg"
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    path.write_text(without_sections(text, _NOT_LISTED), encoding="utf-8", errors="surrogateescape")
+
+
 def takes_longer(root: Path) -> bool:
     """Whether a start has more to do first than usual, and enough of it for a word."""
     return available() and (outdated(root) or not ready() and not _shipped())
@@ -304,6 +317,7 @@ def outdated(root: Path) -> bool:
 def update(root: Path) -> None:
     if layered(root) and outdated(root):
         _settle(root, _bases() / version() / "wine.inf")
+        _tidy(root / "prefix")
         for folder in SYSTEM_FOLDERS:  # it copies what it registers
             if _sources(folder):
                 _link_unchanged(root / "prefix/drive_c/windows" / folder, folder, builtin=True)
@@ -329,6 +343,7 @@ def _make(making: Path, stamp: str) -> None:
         if _sources(folder):
             _link_all(windows / folder, folder)
     link_copies(windows)
+    _tidy(making / "prefix")
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
     (making / "complete").write_text("", encoding="utf-8")
@@ -402,6 +417,7 @@ def refresh(root: Path) -> None:
                     shutil.copytree(item, target / item.name, symlinks=True)
                 else:
                     shutil.copyfile(item, target / item.name)
+    _tidy(prefix)
     marker.write_text(base.name + "\n", encoding="utf-8")
 
 

@@ -90,6 +90,17 @@ def set_values(text: str, section: str, values: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def without_sections(text: str, unwanted: tuple[str, ...]) -> str:
+    """A registry file without the keys whose path ends in one of these."""
+    kept, skipping = [], False
+    for line in text.splitlines():
+        if line.startswith("["):
+            skipping = line.split("]", 1)[0].lower().endswith(tuple(item.lower() for item in unwanted))
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
 def give_to(prefix: Path, person: str) -> None:
     """Give a copied environment to this person: the name appears in paths and in the registry."""
     for path in (prefix, *prefix.rglob("*")):
@@ -137,6 +148,16 @@ def link_folders(prefix: Path, folders: dict[str, Path]) -> None:
             path.symlink_to(target)
         else:
             path.mkdir(mode=0o700)
+    # The first thing in the list beside a file dialog, under the names the person knows.
+    favourites = home / "Favorites"
+    if favourites.is_dir() and not favourites.is_symlink():
+        wanted = {folder.name: folder for folder in folders.values()}
+        for path in favourites.iterdir():
+            if path.is_symlink() and path.readlink() != wanted.get(path.name):
+                path.unlink()
+        for name, folder in wanted.items():
+            if not os.path.lexists(favourites / name):
+                (favourites / name).symlink_to(folder)
 
 
 def link_drives(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:

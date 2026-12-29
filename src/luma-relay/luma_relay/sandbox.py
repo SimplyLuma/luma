@@ -35,6 +35,10 @@ def _runtime_authority(arguments: list[str], runtime: Path) -> Path | None:
     return authority
 
 
+#: Where Wine looks for a home folder; empty, and nobody's name.
+HOME = Path("/home/.windows")
+
+
 def sandbox_command(
     capsule: Path,
     command: list[str],
@@ -72,7 +76,7 @@ def sandbox_command(
             "--dev", "/dev",
             "--tmpfs", "/tmp",
             "--dir", "/home",
-            "--dir", "/home/luma",
+            "--dir", str(HOME),
             "--dir", "/run",
             "--dir", "/run/user",
             "--dir", f"/run/user/{uid}",
@@ -141,10 +145,15 @@ def sandbox_command(
             place = str(folder / name)
             arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
 
+    # /home is a link to /var/home: files dropped or pasted from other windows name the short path.
+    home = Path.home()
+    if home.resolve() != home and home.parent == Path("/home"):
+        arguments.extend(("--symlink", str(home.resolve()), str(home)))
+
     arguments.extend(("--chdir", "/relay", "--"))
     arguments.extend(command)
     environment = {
-        "HOME": "/home/luma",
+        "HOME": str(HOME),
         "USER": os.environ.get("USER", "luma"),
         "LOGNAME": os.environ.get("LOGNAME", os.environ.get("USER", "luma")),
         "PATH": "/usr/bin:/bin",
