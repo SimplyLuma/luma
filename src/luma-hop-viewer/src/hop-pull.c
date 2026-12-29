@@ -48,9 +48,20 @@ static void on_pulled_out(LumaHopRemoteView *view, gboolean touch, gboolean push
                          g_object_ref(view));
 }
 
+/* luma-borrowd runs only while somebody may need it. It takes a moment to find the other computer, and a person who
+ * looks at that computer may pull a window out at any time. Without the package this does nothing. */
+static void get_ready(void) {
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  if (bus == NULL) return;
+  g_dbus_connection_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                         "StartServiceByName", g_variant_new("(su)", "org.projectluma.Borrow1", 0), NULL,
+                         G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
 void hop_pull_watch(LumaHopRemoteView *view, const char *device) {
   g_return_if_fail(LUMA_HOP_IS_REMOTE_VIEW(view) && device != NULL && *device);
   if (g_object_get_data(G_OBJECT(view), "hop-pull") != NULL) return;
   g_object_set_data(G_OBJECT(view), "hop-pull", (gpointer) "on");
+  get_ready();
   g_signal_connect_data(view, "pulled-out", G_CALLBACK(on_pulled_out), g_strdup(device), (GClosureNotify)(void (*)(void))g_free, 0);
 }
