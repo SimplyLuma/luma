@@ -17,6 +17,11 @@ Source1:        LICENSE
 # Luma defaults: no panel button (tiling lives in Quick Options), outer gap.
 Source2:        90_luma-tiling-shell.gschema.override
 Source3:        editor-state.mjs
+# The shortcuts that swap windows: a schema the whole system reads, and the
+# list Settings shows them from.
+Source4:        org.projectluma.tiling.gschema.xml
+Source5:        50-luma-tiling.xml
+Source6:        swap-model.mjs
 Patch0:         0001-disconnect-signals-before-destroying-indicator.patch
 Patch1:         0002-luma-visible-drag-layout.patch
 Patch2:         0004-luma-quick-settings-interface.patch
@@ -39,6 +44,7 @@ Patch18:        0021-luma-shaped-windows-sit-in-their-tile.patch
 Patch19:        0022-drag-selects-whole-zones-of-the-current-layout.patch
 Patch20:        0023-a-carried-window-is-not-tiled-where-it-lands.patch
 Patch21:        0024-luma-ask-a-window-only-for-what-it-can-take.patch
+Patch22:        0025-luma-super-swaps-two-windows.patch
 BuildArch:      noarch
 BuildRequires:  glib2
 BuildRequires:  nodejs
@@ -78,6 +84,7 @@ find . -type f -exec chmod 0644 {} +
 %patch -P 19 -p1
 %patch -P 20 -p1
 %patch -P 21 -p1
+%patch -P 22 -p1
 cp %{SOURCE1} ../LICENSE
 install -m 0644 %{SOURCE2} schemas/
 
@@ -102,6 +109,19 @@ grep -qF 'destRect = lumaFrameInTile(window, destRect);' source/components/tilin
 grep -qF 'const destinationRect = lumaFrameInTile(window, cellRect);' source/components/tilingsystem/tilingManager.js
 glib-compile-schemas --strict --dry-run source/schemas
 node %{SOURCE3} source
+# Super held while dragging swaps two windows (0025): its rules, and that it
+# is connected before the managers, which clear a dragged window's tile.
+node %{SOURCE6} source
+awk '/new LumaDragSwap/ { swap = NR } /this._createTilingManagers\(\);/ && !managers { managers = NR }
+     END { exit !(swap && managers && swap < managers) }' source/extension.js
+grep -qF 'LumaDragSwap.current?.tookDrop(window)' source/components/tilingsystem/tilingManager.js
+mkdir -p system-schemas
+cp %{SOURCE4} system-schemas/
+glib-compile-schemas --strict --dry-run system-schemas
+for side in left right up down; do
+  grep -qF "swap-window-$side" %{SOURCE5}
+  grep -qF "swap-window-$side" system-schemas/org.projectluma.tiling.gschema.xml
+done
 # The Luma defaults apply: no panel button, an outer gap on every edge; the
 # one-time migration and the tile hold ship (0014).
 test "$(GSETTINGS_SCHEMA_DIR=source/schemas gsettings get org.gnome.shell.extensions.tilingshell show-indicator)" = false
@@ -135,6 +155,10 @@ install -d -m 0755 \
   %{buildroot}%{_datadir}/gnome-shell/extensions/%{extension_uuid}
 cp -r --no-preserve=mode,ownership source/. \
   %{buildroot}%{_datadir}/gnome-shell/extensions/%{extension_uuid}/
+install -D -m 0644 %{SOURCE4} \
+  %{buildroot}%{_datadir}/glib-2.0/schemas/org.projectluma.tiling.gschema.xml
+install -D -m 0644 %{SOURCE5} \
+  %{buildroot}%{_datadir}/gnome-control-center/keybindings/50-luma-tiling.xml
 # Normalize payload modes rather than copying source ACLs or ownership through
 # a rootless builder's bind mount. Prove the final installed modes below.
 payload=%{buildroot}%{_datadir}/gnome-shell/extensions/%{extension_uuid}
@@ -166,8 +190,16 @@ echo "payload modes: $payload_entries entries, every dir 0755 and every file 064
 %files
 %license LICENSE
 %{_datadir}/gnome-shell/extensions/%{extension_uuid}/
+%{_datadir}/glib-2.0/schemas/org.projectluma.tiling.gschema.xml
+%dir %{_datadir}/gnome-control-center
+%dir %{_datadir}/gnome-control-center/keybindings
+%{_datadir}/gnome-control-center/keybindings/50-luma-tiling.xml
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 17.3-@RELEASE@
+- Hold Super while dragging a window over another one to swap the two, or
+  press Super+Ctrl and an arrow
+
 * Mon Sep 21 2026 Project Luma <maintainers@projectluma.org> - 17.3-1.luma.23
 - Install every file 0644 and every folder 0755, and fail the build,
   naming the file, if any is not
