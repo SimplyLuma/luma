@@ -103,7 +103,7 @@
       "pending": {
         "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1), and it asks once what should follow a person; the installed app works unchanged with the new service. The photo questions (Lock Now, many deleted at once) are only in the new one; until then `luma-connect-sync photos` answers them. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "77f133aa0cdcd85df444347835f7e79f212c76932188a423ace80666fa2e39f5"
+        "source_sha256": "3d0849b83961cf3e11ab046dd054888cd766ec12c1b274e315529421cec07ed0"
       }
     },
     "org.projectluma.Contacts": {
