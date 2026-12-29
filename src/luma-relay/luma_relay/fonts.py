@@ -93,6 +93,12 @@ def link_faces(prefix: Path) -> None:
                 folder.link(face.name, face)
 
 
+def installed() -> dict[str, str]:
+    """The registry's list of the faces: DirectWrite knows no font that isn't in it."""
+    return {f"{TYPEFACE}{style} (TrueType)": f'"FigtreeUI-{style.replace(" ", "") or "Regular"}.ttf"'
+            for style in ("", " Bold", " Italic", " Bold Italic")} if FACES.is_dir() else {}
+
+
 #: Where to look for a letter or sign that a typeface doesn't have, in this order.
 LINKED = (
     f"tahoma.ttf,{BEHIND}", "LiberationSans-Regular.ttf,Liberation Sans", "DroidSansFallbackFull.ttf,Droid Sans Fallback",

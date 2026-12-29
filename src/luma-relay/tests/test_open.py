@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, commands, engine, fonts, icons, identify, inside, msi, open as opening, package, prefix, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, inside, look, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -480,6 +480,21 @@ class Fonts(Files):
         value = bytes(int(part, 16) for part in fonts.links()[fonts.TYPEFACE].removeprefix("hex(7):").split(","))
         self.assertEqual(value.decode("utf-16-le").split("\0")[:2],
                          ["tahoma.ttf,LumaFb", "LiberationSans-Regular.ttf,Liberation Sans"])
+
+    def test_directwrite_finds_the_typeface_by_every_name_programs_ask_for(self):
+        faces, prefix_ = self.folder / "faces", self.folder / "prefix"
+        faces.mkdir(); prefix_.mkdir()
+        for name in ("user.reg", "system.reg"):
+            (prefix_ / name).write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+        (faces / "FigtreeUI-Regular.ttf").touch()
+        with mock.patch.object(fonts, "FACES", faces), mock.patch.object(look, "display_scale", return_value=1.0):
+            look.set_up(prefix_, [])
+        fonts_list = (prefix_ / "system.reg").read_text(encoding="utf-8")
+        self.assertIn('"Figtree UI (TrueType)"="FigtreeUI-Regular.ttf"', fonts_list)
+        self.assertIn('"Figtree UI Bold Italic (TrueType)"="FigtreeUI-BoldItalic.ttf"', fonts_list)
+        replaced = (prefix_ / "user.reg").read_text(encoding="utf-8").split(r"[Software\\Wine\\Fonts\\Replacements]")[1]
+        for name in ("Tahoma", "Arial", "Segoe UI"):
+            self.assertIn(f'"{name}"="{fonts.SUBSTITUTES[name]}"', replaced)
 
     def test_a_program_sees_the_copies_and_nothing_else_changes(self):
         wine, liberation = self.folder / "wine", self.folder / "fonts"

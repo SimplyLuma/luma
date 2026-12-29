@@ -50,11 +50,16 @@ def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
             (r"Software\Wine\WineDbg", {"ShowCrashDialog": "dword:00000000"}),
             # Wine's own Wayland windows have a title bar of Wine's, and it isn't ours.
             (r"Software\Wine\Drivers", {"Graphics": '"x11"'}),
+            # DirectWrite doesn't look at FontSubstitutes. Chromium takes its text from
+            # there and ends when none of the typefaces it falls back to exists.
+            (r"Software\Wine\Fonts\Replacements",
+             {name: f'"{font}"' for name, font in fonts.SUBSTITUTES.items() if not name.startswith("MS Shell Dlg")}),
             (r"Software\Microsoft\Windows\CurrentVersion\ThemeManager", {"ThemeActive": '"1"'}),
             (r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
              {"AppsUseLightTheme": light, "SystemUsesLightTheme": light}),
         ])
         _write(prefix, "system.reg", [
+            (r"Software\Microsoft\Windows NT\CurrentVersion\Fonts", fonts.installed()),
             (r"Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
              {name: f'"{font}"' for name, font in fonts.SUBSTITUTES.items()}),
             (r"Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink", fonts.links()),
