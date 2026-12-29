@@ -45,7 +45,7 @@ pub struct Link {
     /// What the other device wants first.
     pub door: Mutex<crate::grants::Door>,
     /// Saves under way: told at every connection, the other side forgets all others.
-    live: Mutex<std::collections::HashSet<u64>>,
+    live: Mutex<std::collections::HashMap<u64, Path>>,
     /// Files that their app couldn't delete.
     litter: Mutex<Vec<(Path, (u64, u64))>>,
     /// Files made here, by (dev, ino).
@@ -108,7 +108,7 @@ impl Link {
     fn lost<T>(&self) -> Res<T> { self.away.store(true, Ordering::Relaxed); Err(libc::EHOSTUNREACH) }
     /// First thing on a connection: what the other side may forget.
     async fn hello(&self, c: &Conn) -> io::Result<()> {
-        let open = self.live.lock().unwrap().iter().copied().collect();
+        let open = self.live.lock().unwrap().keys().copied().collect();
         let r = tokio::time::timeout(Duration::from_secs(5), self.once(c, &Req::Hello { v: VERSION, run: self.run, open, start: self.start })).await.map_err(io::Error::other)??;
         *self.door.lock().unwrap() = if let Rsp::Door(d) = r { d } else { crate::grants::Door::Open };
         if let Rsp::Door(d) = r { return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{d:?}"))); }
@@ -149,7 +149,7 @@ impl Link {
     /// `was`: the file meant, as it was last seen here.
     pub async fn change(&self, change: Change, was: Option<Attr>) -> Res<Option<Attr>> {
         let was = was.map(|a| a.id());
-        if let Change::Create { save, .. } = &change { self.live.lock().unwrap().insert(*save); }
+        if let Change::Create { save, path, .. } = &change { self.live.lock().unwrap().insert(*save, path.clone()); }
         let r = self.ask(Req::Change { id: rand::random(), again: false, was, change: change.clone() }).await;
         match (&r, &change, was) {
             (Ok(Rsp::Attr(a)), Change::Create { .. }, _) => self.made(a),
@@ -160,6 +160,9 @@ impl Link {
         }
         match r? { Rsp::Attr(a) => Ok(Some(a)), _ => Ok(None) }
     }
+    /// The name of a file that is being saved right now.
+    pub fn saving(&self) -> Option<String> { self.live.lock().unwrap().values().next().map(|p| String::from_utf8_lossy(p.rsplit(|b| *b == b'/').next().unwrap_or(p)).into_owned()) }
+    pub async fn drives(&self) -> Res<Vec<DriveInfo>> { match self.ask(Req::Drives).await? { Rsp::Drives(d) => Ok(d), _ => Err(libc::EIO) } }
     pub async fn stat(&self, path: Path) -> Res<Attr> {
         match self.ask(Req::Stat { path }).await? { Rsp::Attr(a) => Ok(a), _ => Err(libc::EIO) }
     }
@@ -205,7 +208,7 @@ impl Link {
     pub async fn knock(&self, password: Option<Vec<u8>>) -> io::Result<crate::grants::Door> {
         let dial = async { match self.addr { Some(a) => self.node.connect_direct(self.peer, a).await, None => self.node.connect(self.peer).await } };
         let c = tokio::time::timeout(LOOK, dial).await.map_err(io::Error::other)??;
-        let hello = Req::Hello { v: VERSION, run: self.run, open: self.live.lock().unwrap().iter().copied().collect(), start: self.start };
+        let hello = Req::Hello { v: VERSION, run: self.run, open: self.live.lock().unwrap().keys().copied().collect(), start: self.start };
         let mut r = self.once(&c, &hello).await?;
         if matches!(r, Rsp::Door(_)) { r = self.once(&c, &match password { Some(password) => Req::Password { password }, None => Req::Confirmed }).await?; }
         c.conn.close(0u32.into(), b"done");
@@ -358,7 +361,7 @@ impl Writer {
     pub fn new(link: Arc<Link>, id: u64, path: Path, whole: bool, base: Option<Attr>) -> Writer {
         let q = Arc::new((Mutex::new(Queue { ops: VecDeque::new(), bytes: 0, next: 0, acked: 0, safe: 0, err: None, closed: false, last: None, fin: 0, base, kept_as: None, done: 0, wrote: false }), Notify::new(), Notify::new()));
         let s = q.clone();
-        link.live.lock().unwrap().insert(id);
+        link.live.lock().unwrap().insert(id, path.clone());
         tokio::spawn(async move {
             if let Err(e) = push(&link, id, &path, whole, &s).await {
                 let e = { let mut q = s.0.lock().unwrap(); q.ops.clear(); q.bytes = 0; *q.err.get_or_insert(e) };

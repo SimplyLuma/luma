@@ -78,6 +78,8 @@ pub enum Req {
     Write { save: u64, path: Path, whole: bool, base: Option<Attr>, from: u64, fin: Option<u64> },
     /// The server's `Changed` frames from now on, for every folder this connection lists.
     Events,
+    /// The disks of that device: each is a folder at its top. Answered with `Drives`.
+    Drives,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +116,12 @@ pub enum Rsp {
     Small(Attr),
     /// Instead of `Hello`: what is needed first.
     Door(crate::grants::Door),
+    Drives(Vec<DriveInfo>),
 }
+
+/// `kind`: disk, usb or card. `here`: plugged in.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct DriveInfo { pub name: String, pub kind: String, pub note: String, pub size: u64, pub free: u64, pub here: bool }
 
 pub fn bad(s: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, s) }
 

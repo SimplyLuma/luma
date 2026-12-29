@@ -45,6 +45,8 @@ pub struct Server {
     runs: Mutex<HashMap<PeerKey, u64>>,
     /// Names of disks that were here.
     known: Mutex<std::collections::HashSet<String>>,
+    /// What is said about them, also about those that aren't plugged in.
+    about: Mutex<Vec<DriveInfo>>,
 }
 
 type Watch = Arc<Mutex<Option<(OwnedFd, HashMap<i32, Path>)>>>;
@@ -54,7 +56,7 @@ async fn block<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 
 impl Server {
     pub fn new(name: String, allowed: Allowed, grants: Option<(Arc<Grants>, Check)>) -> Arc<Server> {
-        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default() })
+        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default(), about: Default::default() })
     }
     fn door(&self, peer: &PeerKey) -> Door { self.grants.as_ref().map_or(Door::Open, |(g, _)| g.door(&peer.to_hex())) }
     /// In the account, and let in. Asked at every request.
@@ -99,11 +101,31 @@ impl Server {
         let v = self.vols.read().unwrap();
         if let [one] = &v[..] { if one.name.is_empty() { return Ok((one.clone(), path)); } }
         let (first, rest) = match path.iter().position(|b| *b == b'/') { Some(i) => (&path[..i], &path[i + 1..]), None => (path, &b""[..]) };
-        let v = v.iter().find(|v| v.name.as_bytes() == first).cloned();
+        let named = v.iter().find(|v| !v.name.is_empty() && v.name.as_bytes() == first).cloned();
+        // The person's own folder has no name: what isn't a disk is in it.
+        let home = v.iter().find(|v| v.name.is_empty()).cloned().filter(|_| named.is_none() && !std::str::from_utf8(first).is_ok_and(|f| self.known.lock().unwrap().contains(f)));
+        if let Some(h) = home { return Ok((h, path)); }
+        let v = named;
         // Not plugged in is not the same as never heard of: whoever saves there waits.
         let v = v.ok_or_else(|| if std::str::from_utf8(first).is_ok_and(|f| self.known.lock().unwrap().contains(f)) { Errno::NODEV } else { Errno::NOENT })?;
         if v.away.load(std::sync::atomic::Ordering::Relaxed) { return Err(Errno::NODEV); }
         Ok((v, rest))
+    }
+
+    pub fn about(&self, all: Vec<DriveInfo>) {
+        let mut k = self.known.lock().unwrap();
+        for d in &all { k.insert(d.name.clone()); }
+        *self.about.lock().unwrap() = all;
+    }
+    fn disks(&self) -> Vec<DriveInfo> {
+        let mut all = self.about.lock().unwrap().clone();
+        let vols = self.vols.read().unwrap().clone();
+        for d in &mut all {
+            let room = vols.iter().find(|v| v.name == d.name).and_then(|v| rfs::fstatvfs(v.jail.dir(b"").ok()?).ok());
+            d.here = room.is_some();
+            if let Some(s) = room { (d.size, d.free) = (s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize); if d.free < d.size / 1000 { d.note = "full".into(); } }
+        }
+        all
     }
 
     pub async fn run(self: Arc<Self>, node: Node) {
@@ -193,6 +215,7 @@ impl Server {
             Req::Write { .. } => self.write(peer, tx, rx, req).await,
             Req::List { path } => self.list(tx, path, watch).await,
             Req::Events => events(tx, watch).await,
+            Req::Drives => { let s = self.clone(); let d = block(move || s.disks()).await; send(&mut tx, &Rsp::Drives(d)).await }
             other => {
                 let s = self.clone();
                 let r = block(move || s.simple(peer, other)).await.unwrap_or_else(|e| Rsp::Err(eno(e)));
@@ -338,11 +361,11 @@ impl Server {
         let s = self.clone();
         tokio::task::spawn_blocking(move || {
             let run = || -> Result<(), Errno> {
-                if path.is_empty() && !s.vols.read().unwrap().first().is_some_and(|v| v.name.is_empty()) {
-                    let all = s.vols.read().unwrap().iter().filter_map(|v| Some(Entry { name: v.name.clone().into(), attr: v.jail.stat(b"").ok()? })).collect::<Vec<_>>();
+                let home = s.vols.read().unwrap().iter().any(|v| v.name.is_empty());
+                if path.is_empty() && (!home || s.vols.read().unwrap().len() > 1) {
+                    let all = s.vols.read().unwrap().iter().filter(|v| !v.name.is_empty()).filter_map(|v| Some(Entry { name: v.name.clone().into(), attr: v.jail.stat(b"").ok()? })).collect::<Vec<_>>();
                     if !all.is_empty() { let _ = out.blocking_send(Rsp::Entries(all)); }
-                    let _ = out.blocking_send(Rsp::Entries(vec![]));
-                    return Ok(());
+                    if !home { let _ = out.blocking_send(Rsp::Entries(vec![])); return Ok(()); }
                 }
                 let (v, rest) = s.at(&path)?;
                 let dir = v.jail.dir(rest)?;
@@ -357,6 +380,7 @@ impl Server {
                 for e in rfs::Dir::read_from(&dir)? {
                     let e = e?;
                     let name = e.file_name().to_bytes();
+                    if path.is_empty() && std::str::from_utf8(name).is_ok_and(|n| s.known.lock().unwrap().contains(n)) { continue; } // a disk has that name
                     if !jail::good_name(name) || jail::closed(&if rest.is_empty() { name.to_vec() } else { [rest, b"/", name].concat() }) { continue; }
                     let Ok(attr) = jail::stat_at(&dir, OsStr::from_bytes(name)) else { continue };
                     size += name.len() + 64;

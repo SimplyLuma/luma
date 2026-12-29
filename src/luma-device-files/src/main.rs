@@ -12,6 +12,7 @@ mod keep;
 mod proto;
 mod save;
 mod server;
+mod service;
 
 use luma_hop_net::{Config, Identity, Node, PeerKey};
 use std::collections::HashMap;
@@ -48,12 +49,13 @@ fn members(file: PathBuf) -> Members {
 }
 
 /// Whatever goes wrong in this process, it can touch only the served folder.
-fn confine(root: &std::path::Path, own: Option<&std::path::Path>, also: &[&std::path::Path]) -> Result<bool, landlock::RulesetError> {
+fn confine(root: &std::path::Path, own: Option<&std::path::Path>, media: &[PathBuf], also: &[&std::path::Path]) -> Result<bool, landlock::RulesetError> {
     use landlock::*;
     let abi = ABI::V5;
     let mut r = Ruleset::default().handle_access(AccessFs::from_all(abi))?.create()?;
     if let Ok(fd) = PathFd::new(root) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; }
     if let Some(fd) = own.and_then(|p| PathFd::new(p).ok()) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; }
+    for p in media { if let Ok(fd) = PathFd::new(p) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; } }
     for p in also { if let Ok(fd) = PathFd::new(p) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_read(abi)))?; } }
     #[cfg(feature = "faults")]
     if let Some(fd) = std::env::var("LUMA_FAULT").ok().and_then(|v| PathFd::new(v.split_once(':')?.1).ok()) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi)))?; }
@@ -106,14 +108,19 @@ fn main() -> std::io::Result<()> {
             if let Some(f) = opt("--drives") {
                 // Until the daemon that feeds `drives::Book` is there: the list from a file, looked at twice a second.
                 let read = move || -> Option<Vec<(String, PathBuf)>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().filter_map(|v| Some((v["name"].as_str()?.to_string(), v["path"].as_str()?.into()))).collect()) };
+                // `--home`: `root` is the person's folder and the disks stand beside what is in it.
+                if args.iter().any(|a| a == "--home") { s.add(save::Volume::new(&root, String::new(), brake)?); }
                 s.drives(&read().unwrap_or_default(), brake);
                 let s = s.clone();
-                std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); if let Some(l) = read() { s.drives(&l, brake); } });
+                let about = { let f = opt("--drives").unwrap(); move || -> Option<Vec<proto::DriveInfo>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().map(|v| { let t = |k: &str| v[k].as_str().unwrap_or("").to_string(); proto::DriveInfo { name: t("name"), kind: t("kind"), note: t("note"), ..Default::default() } }).collect()) } };
+                if let Some(a) = about() { s.about(a); }
+                std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); if let Some(l) = read() { let l: Vec<_> = l.into_iter().filter(|(_, p)| !p.as_os_str().is_empty()).collect(); s.drives(&l, brake); } if let Some(a) = about() { s.about(a); } });
             } else { s.add(save::Volume::new(&root, String::new(), brake)?); }
             // With `--drives`, `root` is the folder in which disks are mounted: one plugged in later is a new mount, which a
             // rule for the old one doesn't cover.
             // The threads of the runtime are made after this and inherit it.
-            match confine(&root, also.as_deref(), &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
+            let media: Vec<PathBuf> = opt("--media").iter().flat_map(|m| m.split(',')).map(PathBuf::from).collect();
+            match confine(&root, also.as_deref(), &media, &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
                 Ok(true) => log::info!("confined to {}", root.display()), r => log::warn!("NOT confined: {r:?}") }
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
             rt.block_on(async move {
@@ -122,6 +129,10 @@ fn main() -> std::io::Result<()> {
                 s.run(node).await;
                 Ok(())
             })
+        }
+        Some("service") => {
+            let m = members(PathBuf::from(need("--members")));
+            rt.block_on(service::run(id()?, m, PathBuf::from(need("--place")), opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120), this_start(opt("--start"))))
         }
         // Taken back, from Settings here or by Stop: in force at the next request of a program that is serving.
         Some("revoke") => grants::Grants::open(need("--grants").into()).revoke(&need("--key-of")),
@@ -157,6 +168,6 @@ fn main() -> std::io::Result<()> {
             rt.spawn(fs::watch(shared, s.notifier()));
             s.run()
         }
-        _ => { eprintln!("luma-device-files key|serve|mount|knock|revoke|undo"); std::process::exit(2) }
+        _ => { eprintln!("luma-device-files key|serve|service|mount|knock|revoke|undo"); std::process::exit(2) }
     }
 }
