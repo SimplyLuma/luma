@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,237 @@
+@@ -28,14 +28,238 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -225,6 +225,7 @@
 +Patch1202:      0203-settings-languages-wait-for-their-page.patch
 +Patch1204:      0205-settings-remove-a-lost-device.patch
 +Patch1205:      0206-settings-view-tests-run-to-their-end.patch
++Patch1206:      0207-settings-my-devices.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -239,7 +240,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +308,17 @@
+@@ -85,6 +309,17 @@
  %endif
  
  # Versioned library deps
@@ -257,7 +258,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +401,16 @@
+@@ -167,19 +402,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -282,7 +283,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +431,74 @@
+@@ -200,6 +432,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  
