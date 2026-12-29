@@ -7187,3 +7187,23 @@ msgstr ""
 #: shell/cc-luma-view-my-devices.c
 msgid "Off: this computer’s files stay on it"
 msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "What your other devices change or delete here is kept on the same drive for up to 30 days, and gives way when the drive gets full."
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Earlier versions"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "All of them"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "After you changed this computer’s password, for example"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Take Back All"
+msgstr ""

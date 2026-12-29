@@ -6503,3 +6503,23 @@ msgstr "Inne Twoje urządzenia mogą otwierać pliki tego komputera"
 #: shell/cc-luma-view-my-devices.c
 msgid "Off: this computer’s files stay on it"
 msgstr "Wyłączone: pliki tego komputera zostają na nim"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "What your other devices change or delete here is kept on the same drive for up to 30 days, and gives way when the drive gets full."
+msgstr "To, co inne Twoje urządzenia tu zmienią lub usuną, zostaje na tym samym dysku do 30 dni i ustępuje miejsca, gdy dysk się zapełnia."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Earlier versions"
+msgstr "Wcześniejsze wersje"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "All of them"
+msgstr "Wszystkie"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "After you changed this computer’s password, for example"
+msgstr "Na przykład po zmianie hasła tego komputera"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Take Back All"
+msgstr "Odbierz wszystkim"

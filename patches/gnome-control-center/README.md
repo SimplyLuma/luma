@@ -742,3 +742,8 @@ another one is not "Up to date" before the code was compared here (GetState's
 `member` false, `join` "compare"); turning Sync on brings the same code back. A
 request nobody answered says so. The signed-out page has Sign In…. The join
 sheet was read after closing had freed it.
+
+`0207-settings-my-devices.patch`: Sync › My devices, for luma-device-files
+(`org.projectluma.Files1`): the switch, one for every drive, the devices that
+were let in with Remove Access and Take Back All, and how much room earlier
+versions take with Clear. Without the service there is no row and no page.

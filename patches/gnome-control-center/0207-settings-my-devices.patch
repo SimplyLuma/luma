@@ -5,21 +5,21 @@ Subject: [PATCH] Settings: My devices
 
 Sync > My devices: this computer's files on the person's other devices
 (luma-device-files, org.projectluma.Files1). The switch, one for every drive,
-and who was let in. Without the service there is no row and no page.
+who was let in, and the room earlier versions take. Without the service there is no row and no page.
 ---
 diff --git a/shell/cc-luma-live-my-devices.c b/shell/cc-luma-live-my-devices.c
 new file mode 100644
-index 0000000..ecefd10
+index 0000000..dd24d67
 --- /dev/null
 +++ b/shell/cc-luma-live-my-devices.c
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,199 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync › My devices: this computer's files on the person's other
 + * devices (luma-device-files, org.projectluma.Files1). Published:
 + *   myFiles            bool    the switch; written: SetAllowed (asks for the person)
 + *   myFilesDrive:KEY   bool    one drive's switch; written: SetShared
-+ *   CFFILES            object  { drives: [], users: [] } as List and Users say
-+ * and written myFilesStop (string, a device): Stop.
++ *   CFFILES            object  { drives: [], users: [], kept: bytes } as List, Users and EarlierVersions say
++ * and written myFilesStop (string, a device; "" is every one): Stop, StopAll; myFilesClear: ClearEarlierVersions.
 + * Without the service nothing is published and Sync has no such row. */
 +#include "cc-luma-live.h"
 +#include <string.h>
@@ -34,7 +34,7 @@ index 0000000..ecefd10
 +  GCancellable *cancel;
 +  GDBusConnection *bus;
 +  guint signal;
-+  JsonNode *drives;
++  JsonNode *drives, *users;
 +} Files;
 +
 +static void
@@ -53,6 +53,25 @@ index 0000000..ecefd10
 +}
 +
 +static void
++got_kept (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  gboolean gone;
++  g_autoptr (GVariant) reply = finish (source, result, &error, &gone);
++  if (gone) return;
++  Files *f = data;
++  guint64 kept = 0;
++  if (reply) g_variant_get (reply, "(t)", &kept);
++  JsonObject *all = json_object_new ();
++  json_object_set_member (all, "drives", json_node_copy (f->drives));
++  json_object_set_member (all, "users", json_node_copy (f->users));
++  json_object_set_int_member (all, "kept", (gint64) kept);
++  g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), all);
++  json_object_unref (all);
++  cc_luma_fixture_publish_data (f->model, "CFFILES", node);
++}
++
++static void
 +got_users (GObject *source, GAsyncResult *result, gpointer data)
 +{
 +  g_autoptr (GError) error = NULL;
@@ -60,13 +79,15 @@ index 0000000..ecefd10
 +  g_autoptr (GVariant) reply = finish (source, result, &error, &gone);
 +  if (gone) return;
 +  Files *f = data;
-+  JsonObject *all = json_object_new ();
-+  json_object_set_member (all, "drives", json_node_copy (f->drives));
 +  g_autoptr (GVariant) users = reply ? g_variant_get_child_value (reply, 0) : NULL;
-+  json_object_set_member (all, "users", users ? json_gvariant_serialize (users) : json_node_init_array (json_node_alloc (), json_array_new ()));
-+  g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), all);
-+  json_object_unref (all);
-+  cc_luma_fixture_publish_data (f->model, "CFFILES", node);
++  g_clear_pointer (&f->users, json_node_unref);
++  if (users) f->users = json_gvariant_serialize (users);
++  else
++    {
++      g_autoptr (JsonArray) none = json_array_new ();
++      f->users = json_node_init_array (json_node_alloc (), none);
++    }
++  call (f, "EarlierVersions", NULL, got_kept);
 +}
 +
 +static void
@@ -93,6 +114,7 @@ index 0000000..ecefd10
 +      g_variant_lookup (drive, "shared", "b", &shared);
 +      g_autofree char *name = g_strconcat (DRIVE, key, NULL);
 +      cc_luma_fixture_own_key (f->model, name);
++      cc_luma_fixture_verify_key (f->model, name);
 +      cc_luma_fixture_publish_boolean (f->model, name, shared);
 +    }
 +  g_clear_pointer (&f->drives, json_node_unref);
@@ -140,7 +162,13 @@ index 0000000..ecefd10
 +  else if (g_str_has_prefix (key, DRIVE) && type == G_TYPE_BOOLEAN)
 +    call (f, "SetShared", g_variant_new ("(sb)", key + strlen (DRIVE), json_node_get_boolean (value)), written);
 +  else if (g_str_equal (key, "myFilesStop") && type == G_TYPE_STRING)
-+    call (f, "Stop", g_variant_new ("(s)", json_node_get_string (value)), written);
++    {
++      const char *device = json_node_get_string (value);
++      if (*device) call (f, "Stop", g_variant_new ("(s)", device), written);
++      else call (f, "StopAll", NULL, written);
++    }
++  else if (g_str_equal (key, "myFilesClear"))
++    call (f, "ClearEarlierVersions", NULL, written);
 +  else
 +    {
 +      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s: not a change here", key);
@@ -160,6 +188,7 @@ index 0000000..ecefd10
 +    {
 +      cc_luma_fixture_own_key (model, "myFiles");
 +      cc_luma_fixture_own_key (model, "myFilesStop");
++      cc_luma_fixture_own_key (model, "myFilesClear");
 +      f->signal = g_dbus_connection_signal_subscribe (f->bus, BUS, BUS, "Changed", PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE, changed, f, NULL);
 +      call (f, "List", NULL, got_list);
 +    }
@@ -176,6 +205,7 @@ index 0000000..ecefd10
 +  g_clear_object (&f->bus);
 +  g_clear_object (&f->cancel);
 +  g_clear_pointer (&f->drives, json_node_unref);
++  g_clear_pointer (&f->users, json_node_unref);
 +  /* Replies in flight hold f (as cc-luma-live-sync.c): leak the shell. */
 +}
 +
@@ -183,7 +213,7 @@ index 0000000..ecefd10
 +  ADAPTER, (const char * const[]) { "sync", "my-devices", NULL }, files_start, files_write, files_stop
 +};
 diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
-index 9dfd69b..69c7aeb 100644
+index 9dfd69b..3c8331a 100644
 --- a/shell/cc-luma-live.c
 +++ b/shell/cc-luma-live.c
 @@ -16,7 +16,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
@@ -204,6 +234,18 @@ index 9dfd69b..69c7aeb 100644
    &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
    &cc_luma_adapter_beam, &cc_luma_adapter_nearby,
    NULL
+@@ -242,6 +244,11 @@ cc_luma_live_model_new (GError **error)
+   cc_luma_fixture_verify_key (model, "syncOn");
+   cc_luma_fixture_verify_key (model, "syncCat");
+   cc_luma_fixture_verify_key (model, "syncApp");
++  /* My devices: the switch through SetAllowed with the person asked, and Stop, on luma-device-files
++   * itself (two VMs, 2026-12-29); a drive's own key where it is found. */
++  cc_luma_fixture_verify_key (model, "myFiles");
++  cc_luma_fixture_verify_key (model, "myFilesStop");
++  cc_luma_fixture_verify_key (model, "myFilesClear");
+   /* Beam and Nearby (luma-nearbyd): every row against a stand-in Beam1/Nearby1 on a private bus
+    * (test-luma-live-beam, test-luma-live-nearby: switch or choice → the call → the property read
+    * back); the VM run against luma-nearbyd itself is still owed. */
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
 index ff3d486..8fc971d 100644
 --- a/shell/cc-luma-shell.c
@@ -228,10 +270,10 @@ index ff3d486..8fc971d 100644
    { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
 diff --git a/shell/cc-luma-view-my-devices.c b/shell/cc-luma-view-my-devices.c
 new file mode 100644
-index 0000000..2a5f94e
+index 0000000..1d9beb7
 --- /dev/null
 +++ b/shell/cc-luma-view-my-devices.c
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,151 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync › My devices (cc-luma-live-my-devices.c): the switch, every
 + * drive of this computer with its own, and the devices that were let in. */
@@ -307,13 +349,37 @@ index 0000000..2a5f94e
 +    }
 +}
 +
++/* Remove Access and Take Back All (the device "") and Clear. */
 +static void
-+remove_clicked (GtkButton *button, gpointer data)
++button_clicked (GtkButton *button, gpointer data)
 +{
 +  View *v = data;
 +  g_autoptr (GError) error = NULL;
-+  g_autoptr (JsonNode) id = json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (button), "device"));
-+  if (!cc_luma_fixture_write (v->model, "myFilesStop", id, &error)) cc_luma_view_report_error (v, error);
++  const char *device = g_object_get_data (G_OBJECT (button), "device");
++  g_autoptr (JsonNode) what = json_node_init_string (json_node_alloc (), device ? device : "");
++  if (!cc_luma_fixture_write (v->model, device ? "myFilesStop" : "myFilesClear", what, &error)) cc_luma_view_report_error (v, error);
++}
++
++static GtkWidget *
++action (View *v, const char *label, const char *device)
++{
++  GtkWidget *button = cf_button (label, "fill", TRUE);
++  g_object_set_data_full (G_OBJECT (button), "device", g_strdup (device), g_free);
++  cc_luma_view_bind_command (v, button, G_CALLBACK (button_clicked));
++  return button;
++}
++
++/* What other devices changed or deleted here is kept for a while. */
++static void
++kept_row (View *v)
++{
++  JsonObject *data = cc_luma_fixture_get_data (v->model);
++  JsonNode *files = data ? json_object_get_member (data, "CFFILES") : NULL;
++  gint64 kept = files && JSON_NODE_HOLDS_OBJECT (files) ? json_object_get_int_member_with_default (json_node_get_object (files), "kept", 0) : 0;
++  if (kept <= 0) return;
++  g_autofree char *size = short_size (kept);
++  GtkBox *card = cf_group (v, NULL, _("What your other devices change or delete here is kept on the same drive for up to 30 days, and gives way when the drive gets full."));
++  cf_row (card, cf_lead_icon ("history"), _("Earlier versions"), size, action (v, _("Clear"), NULL), FALSE);
 +}
 +
 +void
@@ -328,22 +394,26 @@ index 0000000..2a5f94e
 +  JsonArray *drives = list (v, "drives"), *users = list (v, "users");
 +  drive_rows (v, drives, TRUE, _("Drives"), _("A drive you plug in is on your other devices too."));
 +  drive_rows (v, drives, FALSE, _("Not shared by themselves"), NULL);
-+  if (!users || !json_array_get_length (users)) return;
++  if (!users || !json_array_get_length (users))
++    {
++      kept_row (v);
++      return;
++    }
 +  card = cf_group (v, _("Devices that were let in"), _("Without access a device needs this computer’s password again."));
 +  for (guint i = 0; i < json_array_get_length (users); i++)
 +    {
 +      JsonObject *u = json_array_get_object_element (users, i);
 +      const char *kind = text (u, "kind");
-+      GtkWidget *button = cf_button (_("Remove Access"), "fill", TRUE);
 +      g_autoptr (GDateTime) since = g_date_time_new_from_unix_local (json_object_get_int_member_with_default (u, "since", 0));
 +      g_autofree char *day = since ? g_date_time_format (since, "%x") : g_strdup ("");
 +      g_autofree char *line = json_object_get_boolean_member_with_default (u, "using", FALSE) ? g_strdup (_("Using files here now"))
 +                                                                                              : g_strdup_printf (_("Since %s"), day);
-+      g_object_set_data_full (G_OBJECT (button), "device", g_strdup (text (u, "id")), g_free);
-+      cc_luma_view_bind_command (v, button, G_CALLBACK (remove_clicked));
 +      cf_row (card, cf_lead_icon (g_str_equal (kind, "phone") ? "smartphone" : g_str_equal (kind, "tv") ? "tv" : g_str_equal (kind, "tablet") ? "tablet" : "laptop"),
-+              text (u, "name"), line, button, FALSE);
++              text (u, "name"), line, action (v, _("Remove Access"), text (u, "id")), FALSE);
 +    }
++  if (json_array_get_length (users) > 1)
++    cf_row (card, cf_lead_icon ("shield"), _("All of them"), _("After you changed this computer’s password, for example"), action (v, _("Take Back All"), ""), FALSE);
++  kept_row (v);
 +}
 +
 +/* Sync's row to it; nothing without the service. */
