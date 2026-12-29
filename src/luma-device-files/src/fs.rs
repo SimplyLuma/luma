@@ -53,9 +53,22 @@ impl Tree {
     }
 }
 
-struct Open { src: Source, readers: Vec<Arc<Reader>>, expect: u64, write: bool, append: bool }
+/// Files that came with their neighbours, until somebody opens them. In order of arrival; 16 MB at most.
+#[derive(Default)]
+struct Smalls { have: HashMap<u64, (Attr, Bytes)>, order: std::collections::VecDeque<u64>, bytes: usize,
+                /// For each folder that is being read through: small files opened, when, and how far was asked ahead.
+                run: HashMap<u64, Run> }
+struct Run { opened: u32, at: Instant, next: usize, busy: bool }
+const SMALLS_KEPT: usize = 16 << 20;
+const SMALLS_AHEAD: usize = 4 << 20;
 
-pub struct Shared { link: Arc<Link>, tree: Mutex<Tree>, open: Mutex<HashMap<u64, Arc<Mutex<Open>>>>, dirs: Mutex<HashMap<u64, Arc<Vec<Entry>>>>, next: std::sync::atomic::AtomicU64,
+/// The last lists, and for watched folders every name in them: one that isn't there needn't be asked for.
+#[derive(Default)]
+struct Lists { last: std::collections::VecDeque<(u64, Arc<Vec<Entry>>)>, names: HashMap<u64, std::collections::HashSet<Vec<u8>>> }
+
+struct Open { small: Option<Bytes>, src: Source, readers: Vec<Arc<Reader>>, expect: u64, write: bool, append: bool }
+
+pub struct Shared { link: Arc<Link>, tree: Mutex<Tree>, open: Mutex<HashMap<u64, Arc<Mutex<Open>>>>, dirs: Mutex<HashMap<u64, Arc<Vec<Entry>>>>, lists: Mutex<Lists>, smalls: Mutex<Smalls>, next: std::sync::atomic::AtomicU64,
                     watched: std::sync::atomic::AtomicBool, uid: u32, gid: u32 }
 
 pub struct Fs { s: Arc<Shared>, rt: tokio::runtime::Handle }
@@ -64,7 +77,7 @@ impl Fs {
     pub fn new(link: Arc<Link>, rt: tokio::runtime::Handle) -> Fs {
         let mut t = Tree { next: 1, ..Default::default() };
         t.nodes.insert(1, Node { parent: 1, name: vec![], looked: 1, attr: None, was: None, cached: None, writer: None, writers: 0, size: None });
-        Fs { rt, s: Arc::new(Shared { link, tree: Mutex::new(t), open: Default::default(), dirs: Default::default(), next: 1.into(), watched: false.into(),
+        Fs { rt, s: Arc::new(Shared { link, tree: Mutex::new(t), open: Default::default(), dirs: Default::default(), lists: Default::default(), smalls: Default::default(), next: 1.into(), watched: false.into(),
              uid: rustix::process::getuid().as_raw(), gid: rustix::process::getgid().as_raw() }) }
     }
     pub fn shared(&self) -> Arc<Shared> { self.s.clone() }
@@ -83,6 +96,7 @@ pub async fn watch(s: Arc<Shared>, n: Notifier) {
                 match r {
                     Rsp::Ok => s.watched.store(true, Relaxed),
                     Rsp::Changed { dir, name } => {
+                        { let p = s.tree.lock().unwrap().find(&dir); if let Some(l) = p.and_then(|p| s.lists.lock().unwrap().names.get_mut(&p).map(|l| { l.insert(name.clone()); })) { let _ = l; } }
                         let hit = { let mut t = s.tree.lock().unwrap();
                                     t.find(&dir).map(|p| { let i = t.by.get(&(p, name.clone())).copied(); if let Some(n) = i.and_then(|i| t.nodes.get_mut(&i)) { if n.writers == 0 { n.attr = None; } } (p, i) }) };
                         if let Some((p, i)) = hit {
@@ -99,6 +113,7 @@ pub async fn watch(s: Arc<Shared>, n: Notifier) {
         };
         let _ = run.await;
         s.watched.store(false, Relaxed);
+        s.lists.lock().unwrap().names.clear();
     }
 }
 
@@ -125,6 +140,7 @@ impl Shared {
             let have = i.and_then(|i| { let n = t.nodes.get_mut(&i)?; let (mut a, at) = n.attr?; if at.elapsed() < ttl || n.size.is_some() { n.looked += 1; if let Some(s) = n.size { a.size = s; } Some((i, a)) } else { None } });
             (t.child(p, name), have) };
         if let Some(h) = have { return Ok(h); }
+        if self.watched.load(std::sync::atomic::Ordering::Relaxed) && self.lists.lock().unwrap().names.get(&p).is_some_and(|l| !l.contains(name.as_bytes())) { return Err(libc::ENOENT); }
         match self.link.stat(path).await {
             Ok(a) => Ok((self.tree.lock().unwrap().put(p, name.as_bytes(), a, true), a)),
             // The device is away, and an app wants to clear up what it made there: it has to find the name for that.
@@ -133,9 +149,66 @@ impl Shared {
             Err(e) => { if e == libc::ENOENT { self.tree.lock().unwrap().drop_name(p, name.as_bytes()); } Err(e) }
         }
     }
-    fn new_open(&self, src: Source, flags: i32) -> u64 {
+    /// A name that is there now, or may be.
+    fn named(&self, p: u64, name: &[u8]) { if let Some(l) = self.lists.lock().unwrap().names.get_mut(&p) { l.insert(name.to_vec()); } }
+    async fn list(&self, i: u64) -> Res<Arc<Vec<Entry>>> {
+        let path = self.tree.lock().unwrap().path(i);
+        let watched = self.watched.load(std::sync::atomic::Ordering::Relaxed);
+        if watched { self.lists.lock().unwrap().names.insert(i, Default::default()); } // what appears while the list is on its way
+        let l = Arc::new(self.link.list(path).await.inspect_err(|_| { self.lists.lock().unwrap().names.remove(&i); })?);
+        let mut k = self.lists.lock().unwrap();
+        k.last.retain(|(d, _)| *d != i);
+        if k.last.len() == 4 { k.last.pop_front(); }
+        k.last.push_back((i, l.clone()));
+        // The device watches the first 1,024 folders; a folder that is huge or one of many is asked about as before.
+        if watched && l.len() <= 20_000 && k.names.len() <= 256 { if let Some(n) = k.names.get_mut(&i) { n.extend(l.iter().map(|e| e.name.clone())); } } else { k.names.remove(&i); }
+        if let Some(r) = self.smalls.lock().unwrap().run.get_mut(&i) { r.next = 0; }
+        Ok(l)
+    }
+    /// A small file is opened for reading. Its content, if it came with its neighbours; and when a folder is read
+    /// through, the next ones are asked for in one go.
+    fn small(self: &Arc<Self>, i: u64, a: &Attr) -> Option<Bytes> {
+        if a.size == 0 || a.size > crate::proto::SMALL { return None; }
+        let (p, name) = { let t = self.tree.lock().unwrap(); let n = t.nodes.get(&i)?; (n.parent, n.name.clone()) };
+        let mut s = self.smalls.lock().unwrap();
+        let hit = s.have.remove(&i).inspect(|(_, b)| s.bytes -= b.len()).filter(|(h, _)| h.same(a)).map(|(_, b)| b);
+        if s.run.len() > 64 { s.run.retain(|_, r| r.at.elapsed() < Duration::from_secs(5)); }
+        let r = s.run.entry(p).or_insert(Run { opened: 0, at: Instant::now(), next: 0, busy: false });
+        if r.at.elapsed() > Duration::from_secs(5) { (r.opened, r.next) = (0, 0); }
+        (r.at, r.opened) = (Instant::now(), r.opened + 1);
+        let (go, from) = (r.opened >= 2 && !r.busy, r.next);
+        if !go || s.bytes > SMALLS_AHEAD / 2 { return hit; }
+        let list = self.lists.lock().unwrap().last.iter().find(|(d, _)| *d == p).map(|(_, l)| l.clone())?;
+        // In the order of the list, from the file opened now on: whoever reads all of it comes by every one.
+        let from = if from == 0 { list.iter().position(|e| e.name == name).map_or(0, |k| k + 1) } else { from };
+        let (mut next, mut bytes, mut names) = (from, 0, vec![]);
+        while let Some(e) = list.get(next % list.len().max(1)) {
+            if next >= from + list.len() || names.len() == crate::proto::SMALLS || bytes > SMALLS_AHEAD / 2 { break; }
+            next += 1;
+            if e.attr.kind == Kind::File && e.attr.size > 0 && e.attr.size <= crate::proto::SMALL && e.name != name { bytes += e.attr.size as usize; names.push(e.name.clone()); }
+        }
+        if names.is_empty() || from >= 2 * list.len() { return hit; }
+        if let Some(r) = s.run.get_mut(&p) { (r.next, r.busy) = (next, true); }
+        drop(s);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let dir = me.tree.lock().unwrap().path(p);
+            me.link.smalls(dir, names, |n, a, b| {
+                let i = { let mut t = me.tree.lock().unwrap(); if !t.nodes.contains_key(&p) { return; } match t.by.get(&(p, n.to_vec())) { Some(i) => *i, None => t.put(p, n, a, false) } };
+                let mut s = me.smalls.lock().unwrap();
+                s.bytes += b.len();
+                if let Some((_, o)) = s.have.insert(i, (a, b)) { s.bytes -= o.len(); }
+                s.order.push_back(i);
+                while s.bytes > SMALLS_KEPT || s.order.len() > 8192 { let Some(o) = s.order.pop_front() else { break }; if let Some((_, b)) = s.have.remove(&o) { s.bytes -= b.len(); } }
+            }).await;
+            if let Some(r) = me.smalls.lock().unwrap().run.get_mut(&p) { r.busy = false; }
+        });
+        hit
+    }
+    fn new_open(&self, src: Source, flags: i32) -> u64 { self.new_open_with(src, flags, None) }
+    fn new_open_with(&self, src: Source, flags: i32, small: Option<Bytes>) -> u64 {
         let fh = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.open.lock().unwrap().insert(fh, Arc::new(Mutex::new(Open { src, readers: vec![], expect: 0, write: flags & libc::O_ACCMODE != libc::O_RDONLY, append: flags & libc::O_APPEND != 0 })));
+        self.open.lock().unwrap().insert(fh, Arc::new(Mutex::new(Open { small, src, readers: vec![], expect: 0, write: flags & libc::O_ACCMODE != libc::O_RDONLY, append: flags & libc::O_APPEND != 0 })));
         fh
     }
     /// The save this file has under way, started when there is none.
@@ -239,11 +312,15 @@ impl Filesystem for Fs {
     fn mkdir(&mut self, r: &Request<'_>, p: u64, name: &OsStr, mode: u32, _u: u32, reply: ReplyEntry) {
         let name = name.to_owned();
         go!(self, r, s, { let path = s.tree.lock().unwrap().child(p, &name);
-            match s.link.change(Change::Mkdir { path, mode: mode as u16 & 0o777 }, None).await { Ok(Some(a)) => { let i = s.tree.lock().unwrap().put(p, name.as_bytes(), a, true); reply.entry(&TTL, &s.show(i, &a), 0) } Ok(None) => reply.error(libc::EIO), Err(e) => reply.error(e) } })
+            s.named(p, name.as_bytes());
+            match s.link.change(Change::Mkdir { path, mode: mode as u16 & 0o777 }, None).await { Ok(Some(a)) => { let i = s.tree.lock().unwrap().put(p, name.as_bytes(), a, true);
+                // Whoever makes a folder fills it: known as empty and watched, no name in it needs asking.
+                let me = s.clone(); tokio::spawn(async move { let _ = me.list(i).await; }); reply.entry(&TTL, &s.show(i, &a), 0) } Ok(None) => reply.error(libc::EIO), Err(e) => reply.error(e) } })
     }
     fn symlink(&mut self, r: &Request<'_>, p: u64, name: &OsStr, target: &std::path::Path, reply: ReplyEntry) {
         let (name, target) = (name.to_owned(), target.as_os_str().as_bytes().to_vec());
         go!(self, r, s, { let path = s.tree.lock().unwrap().child(p, &name);
+            s.named(p, name.as_bytes());
             match s.link.change(Change::Symlink { path, target }, None).await { Ok(Some(a)) => { let i = s.tree.lock().unwrap().put(p, name.as_bytes(), a, true); reply.entry(&TTL, &s.show(i, &a), 0) } Ok(None) => reply.error(libc::EIO), Err(e) => reply.error(e) } })
     }
     fn unlink(&mut self, r: &Request<'_>, p: u64, name: &OsStr, reply: ReplyEmpty) { self.remove(r, p, name, false, reply) }
@@ -255,6 +332,7 @@ impl Filesystem for Fs {
             let r = async {
                 let (i, was, from, to) = { let t = s.tree.lock().unwrap(); let i = t.by.get(&(p, name.as_bytes().to_vec())).copied(); (i, i.and_then(|i| t.nodes.get(&i)?.was), t.child(p, &name), t.child(np, &nname)) };
                 let was = match i { Some(i) => s.finish(i, false, true).await?.or(was), None => was }; // GLib renames a file it still holds open
+                s.named(np, nname.as_bytes());
                 let a = s.link.change(Change::Rename { from, to, keep: flags & libc::RENAME_NOREPLACE != 0 }, was).await?;
                 let mut t = s.tree.lock().unwrap();
                 t.drop_name(np, nname.as_bytes());
@@ -271,14 +349,16 @@ impl Filesystem for Fs {
         go!(self, r, s, {
             let r = async {
                 let write = flags & libc::O_ACCMODE != libc::O_RDONLY;
-                let a = { let (path, w) = { let t = s.tree.lock().unwrap(); (t.path(i), t.nodes.get(&i).is_some_and(|n| n.writer.is_some())) };
+                let (path, w) = { let t = s.tree.lock().unwrap(); (t.path(i), t.nodes.get(&i).is_some_and(|n| n.writer.is_some())) };
+                let a = {
                           // Looked at just now, or watched since: asking again would only cost a trip there and back.
                           let known = s.tree.lock().unwrap().nodes.get(&i).and_then(|n| n.attr).filter(|(_, at)| !write && at.elapsed() < s.ttl());
                           if w { s.stat(i).await? } else if let Some((a, _)) = known { a } else { let a = s.link.stat(path).await?; s.remember(i, a); a } };
                 let (path, keep) = { let mut t = s.tree.lock().unwrap(); let p = t.path(i); let n = t.nodes.get_mut(&i).ok_or(libc::ENOENT)?;
                     let keep = n.cached.is_some_and(|c| c.same(&a)); n.cached = Some(a); if write { n.writers += 1; } (p, keep) };
                 if write && flags & libc::O_TRUNC != 0 { let w = s.writer(i, true)?; w.add(What::Size(0), Bytes::new()).await?; if let Some(n) = s.tree.lock().unwrap().nodes.get_mut(&i) { n.size = Some(0); } }
-                Ok((s.new_open(Source { path, dev: a.dev, ino: a.ino, save: None }, flags), if keep && !write { consts::FOPEN_KEEP_CACHE } else { 0 }))
+                let small = if write || w { None } else { s.small(i, &a) };
+                Ok((s.new_open_with(Source { path, dev: a.dev, ino: a.ino, save: None }, flags, small), if keep && !write { consts::FOPEN_KEEP_CACHE } else { 0 }))
             }.await;
             match r { Ok((fh, f)) => reply.opened(fh, f), Err(e) => reply.error(e) }
         })
@@ -289,6 +369,7 @@ impl Filesystem for Fs {
             let r = async {
                 let path = s.tree.lock().unwrap().child(p, &name);
                 let save = rand::random();
+                s.named(p, name.as_bytes());
                 let a = s.link.change(Change::Create { path: path.clone(), mode: mode as u16 & 0o777, excl: flags & libc::O_EXCL != 0, save }, None).await?.ok_or(libc::EIO)?;
                 let i = { let mut t = s.tree.lock().unwrap(); let i = t.put(p, name.as_bytes(), a, true); let n = t.nodes.get_mut(&i).unwrap(); n.writers += 1; n.cached = None; i };
                 if a.size == 0 || flags & libc::O_TRUNC != 0 { s.writer_as(i, true, save)?; } else { s.link.let_go(save); }
@@ -309,6 +390,7 @@ impl Filesystem for Fs {
                     src.save = Some(w.id);
                     return read_once(&s.link, &src, off, len).await;
                 }
+                if let Some(b) = o.lock().unwrap().small.clone() { let from = (off as usize).min(b.len()); return Ok(b[from..(from + len).min(b.len())].to_vec()); }
                 let reader = { let mut o = o.lock().unwrap();
                     match o.readers.iter().position(|r| r.covers(off)) {
                         Some(k) => { let r = o.readers.remove(k); o.readers.push(r.clone()); Some(r) }
@@ -370,9 +452,8 @@ impl Filesystem for Fs {
     }
     fn opendir(&mut self, r: &Request<'_>, i: u64, _f: i32, reply: ReplyOpen) {
         go!(self, r, s, {
-            let path = s.tree.lock().unwrap().path(i);
-            match s.link.list(path).await {
-                Ok(l) => { let fh = s.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); s.dirs.lock().unwrap().insert(fh, Arc::new(l)); reply.opened(fh, 0) }
+            match s.list(i).await {
+                Ok(l) => { let fh = s.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); s.dirs.lock().unwrap().insert(fh, l); reply.opened(fh, 0) }
                 Err(e) => reply.error(e),
             }
         })

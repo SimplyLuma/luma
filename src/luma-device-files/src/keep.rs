@@ -50,6 +50,8 @@ fn new_id(name: &[u8]) -> String {
     }
     s
 }
+/// A move under way on a disk without hard links, one note for each path.
+fn moved(path: &[u8]) -> String { format!("moved_{:016x}", crate::save::sum(path)) }
 fn good_id(id: &str) -> bool { id.len() < 256 && !id.contains('/') && id.as_bytes().first().is_some_and(u8::is_ascii_hexdigit) }
 
 /// A copy that shares the blocks where the disk can; false when it can't and nothing was made.
@@ -158,8 +160,35 @@ impl Keep {
         point("replace: written down");
         match rfs::linkat(dir, name, &self.dir, id.as_str(), AtFlags::empty()) {
             Err(Errno::XDEV | Errno::MLINK) => copy_to(&rfs::openat(dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?, &self.dir, &id, a.mode).map(|_| false),
-            Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS) => rfs::renameat(dir, name, &self.dir, id.as_str()).map(|_| true),
+            // No hard links (FAT, exFAT): the old one leaves its place before the new one takes it. Written down first, on
+            // the disk, so that a power cut in between leaves nobody without the file.
+            Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS) => {
+                let t = rfs::openat(&self.dir, moved(path), OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?;
+                let l = Line { at: now(), device: String::new(), what: "replace".into(), path: path.to_vec(), id: id.clone() };
+                std::fs::File::from(t.try_clone().map_err(|_| Errno::IO)?).write_all(&serde_json::to_vec(&l).expect("plain data")).map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
+                rfs::fsync(&t)?;
+                rfs::fsync(&self.dir)?;
+                point("replace: move written down");
+                rfs::renameat(dir, name, &self.dir, id.as_str()).map(|_| true)
+            }
             r => r.map(|_| false),
+        }
+    }
+
+    /// The new file is in the place that `replaced` made free.
+    pub fn moved_on(&self, path: &[u8]) { let _ = rfs::unlinkat(&self.dir, moved(path), AtFlags::empty()); }
+    /// The power went between the two: the old file goes back, unless the new one is there.
+    pub fn put_back_moved(&self, jail: &jail::Jail) {
+        let Ok(d) = rfs::Dir::read_from(&self.dir) else { return };
+        let notes: Vec<String> = d.filter_map(|e| e.ok()?.file_name().to_str().ok().filter(|n| n.starts_with("moved_")).map(str::to_owned)).collect();
+        for n in notes {
+            let f = rfs::openat(&self.dir, n.as_str(), OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty());
+            if let Some(l) = f.ok().and_then(|f| serde_json::from_reader::<_, Line>(std::fs::File::from(f)).ok()) {
+                if let (Ok((dir, name)), true) = (jail.split(&l.path), good_id(&l.id)) {
+                    if jail::stat_at(&dir, name).is_err() && rfs::renameat_with(&self.dir, l.id.as_str(), &dir, name, rfs::RenameFlags::NOREPLACE).is_ok() { let _ = rfs::fsync(&dir); log::info!("a file whose place was free is back"); }
+                }
+            }
+            let _ = rfs::unlinkat(&self.dir, n.as_str(), AtFlags::empty());
         }
     }
 

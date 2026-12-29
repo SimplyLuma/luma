@@ -164,15 +164,20 @@ class Disk:
     """A real file system (ext4, XFS) on DISK, a loop device nobody else uses: its power goes off in the middle, and it
     is plugged in again. Mounted only in this container's own namespace, or the old one stays alive elsewhere."""
     dev, dir = os.environ.get("DISK"), "/tmp/disk"
+    # FAT, exFAT and Btrfs can't be switched off: IMAGE is the file behind DISK. A copy of it is what a power cut leaves;
+    # it is written back before the disk is mounted again.
+    image, copy, how = os.environ.get("IMAGE"), None, os.environ.get("MOUNT", "defaults")
     @classmethod
     def again(c):
         # A dead XFS answers nothing, not even "is this a folder?".
         if f" {c.dir} " not in open("/proc/mounts").read(): os.makedirs(c.dir, exist_ok=True)
         else: subprocess.run(["umount", c.dir], check=True)
-        subprocess.run(["mount", c.dev, c.dir], check=True)
+        if c.copy: subprocess.run(["dd", "if=" + c.copy, "of=" + c.dev, "bs=1M", "conv=fsync", "status=none"], check=True); c.copy = None
+        subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True)
         if "shutdown" in open("/proc/mounts").read().split(c.dir + " ")[1].split("\n")[0]: raise SystemExit("the old disk is still in use")
     @classmethod
     def pull(c):
+        if c.image: c.copy = c.image + ".cut"; subprocess.run(["cp", "--sparse=always", c.image, c.copy], check=True); return
         fd = os.open(c.dir, os.O_RDONLY); fcntl.ioctl(fd, 0x8004587D, struct.pack("I", 2)); os.close(fd)  # GOINGDOWN, nothing written down
 def one(name, how, at, keep=False):
     fn, want = SCEN[name]

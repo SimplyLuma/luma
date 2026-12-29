@@ -178,6 +178,23 @@ impl Link {
             match all.await { Ok(r) => return r, Err::<_, io::Error>(_) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(50)).await, Err(_) => return self.lost() }
         }
     }
+    /// Small files of `dir`, whole, given to `f` as they arrive. Best effort: what doesn't come is read the usual way.
+    pub async fn smalls(&self, dir: Path, names: Vec<Vec<u8>>, f: impl Fn(&[u8], Attr, Bytes)) {
+        let Ok(c) = self.conn_until(Instant::now() + LOOK).await else { return };
+        let _ = async {
+            let (mut tx, mut rx) = c.conn.open_bi().await.map_err(io::Error::other)?;
+            send(&mut tx, &Req::Smalls { dir, names: names.clone() }).await?;
+            let _ = tx.finish();
+            for n in &names {
+                match recv::<Rsp>(&mut rx).await? {
+                    Some(Rsp::Small(a)) if a.size <= SMALL => { let mut b = vec![0; a.size as usize]; rx.read_exact(&mut b).await.map_err(io::Error::other)?; f(n, a, b.into()); }
+                    Some(Rsp::Err(_)) => {}
+                    _ => return Err(io::Error::other("cut")),
+                }
+            }
+            Ok::<_, io::Error>(())
+        }.await;
+    }
     pub fn connected(&self) -> bool { self.conn.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.conn.close_reason().is_none())) }
 }
 
@@ -387,7 +404,9 @@ fn answer(q: &mut Queue, r: Rsp) {
 
 async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Queue>, Notify, Notify)>) -> Res<()> {
     let mut end = Instant::now() + link.patience;
+    let mut anew = true;
     loop {
+        let mut early = 0;
         // An app that has gone away with nothing left to answer: the other side needs to know, but nobody waits.
         { let q = st.0.lock().unwrap(); if q.closed && q.acked >= q.next { return Ok(()); } }
         let c = link.conn_until(end).await?;
@@ -398,8 +417,13 @@ async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Qu
                 // After the first finish it is an edit in place; that can start over only from there.
                 (from, fin, if q.fin == from { q.base } else { None }, whole && q.fin == 0) };
             send(&mut tx, &Req::Write { save: id, path: path.clone(), whole, base, from, fin }).await?;
+            // A new save has nothing to go on with there: its first bytes don't wait for the answer, a trip saved.
+            if from == 0 && std::mem::take(&mut anew) {
+                let some: Vec<_> = { let q = st.0.lock().unwrap(); let mut n = 0; q.ops.iter().take_while(|(_, d)| { n += d.len(); n <= 256 << 10 }).cloned().collect() };
+                for (op, data) in &some { let mut f = encode(op); f.extend_from_slice(data); tx.write_all(&f).await.map_err(io::Error::other)?; early = op.seq; }
+            }
             let first = recv::<Rsp>(&mut rx).await?.ok_or_else(|| io::Error::other("no answer"))?;
-            let mut sent = match &first { Rsp::Done { seq, .. } => *seq, Rsp::Err(libc::ENODEV) => { tokio::time::sleep(Duration::from_millis(500)).await; return Err(io::Error::other("its drive isn't plugged in")) } Rsp::Err(e) => return Ok(Err(*e)), _ => return Ok(Err(libc::EIO)) };
+            let mut sent = match &first { Rsp::Done { seq, .. } => (*seq).max(early), Rsp::Err(libc::ENODEV) => { tokio::time::sleep(Duration::from_millis(500)).await; return Err(io::Error::other("its drive isn't plugged in")) } Rsp::Err(e) => return Ok(Err(*e)), _ => return Ok(Err(libc::EIO)) };
             { // what the other side no longer has must still be here
                 let mut q = st.0.lock().unwrap();
                 if sent < from { return Ok(Err(libc::ESTALE)); }

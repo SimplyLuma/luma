@@ -152,6 +152,7 @@ impl Server {
                 self.forget(peer, |s| s.run != run || !open.contains(&s.id)).await;
                 send(&mut tx, &Rsp::Hello { v: VERSION, name: self.name.clone() }).await
             }
+            Req::Smalls { dir, names } => self.smalls(tx, dir, names).await,
             Req::Write { .. } => self.write(peer, tx, rx, req).await,
             Req::List { path } => self.list(tx, path, watch).await,
             Req::Events => events(tx, watch).await,
@@ -213,14 +214,14 @@ impl Server {
         Ok(match c {
             Change::Mkdir { path, mode } => {
                 let (v, path) = self.at(&path)?;
-                let (d, n) = v.jail.split(path)?;
+                let (d, n) = v.jail.split_to_change(path)?;
                 rfs::mkdirat(&d, n, Mode::from_raw_mode((mode & 0o777).into()))?;
                 v.dirty.store(true, Relaxed);
                 Rsp::Attr(jail::stat_at(&d, n)?)
             }
             Change::Symlink { path, target } => {
                 let (v, path) = self.at(&path)?;
-                let (d, n) = v.jail.split(path)?;
+                let (d, n) = v.jail.split_to_change(path)?;
                 rfs::symlinkat(OsStr::from_bytes(&target), &d, n)?;
                 v.dirty.store(true, Relaxed);
                 Rsp::Attr(jail::stat_at(&d, n)?)
@@ -228,13 +229,14 @@ impl Server {
             Change::Rename { from, to, keep } => {
                 let ((v, from), (w, to)) = (self.at(&from)?, self.at(&to)?);
                 if !Arc::ptr_eq(&v, &w) { return Err(Errno::XDEV); }
-                let ((fd, f), (td, t)) = (v.jail.split(from)?, v.jail.split(to)?);
+                let ((fd, f), (td, t)) = (v.jail.split_to_change(from)?, v.jail.split_to_change(to)?);
                 let a = jail::stat_at(&fd, f)?;
                 if keep { rfs::renameat_with(&fd, f, &td, t, RenameFlags::NOREPLACE)?; }
                 else {
                     let free = jail::stat_at(&td, t).is_ok_and(|b| b.id() != a.id()) && v.keep.replaced(peer, &td, t, to)?;
                     point("rename: old one kept");
                     if let Err(e) = rfs::renameat(&fd, f, &td, t) { if free { v.keep.restore(&v.root, &td, t, to); } return Err(e); }
+                    if free { rfs::fsync(&td)?; v.keep.moved_on(to); }
                 }
                 rfs::fsync(&td)?; // how most apps save: "done" is said once it survives a power cut
                 v.dirty.store(true, Relaxed);
@@ -242,7 +244,7 @@ impl Server {
             }
             Change::Remove { path, dir } => {
                 let (v, path) = self.at(&path)?;
-                let (d, n) = v.jail.split(path)?;
+                let (d, n) = v.jail.split_to_change(path)?;
                 let mine: Vec<_> = self.saves.lock().unwrap().iter().filter(|(k, _)| k.0 == peer).map(|(_, s)| s.clone()).collect();
                 for s in mine { let mut s = s.blocking_lock(); if Arc::ptr_eq(&s.vol, &v) && s.path == path && !dir { s.deleted(); } }
                 if dir { rfs::unlinkat(&d, n, AtFlags::REMOVEDIR)?; }
@@ -252,7 +254,7 @@ impl Server {
             }
             Change::Create { path, mode, excl, save } => {
                 let (v, path) = self.at(&path)?;
-                let (d, n) = v.jail.split(path)?;
+                let (d, n) = v.jail.split_to_change(path)?;
                 let new = jail::stat_at(&d, n).is_err();
                 if new { v.create(&d, n, mode)?; } else if excl { return Err(Errno::EXIST); }
                 let a = jail::stat_at(&d, n)?;
@@ -269,7 +271,7 @@ impl Server {
             }
             Change::Set { path, mode, size, mtime } => {
                 let (v, path) = self.at(&path)?;
-                let (d, n) = v.jail.split(path)?;
+                let (d, n) = v.jail.split_to_change(path)?;
                 let a = jail::stat_at(&d, n)?;
                 if a.kind == Kind::Link { return Ok(Rsp::Attr(a)); }
                 if let Some(m) = mode { match rfs::chmodat(&d, n, Mode::from_raw_mode((m & 0o777).into()), AtFlags::empty()) { Ok(()) | Err(Errno::PERM) => {} Err(e) => return Err(e) } } // FAT has none
@@ -333,9 +335,35 @@ impl Server {
         Ok(())
     }
 
+    async fn smalls(self: Arc<Self>, mut tx: SendStream, dir: Path, names: Vec<Vec<u8>>) -> io::Result<()> {
+        if names.len() > SMALLS { return send(&mut tx, &Rsp::Err(libc::EINVAL)).await; }
+        let (out, mut ready) = tokio::sync::mpsc::channel::<(Rsp, Vec<u8>)>(8);
+        let s = self.clone();
+        tokio::task::spawn_blocking(move || for n in names {
+            let one = || -> Result<(Attr, Vec<u8>), Errno> {
+                let path = if dir.is_empty() { n.clone() } else { [&dir[..], b"/", &n].concat() };
+                let (v, p) = s.at(&path)?;
+                let f = File::from(v.jail.open(p, OFlags::RDONLY)?);
+                let a = jail::stat_fd(&f)?;
+                if a.kind != Kind::File || a.size > SMALL { return Err(Errno::FBIG); }
+                let mut b = vec![0; a.size as usize];
+                f.read_exact_at(&mut b, 0).map_err(|_| Errno::IO)?;
+                // Written to meanwhile: the usual way sorts that out.
+                if !jail::stat_fd(&f)?.same(&a) { return Err(Errno::AGAIN); }
+                Ok((a, b))
+            };
+            if out.blocking_send(match one() { Ok((a, b)) => (Rsp::Small(a), b), Err(e) => (Rsp::Err(eno(e)), vec![]) }).is_err() { return; }
+        });
+        while let Some((r, b)) = ready.recv().await { send(&mut tx, &r).await?; if !b.is_empty() { tx.write_chunk(b.into()).await.map_err(io::Error::other)?; } }
+        let _ = tx.finish();
+        Ok(())
+    }
+
     fn file(&self, path: &[u8], id: (u64, u64)) -> Result<Arc<File>, Errno> {
+        // On FAT two files may have the same number: the path with it.
+        let key = if jail::loose(id.0) { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (path, id.1).hash(&mut h); (id.0, h.finish()) } else { id };
         let mut f = self.files.lock().unwrap();
-        if let Some(i) = f.iter().position(|(k, _)| *k == id) {
+        if let Some(i) = f.iter().position(|(k, _)| *k == key) {
             let e = f.remove(i).unwrap();
             f.push_back(e.clone());
             return Ok(e.1);
@@ -347,7 +375,7 @@ impl Server {
         if (a.dev, a.ino) != id { return Err(Errno::STALE); }
         let file = Arc::new(File::from(fd));
         if f.len() >= OPEN_FILES { f.pop_front(); }
-        f.push_back((id, file.clone()));
+        f.push_back((key, file.clone()));
         Ok(file)
     }
 

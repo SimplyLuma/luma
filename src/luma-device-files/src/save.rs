@@ -144,6 +144,7 @@ impl Volume {
     /// What an earlier run of this service left behind: saves that can go on, the rest cleaned up.
     pub fn recover(self: &Arc<Self>) -> Vec<Save> {
         let (mut out, mut keep) = (vec![], vec![]);
+        self.keep.put_back_moved(&self.jail);
         let Ok(d) = rfs::Dir::read_from(&self.saves) else { return out };
         let names: Vec<String> = d.filter_map(|e| e.ok()?.file_name().to_str().ok().map(str::to_owned)).filter(|n| !n.starts_with('.')).collect();
         for n in names.iter().filter(|n| n.ends_with(".save")) {
@@ -173,7 +174,7 @@ struct UndoHead { path: Path, attr: Attr }
 #[derive(Serialize, Deserialize)]
 struct UndoPiece { off: u64, len: u32, sum: u64 }
 
-fn sum(b: &[u8]) -> u64 { b.iter().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ *c as u64).wrapping_mul(0x100_0000_01b3)) }
+pub fn sum(b: &[u8]) -> u64 { b.iter().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ *c as u64).wrapping_mul(0x100_0000_01b3)) }
 fn frame<T: serde::de::DeserializeOwned>(f: &mut impl Read) -> Option<T> {
     let mut n = [0; 4];
     f.read_exact(&mut n).ok()?;
@@ -261,7 +262,7 @@ impl Save {
     /// `hold`: `path` is an empty file made for this save.
     #[allow(clippy::too_many_arguments)]
     pub fn begin(vol: &Arc<Volume>, peer: PeerKey, run: u64, id: u64, path: &Path, whole: bool, base: Option<Attr>, hold: Option<Attr>, from: u64) -> Result<Save, Errno> {
-        let (dir, name) = vol.jail.split(path)?;
+        let (dir, name) = vol.jail.split_to_change(path)?;
         let now = match jail::stat_at(&dir, name) { Ok(a) => Some(a), Err(Errno::NOENT) if whole => None, Err(e) => return Err(e) };
         if now.is_some_and(|a| a.kind != Kind::File) { return Err(Errno::ISDIR); }
         if from > 0 && (whole || now.zip(base).is_none_or(|(a, b)| !a.same(&b))) { return Err(Errno::STALE); }
@@ -274,7 +275,7 @@ impl Save {
             let mut beside = false;
             let mut fd = vol.room(4096, || make(false))?;
             if jail::stat_fd(&fd)?.dev != jail::stat_fd(&dir)?.dev { let _ = rfs::unlinkat(&vol.saves, &part_name(id, false), AtFlags::empty()); beside = true; fd = make(true)?; }
-            rfs::fchmod(&fd, Mode::from_raw_mode(mode.into()))?;
+            rfs::fchmod(&fd, Mode::from_raw_mode(mode.into())).or_else(|e| if e == Errno::PERM { Ok(()) } else { Err(e) })?; // FAT has none
             (fd, beside)
         } else { (rfs::openat(&dir, name, RW, Mode::empty())?, false) };
         let file = Arc::new(File::from(file));
@@ -430,6 +431,7 @@ impl Save {
             let r = v.room(0, || if free { rfs::renameat_with(from, &part, &self.dir, &name, RenameFlags::NOREPLACE).or_else(|e| if e == Errno::INVAL { rfs::renameat(from, &part, &self.dir, &name) } else { Err(e) }) }
                                  else { rfs::renameat(from, &part, &self.dir, &name) });
             if let Err(e) = r { if free { v.keep.restore(&v.root, &self.dir, &name, &self.path); } return Err(e); }
+            if free { rfs::fsync(&self.dir)?; v.keep.moved_on(&self.path); }
         } else if now.is_some_and(|a| a.kind == Kind::File && a.size == jail::stat_fd(&*self.file).map_or(0, |p| p.size)) && self.already(&name) {
             // The very same content: this save, finished before a power cut that lost only its note, or an equal copy.
             let _ = rfs::unlinkat(from, &part, AtFlags::empty());

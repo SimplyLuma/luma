@@ -11,6 +11,10 @@ pub const MAX_FRAME: usize = 256 * 1024;
 /// One piece of a file on the wire, and the most one write operation carries.
 pub const CHUNK: usize = 1 << 20;
 
+/// A file up to this size is sent whole with its neighbours when somebody reads through a folder.
+pub const SMALL: u64 = 64 * 1024;
+pub const SMALLS: usize = 256;
+
 pub type Path = Vec<u8>;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,8 @@ pub enum Req {
     Change { id: u64, again: bool, was: Option<(u64, u64)>, change: Change },
     /// Answered with `Attr` and then the bytes. The file must still be the one that was opened (dev, ino).
     Read { path: Path, dev: u64, ino: u64, save: Option<u64>, off: u64, len: u64 },
+    /// Small files of one folder, whole. For each name `Small` or `Err`, in the same order; the bytes follow a `Small`.
+    Smalls { dir: Path, names: Vec<Vec<u8>> },
     /// A save. `Op`s follow, each answered by `Done`. `whole`: the new content replaces the file only when it is
     /// complete. The same `save` on another stream goes on where the last one stopped. `base`: the file as it was when
     /// the save began. `from`: operations up to this one are no longer here. `fin`: the first `Finish` without an answer.
@@ -99,6 +105,8 @@ pub enum Rsp {
     /// Operations up to `seq` are in, those up to `safe` survive a power cut. `kept_as`: the file had been changed there meanwhile, so this save got its own name.
     Done { seq: u64, safe: u64, attr: Option<Attr>, kept_as: Option<Vec<u8>> },
     Changed { dir: Path, name: Vec<u8> },
+    /// `attr.size` bytes follow: the whole file, as it was at one moment.
+    Small(Attr),
 }
 
 pub fn bad(s: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, s) }
