@@ -336,6 +336,14 @@ class PinOwners(unittest.TestCase):
                                {'luma-hop': '1.luma.4', 'luma-hop-viewer': '1.luma.4'})
         self.assertEqual(both, text.replace('1.luma.4', '1.luma.5'))
 
+    def test_the_python_part_of_ibus_moves_with_it(self):
+        found = pr.packages(pr.Tree(ROOT, 'HEAD'))
+        text = 'ibus-1.5.34-4.luma.3.fc44.x86_64\nibus-libs-1.5.34-4.luma.3.fc44.x86_64\npython3-ibus-1.5.34-4.luma.3.fc44.x86_64\n'
+        out = pr.rewrite_pins(text, {'ibus': '4.luma.4%{?dist}'}, found, {'ibus': '4.luma.3'})
+        self.assertEqual(out, text.replace('luma.3', 'luma.4'))
+        pins = (ROOT / 'config/desktop/packages.txt').read_text().splitlines()
+        self.assertEqual(len({p.split('-1.5.34-', 1)[1].split('.fc44')[0] for p in pins if '-1.5.34-4.luma.' in p and 'ibus' in p}), 1)
+
     def test_a_plain_integer_release_is_counted(self):
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))
         name = 'luma-desktop-launcher-policy'
