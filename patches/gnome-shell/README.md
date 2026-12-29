@@ -1592,7 +1592,7 @@ uses files here (`org.projectluma.Files1`, luma-device-files), the lip says whic
 one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes
 a tab after six seconds. Nothing is drawn without the service, and the Shell
 never starts it.
-`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0076, which
+`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0079, which
 loads a background at the size the monitors can show. `background.js` waits for
 the image its `Meta.Background` uses (`load_image`) instead of loading the file
 through the cache; `layout.js` makes the background actors for changed monitors

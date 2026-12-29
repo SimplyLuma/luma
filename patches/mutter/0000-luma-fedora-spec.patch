@@ -82,7 +82,7 @@
 +Patch1072:     0073-monitor-config-manager-Restore-the-layout-saved-for-the-same-displays.patch
 +Patch1073:     0074-wayland-Find-the-window-under-a-fingers-compositor-drag.patch
 +Patch1074:     0075-clutter-blur-Do-without-a-blur-the-driver-has-no-framebuffer-for.patch
-+Patch1075:     0076-background-Load-images-at-the-size-the-monitors-need.patch
++Patch1078:     0079-background-Load-images-at-the-size-the-monitors-need.patch
  
  
  BuildRequires: cvt

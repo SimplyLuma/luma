@@ -2,7 +2,7 @@ From: Project Luma <builds@project-luma.local>
 Date: Tue, 29 Dec 2026 10:00:00 -0600
 Subject: [PATCH] luma: the wallpaper at the size of the screens
 
-Mutter loads a background at the size the monitors can show (Mutter 0076), so
+Mutter loads a background at the size the monitors can show (Mutter 0079), so
 the Shell asks the background itself for the image it waits for. Asking the
 image cache would have loaded the file a second time, in full.
 

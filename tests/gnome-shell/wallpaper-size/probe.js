@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The wallpaper is loaded at the size the monitors need (patches/mutter 0076,
+// The wallpaper is loaded at the size the monitors need (patches/mutter 0079,
 // patches/gnome-shell 0489), in a headless Shell. Writes $SIZE_OUT/size.txt,
 // one "ok" or "FAILED" line per check, and "done" last. run.sh starts it.
 import Gio from 'gi://Gio';
