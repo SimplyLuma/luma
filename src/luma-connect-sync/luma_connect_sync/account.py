@@ -876,12 +876,14 @@ class Account:
 
     def _accept_approval(self, pending: dict) -> None:
         """Only an approval that comes from a member and matches the code this device showed (review H1)."""
-        if self.bundle() is not None and self.bundle().epoch == self.state(fresh=False)["epoch"]:  # type: ignore[union-attr]
-            self.local.delete("join")
-            return
         envelope = self.hub.get("keys/envelope")
         ciphertext = unb64(envelope["ciphertext"])
         bundle = crypto.unwrap(ciphertext, self.keys().box, self.account, self.device, int(envelope["epoch"]))
+        # The key it has already. Not the epoch alone: an account set up anew (everything deleted, or a server that lost it)
+        # begins at 1 again, with another key.
+        if self.bundle() is not None and self.bundle().to_bytes() == bundle.to_bytes():  # type: ignore[union-attr]
+            self.local.delete("join")
+            return
         wrapper = envelope.get("wrapper")
         members = self.members(bundle)
         refused = SyncStateError("not_approved", "The approval didn't come from one of your devices. It was refused.")
@@ -893,6 +895,9 @@ class Account:
                              crypto.envelope_message(bundle.account, self.device, bundle.epoch, ciphertext)):
             raise refused
         self._keep(bundle)
+        # Which join this was, and this device's half of its code: whoever approved it signs what it knows to that
+        # half (files.py), so what this device is shown can be told from an older state.
+        self.local.put("joined", {"join": pending["id"], "by": wrapper, "nonce": pending["nonce"]})
         self.local.delete("join")
         try:
             self.members()          # counted now: the device that let this one in may be the next to go
@@ -949,7 +954,9 @@ class Account:
                 raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.") from None
             raise
         self._keep(bundle)
-        self.local.delete("join")
+        self.local.delete("joined")
+        self.local.put("joined_recovery", True)     # nobody could say what is newest (files.py)
+        self.local.delete("join")     # the words are not kept here (review H3, M6)
 
     def come_back(self, before) -> bool:
         """The same account signed in again on this computer: Sync goes on without asking for anything.
@@ -1120,6 +1127,7 @@ class Account:
             "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, row["device"], bundle.epoch, envelope))),
             "statement": b64(crypto.canonical(statement)),
             "statement_signature": b64(keys.sign.sign(crypto.statement_bytes(statement)))})
+        self.local.put("approved", [*self.local.get("approved", []), {"join": join_id, "device": row["device"], "nonce": row["device_nonce"]}][-20:])
         self._members_moved()
 
     def deny(self, join_id: str) -> None:

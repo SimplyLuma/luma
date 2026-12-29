@@ -194,11 +194,15 @@ class ComeBack(Base):
 
     def service(self, device):
         """The calls Settings makes, over this device's Sync."""
+        from luma_connect_sync.sync import Sync
         from luma_connect_sync.service import Service
         sync = types.SimpleNamespace(account=device.account, local=device.local, exclusive=contextlib.nullcontext, emit=lambda *_a: None)
-        service = types.SimpleNamespace(sync=sync, new_key=None, wake=threading.Event(), _require=lambda *_a: None)
-        for name in ("_new_words", "m_ReplaceRecoveryKey", "m_AcknowledgeRecoveryKey", "m_RemoveDevice"):
+        service = types.SimpleNamespace(sync=sync, new_key=None, key_shown={}, _which=Service._which, _shown_again=Service._shown_again, wake=threading.Event(), _require=lambda *_a: None)
+        for name in ("_new_words", "m_ReplaceRecoveryKey", "m_AcknowledgeRecoveryKey", "m_RemoveDevice", "m_RecoveryKeySaved", "m_RevealRecoveryKey"):
             setattr(service, name, getattr(Service, name).__get__(service))
+        for name in ("key_is_kept", "recovery_key_saved", "_key_id"):
+            setattr(sync, name, getattr(Sync, name).__get__(sync))
+        sync.owed = lambda: Sync.recovery_owed(sync)
         return service
 
     def test_settings_shows_the_words_before_they_count(self) -> None:
@@ -228,6 +232,43 @@ class ComeBack(Base):
         fresh.account.join_with_recovery(shown)
         self.assertEqual(fresh.account.refresh(), "member")
 
+    def test_done_counts_only_for_the_words_that_window_showed(self) -> None:
+        """Settings and Luma Connect both have a sheet with words open: the person may have written down either."""
+        a = self.on("Desktop")
+        service = self.service(a)
+        old = service.m_ReplaceRecoveryKey("settings").unpack()[0]
+        new = service.m_ReplaceRecoveryKey("connect").unpack()[0]
+        for refused in (lambda: service.m_AcknowledgeRecoveryKey("settings"), lambda: service.m_RecoveryKeySaved("connect", old),
+                        lambda: service.m_AcknowledgeRecoveryKey("somebody")):
+            with self.assertRaises(SyncStateError) as error:
+                refused()
+            self.assertEqual(error.exception.code, "shown_again")
+        self.assertEqual(a.account.recovery_words(), self.words, "nothing changed")
+        service.m_RecoveryKeySaved("connect", new)
+        self.assertEqual(a.account.recovery_words(), new)
+        with self.assertRaises(SyncStateError):
+            service.m_AcknowledgeRecoveryKey("settings")        # its words are on a paper that opens nothing
+        self.assertEqual(a.account.recovery_words(), new)
+        self.assertEqual(service.m_RevealRecoveryKey("settings").unpack()[0], new)
+        service.m_AcknowledgeRecoveryKey("settings")
+
+    def test_later_means_new_words_later(self) -> None:
+        """TurnOn, "Later", then "Save key…": the first words end once the new ones are kept, so a program that turned Sync on
+        before the person did, and kept them, has nothing. Until then the first ones work: somebody may have written them down."""
+        a = self.on("Desktop")
+        luma = self.service(a)
+        a.local.put("recovery_made", luma.sync._key_id())
+        self.assertTrue(luma.sync.owed())
+        words, _said = luma.m_ReplaceRecoveryKey("s").unpack()
+        self.assertTrue(luma.sync.owed(), "only shown")
+        with self.assertRaises(SyncStateError):
+            luma.m_RecoveryKeySaved("s", words[:23] + ["zoo"])
+        luma.m_RecoveryKeySaved("s", words)
+        self.assertEqual(a.account.recovery_words(), words)
+        self.assertFalse(luma.sync.owed())
+        with self.assertRaises(SyncStateError):
+            self.device("Thief").account.join_with_recovery(self.words)
+
     def test_a_lost_device_ends_the_old_words_at_once(self) -> None:
         a, b, c = self.on("Desktop"), self.device("Laptop"), self.device("Phone")
         self.joined(a, b)
@@ -246,6 +287,29 @@ class ComeBack(Base):
         settings.m_AcknowledgeRecoveryKey("s")
         self.assertIsNone(b.local.get("recovery_replaced"))
         self.assertEqual(b.account.recovery_words(), shown)
+
+    def test_lost_while_other_words_are_on_screen(self) -> None:
+        """Luma Connect shows words nobody has kept yet, then Settings says a device is lost: only what Settings shows counts."""
+        a, b = self.on("Desktop"), self.device("Laptop")
+        self.joined(a, b)
+        service = self.service(a)
+        a.local.put("recovery_made", service.sync._key_id())
+        self.assertTrue(service.sync.owed())
+        waiting = service.m_ReplaceRecoveryKey("connect").unpack()[0]
+        shown = service.m_RemoveDevice("settings", b.hub.device, True).unpack()[0]
+        for refused in (lambda: service.m_AcknowledgeRecoveryKey("connect"), lambda: service.m_RecoveryKeySaved("connect", waiting),
+                        lambda: service.m_RecoveryKeySaved("connect", self.words)):
+            with self.assertRaises(SyncStateError):
+                refused()
+        self.assertIsNotNone(a.local.get("recovery_replaced"), "still asked for")
+        self.assertEqual(a.account.recovery_words(), shown)
+        service.m_AcknowledgeRecoveryKey("settings")
+        self.assertIsNone(a.local.get("recovery_replaced"))
+        self.assertFalse(service.sync.owed())
+        self.assertEqual(a.account.recovery_words(), shown)
+        for words in (waiting, self.words):
+            with self.assertRaises(SyncStateError):
+                self.device("Thief").account.join_with_recovery(words)
 
     def test_lost_and_the_answer_was_lost_too(self) -> None:
         """The device is gone from the Hub, but the new key didn't get through: the next look makes it."""

@@ -4,6 +4,7 @@ turn on, join by code with the approval card's signals, the recovery key
 behind polkit, and the state, device and app lists the UI reads."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -170,6 +171,33 @@ class ServiceTests(unittest.TestCase):
             time.sleep(0.3)
         self.assertEqual((state.get("attention") or {}).get("reason"), "not_enabled", state)
 
+    def test_one_button_turns_sync_on(self) -> None:
+        """A new account: Sync works after one call, and the key is owed until its words come back. Asked again: nothing to
+        do, and no words. The account's second device: another one is asked."""
+        a, _a_id = self.device("Desktop")
+        self.fake.admitted = {"someone-else"}
+        with self.assertRaises(GLib.Error) as refused:
+            self.call(a, "TurnOn")
+        self.assertIn("NotEnabled", refused.exception.message)
+        self.fake.admitted = None
+        first = json.loads(self.call(a, "TurnOn", None, "(s)")[0])
+        self.assertEqual((first["next"], len(first["words"])), ("key", 24))
+        state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertTrue(state["member"] and state["enabled"], state)
+        self.assertEqual((state["recovery"]["saved_at"], state["recovery"]["owed"]), (None, True))
+        self.assertEqual(json.loads(self.call(a, "TurnOn", None, "(s)")[0]), {"next": "done"})
+        with self.assertRaises(GLib.Error) as wrong:
+            self.call(a, "RecoveryKeySaved", GLib.Variant("(as)", (first["words"][:23] + ["zoo zoo"],)))
+        self.assertIn("CheckFailed", wrong.exception.message)
+        self.call(a, "RecoveryKeySaved", GLib.Variant("(as)", (first["words"],)))
+        state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertTrue(state["recovery"]["saved_at"])
+        self.assertFalse(state["recovery"]["owed"])
+        b, _b_id = self.device("Laptop")
+        second = json.loads(self.call(b, "TurnOn", None, "(s)")[0])
+        self.assertEqual((second["next"], "words" in second), ("join", False))
+        self.assertEqual(json.loads(self.call(b, "GetState", None, "(s)")[0])["state"], "joining")
+
     def test_a_device_that_joins_sees_the_others_online_during_its_first_cycle(self) -> None:
         """The A16, 6 Dec: Sync and Hop turned on, and Devices showed every device offline, with no Hop, until a
         restart. The others' offers were sealed before it joined (renewed every five minutes, and not kept at all
@@ -198,6 +226,7 @@ class ServiceTests(unittest.TestCase):
             time.sleep(0.2)
         self.approve_directly("Desktop", requests[0]["id"], view["code"])
         self.assertEqual(json.loads(self.call(b, "ConfirmJoin", GLib.Variant("(b)", (True,)), "(s)")[0])["state"], "approved")
+        self.assertEqual(json.loads(self.call(b, "GetState", None, "(s)")[0])["settings_join"], {"state": "done", "choice": "account"})     # its page said so: no wait
         joined = time.monotonic()
         self.call(b, "SyncNow")                         # its first cycle starts, and sleeps in the apps pass
 
@@ -382,6 +411,37 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(GLib.Error) as refused:
                 records(a, "Put", zone, json.dumps([{"name": "x", "value": 1, "base": 0}]))
             self.assertIn("UnknownZone", refused.exception.message, zone)
+
+        # Files (ConnectSync1.Files): one photo, sealed in the service, whole again on the other device.
+        def files(connection, method, signature, *args):
+            reply = connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1.Files",
+                                         method, GLib.Variant(signature, args), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 60000, None)
+            return json.loads(reply.unpack()[0])
+        heard = []
+        b.signal_subscribe(None, "org.projectluma.ConnectSync1.Files", "FilesChanged", "/org/projectluma/ConnectSync1", None,
+                           Gio.DBusSignalFlags.NONE, lambda *args: heard.append(args[5].unpack()))
+        data = b"\xff\xd8\xff luma-files-canary" + os.urandom(50000)
+        photo, sha = Path(self.root) / "photo.jpg", hashlib.sha256(data).hexdigest()
+        photo.write_bytes(data)
+        self.assertTrue(files(a, "FilesState", "(s)", "photos-files")["move"]["closed"], "nothing readable was ever here")
+        self.assertTrue(files(a, "FilesStore", "(ss)", "photos-files", json.dumps({"sha256": sha, "path": str(photo), "name": "Rimini.jpg"}))["stored"])
+        files(b, "FilesState", "(s)", "photos-files")
+        self.assertEqual([item["name"] for item in files(b, "FilesList", "(sx)", "photos-files", -1)["items"]], ["Rimini.jpg"])
+        self.call(b, "SyncNow")
+        deadline = time.monotonic() + 30
+        while not heard and time.monotonic() < deadline:
+            context.iteration(False) or time.sleep(0.05)
+        self.assertEqual(heard[:1], [("photos-files",)], "Photos' worker is told that another device changed something")
+        there = Path(self.root) / "there.jpg"
+        self.assertTrue(files(b, "FilesLoad", "(sss)", "photos-files", sha, str(there))["loaded"])
+        self.assertEqual(there.read_bytes(), data)
+        self.assertNotIn(b"luma-files-canary", self.fake.everything())
+        with self.assertRaises(GLib.Error) as refused:
+            files(b, "FilesLoad", "(sss)", "photos-files", sha, "photo.jpg")
+        self.assertIn("Invalid", refused.exception.message, "only a whole path")
+        with self.assertRaises(GLib.Error) as refused:
+            files(a, "FilesStore", "(ss)", "photos-library", json.dumps({"sha256": sha, "path": str(photo)}))
+        self.assertIn("UnknownZone", refused.exception.message)
 
     def test_only_the_shell_and_settings_take_keys(self) -> None:
         """Another host program in the person's own session reads the state but never reaches a key or a join code."""

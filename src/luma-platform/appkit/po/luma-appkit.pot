@@ -1,0 +1,85 @@
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-appkit\n"
+"Report-Msgid-Bugs-To: \n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: luma_appkit/off_here.py:34
+msgid "These notes are only on this computer."
+msgstr ""
+
+#: luma_appkit/off_here.py:34
+msgid "These notes are only on this phone."
+msgstr ""
+
+#: luma_appkit/off_here.py:35
+msgid "These notes are only on this device."
+msgstr ""
+
+#: luma_appkit/off_here.py:36
+msgid "These contacts are only on this computer."
+msgstr ""
+
+#: luma_appkit/off_here.py:36
+msgid "These contacts are only on this phone."
+msgstr ""
+
+#: luma_appkit/off_here.py:37
+msgid "These contacts are only on this device."
+msgstr ""
+
+#: luma_appkit/off_here.py:38
+msgid "This calendar is only on this computer."
+msgstr ""
+
+#: luma_appkit/off_here.py:38
+msgid "This calendar is only on this phone."
+msgstr ""
+
+#: luma_appkit/off_here.py:39
+msgid "This calendar is only on this device."
+msgstr ""
+
+#: luma_appkit/off_here.py:41
+msgid "Photos stay on this computer until they’re encrypted."
+msgstr ""
+
+#: luma_appkit/off_here.py:41
+msgid "Photos stay on this phone until they’re encrypted."
+msgstr ""
+
+#: luma_appkit/off_here.py:42
+msgid "Photos stay on this device until they’re encrypted."
+msgstr ""
+
+#: luma_appkit/off_here.py:43
+msgid "These photos are only on this computer."
+msgstr ""
+
+#: luma_appkit/off_here.py:43
+msgid "These photos are only on this phone."
+msgstr ""
+
+#: luma_appkit/off_here.py:44
+msgid "These photos are only on this device."
+msgstr ""
+
+#: luma_appkit/off_here.py:46
+msgid "Close"
+msgstr ""
+
+#: luma_appkit/off_here.py:46
+msgid "Turn On"
+msgstr ""
+
+#: luma_appkit/off_here.py:46
+msgid "Turn On Anyway"
+msgstr ""

@@ -21,13 +21,14 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, camera, clipboard, crypto, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
-from .crypto import CryptoError
+from .crypto import CryptoError, b64
 from .engine import Engine, LocalState, state_directory
 from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
+from .room import amount, is_full
 from .settings_choice import Choices
 
 log = logging.getLogger("luma-connect-sync")
@@ -40,6 +41,7 @@ DEFAULT_OFF = {"wallpaper"}
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
 DEFAULT_OFF_BY_CLASS = {"tv": {"passwords"}}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
+TIDY, TIDY_FULL = 86400, 4 * 3600     # how often earlier app data on the Hub is freed (room.py)
 NOT_YET_RECHECK = 12 * 3600
 # An app waiting for an update before newer data applies asks Depot to look at most this often.
 UPDATE_ASK_SECONDS = 6 * 3600
@@ -427,7 +429,7 @@ class Sync:
             return False
         if self.apps_cycle is not None and self.apps_cycle.has_work():
             return False
-        if self.waiting_and_quiet():
+        if self.waiting_and_quiet() or self._room_due():
             return False
         if self.local.get("empty:passwords") or self.local.get("empty:wifi"):
             return False                    # a store that listed nothing after a switch is asked again (device_data.unanswered)
@@ -510,7 +512,7 @@ class Sync:
                 before = self.owners.settled()
                 self.owners.settle()
                 self._count_held(again=not before)
-            self.engine.listing_fresh = True
+            self.engine.listing_fresh, self._had_no_room = True, False
             listing = self._listed()
             if only_app is None and remote_seq is not None and self._only_light_zones_changed():
                 # Another device's Continue session or settings moved the sequence (a Continue snapshot goes out on
@@ -521,31 +523,28 @@ class Sync:
                 if only_app is None:
                     self.reseal_offers()            # before the apps pass, which can take minutes on a new device
                 self._joins()
+                # App data is what fills the account. A part without room there (room.py) doesn't stop the next. The order
+                # stays: whose the sign-ins are is settled with the app data, before the passwords pass.
                 if settings["categories"]["apps"] and not only_app:
-                    self.sync_apps()
+                    self._as_there_is_room(self.sync_apps)
                 if settings["categories"]["app_data"]:
-                    self.sync_appdata(only_app)
+                    self._as_there_is_room(self.sync_appdata, only_app)
                 if not only_app and self._setting_categories():
-                    self.sync_settings()
+                    self._as_there_is_room(self.sync_settings)
                 for name, part in self._parts() if not only_app else ():
-                    self._run_part(name, part)
+                    self._as_there_is_room(self._run_part, name, part)
                 if only_app is None:
-                    self._cameras()
-                    self.sessions.refresh()
-                    self.sessions.publish()
-                    if self.sessions.take_arrived():
-                        self.emit("ContinueOfferChanged")
+                    self._as_there_is_room(self._cameras)
+                    self._as_there_is_room(self._continue)
                     if self.clipboard_on():
                         self.clipboard.tidy()
-                    self._publish_profile()
+                    self._as_there_is_room(self._publish_profile)
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()
-                    self.apps_cycle.run()
+                    self._as_there_is_room(self.apps_cycle.run)
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
-                if error.code == "quota":
-                    return self._record("attention", "New changes stay on this device until there's room.", code="quota")
                 if error.code == "rekey_pending":
                     return self._record("syncing", "Replacing keys after a device was removed.")
                 if error.status == 429:
@@ -561,13 +560,80 @@ class Sync:
                     self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed)
                 self.local.put("cycle_seq", seq_at_start if whole else None)
                 self.local.put("cycle_local", self.local_fingerprint())
+                if not self._had_no_room:
+                    self.engine.room.settled()
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
+            if only_app is None:
+                self._answer_joins()
+                self._tidy()
             requests = self.hub.requests - requests_at_start
             if requests > 40:
                 log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
+
+    _had_no_room = False
+
+    def _as_there_is_room(self, part, *args) -> None:
+        """One part of the cycle. The Hub without room for it ends this part, not the rest."""
+        try:
+            part(*args)
+        except HubError as error:
+            if not is_full(error):
+                raise
+            self._no_room(error)
+
+    def _no_room(self, error: HubError) -> None:
+        self._had_no_room = True
+        self.engine.room.refused(error)
+
+    def _continue(self) -> None:
+        self.sessions.refresh()
+        try:
+            self.sessions.publish()
+        finally:
+            if self.sessions.take_arrived():
+                self.emit("ContinueOfferChanged")
+
+    def _room_due(self) -> bool:
+        room = getattr(getattr(self, "engine", None), "room", None)
+        return room is not None and (room.due() or self.account.activated() and self._tidy_due(room))
+
+    def _tidy_due(self, room) -> bool:
+        return time.time() - self.local.get("tidied", 0) >= (TIDY_FULL if room.note() else TIDY)
+
+    def _answer_joins(self) -> None:
+        """The device approved here waits for this before it deletes any photo in the account (files.py)."""
+        if not self.local.get("approved"):
+            return
+        from .files import Files
+        try:
+            (vars(self).get("files") or vars(self).setdefault("files", Files(self))).answer_joins()
+        except Offline:
+            raise
+        except (HubError, SyncStateError, CryptoError) as error:
+            log.info("The new device is told another time what is here: %s", error)
+
+    def _tidy(self) -> None:
+        """Once a day, and every few hours while there is no room: earlier states nothing names any more go (room.py)."""
+        room = self.engine.room
+        if not self._tidy_due(room):
+            return
+        self.local.put("tidied", int(time.time()))
+        if not self.settings()["categories"]["app_data"] or _held(self, "app_data"):
+            return
+        for app, target in sorted(appdata.targets(self.hub.device).items()):
+            if not target.syncs or not self.appdata.enabled(app):
+                continue
+            try:
+                room.tidy(self.appdata, target)
+            except Offline:
+                raise
+            except (HubError, appdata.SnapshotAborted, CryptoError, ValueError, KeyError, TypeError) as error:
+                if isinstance(error, HubError) and error.status == 429:
+                    raise
+                log.info("%s: earlier states are freed another time: %s", app, error)
 
     def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
         self._peers_changed(listing)
@@ -600,14 +666,14 @@ class Sync:
             told = getattr(self, "_signalled", None)
             told = told if told is not None else (self._listing or {})
             now = dict(told)
-            for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
-                                 (nearby.ZONE, "NearbyPeersChanged")):
+            for zone, signal, *said in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"), (nearby.ZONE, "NearbyPeersChanged"),
+                                        ("photos-library", "FilesChanged", "photos-files"), ("photos-files", "FilesChanged", "photos-files")):
                 zone_id = self.engine.zone_id(zone)
                 seq, was = listing.get(zone_id), told.get(zone_id)
                 if isinstance(seq, int) and isinstance(was, int) and seq < was:
                     continue                # a cycle's listing from before the long-poll's: nothing new
                 if seq != was:
-                    self.emit(signal)
+                    self.emit(signal, *said)
                 now[zone_id] = seq
             self._signalled = now
 
@@ -1062,6 +1128,10 @@ class Sync:
                 log.info("%s: %s; trying again at the next quiet point", app, error)
                 continue
             except HubError as error:
+                if is_full(error):
+                    self.appdata.no_room(target, error)
+                    self._no_room(error)
+                    continue
                 if error.status == 404:         # a piece the Hub doesn't have: this app's trouble alone
                     log.warning("%s: the account hasn't all of its state: %s", app, error)
                     failed[app] = target.name or app
@@ -1182,6 +1252,13 @@ class Sync:
         return {"id": record["id"], "at": record["at"], "from": record.get("from"), "from_name": name,
                 "categories": record.get("categories", []), "headline": headline(record, name),
                 "keys": [change["name"] for change in record.get("changes", [])]}
+
+    def take_account_settings(self) -> None:
+        """This device joined on a page that says that the person's settings follow them: the account's look at once, not
+        after CHOICE_SECONDS of a question nobody shows. The notification of the first pass has Undo."""
+        choices = self.system_settings.choices
+        if not choices.join_state():
+            choices.answer("account")
 
     def set_join_choice(self, choice: str) -> None:
         """The answer to the one question at join: "account" (use the account's look) or "device" (keep this one's)."""
@@ -1353,6 +1430,78 @@ class Sync:
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         return {"set_up": bool(hub.get("epoch")), "member": bool(mine and mine.get("state") == "member")}
 
+    def turn_on(self) -> dict:
+        """One button for whoever is signed in (Luma Connect's sheet, an app that says Sync is off): what is left to do here.
+
+        next: "done" | "key" (this device set the account's Sync up now: words is its recovery key, given only this once;
+        Sync works already, recovery.saved_at stays empty until RecoveryKeySaved) | "join" (the account has Sync: another
+        device is asked, or the recovery key; the code is compared in Settings). Safe to repeat."""
+        self.set_setting(enabled=True)
+        hub = self.account.state()
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        if mine and mine.get("state") == "member" and self.account.bundle() is not None:
+            self.account.activate()
+            return {"next": "done"}
+        if not hub.get("epoch"):
+            setup = self.account.begin_setup()
+            try:
+                self.account.setup(setup.entropy)
+                self.local.put("recovery_made", self._key_id())     # nobody has it yet (recovery_owed)
+                self.local.put("recovery_later", True)              # photos the server can read aren't locked before it is kept
+                self._starts_as("syncing")
+                return {"next": "key", "words": setup.words}
+            except SyncStateError as error:
+                if error.code != "already_set_up":          # another device of the account was quicker: join it
+                    raise
+        view = self.account.request_join()
+        self._starts_as("pending")
+        return {"next": "join", "state": view.state, "approvers": view.approvers}
+
+    def _starts_as(self, state: str) -> None:
+        """GetState right after turning Sync on, before the first cycle has ended, no longer says that it's off."""
+        self.account.state()
+        self.local.put("last", {**self.local.get("last", {}), "state": state, "detail": "", "code": None})
+
+    def recovery_key_saved(self, words: list[str]) -> None:
+        """The person has the key: whoever says so says the words too."""
+        if crypto.normalise_words(" ".join(words)) != self.account.recovery_words():
+            raise SyncStateError("check_failed", "Those words don't match your recovery key.")
+        self.key_is_kept()
+
+    def key_is_kept(self) -> None:
+        self.local.put("recovery_saved_at", int(time.time()))
+        self.local.put("recovery_kept", self._key_id())
+        self.local.delete("recovery_replaced")
+        self.local.delete("recovery_later")
+        self.emit("StateChanged")
+
+    def _key_id(self) -> str:
+        """Which recovery key the account has, without the key: the first half of its public part."""
+        bundle = self.account.bundle()
+        return b64(bundle.recovery_auth_pub)[:22] if bundle is not None else ""
+
+    def recovery_owed(self) -> bool:
+        """Sync was turned on with "Later" for the recovery key, and nobody has said since that they have it, on any device
+        of the account: each device's own record says which key it made and which one was kept there. What a device that is
+        gone said is remembered here. An account whose record says nothing (older than this) owes nothing."""
+        try:
+            if getattr(self, "engine", None):
+                self.account.bundle_to_show()       # remembers for a while that they can't be opened, so nothing waits again and again
+            said = [entry.get("recovery") or {} for entry in profile.read_all(self, fetch=False).values()] if getattr(self, "engine", None) else []
+        except KeystoreError:
+            return False                    # this device's keys can't be opened: the state says that, and it comes first
+        if not self.local.get("recovery_made") and not any(one.get("made") for one in said):
+            return False                    # nobody chose Later: no look into the keystore for that
+        try:
+            key = Sync._key_id(self)
+        except KeystoreError:
+            return False
+        if not key or key == self.local.get("recovery_kept") or any(key == one.get("kept") for one in said):
+            return False
+        if key != self.local.get("recovery_made") and any(key == one.get("made") for one in said):
+            self.local.put("recovery_made", key)
+        return key == self.local.get("recovery_made")
+
     def state(self) -> dict:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
@@ -1382,8 +1531,9 @@ class Sync:
             attention = recovery_notice(replaced)
         elif last.get("code") in {"keys_unreadable", "not_enabled"}:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
-        elif last.get("code") == "quota":
-            attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
+        full = Sync._full(self, usage) if not attention else {}
+        if full.get("reason") == "quota":
+            attention = full
         failed = Sync._apps_failed(self)
         if failed and not attention:
             others = f" and {len(failed) - 1} more app{'s' if len(failed) > 2 else ''}" if failed[1:] else ""
@@ -1395,6 +1545,8 @@ class Sync:
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
         shown = {"up_to_date": "up_to_date", "paused": "paused", "offline": "paused", "syncing": "syncing", "new": "off",
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
+        if full.get("reason") == "server_full" and not attention and shown in {"up_to_date", "syncing"}:
+            shown, last["detail"] = "paused", full["detail"]        # nothing for the person to do: waiting, not a problem
         if attention and shown == "up_to_date":
             shown = "attention"
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
@@ -1404,14 +1556,17 @@ class Sync:
         if asked in {"denied", "expired", "tampered"} and shown == "joining":
             shown = "off"                       # nobody waits for an answer any more: turning Sync on asks again
         # Why Sync is waiting, for a line in the Shell: the Hub paused this device ("Sync paused until 14:29."), or offline.
-        reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else None
+        reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else \
+            "server_full" if shown == "paused" and full.get("reason") == "server_full" else None
         return {"state": shown, "detail": last.get("detail", ""), "reason": reason, "attention": attention, "last_sync": last.get("last_sync"),
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked" and not asked,
                 "join": asked or None,
                 "device_name": self.hub.registration.name,
                 # due: a device that is gone knew the recovery key ("removed" here by the person, or "left"). It still works.
-                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why")},
+                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why"),
+                             "owed": bool(mine and mine.get("state") == "member") and not asked and Sync.recovery_owed(self)},
+                "photos_locked": bool(self.local.get("files:photos-files:sealed")),        # nothing readable of a photo is left on the Hub
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
                 **_whose(getattr(self, "owners", None)),
@@ -1421,6 +1576,30 @@ class Sync:
                 # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
                 "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
                 "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
+
+    def _full(self, usage: dict) -> dict:
+        """Why something of this device waits for room on the Hub, or {}."""
+        room = getattr(getattr(self, "engine", None), "room", None)
+        if room is None:
+            return {}
+        code = room.note().get("code")
+        if code == "server_full":
+            return {"reason": code, "detail": "Luma Connect has no room right now. What’s new stays on this device and goes out by itself later."}
+        if code == "quota":
+            return {"reason": code, "used": usage.get("bytes"), "quota": usage.get("quota_bytes"),
+                    "detail": "What’s new stays on this device until there’s room. To make room, delete the synced data of apps you don’t need on other devices."}
+        if not self.settings()["categories"].get("app_data", True):
+            return {}
+        waiting = sorted(((row["no_room"].get("needs", 0), app[len("app:"):]) for app, row in self._kv_prefix("app:").items()
+                          if isinstance(row, dict) and row.get("state") == "no_room" and row.get("no_room")), reverse=True) if hasattr(self, "_kv_prefix") else []
+        if not waiting:
+            return {}
+        needs, app = waiting[0]
+        name = next((target.name for one, target in appdata.targets(self.hub.device).items() if one == app), "") or app
+        others = f" {len(waiting) - 1} more app{'s wait' if len(waiting) > 2 else ' waits'} too." if waiting[1:] else ""
+        return {"reason": "quota", "used": usage.get("bytes"), "quota": usage.get("quota_bytes"), "app": app,
+                "detail": f"{name} needs {amount(needs)} more than there is room for now, so its newest data stays on this device.{others}"
+                if not room.free() else f"{name} needs {amount(needs)} and {amount(room.free())} is free, so its newest data stays on this device.{others}"}
 
     def recent_conflicts(self) -> list[dict]:
         """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card

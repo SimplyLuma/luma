@@ -53,6 +53,7 @@ from pathlib import Path
 from . import apps, crypto
 from .engine import Engine, LocalState
 from .hub import HubError
+from .room import NoRoom, pieces as pieces_of
 
 BLOCK = 1024 * 1024              # large files are cut into blocks of exactly this size
 LARGE = 1024 * 1024              # files above this are blocks; smaller ones are packed
@@ -743,12 +744,21 @@ def folder_bytes(folder: Path, patterns: list[str]) -> int:
 
 # ---------------------------------------------------------------- uploads: spooled, checked in one batch, sent in random order
 
+class Gone(Exception):
+    """Pieces of an earlier state that a new one was to use again aren't on the Hub any more (room.py)."""
+
+    def __init__(self, blobs: set[str]) -> None:
+        super().__init__(f"{len(blobs)} pieces")
+        self.blobs = blobs
+
+
 class Uploads:
     def __init__(self, engine: Engine, zone: str, spool: Path) -> None:
         self.engine, self.zone = engine, zone
         self.spool = spool
         spool.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.pending: dict[str, Path] = {}
+        self.again: set[str] = set()        # pieces the state names that aren't read anew: they have to be there still
         self.bytes = 0
 
     def add(self, data: bytes, pad_to: int | None = None) -> list:
@@ -761,11 +771,14 @@ class Uploads:
         return [blob, generation]
 
     def send(self) -> int:
-        ids = list(self.pending)
+        ids = list(self.pending.keys() | self.again)
         random.SystemRandom().shuffle(ids)        # the check, too, doesn't show which pieces belong together (S6)
         missing = self.engine.missing(self.zone, ids)
+        if gone := missing - self.pending.keys():
+            raise Gone(gone)
         order = [blob for blob in ids if blob in missing]
         random.SystemRandom().shuffle(order)
+        self.engine.room.check(sum(self.pending[blob].stat().st_size for blob in order))    # all of it, or none
         for blob in order:
             sealed = self.pending[blob].read_bytes()
             self.engine.upload(self.zone, blob, sealed)
@@ -1162,6 +1175,19 @@ class AppData:
     # -- snapshot (upload)
     def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0,
                  version: str = "", unseen: set[str] = frozenset()) -> tuple[str, dict]:
+        gone = set(self.local.get(f"resend:{target.app}", []))
+        for _attempt in range(3):
+            try:
+                done = self._snapshot(target, parent, base, version_date, version, unseen, gone)
+                self.local.delete(f"resend:{target.app}")
+                return done
+            except Gone as error:
+                log.info("%s: %s of its earlier state were freed on the Hub; its files are read again", target.app, error)
+                gone |= error.blobs
+        raise SnapshotAborted("pieces of its earlier state went while it was read")
+
+    def _snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int,
+                  version: str, unseen: set[str], gone: set[str]) -> tuple[str, dict]:
         """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest). ``unseen``: files of
         ``base`` that never arrived here; they stay as the account has them."""
         if target.folder.is_symlink():
@@ -1205,7 +1231,9 @@ class AppData:
                 units.setdefault(unit_of(rel), []).append(rel)
                 old = previous.get(rel)
                 key = _stat_key(info)
-                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None:
+                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None \
+                        and not (used := {part[0] for part in (*old["p"], *(old.get("pad") or ()))}) & gone:
+                    uploads.again |= used
                     files[rel] = dict(old)
                     if "arch" not in old and maybe_binary(rel, info.st_mode):
                         # Sent before binaries were told apart: look once, so other CPUs keep their own.
@@ -1328,6 +1356,29 @@ class AppData:
         manifest = check_manifest(target, json.loads(body))
         manifest["_snapshot"] = head["snapshot"]
         return manifest
+
+    def named(self, target: Target) -> set[str]:
+        """The pieces the account's state of this app and its kept siblings name, as last fetched. The state's own, when one
+        of them is missing."""
+        head = self.engine.get(target.zone, "head")[1] or {}
+        own = {blob for blob, _generation in head.get("manifest") or []}
+        siblings = {part[0] for row in self.siblings(target) if isinstance(row.get("file"), dict)
+                    for part in (*(row["file"].get("p") or ()), *(row["file"].get("pad") or ()))}
+        try:
+            return own | siblings | pieces_of(self.remote_manifest(target, head))
+        except HubError as error:
+            if error.status != 404:
+                raise
+            base = self.base_manifest(target) if self.info(target.app).get("base") == head.get("snapshot") else None
+            if base is None:
+                raise SnapshotAborted("its newest state isn't whole on the Hub, and this device hasn't got it") from None
+            return own | siblings | pieces_of(base)
+
+    def send_again(self, target: Target, blobs: set[str]) -> None:
+        """The account's newest state misses pieces. This device has the files, if it is the state synced here last."""
+        head = self.engine.get(target.zone, "head")[1] or {}
+        if head.get("snapshot") and self.info(target.app).get("base") == head["snapshot"]:
+            self.local.put(f"resend:{target.app}", sorted(blobs))
 
     # -- apply (download)
     def _assemble(self, zone: str, entry: dict, destination: Path, cache: dict[str, bytes]) -> None:
@@ -1861,7 +1912,7 @@ class AppData:
             self._keep_first(target, compared, head.get("own") is True and head.get("parent") == base_id)
         opened_here = self.opened_since_sync(app)
         back = back and base_id is None         # what was here is set aside: only the account's copy counts
-        local_new = not back and self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
+        local_new = not back and (self.local_changed(target, base) or bool(self.local.get(f"resend:{app}"))) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
         if target.kind == "flatpak" and not remote_new:
             # A sign-in can change without the folder changing (the keyring file never syncs).
             portal_secrets.restore(self.engine, self.local, target)
@@ -1881,6 +1932,7 @@ class AppData:
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, target)
             return self._state(app, "synced", from_device=head.get("device_name") or head.get("device"))
+        self._room_for(target)
         for _attempt in range(3):
             if target.kind == "flatpak":
                 portal_secrets.publish(self.engine, self.local, target)
@@ -1948,6 +2000,22 @@ class AppData:
                 return self._state(app, "synced")
             remote_new = bool(head) and head["snapshot"] != base_id
         return self._state(app, "waiting")
+
+    def _room_for(self, target: Target) -> None:
+        """Before anything is read: the Hub was full a moment ago, or this folder didn't fit and is still the same."""
+        if code := self.engine.room.closed():
+            raise NoRoom(code)
+        before, free = self.info(target.app).get("no_room") or {}, self.engine.room.free()
+        if before and free is not None and before.get("needs", 0) > free and before.get("of") == self._folder_print(target):
+            raise NoRoom("quota", before["needs"])
+
+    def _folder_print(self, target: Target) -> str:
+        return hashlib.sha256(json.dumps(fingerprint(target.folder, self.patterns_for(target)), sort_keys=True).encode()).hexdigest()
+
+    def no_room(self, target: Target, error: HubError) -> None:
+        """Its newest changes stay here. The app goes on, and so does everything else."""
+        needs = getattr(error, "needs", 0)
+        self.set_info(target.app, state="no_room", progress=None, no_room={"needs": needs, "of": self._folder_print(target)})
 
     # -- after another account was signed in here (device_data.py)
     def look_back(self, kind: str, apps_here: set[str]) -> None:
@@ -2092,7 +2160,7 @@ class AppData:
             self.local.delete(f"base:app:{app}")
 
     def _state(self, app: str, state: str, **extra) -> str:
-        values = {"state": state, "progress": None, **extra}
+        values = {"state": state, "progress": None, "no_room": None, **extra}
         if state == "synced":
             values["last_synced"] = int(time.time())
         self.set_info(app, **values)

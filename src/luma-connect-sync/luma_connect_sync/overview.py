@@ -12,12 +12,15 @@ na (doesn't apply to that kind of device) | new (on, not synced yet) | null (tha
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from . import device_data, profile, settings_sync
+from .files import FILE_ZONES
 from .keystore import KeystoreError
 
 PRAIRIE_TTL = 60
@@ -63,21 +66,32 @@ def _prairie_mark(row: dict | None) -> str | None:
     return "ok" if row.get("last_success_at") else "new"
 
 
+def _switches() -> int:
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    try:
+        return (data / "luma/connect/services.json").stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 class Overview:
     def __init__(self, sync, prairie=None) -> None:
         self.sync = sync
         self._prairie = prairie            # tests pass a callable returning the status dict
         self._prairie_cache: tuple[float, dict] = (0.0, {})
+        self._prairie_switches = 0              # services.json when that was asked: an app's line goes as its switch is on
         self._storage_cache: tuple[float, dict] = (0.0, {})
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ sources
     def prairie(self) -> dict:
-        """`luma-connect-sync status --json`, at most once a minute; {} when Prairie sync isn't here or fails."""
+        """`luma-connect-sync status --json`, at most once a minute and after a switch; {} when Prairie sync isn't here or
+        fails."""
         with self._lock:
-            at, value = self._prairie_cache
-            if time.monotonic() - at < PRAIRIE_TTL and at:
+            (at, value), switches = self._prairie_cache, _switches()
+            if time.monotonic() - at < PRAIRIE_TTL and at and switches == self._prairie_switches:
                 return value
+            self._prairie_switches = switches
             value = {}
             try:
                 if self._prairie is not None:
@@ -254,7 +268,8 @@ class Overview:
     def storage(self) -> dict:
         """{used, quota, kinds: [{kind, bytes}], measured: bool}. Kinds: app_data, app_sync (apps' own synced data,
         ADR-057), apps, settings, continue, devices, and things (everything the Hub holds outside these zones: Prairie's
-        photos, notes, contacts…). measured is false when the Hub doesn't report bytes per zone."""
+        photos, notes, contacts…). measured is false when the Hub doesn't report bytes per zone. photos: bytes of the
+        encrypted photos, which have room of their own and are in none of the others."""
         with self._lock:
             at, value = self._storage_cache
             if at and time.monotonic() - at < STORAGE_TTL:
@@ -267,7 +282,11 @@ class Overview:
             if zones and all(isinstance(z.get("bytes"), int) for z in zones.values()) and any(z.get("bytes") for z in zones.values()):
                 labels = self._labels()
                 sums: dict[str, int] = {}
+                apart = {self.sync.engine.zone_id(label) for label in FILE_ZONES}
+                result["photos"] = sum(int(info["bytes"]) for zone, info in zones.items() if zone in apart)
                 for zone, info in zones.items():
+                    if zone in apart:
+                        continue
                     kind = labels.get(zone) or ("app_sync" if info.get("owner") else "app_data")
                     sums[kind] = sums.get(kind, 0) + int(info["bytes"])
                 sums["things"] = max(0, used - sum(sums.values()))
