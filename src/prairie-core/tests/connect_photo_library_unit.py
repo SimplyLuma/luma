@@ -314,6 +314,15 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         many.sync(result=(asked := {}))
         self.assertEqual((asked, gone()), ({}, 35))
 
+    def test_a_large_library_goes_in_portions(self):
+        device = Device(self.root, "m", self.hub, range(10, 12))
+        zone, calls = device.zone, []
+        put = zone.client.put
+        with mock.patch.object(zone.client, "put", side_effect=lambda label, rows: (calls.append(rows), put(label, rows))[1]), \
+                mock.patch.object(cpl, "MOST_TO_A_CALL", 20_000):
+            answer = zone.save_many({f"p:{n:02x}": {f"{i:064x}": {"f": 1} for i in range(50)} for n in range(16)})
+        self.assertEqual(([len(rows) for rows in calls], sum(saved for saved, _now in answer.values())), ([4, 4, 4, 4], 16))
+
     def test_stretches_of_time(self):
         zone = Device(self.root, "m", self.hub, range(10, 12)).zone
         cpl.agree(zone, {5_000, 9_000, 40_000, 900_000})

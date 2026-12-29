@@ -77,6 +77,7 @@ FIELDS = ("f", "c", "pl", "e")
 WRITES_PER_HOUR = 300
 WRITE_BURST = 300
 CONFLICT_ROUNDS = 3
+MOST_TO_A_CALL = 4 * 1024 * 1024
 AGREED = "y:agreed"
 AGREED_GAP_MS, AGREED_MOST, AGREED_DAYS = 60_000, 200, 90
 ACCOUNT_ROUNDS = 3
@@ -354,11 +355,18 @@ class Zone:
         return self.save_many({name: value})[name]
 
     def save_many(self, values: dict[str, object]) -> dict[str, tuple[bool, object]]:
-        """Write each record over the version last seen, 200 to a call: name -> (saved, the value now)."""
+        """Write each record over the version last seen, at most 200 and 4 MB to a call (the service takes 8): name -> (saved, the value now)."""
         out: dict[str, tuple[bool, object]] = {}
         names = list(values)
-        for start in range(0, len(names), 200):
-            chunk = names[start:start + 200]
+        start = 0
+        while start < len(names):
+            chunk, size = [], 0
+            for name in names[start:start + 200]:
+                size += len(json.dumps(values[name], ensure_ascii=False)) + 300
+                if chunk and size > MOST_TO_A_CALL:
+                    break
+                chunk.append(name)
+            start += len(chunk)
             self.check()
             answer = self._call(self.client.put, [{"name": name, "value": values[name],
                                                    "base": self.local.record(name)[0]} for name in chunk])
