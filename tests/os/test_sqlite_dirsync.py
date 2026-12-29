@@ -1,11 +1,13 @@
 #!/usr/bin/python3 -B
 # SPDX-License-Identifier: Apache-2.0
 """sqlite_dirsync: a SQLite built with SQLITE_DISABLE_DIRSYNC is refused, wherever it is."""
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 REPO = Path(__file__).resolve().parents[2]
 CHECK = REPO / 'scripts/os/lib/sqlite_dirsync.py'
@@ -46,6 +48,24 @@ class SqliteDirsync(unittest.TestCase):
         result = self.run_on({'share/notes.txt': b'SQLite format 3\0'}, '--expect', '1')
         self.assertEqual(result.returncode, 1)
         self.assertIn('expected 1', result.stderr)
+
+    def test_what_is_mounted_into_the_folder_is_left_alone(self):
+        sys.path.insert(0, str(CHECK.parent))
+        import sqlite_dirsync
+        real = os.lstat
+
+        def lstat(path):
+            info = real(path)
+            if Path(path).name != 'proc':
+                return info
+            return os.stat_result((*info[:2], info.st_dev + 1, *info[3:10]))
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ('proc/kcore', 'usr/lib64/libsqlite3.so.0'):
+                path = Path(folder, name)
+                path.parent.mkdir(parents=True)
+                path.write_bytes(SAFE)
+            with unittest.mock.patch.object(sqlite_dirsync.os, 'lstat', lstat):
+                self.assertEqual(list(sqlite_dirsync.files_below(folder)), [('/usr/lib64/libsqlite3.so.0', 'safe')])
 
     def test_the_guards_are_called(self):
         for path in ('image/luma-desktop/scripts/finalize-image.sh', 'scripts/depot/build-app.sh',

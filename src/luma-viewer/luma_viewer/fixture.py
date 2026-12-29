@@ -37,7 +37,14 @@ class FixtureFacts(FileFacts):
 
 class FixtureRecents(Recents):
     """Recents' interface with state held only in memory, including edits."""
+    background = False
+    _writer = None
+
+    def there(self, entry):
+        return entry.exists
+
     def __init__(self, filename):
+        self.known = {}
         self.root = Path(filename).resolve().parent
         raw = json.loads(Path(filename).read_text())
         self.people=[]
