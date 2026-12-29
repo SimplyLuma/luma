@@ -3,4 +3,5 @@ type: fix
 component: Sync
 packages: [gnome-shell]
 ---
-Summary: The password question is no longer covered when you approve a device
+Summary: The approval card no longer covers the password
+Details: When you approve a new device, the card steps aside while you type your password.

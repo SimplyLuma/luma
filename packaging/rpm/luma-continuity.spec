@@ -144,6 +144,10 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- The Overview says when Sync is off, opens its page through Connect Sync, and
+  is gone after signing out.
+
 * Thu Dec 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.74.experiment
 - The account lease is renewed with /v1/me alone; nothing is asked while the
   session is locked with its screen off, and waits grow while the Hub is down.
