@@ -7097,3 +7097,93 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
 msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Your other devices can open your folders and drives here"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Phone, camera, player or reader"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Installs a system"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Has another person’s files"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "On the network"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Disc"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Disk image"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Not plugged in"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Locked: on your other devices while it’s unlocked here"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+#, c-format
+msgid "%s of %s free"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Remove Access"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Using files here now"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+#, c-format
+msgid "Since %s"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Only your own devices, and each one needs this computer’s password the first time. Saved passwords and sign-in keys always stay here."
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Open this computer’s files from my other devices"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Files go straight between your devices. Luma never sees them."
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "A drive you plug in is on your other devices too."
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Not shared by themselves"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Devices that were let in"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Without access a device needs this computer’s password again."
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Your other devices can open this computer’s files"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Off: this computer’s files stay on it"
+msgstr ""

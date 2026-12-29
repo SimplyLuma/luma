@@ -1,0 +1,444 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 10:00:00 +0000
+Subject: [PATCH] Settings: My devices
+
+Sync > My devices: this computer's files on the person's other devices
+(luma-device-files, org.projectluma.Files1). The switch, one for every drive,
+and who was let in. Without the service there is no row and no page.
+---
+diff --git a/shell/cc-luma-live-my-devices.c b/shell/cc-luma-live-my-devices.c
+new file mode 100644
+index 0000000..ecefd10
+--- /dev/null
++++ b/shell/cc-luma-live-my-devices.c
+@@ -0,0 +1,169 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Luma account › Sync › My devices: this computer's files on the person's other
++ * devices (luma-device-files, org.projectluma.Files1). Published:
++ *   myFiles            bool    the switch; written: SetAllowed (asks for the person)
++ *   myFilesDrive:KEY   bool    one drive's switch; written: SetShared
++ *   CFFILES            object  { drives: [], users: [] } as List and Users say
++ * and written myFilesStop (string, a device): Stop.
++ * Without the service nothing is published and Sync has no such row. */
++#include "cc-luma-live.h"
++#include <string.h>
++
++#define ADAPTER "my-devices"
++#define BUS "org.projectluma.Files1"
++#define PATH "/org/projectluma/Files1"
++#define DRIVE "myFilesDrive:"
++
++typedef struct {
++  CcLumaFixture *model;
++  GCancellable *cancel;
++  GDBusConnection *bus;
++  guint signal;
++  JsonNode *drives;
++} Files;
++
++static void
++call (Files *f, const char *method, GVariant *args, GAsyncReadyCallback done)
++{
++  /* The question for the person may take its time. */
++  g_dbus_connection_call (f->bus, BUS, PATH, BUS, method, args, NULL, G_DBUS_CALL_FLAGS_NONE, 180000, f->cancel, done, f);
++}
++
++static GVariant *
++finish (GObject *source, GAsyncResult *result, GError **error, gboolean *gone)
++{
++  GVariant *reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, error);
++  *gone = !reply && g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
++  return reply;
++}
++
++static void
++got_users (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  gboolean gone;
++  g_autoptr (GVariant) reply = finish (source, result, &error, &gone);
++  if (gone) return;
++  Files *f = data;
++  JsonObject *all = json_object_new ();
++  json_object_set_member (all, "drives", json_node_copy (f->drives));
++  g_autoptr (GVariant) users = reply ? g_variant_get_child_value (reply, 0) : NULL;
++  json_object_set_member (all, "users", users ? json_gvariant_serialize (users) : json_node_init_array (json_node_alloc (), json_array_new ()));
++  g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), all);
++  json_object_unref (all);
++  cc_luma_fixture_publish_data (f->model, "CFFILES", node);
++}
++
++static void
++got_list (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  gboolean gone;
++  g_autoptr (GVariant) reply = finish (source, result, &error, &gone);
++  if (gone) return;
++  Files *f = data;
++  if (!reply)
++    {
++      cc_luma_fixture_unpublish (f->model, "myFiles");
++      return;
++    }
++  g_autoptr (GVariant) drives = g_variant_get_child_value (reply, 1);
++  g_autoptr (GVariant) on = g_variant_get_child_value (reply, 2);
++  for (gsize i = 0; i < g_variant_n_children (drives); i++)
++    {
++      g_autoptr (GVariant) drive = g_variant_get_child_value (drives, i);
++      const char *key = NULL;
++      gboolean shared = FALSE;
++      if (!g_variant_lookup (drive, "key", "&s", &key)) continue;
++      g_variant_lookup (drive, "shared", "b", &shared);
++      g_autofree char *name = g_strconcat (DRIVE, key, NULL);
++      cc_luma_fixture_own_key (f->model, name);
++      cc_luma_fixture_publish_boolean (f->model, name, shared);
++    }
++  g_clear_pointer (&f->drives, json_node_unref);
++  f->drives = json_gvariant_serialize (drives);
++  cc_luma_fixture_publish_boolean (f->model, "myFiles", g_variant_get_boolean (on));
++  call (f, "Users", NULL, got_users);
++}
++
++static void
++changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *signal,
++         GVariant *parameters, gpointer data)
++{
++  call (data, "List", NULL, got_list);
++}
++
++static void
++written (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  gboolean gone;
++  g_autoptr (GVariant) reply = finish (source, result, &error, &gone);
++  if (gone) return;
++  Files *f = data;
++  /* Closing the question isn't a failure. */
++  if (!reply && !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED))
++    {
++      g_dbus_error_strip_remote_error (error);
++      cc_luma_fixture_report_write_error (f->model, error);
++    }
++  call (f, "List", NULL, got_list);
++}
++
++static gboolean
++files_write (gpointer state, const char *key, JsonNode *value, GError **error)
++{
++  Files *f = state;
++  GType type = value && JSON_NODE_HOLDS_VALUE (value) ? json_node_get_value_type (value) : G_TYPE_INVALID;
++  if (!f->bus)
++    {
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "My devices isn’t running");
++      return FALSE;
++    }
++  if (g_str_equal (key, "myFiles") && type == G_TYPE_BOOLEAN)
++    call (f, "SetAllowed", g_variant_new ("(b)", json_node_get_boolean (value)), written);
++  else if (g_str_has_prefix (key, DRIVE) && type == G_TYPE_BOOLEAN)
++    call (f, "SetShared", g_variant_new ("(sb)", key + strlen (DRIVE), json_node_get_boolean (value)), written);
++  else if (g_str_equal (key, "myFilesStop") && type == G_TYPE_STRING)
++    call (f, "Stop", g_variant_new ("(s)", json_node_get_string (value)), written);
++  else
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s: not a change here", key);
++      return FALSE;
++    }
++  return TRUE;
++}
++
++static gpointer
++files_start (CcLumaFixture *model)
++{
++  Files *f = g_new0 (Files, 1);
++  f->model = model;
++  f->cancel = g_cancellable_new ();
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (f->bus)
++    {
++      cc_luma_fixture_own_key (model, "myFiles");
++      cc_luma_fixture_own_key (model, "myFilesStop");
++      f->signal = g_dbus_connection_signal_subscribe (f->bus, BUS, BUS, "Changed", PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE, changed, f, NULL);
++      call (f, "List", NULL, got_list);
++    }
++  cc_luma_live_ready (model, ADAPTER);
++  return f;
++}
++
++static void
++files_stop (gpointer state)
++{
++  Files *f = state;
++  g_cancellable_cancel (f->cancel);
++  if (f->bus && f->signal) g_dbus_connection_signal_unsubscribe (f->bus, f->signal);
++  g_clear_object (&f->bus);
++  g_clear_object (&f->cancel);
++  g_clear_pointer (&f->drives, json_node_unref);
++  /* Replies in flight hold f (as cc-luma-live-sync.c): leak the shell. */
++}
++
++const CcLumaAdapter cc_luma_adapter_my_devices = {
++  ADAPTER, (const char * const[]) { "sync", "my-devices", NULL }, files_start, files_write, files_stop
++};
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index 9dfd69b..69c7aeb 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -16,7 +16,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
+   cc_luma_adapter_wellbeing, cc_luma_adapter_security;
+ extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
+   cc_luma_adapter_openh264, cc_luma_adapter_layer,
+-  cc_luma_adapter_app_permissions, cc_luma_adapter_sync, cc_luma_adapter_dock_sync,
++  cc_luma_adapter_app_permissions, cc_luma_adapter_sync, cc_luma_adapter_dock_sync, cc_luma_adapter_my_devices,
+   cc_luma_adapter_beam, cc_luma_adapter_nearby, cc_luma_adapter_vibration;
+ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
+@@ -51,6 +51,8 @@ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_sync,
+   /* Use the same dock as your other computers (luma-connect-syncd's dock group): Dash and Home Screen. */
+   &cc_luma_adapter_dock_sync,
++  /* This computer's files on the other devices (luma-device-files): Sync › My devices. */
++  &cc_luma_adapter_my_devices,
+   &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
+   &cc_luma_adapter_beam, &cc_luma_adapter_nearby,
+   NULL
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index ff3d486..8fc971d 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -64,7 +64,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
+   { "a-zoom", "universal-access" }, { "sharing", "sharing" },
+   { "region", "system" }, { "datetime", "system" }, { "users", "system" }, { "user-priya", "system" },
+   { "remote", "system" }, { "ssh", "system" }, { "about", "system" }, { "about-sys", "system" }, { "me", "system" },
+-  { "sync", "system" }, { "sync-apps", "system" }, { "sync-versions", "system" },
++  { "sync", "system" }, { "sync-apps", "system" }, { "sync-versions", "system" }, { "my-devices", "system" },
+   /* TV posture's pages; their nearest GNOME panels, should the LumaUI page be unavailable. */
+   { "tv-idle", "power" }, { "tv-remotes", "bluetooth" }, { "tv-account", "system" },
+   /* Beam without luma-nearbyd's Beam1: the Cast page (gcc 0016) */
+@@ -74,7 +74,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
+ static const struct { const char *page; const char *sub; } system_pages[] = {
+   { "region", "region" }, { "datetime", "datetime" }, { "users", "users" }, { "user-priya", "users" },
+   { "remote", "remote-desktop" }, { "ssh", "remote-desktop" }, { "about", "about" }, { "about-sys", "about" }, { "me", "users" },
+-  { "sync", "users" }, { "sync-apps", "users" }, { "sync-versions", "users" }, { "tv-account", "users" },
++  { "sync", "users" }, { "sync-apps", "users" }, { "sync-versions", "users" }, { "my-devices", "users" }, { "tv-account", "users" },
+ };
+ static const struct { const char *panel; const char *page; } panel_pages[] = {
+   { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
+diff --git a/shell/cc-luma-view-my-devices.c b/shell/cc-luma-view-my-devices.c
+new file mode 100644
+index 0000000..2a5f94e
+--- /dev/null
++++ b/shell/cc-luma-view-my-devices.c
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Luma account › Sync › My devices (cc-luma-live-my-devices.c): the switch, every
++ * drive of this computer with its own, and the devices that were let in. */
++#include "cc-luma-view-private.h"
++#include "cc-luma-rows.h"
++#include <glib/gi18n.h>
++
++static const char *
++text (JsonObject *o, const char *name)
++{
++  return json_object_get_string_member_with_default (o, name, "");
++}
++
++static JsonArray *
++list (View *v, const char *name)
++{
++  JsonObject *data = cc_luma_fixture_get_data (v->model);
++  JsonNode *files = data ? json_object_get_member (data, "CFFILES") : NULL;
++  JsonNode *all = files && JSON_NODE_HOLDS_OBJECT (files) ? json_object_get_member (json_node_get_object (files), name) : NULL;
++  return all && JSON_NODE_HOLDS_ARRAY (all) ? json_node_get_array (all) : NULL;
++}
++
++static gboolean
++known (View *v, gboolean *on)
++{
++  JsonNode *n = cc_luma_fixture_get (v->model, "myFiles");
++  if (!n || !JSON_NODE_HOLDS_VALUE (n)) return FALSE;
++  *on = json_node_get_boolean (n);
++  return TRUE;
++}
++
++/* "2 TB", not "2.0 TB". */
++static char *
++short_size (gint64 bytes)
++{
++  g_autofree char *said = g_format_size (bytes);
++  g_auto (GStrv) parts = g_strsplit (said, ".0\302\240", 2);
++  return parts[1] ? g_strjoinv ("\302\240", parts) : g_steal_pointer (&said);
++}
++
++/* What it is when it isn't shared by itself, else how much room it has. */
++static char *
++drive_line (JsonObject *d)
++{
++  static const struct { const char *why, *words; } whys[] = {
++    { "gadget", N_("Phone, camera, player or reader") }, { "installer", N_("Installs a system") },
++    { "other-system", N_("Has another person’s files") }, { "network", N_("On the network") },
++    { "disc", N_("Disc") }, { "image", N_("Disk image") },
++  };
++  if (!json_object_get_boolean_member_with_default (d, "here", FALSE)) return g_strdup (_("Not plugged in"));
++  if (json_object_get_boolean_member_with_default (d, "locked", FALSE)) return g_strdup (_("Locked: on your other devices while it’s unlocked here"));
++  for (guint i = 0; i < G_N_ELEMENTS (whys); i++)
++    if (g_str_equal (text (d, "why"), whys[i].why)) return g_strdup (_(whys[i].words));
++  gint64 size = json_object_get_int_member_with_default (d, "size", 0), free_room = json_object_get_int_member_with_default (d, "free", 0);
++  g_autofree char *all = short_size (size), *room = short_size (free_room);
++  return free_room ? g_strdup_printf (_("%s of %s free"), room, all) : g_steal_pointer (&all);
++}
++
++static void
++drive_rows (View *v, JsonArray *drives, gboolean by_itself, const char *heading, const char *note)
++{
++  GtkBox *card = NULL;
++  for (guint i = 0; drives && i < json_array_get_length (drives); i++)
++    {
++      JsonObject *d = json_array_get_object_element (drives, i);
++      if ((*text (d, "why") == '\0') != by_itself) continue;
++      if (!card) card = cf_group (v, heading, note);
++      g_autofree char *key = g_strconcat ("myFilesDrive:", text (d, "key"), NULL);
++      g_autofree char *line = drive_line (d);
++      const char *icon = g_str_equal (text (d, "why"), "gadget") ? "tablet" : g_str_equal (text (d, "kind"), "usb") ? "usb"
++                       : g_str_equal (text (d, "kind"), "card") ? "memory-stick" : "hard-drive";
++      cf_sw (v, card, key, text (d, "name"), line, cf_lead_icon (icon));
++    }
++}
++
++static void
++remove_clicked (GtkButton *button, gpointer data)
++{
++  View *v = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) id = json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (button), "device"));
++  if (!cc_luma_fixture_write (v->model, "myFilesStop", id, &error)) cc_luma_view_report_error (v, error);
++}
++
++void
++cc_luma_view_my_devices_render (View *v)
++{
++  gboolean on = FALSE;
++  cf_header (v, _("My devices"), _("Your other devices can open your folders and drives here"), NULL);
++  if (!known (v, &on)) return;
++  GtkBox *card = cf_group (v, NULL, on ? NULL : _("Only your own devices, and each one needs this computer’s password the first time. Saved passwords and sign-in keys always stay here."));
++  cf_sw (v, card, "myFiles", _("Open this computer’s files from my other devices"), _("Files go straight between your devices. Luma never sees them."), cf_lead_icon ("laptop"));
++  if (!on) return;
++  JsonArray *drives = list (v, "drives"), *users = list (v, "users");
++  drive_rows (v, drives, TRUE, _("Drives"), _("A drive you plug in is on your other devices too."));
++  drive_rows (v, drives, FALSE, _("Not shared by themselves"), NULL);
++  if (!users || !json_array_get_length (users)) return;
++  card = cf_group (v, _("Devices that were let in"), _("Without access a device needs this computer’s password again."));
++  for (guint i = 0; i < json_array_get_length (users); i++)
++    {
++      JsonObject *u = json_array_get_object_element (users, i);
++      const char *kind = text (u, "kind");
++      GtkWidget *button = cf_button (_("Remove Access"), "fill", TRUE);
++      g_autoptr (GDateTime) since = g_date_time_new_from_unix_local (json_object_get_int_member_with_default (u, "since", 0));
++      g_autofree char *day = since ? g_date_time_format (since, "%x") : g_strdup ("");
++      g_autofree char *line = json_object_get_boolean_member_with_default (u, "using", FALSE) ? g_strdup (_("Using files here now"))
++                                                                                              : g_strdup_printf (_("Since %s"), day);
++      g_object_set_data_full (G_OBJECT (button), "device", g_strdup (text (u, "id")), g_free);
++      cc_luma_view_bind_command (v, button, G_CALLBACK (remove_clicked));
++      cf_row (card, cf_lead_icon (g_str_equal (kind, "phone") ? "smartphone" : g_str_equal (kind, "tv") ? "tv" : g_str_equal (kind, "tablet") ? "tablet" : "laptop"),
++              text (u, "name"), line, button, FALSE);
++    }
++}
++
++/* Sync's row to it; nothing without the service. */
++void
++cc_luma_view_my_devices_row (View *v)
++{
++  gboolean on = FALSE;
++  if (!known (v, &on)) return;
++  GtkBox *card = cf_group (v, _("Files"), NULL);
++  cf_nv (v, card, "my-devices", _("My devices"), on ? _("Your other devices can open this computer’s files") : _("Off: this computer’s files stay on it"), NULL, cf_lead_icon ("folder"));
++}
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index 7c48c73..32830f6 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -184,6 +184,8 @@ void cc_luma_view_overlay_apps_render (View *v);
+ void cc_luma_view_sync_render (View *v);
+ void cc_luma_view_sync_apps_render (View *v);
+ void cc_luma_view_sync_versions_render (View *v);
++void cc_luma_view_my_devices_render (View *v);
++void cc_luma_view_my_devices_row (View *v);
+ gboolean cc_luma_view_sync_row (View *v);
+ /* cc-luma-view-app-permissions.c (ADR-052 step 3): an app's page for every
+  * format (FALSE: the service doesn't report the app; the older page is drawn),
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 83b0d48..039ee2f 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2709,6 +2709,7 @@ cc_luma_view_sync_render (View *v)
+   if (member (st)) continue_group (v, sync);
+   /* Hop reaches this device only from the account's member devices (ADR-054 bundle). */
+   if (member (st)) hop_group (v, sync);
++  if (member (st)) cc_luma_view_my_devices_row (v);
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   if (apps->len && app_data_here (sync))
+     {
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 09420a8..d5490b1 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -104,7 +104,7 @@ static gboolean page_supported (const char *page)
+   if (cc_luma_view_tv_page (page)) return TRUE;
+   if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE;
+   const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
+-    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions" };
++    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions", "my-devices" };
+   for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
+     if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
+   return FALSE;
+@@ -1399,6 +1399,7 @@ static void render_page (View *v)
+   else if (g_str_equal (v->page, "overlay-apps")) cc_luma_view_overlay_apps_render (v);
+   else if (g_str_equal (v->page, "sync")) cc_luma_view_sync_render (v);
+   else if (g_str_equal (v->page, "sync-apps")) cc_luma_view_sync_apps_render (v);
++  else if (g_str_equal (v->page, "my-devices")) cc_luma_view_my_devices_render (v);
+   else if (g_str_equal (v->page, "sync-versions")) cc_luma_view_sync_versions_render (v);
+   else if (g_str_has_prefix (v->page, "app:")) cc_luma_view_app_render (v);
+   else if (cc_luma_view_hardware_page (v->page)) cc_luma_view_hardware_render (v);
+@@ -1618,7 +1619,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
+   if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE; /* drawn from what CFBEAM / CFNEARBY hold, or none */
+   if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+   if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
+-  if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
++  if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions") || g_str_equal (page, "my-devices")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
+   if (g_str_equal (page, "all-files")) return TRUE;
+   if (g_str_has_prefix (page, "app:")) return cc_luma_fixture_prepare_app (model, page + 4, NULL);
+   if (g_str_equal (page, "power")) return cc_luma_power_fixture_validate (model);
+diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
+index b553599..2003f5b 100644
+--- a/shell/luma-settings-structure.json
++++ b/shell/luma-settings-structure.json
+@@ -1 +1 @@
+-{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth","nearby"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"nearby","title":"Nearby","parent":null},{"id":"nearby-blocked","title":"Blocked","parent":"nearby"},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth","nearby"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"nearby","title":"Nearby","parent":null},{"id":"nearby-blocked","title":"Blocked","parent":"nearby"},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"},{"id":"my-devices","title":"My devices","parent":"sync"}]}
+\ No newline at end of file
+diff --git a/shell/meson.build b/shell/meson.build
+index f43389f..930dd3a 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -154,7 +154,9 @@ common_sources = files(
+   'cc-luma-view-layer-shell.c',
+   'cc-luma-live-sync.c',
+   'cc-luma-view-sync.c',
++  'cc-luma-view-my-devices.c',
+   'cc-luma-live-dock-sync.c',
++  'cc-luma-live-my-devices.c',
+ )
+ 
+ 
+@@ -423,7 +425,7 @@ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
+ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'cc-luma-screen-touch.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+ fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
+-fixture_view_sources += ['cc-luma-view-sync.c']
++fixture_view_sources += ['cc-luma-view-sync.c', 'cc-luma-view-my-devices.c']
+ fixture_view_sources += ['../panels/privacy/camera/cc-camera-page.c', '../panels/privacy/location/cc-location-page.c']
+ fixture_view_deps = [json_glib_dep, gio_dep, gtk_dep, libadwaita_dep, dependency('luma-ui-1'), dependency('luma-appearance-1'), m_dep]
+ fixture_view_deps += [goa_dep, dependency('goa-backend-1.0', version: goa_req_version)]
