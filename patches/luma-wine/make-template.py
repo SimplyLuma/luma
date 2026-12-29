@@ -7,11 +7,11 @@
 wineboot needs 10 to 30 seconds and leaves about 800 MB of copies of Wine's own
 libraries. It runs once here, at build time; each copied library becomes a link
 to the installed one, so an environment is a few MB and follows Wine's updates.
+luma-relay (base.py) puts real files where an installer wants to write its own.
 Valve's Proton prepares its environments the same way.
 """
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import os
 import shutil
@@ -19,16 +19,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Installers write their own copy of these over the existing file. A link would
-# lead them into /usr, which nobody can write: they stay files.
-COPIED = (
-    "atl1*.dll", "concrt1*.dll", "d3dcompiler_*.dll", "d3dcsx_*.dll", "d3dx*.dll",
-    "gdiplus.dll", "mfc*.dll", "msvcp1*.dll", "msvcp7*.dll", "msvcp9*.dll",
-    "msvcp_win.dll", "msvcr1*.dll", "msvcr7*.dll", "msvcr8*.dll", "msvcr9*.dll",
-    "openal32.dll", "openvr_api.dll", "ucrtbase.dll", "vcamp1*.dll",
-    "vccorlib1*.dll", "vcomp*.dll", "vcruntime1*.dll", "wrap_oal.dll",
-    "x3daudio*.dll", "xapofx*.dll", "xaudio2_*.dll", "xactengine*.dll", "xinput*.dll",
-)
 # The first line of defence against a window nobody can explain: a program that
 # crashes is reported by Luma Relay.
 SETTINGS = (
@@ -41,23 +31,23 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def link_builtins(windows: Path, libraries: Path, installed: Path) -> tuple[int, int]:
-    """Replace each copy of a Wine library below `windows` by a link."""
-    known: dict[str, list[tuple[str, Path]]] = {}
-    for folder in ("aarch64-windows", "i386-windows"):
-        for source in (libraries / folder).iterdir():
+def link_builtins(drive: Path, buildroot: Path, installed: Path) -> tuple[int, int]:
+    """Replace each copy of a file of Wine below `drive` by a link."""
+    known: dict[str, list[tuple[Path, Path]]] = {}
+    for folder in (installed / "aarch64-windows", installed / "i386-windows", Path("/usr/share/wine/nls")):
+        for source in (buildroot / folder.relative_to("/")).iterdir():
             known.setdefault(source.name.lower(), []).append((folder, source))
     linked = kept = 0
-    for path in sorted(windows.rglob("*")):
+    for path in sorted(drive.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
         name = path.name.lower()
-        if name not in known or any(fnmatch.fnmatch(name, item) for item in COPIED):
+        if name not in known:
             continue
         for folder, source in known[name]:
             if source.stat().st_size == path.stat().st_size and digest(source) == digest(path):
                 path.unlink()
-                path.symlink_to(installed / folder / source.name)
+                path.symlink_to(folder / source.name)
                 linked += 1
                 break
         else:
@@ -97,8 +87,6 @@ def main() -> int:
         for key, name, kind, value in SETTINGS:
             run(str(wine), "reg", "add", key, "/v", name, "/t", kind, "/d", value, "/f")
         run(str(server), "-w")
-        for path in borrowed:
-            path.unlink()
 
         for name in ("system.reg", "user.reg", "userdef.reg"):
             if not (prefix / name).stat().st_size:
@@ -106,7 +94,7 @@ def main() -> int:
         for name in ("system32", "syswow64"):
             if not (prefix / "drive_c/windows" / name / "ntdll.dll").exists():
                 raise SystemExit(f"error: wineboot left no {name}/ntdll.dll")
-        users = [p.name for p in (prefix / "drive_c/users").iterdir() if p.name != "Public"]
+        users = [p.name for p in (prefix / "drive_c/users").iterdir() if p.name not in ("Default", "Public")]
         if len(users) != 1:
             raise SystemExit(f"error: one person expected in the environment, found {users}")
         person = prefix / "drive_c/users" / users[0]
@@ -118,7 +106,9 @@ def main() -> int:
                 path.mkdir()
 
         linked, kept = link_builtins(
-            prefix / "drive_c/windows", buildroot / installed.relative_to("/"), installed)
+            prefix / "drive_c", buildroot, installed)
+        for path in borrowed:
+            path.unlink()
         shutil.rmtree(prefix / "dosdevices")
         # wineboot would compare this with the date of wine.inf, which is the
         # same for every image; luma-relay updates environments by version.
@@ -134,7 +124,7 @@ def main() -> int:
         target.chmod(0o755)
         size = sum(p.lstat().st_size for p in target.rglob("*") if not p.is_symlink())
         print(f"environment: {linked} links, {kept} own copies differ, {size / 1e6:.1f} MB")
-        if linked < 1000 or size > 200e6:
+        if linked < 1500 or size > 60e6:
             raise SystemExit("error: the environment holds copies where links were expected")
     finally:
         subprocess.run([str(server), "-k"], env=environment, check=False)

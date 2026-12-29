@@ -369,6 +369,10 @@ def refresh(root: Path) -> None:
                 if item.name == "manifests":
                     continue
                 if item.is_dir():
+                    # luma-wine's are links, and copytree doesn't write over one.
+                    for old in (target / item.name).glob("*"):
+                        if old.is_symlink():
+                            old.unlink()
                     shutil.copytree(item, target / item.name, dirs_exist_ok=True, symlinks=True)
                 else:
                     shutil.copyfile(item, target / item.name)

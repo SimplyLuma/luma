@@ -49,7 +49,7 @@ cp %{SOURCE1} LICENSE.md
 python3 fonts/windows-faces.py "fonts/Figtree[wght].ttf" "fonts/Figtree-Italic[wght].ttf" faces
 # The installers Luma knows, as a small database.
 python3 known/build-relay-known.py database known/installers.tsv.xz known.db
-# Runs inside Wine on x86; luma-wine (ARM) does this itself.
+# For Wine on x86_64; luma-wine builds the same source for ARM.
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
   windows/luma-start.c -o luma-start.exe -lkernel32 -ladvapi32
 

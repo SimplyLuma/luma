@@ -523,6 +523,18 @@ class Base(Files):
             self.assertFalse(base.outdated(root))
             base.update(root); settle.assert_called_once()
 
+    def test_side_by_side_links_of_another_wine_are_replaced(self):
+        new = self.folder / "base/new/prefix/drive_c/windows/winsxs/arm64_msxml3"
+        prefix_ = self.folder / "app/prefix"
+        old = prefix_ / "drive_c/windows/winsxs/arm64_msxml3"
+        new.mkdir(parents=True); old.mkdir(parents=True)
+        (new / "msxml3.dll").symlink_to("/usr/new"); (old / "msxml3.dll").symlink_to("/usr/old")
+        (prefix_ / "system.reg").write_text(""); (prefix_ / ".luma-base").write_text("old\n")
+        with mock.patch.object(base, "ensure", return_value=self.folder / "base/new"), \
+                mock.patch.object(base, "wine_runtime_root", return_value=None):
+            base.refresh(self.folder / "app")
+        self.assertEqual(os.readlink(old / "msxml3.dll"), "/usr/new")
+
     def test_registry_values(self):
         text = '[Control Panel\\\\Desktop] 1\n#time=1\n"FontSmoothing"="0"\n\n[Other] 1\n'
         new = prefix.set_values(text, "Control Panel\\Desktop", {"FontSmoothing": '"2"', "New": "dword:00000001"})

@@ -23,7 +23,7 @@ ExclusiveArch:  aarch64
 
 Source0:        https://github.com/FEX-Emu/FEX/archive/refs/tags/FEX-%{version}.tar.gz
 Source1:        https://github.com/bylaws/llvm-mingw/releases/download/20250920/%{toolchain}.tar.xz
-# FEX's submodules at the commits FEX-%{version} records.
+# FEX's submodules at the commits this release records.
 Source10:       https://github.com/fmtlib/fmt/archive/c07e2aa4b130b4fd359a1c6455a5201b17af01fa.tar.gz#/fmt.tar.gz
 Source11:       https://github.com/ericniebler/range-v3/archive/ca1388fb9da8e69314dda222dc7b139ca84e092f.tar.gz#/range-v3.tar.gz
 Source12:       https://github.com/FEX-Emu/rpmalloc/archive/ed227446afce6ff505b312bae1e10a3daaeeea39.tar.gz#/rpmalloc.tar.gz
@@ -32,6 +32,7 @@ Source14:       https://github.com/FEX-Emu/vixl/archive/6561d40650885ad24fbd0aa0
 Source15:       https://github.com/Cyan4973/xxHash/archive/e626a72bc2321cd320e953a0ccf1584cad60f363.tar.gz#/xxhash.tar.gz
 Source16:       https://github.com/zyantific/zydis/archive/9bfadd6a55fc92dbd37fa3ba089bf8b36622df4f.tar.gz#/zydis.tar.gz
 Source17:       https://github.com/wolfpld/tracy/archive/650c98ece70da9e155e7ba1c2b3ee16004aae118.tar.gz#/tracy.tar.gz
+Source18:       https://github.com/Sonicadvance1/cpp-optparse/archive/9f94388a339fcbb0bc95c17768eb786c85988f6e.tar.gz#/cpp-optparse.tar.gz
 
 BuildRequires:  clang
 BuildRequires:  cmake
@@ -41,6 +42,7 @@ BuildRequires:  llvm
 BuildRequires:  ninja-build
 BuildRequires:  python3
 BuildRequires:  python3-setuptools
+Provides:       bundled(cpp-optparse)
 Provides:       bundled(fmt)
 Provides:       bundled(range-v3)
 Provides:       bundled(rpmalloc)
@@ -59,6 +61,7 @@ for name in fmt range-v3 rpmalloc unordered_dense vixl xxhash zydis tracy; do
   mkdir -p External/$name
   tar -xf %{_sourcedir}/$name.tar.gz --strip-components=1 -C External/$name
 done
+tar -xf %{_sourcedir}/cpp-optparse.tar.gz --strip-components=1 -C Source/Common/cpp-optparse
 
 %build
 export PATH="$PWD/%{toolchain}/bin:$PATH"

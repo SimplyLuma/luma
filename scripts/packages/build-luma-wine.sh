@@ -39,7 +39,7 @@ while read -r sha256 name url; do
   install -m 0644 "$cache_dir/$name" "$work_dir/SOURCES/$name"
 done <"$repo_root/patches/luma-wine/sources.txt"
 install -m 0644 "$repo_root"/patches/luma-wine/*.patch "$repo_root/patches/luma-wine/make-template.py" \
-  "$repo_root/patches/wine/0001-luma-relay-native-notifications.patch" "$work_dir/SOURCES/"
+  "$repo_root/src/luma-relay/windows/luma-start.c" "$work_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/fex-emu-wine.spec" "$repo_root/packaging/rpm/luma-wine.spec" \
   "$work_dir/SPECS/"
 
@@ -66,7 +66,7 @@ rm -rf "$output_dir/RPMS" "$output_dir/SRPMS"
 mkdir -p "$output_dir/RPMS" "$output_dir/SRPMS"
 find "$work_dir/RPMS" -type f -name '*.rpm' -exec install -m 0644 {} "$output_dir/RPMS/" \;
 find "$work_dir/SRPMS" -type f -name '*.src.rpm' -exec install -m 0644 {} "$output_dir/SRPMS/" \;
-for nevra in "$LUMA_WINE_AARCH64_NEVRA" "$FEX_EMU_WINE_AARCH64_NEVRA"; do
+for nevra in "$LUMA_WINE_AARCH64_NEVRA" "$LUMA_WINE_MONO_NEVRA" "$FEX_EMU_WINE_AARCH64_NEVRA"; do
   [ -f "$output_dir/RPMS/$nevra.rpm" ] || {
     printf 'error: the build did not make the pinned package: %s\n' "$nevra" >&2
     exit 1

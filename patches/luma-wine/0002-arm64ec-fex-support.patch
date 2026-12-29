@@ -49,10 +49,10 @@ index 262a985..ec9a50a 100644
  #elif defined(__aarch64__)
  static const WCHAR libmono2_arch_dll[] = L"\\bin\\libmono-2.0-arm64.dll";
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 8f90495..44f3c21 100644
+index d0c2145..1b0e87c 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -4377,7 +4377,7 @@ static void load_arm64ec_module(void)
+@@ -4271,7 +4271,7 @@ static void load_arm64ec_module(void)
      ULONG buffer[16];
      KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
      UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"\\Registry\\Machine\\Software\\Microsoft\\Wow64\\amd64" );
@@ -61,7 +61,7 @@ index 8f90495..44f3c21 100644
      OBJECT_ATTRIBUTES attr;
      WINE_MODREF *wm;
      NTSTATUS status;
-@@ -4427,6 +4427,7 @@ static void build_wow64_main_module(void)
+@@ -4321,6 +4321,7 @@ static void build_wow64_main_module(void)
  static void (WINAPI *pWow64LdrpInitialize)( CONTEXT *ctx );
  
  void (WINAPI *pWow64PrepareForException)( EXCEPTION_RECORD *rec, CONTEXT *context ) = NULL;
@@ -69,7 +69,7 @@ index 8f90495..44f3c21 100644
  
  static void init_wow64( CONTEXT *context )
  {
-@@ -4452,6 +4453,7 @@ static void init_wow64( CONTEXT *context )
+@@ -4346,6 +4347,7 @@ static void init_wow64( CONTEXT *context )
  
          GET_PTR( Wow64LdrpInitialize );
          GET_PTR( Wow64PrepareForException );
@@ -77,7 +77,7 @@ index 8f90495..44f3c21 100644
  #undef GET_PTR
          imports_fixup_done = TRUE;
      }
-@@ -4460,7 +4462,6 @@ static void init_wow64( CONTEXT *context )
+@@ -4354,7 +4356,6 @@ static void init_wow64( CONTEXT *context )
      pWow64LdrpInitialize( context );
  }
  
@@ -86,7 +86,7 @@ index 8f90495..44f3c21 100644
  
  void *Wow64Transition = NULL;
 diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
-index c2c3089..a1797d8 100644
+index 2bf3cfa..7599873 100644
 --- a/dlls/ntdll/ntdll_misc.h
 +++ b/dlls/ntdll/ntdll_misc.h
 @@ -74,6 +74,7 @@ extern void WINAPI KiUserApcDispatcher(CONTEXT*,ULONG_PTR,ULONG_PTR,ULONG_PTR,PN
@@ -98,10 +98,10 @@ index c2c3089..a1797d8 100644
  /* debug helpers */
  extern LPCSTR debugstr_us( const UNICODE_STRING *str );
 diff --git a/dlls/ntdll/process.c b/dlls/ntdll/process.c
-index 5c8af82..4900f83 100644
+index 75a5061..02d16a4 100644
 --- a/dlls/ntdll/process.c
 +++ b/dlls/ntdll/process.c
-@@ -464,6 +464,7 @@ BOOLEAN WINAPI RtlWow64RequestCrossProcessHeavyFlush( CROSS_PROCESS_WORK_HDR *li
+@@ -467,6 +467,7 @@ BOOLEAN WINAPI RtlWow64RequestCrossProcessHeavyFlush( CROSS_PROCESS_WORK_HDR *li
  }
  
  
@@ -109,7 +109,7 @@ index 5c8af82..4900f83 100644
  /***********************************************************************
   *              RtlWow64SuspendThread (NTDLL.@)
   */
-@@ -472,6 +473,7 @@ NTSTATUS WINAPI RtlWow64SuspendThread( HANDLE thread, ULONG *count )
+@@ -475,6 +476,7 @@ NTSTATUS WINAPI RtlWow64SuspendThread( HANDLE thread, ULONG *count )
      /* FIXME: Use Wow64SuspendLocalThread when available */
      return NtSuspendThread( thread, count );
  }
@@ -118,11 +118,11 @@ index 5c8af82..4900f83 100644
  #endif /* _WIN64 */
  
 diff --git a/dlls/ntdll/signal_arm64.c b/dlls/ntdll/signal_arm64.c
-index 996f1bb..465b116 100644
+index e560718..511c54e 100644
 --- a/dlls/ntdll/signal_arm64.c
 +++ b/dlls/ntdll/signal_arm64.c
-@@ -682,6 +682,74 @@ ULONG64 WINAPI RtlGetEnabledExtendedFeatures( ULONG64 feature_mask )
-     return 0;
+@@ -673,6 +673,74 @@ BOOLEAN WINAPI RtlIsProcessorFeaturePresent( UINT feature )
+     return !!(cpu_features_bitmap[feature / 64] & (1ull << (feature % 64)));
  }
  
 +static void suspend_remote_breakin( HANDLE thread )
@@ -197,7 +197,7 @@ index 996f1bb..465b116 100644
  /*************************************************************************
   *		RtlWalkFrameChain (NTDLL.@)
 diff --git a/dlls/ntdll/signal_x86_64.c b/dlls/ntdll/signal_x86_64.c
-index 573727c..6f95312 100644
+index 6d8d364..3fff9b4 100644
 --- a/dlls/ntdll/signal_x86_64.c
 +++ b/dlls/ntdll/signal_x86_64.c
 @@ -149,7 +149,7 @@ __ASM_GLOBAL_FUNC( "EXP+#KiUserExceptionDispatcher",
@@ -209,8 +209,8 @@ index 573727c..6f95312 100644
                     "leaq 0x30(%rsp),%rdx\n\t"             /* context */
                     "call *%rax\n"
                     "addq $0x28,%rsp\n"
-@@ -942,6 +942,13 @@ ULONG64 WINAPI RtlGetEnabledExtendedFeatures( ULONG64 feature_mask )
-     return user_shared_data->XState.EnabledFeatures & feature_mask;
+@@ -933,6 +933,13 @@ BOOLEAN WINAPI RtlIsProcessorFeaturePresent( UINT feature )
+     return feature < PROCESSOR_FEATURE_MAX && user_shared_data->ProcessorFeatures[feature];
  }
  
 +/***********************************************************************
@@ -300,11 +300,11 @@ index 1d10948..046d669 100644
          FIXME( "ProcessPowerThrottlingState - stub\n" );
          return STATUS_SUCCESS;
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index 73ab438..b36b658 100644
+index b86bef7..5e17da9 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -239,6 +239,9 @@ static const size_t view_block_size = 0x100000;
- static BOOL force_exec_prot;  /* whether to force PROT_EXEC on all PROT_READ mmaps */
+@@ -240,6 +240,9 @@ static BOOL force_exec_prot;  /* whether to force PROT_EXEC on all PROT_READ mma
+ static BOOL write_exec_disallowed;  /* whether PROT_WRITE | PROT_EXEC is disallowed by the OS */
  static BOOL enable_write_exceptions;  /* raise exception on writes to executable memory */
  
 +#define FEX_STATS_SHM_MAX_SIZE 0x400000
@@ -313,7 +313,7 @@ index 73ab438..b36b658 100644
  static UINT_PTR *mem_areas;
  static const UINT_PTR initial_mem_areas[] = { 0, ~(UINT_PTR)0 };
  static unsigned int mem_areas_size = 0x1000 << sizeof(void*);
-@@ -5930,6 +5933,49 @@ static unsigned int get_memory_image_info( HANDLE process, LPCVOID addr, MEMORY_
+@@ -6070,6 +6073,49 @@ static unsigned int get_memory_image_info( HANDLE process, LPCVOID addr, MEMORY_
      return status;
  }
  
@@ -363,7 +363,7 @@ index 73ab438..b36b658 100644
  
  /***********************************************************************
   *             NtQueryVirtualMemory   (NTDLL.@)
-@@ -6008,6 +6054,13 @@ NTSTATUS WINAPI NtQueryVirtualMemory( HANDLE process, LPCVOID addr,
+@@ -6148,6 +6194,13 @@ NTSTATUS WINAPI NtQueryVirtualMemory( HANDLE process, LPCVOID addr,
              }
              return STATUS_INVALID_HANDLE;
  
@@ -391,7 +391,7 @@ index ec1eb10..25439e9 100644
  SOURCES = \
  	plugplay.idl \
 diff --git a/dlls/vcruntime140_1/Makefile.in b/dlls/vcruntime140_1/Makefile.in
-index dea426f..a20d03c 100644
+index 1be6ee6..d586841 100644
 --- a/dlls/vcruntime140_1/Makefile.in
 +++ b/dlls/vcruntime140_1/Makefile.in
 @@ -1,7 +1,7 @@
@@ -426,10 +426,10 @@ index 16ea098..9888889 100644
  
  
 diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
-index d6fea09..6ea8490 100644
+index a989f99..7bba5be 100644
 --- a/dlls/wow64/syscall.c
 +++ b/dlls/wow64/syscall.c
-@@ -102,6 +102,7 @@ static void     (WINAPI *pBTCpuProcessInit)(void);
+@@ -103,6 +103,7 @@ static void     (WINAPI *pBTCpuProcessInit)(void);
  static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
  static void     (WINAPI *pBTCpuThreadInit)(void);
  static void *   (WINAPI *p__wine_get_unix_opcode)(void);
@@ -437,7 +437,7 @@ index d6fea09..6ea8490 100644
  static void *   (WINAPI *pKiRaiseUserExceptionDispatcher)(void);
  void     (WINAPI *pBTCpuFlushInstructionCache2)( const void *, SIZE_T ) = NULL;
  void     (WINAPI *pBTCpuFlushInstructionCacheHeavy)( const void *, SIZE_T ) = NULL;
-@@ -920,7 +921,7 @@ static const WCHAR *get_cpu_dll_name(void)
+@@ -933,7 +934,7 @@ static const WCHAR *get_cpu_dll_name(void)
      {
      case IMAGE_FILE_MACHINE_I386:
          RtlInitUnicodeString( &nameW, L"\\Registry\\Machine\\Software\\Microsoft\\Wow64\\x86" );
@@ -446,7 +446,7 @@ index d6fea09..6ea8490 100644
          break;
      case IMAGE_FILE_MACHINE_ARMNT:
          RtlInitUnicodeString( &nameW, L"\\Registry\\Machine\\Software\\Microsoft\\Wow64\\arm" );
-@@ -1015,6 +1016,7 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
+@@ -1028,6 +1029,7 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
      GET_PTR( BTCpuProcessInit );
      GET_PTR( BTCpuThreadInit );
      GET_PTR( BTCpuResetToConsistentState );
@@ -454,7 +454,7 @@ index d6fea09..6ea8490 100644
      GET_PTR( BTCpuSetContext );
      GET_PTR( BTCpuSimulate );
      GET_PTR( BTCpuFlushInstructionCache2 );
-@@ -1713,3 +1715,11 @@ NTSTATUS WINAPI Wow64RaiseException( int code, EXCEPTION_RECORD *rec )
+@@ -1731,3 +1733,11 @@ NTSTATUS WINAPI Wow64RaiseException( int code, EXCEPTION_RECORD *rec )
  
      return STATUS_SUCCESS;
  }
@@ -480,7 +480,7 @@ index 5b4e565..8f95dfc 100644
  @ stub Wow64ValidateUserCallTarget
  @ stub Wow64ValidateUserCallTargetFilter
 diff --git a/include/winternl.h b/include/winternl.h
-index e8f25f9..0367b22 100644
+index 94d044d..831cb9b 100644
 --- a/include/winternl.h
 +++ b/include/winternl.h
 @@ -2014,8 +2014,15 @@ typedef enum _PROCESSINFOCLASS {
@@ -571,10 +571,10 @@ index 0744d87..8421e22 100644
 +
  #endif /* __arm64ec__ */
 diff --git a/loader/wine.inf.in b/loader/wine.inf.in
-index 8619469..dd63b59 100644
+index 3ca8f7b..32ab3e4 100644
 --- a/loader/wine.inf.in
 +++ b/loader/wine.inf.in
-@@ -402,9 +402,9 @@ HKLM,%CurrentVersion%,"ProgramFilesDir (x86)",,"%16426%"
+@@ -401,9 +401,9 @@ HKLM,%CurrentVersion%,"ProgramFilesDir (x86)",,"%16426%"
  HKLM,%CurrentVersion%,"CommonFilesDir (x86)",,"%16428%"
  HKLM,%CurrentVersion%,"ProgramFilesDir (Arm)",,"C:\Program Files (Arm)"
  HKLM,%CurrentVersion%,"CommonFilesDir (Arm)",,"C:\Program Files (Arm)\Common Files"
@@ -598,7 +598,7 @@ index 67017a3..06c630b 100644
  EXTRADLLFLAGS = -mwindows -municode
  
 diff --git a/server/mapping.c b/server/mapping.c
-index d1b0fc3..1207ed5 100644
+index 8d717ba..1c4e2e1 100644
 --- a/server/mapping.c
 +++ b/server/mapping.c
 @@ -21,6 +21,7 @@
@@ -609,7 +609,7 @@ index d1b0fc3..1207ed5 100644
  #include <fcntl.h>
  #include <stdarg.h>
  #include <stdio.h>
-@@ -247,13 +248,35 @@ static unsigned int map_random(void)
+@@ -248,13 +249,35 @@ static unsigned int map_random(void)
      return data[--pos];
  }
  

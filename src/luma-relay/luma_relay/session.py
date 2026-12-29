@@ -25,7 +25,9 @@ from .sandbox import sandbox_command
 from .shortcuts import host_path
 
 
-START = Path("/usr/share/luma-relay/windows/luma-start.exe")
+START = Path("/usr/share/luma-relay/windows") / (
+    # luma-wine builds the same source for ARM.
+    "luma-start.exe" if platform.machine() == "x86_64" else "luma-start-arm64.exe")
 
 
 def _create_notification_broker(
@@ -107,7 +109,7 @@ def _in_windows(executable: str) -> str:
 
 def ordinary_user(executable: str) -> list[str]:
     """What goes before a program so that it doesn't run as an administrator (windows/luma-start.c)."""
-    if platform.machine() != "x86_64" or not executable.lower().endswith(".exe") or not START.is_file():
+    if not executable.lower().endswith(".exe") or not START.is_file():
         return []
     return [str(START)]
 
