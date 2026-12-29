@@ -157,14 +157,21 @@ impl Volume {
     /// went. The service has it repaired; until then it counts as not plugged in, so who saves waits.
     fn hurt(&self) -> bool {
         let now = !self.jail.fixed && self.jail.dir(b"").is_ok_and(|d| rfs::fstatvfs(d).is_ok_and(|s| s.f_flag.contains(rfs::StatVfsMountFlags::RDONLY)));
-        if now && !self.away.load(Ordering::Relaxed) { log::error!("{}: the system has closed it for writing: it needs a repair", self.name); if let Some(f) = HURT.get() { f(&self.name); } }
+        if now { self.shut(); }
         now
+    }
+    fn shut(&self) {
+        if self.away.swap(true, Ordering::Relaxed) { return; }
+        log::error!("{}: the system has closed it for writing: it needs a repair", self.name);
+        if let Some(f) = HURT.get() { f(&self.name); }
     }
     /// The errors come first, the news that it was pulled out a moment later.
     pub fn gone_soon(&self) -> bool { (0..20).any(|_| self.gone() || { std::thread::sleep(Duration::from_millis(100)); false }) }
     /// Whether `e` only says that the disk was pulled out. A FAT that is gone says of every file that there is none.
     pub fn pulled(&self, e: Errno) -> bool {
-        match e { Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO => self.gone_soon(), Errno::NOENT => self.jail.loose && !self.name.is_empty() && self.gone(), _ => false }
+        match e { // Closed for writing without saying so in its flags, as ext4 does since Linux 6.15.
+            Errno::ROFS if !self.jail.fixed => self.gone_soon() || { self.shut(); true },
+            Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO => self.gone_soon(), Errno::NOENT => self.jail.loose && !self.name.is_empty() && self.gone(), _ => false }
     }
     fn room<T>(&self, need: u64, f: impl Fn() -> Result<T, Errno>) -> Result<T, Errno> {
         match f() {

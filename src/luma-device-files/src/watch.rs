@@ -25,7 +25,7 @@ fn mounts(info: &str) -> Vec<Mount> {
     info.lines().filter_map(|l| {
         let (a, b) = l.split_once(" - ")?;
         let (a, mut b): (Vec<&str>, _) = (a.split(' ').collect(), b.split(' '));
-        Some(Mount { id: a.first()?.parse().ok()?, dev: a.get(2)?.to_string(), root: plain(a.get(3)?), at: plain(a.get(4)?), kind: b.next()?.into(), source: plain(b.next()?), hurt: a.get(5)?.split(',').any(|o| o == "rw") && b.next()?.split(',').any(|o| o == "ro") })
+        Some(Mount { id: a.first()?.parse().ok()?, dev: a.get(2)?.to_string(), root: plain(a.get(3)?), at: plain(a.get(4)?), kind: b.next()?.into(), source: plain(b.next()?), hurt: a.get(5)?.split(',').any(|o| o == "rw") && b.next()?.split(',').any(|o| o == "ro" || o == "emergency_ro") })
     }).collect()
 }
 
@@ -135,7 +135,8 @@ pub async fn mend(node: &str) -> Result<bool, zbus::Error> {
     let mut tries = 0;
     while let Err(e) = ask("Unmount").await { tries += 1; if tries > 10 { return Err(e); } tokio::time::sleep(std::time::Duration::from_secs(1)).await; }
     let r = ask("Repair").await.and_then(|m| m.body().deserialize::<bool>());
-    ask("Mount").await?; // also when it couldn't be repaired: then it can still be read
+    // Also when it couldn't be repaired: then it can still be read. The desktop may have been quicker.
+    if let Err(e) = ask("Mount").await { log::info!("{node}: {e}"); }
     r
 }
 

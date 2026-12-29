@@ -228,6 +228,7 @@ os.makedirs(maya.home + "/Music"); stick("Music", "7777-8888"); is_("a drive cal
 maya.stop(); print(sh("mount", "-i", "-o", "remount,ro", "/run/media/maya/Phone").stderr); maya.service()
 is_("a drive that can only be read is there, and says it", opened(lambda d: d.get("Phone", {}).get("note") == "read-only"), str(seen()))
 is_("and refuses to be changed", any(w in sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')") for w in ("Read-only", "Permission denied")), sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"))
+sam.py(f"import os; open({at!r} + '/Documents/used', 'w').write('x'); os.unlink({at!r} + '/Documents/used')")
 is_("who was let in, and who uses files now", [(d["id"], d["using"]) for d in maya.call("Users")[0]] == [("sam", True)], str(maya.call("Users")))
 for n in ("Phone", "Stick", "Music", "Films"): pull(n)
 # A restart of Sam's computer.

@@ -645,10 +645,11 @@ impl Session {
         (changed, tell, shut.into_iter().map(|(_, n)| n).collect())
     }
     /// A drive that needs a repair and gets one now. FAT and its like have no journal: without this one power cut would
-    /// leave it closed until somebody knows what to do. Others are left alone.
+    /// leave it closed until somebody knows what to do. A disk inside the computer takes a password for that: it says that
+    /// it is damaged, and stays as it is.
     fn hurt(&self) -> Option<String> {
         let mut d = self.drives.lock().unwrap();
-        let i = d.now.iter().position(|x| x.hurt && !x.at.is_empty() && !d.mended.get(&x.id).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)))?;
+        let i = d.now.iter().position(|x| x.hurt && x.kind != "disk" && !x.at.is_empty() && !d.mended.get(&x.id).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)))?;
         let (id, node) = (d.now[i].id.clone(), d.now[i].node.clone());
         d.mended.insert(id, std::time::Instant::now());
         d.now[i].at.clear();
