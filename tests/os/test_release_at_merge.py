@@ -140,7 +140,7 @@ class Bump(unittest.TestCase):
         cases = {'1.luma.30%{?dist}': '1.luma.31%{?dist}', '1.luma.4.creator20261004.1%{?dist}': '1.luma.5%{?dist}',
                  '2.luma1%{?dist}': '2.luma2%{?dist}', '%autorelease -e luma.4': '%autorelease -e luma.5',
                  '1.20251002gitcdf61dc.luma.1%{?dist}': '1.20251002gitcdf61dc.luma.2%{?dist}',
-                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': None, '31%{?dist}': '32%{?dist}', '7': '8',
+                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': '0.69.experiment%{?dist}', '31%{?dist}': '32%{?dist}', '7': '8',
                  '15.viola%{viola_build}.native%{native_release}%{?dist}': None}
         for old, new in cases.items():
             self.assertEqual(pr.bump(old), new, old)
@@ -445,6 +445,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(ram.builders(found['gnome-shell'], flows), ['ci/workflows/desktop-ui.yml'])
         self.assertIn('ci/workflows/desktop-toolkit.yml', ram.builders(found['luma-developer-platform'], flows))
         self.assertIn('ci/workflows/desktop-components.yml', ram.builders(found['mutter'], flows))
+
+    def test_folders_their_scripts_do_not_name_by_path(self):
+        tree = pr.Tree(ROOT, 'HEAD')
+        found = pr.packages(tree)
+        for name, source in (('luma-mods', 'src/luma-mods/data/luma-mod-recover.service'),
+                             ('luma-continuity', 'src/luma-continuity/luma_continuity/connect_pages.py')):
+            self.assertEqual(pr.sources_changed(found[name], tree, tree, [source]), [source])
 
     def test_a_lumaui_glyph_releases_the_platform(self):
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))

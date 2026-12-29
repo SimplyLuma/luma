@@ -81,6 +81,7 @@ class FakeHub:
         self.calls: list[tuple[str, str, str]] = []   # (device, method, path) of each /api/sync/v1/ request
         self.ahead = 0                            # ms this Hub's clock runs ahead (its Date and when it received a record)
         self.verify = True
+        self.returns = True             # takes a computer back on its last sign-in's own signature (store.mjs addEnvelope)
         self.admitted: set[str] | None = None      # the Hub's sync.accounts gate: None is "all"
         self.rewrite_join = None        # (asking device, join row) -> the row it is shown
         self.put_order: list[str] = []  # blob ids in the order they were uploaded
@@ -222,6 +223,7 @@ class FakeHub:
                 if row and row["state"] != "revoked":
                     if row["state"] == "member":
                         a["rekey"] = True
+                        row["signed_out"] = self.returns and target == who["device"]
                     row["state"] = "revoked"
                     a["envelopes"].pop(target, None)
                     a["joins"] = {k: v for k, v in a["joins"].items() if v["device"] != target}
@@ -345,13 +347,15 @@ class FakeHub:
                     if not join.get("device_nonce"):
                         raise Refused(409, "join_incomplete")
                     del a["joins"][join["id"]]
+                elif self.returning(a, data):
+                    pass
                 elif a["recovery"] is None:
                     raise Refused(403, "no_recovery")
                 elif a["devices"][target].get("was_revoked"):
                     raise Refused(403, "approval_required")
                 if self.verify:
                     # Like the Hub: no new member while a removal waits for the new key, unless no member is left.
-                    if a["rekey"] and any(r["state"] == "member" and r.get("cert_epoch") == a["epoch"] for r in a["devices"].values()):
+                    if a["rekey"] and any(r["state"] == "member" and r.get("cert_epoch") == a["epoch"] for d, r in a["devices"].items() if d != target):
                         raise Refused(409, "rekey_pending")
                     self.check_statement(a, who["account"], device, data)
                 a["membership"].append({"id": len(a["membership"]) + 1, "epoch": data["epoch"], "device": target,
@@ -613,10 +617,21 @@ class FakeHub:
         if abs(time.time() - at) > 300 or not signed(row["sign_pub"], headers.get("x-luma-sync-signature", ""), message):
             raise Refused(401, "signature_required")
 
+    def returning(self, a: dict, data: dict) -> dict | None:
+        """The sign-in of the same computer that ended while no other device was left, when the statement names it."""
+        try:
+            said = json.loads(unb64(data["statement"]))
+        except Exception:  # noqa: BLE001
+            return None
+        gone = a["devices"].get(str(said.get("signer")))
+        known = self.returns and said.get("via") == "return" and gone and gone["state"] == "revoked" and gone.get("signed_out") and gone.get("cert_epoch") == a["epoch"]
+        return gone if known else None
+
     def check_statement(self, a: dict, account: str, device: str, data: dict) -> None:
         """The Hub's copy of what devices check again: the statement names this envelope, cert and the device's keys."""
         target = a["devices"][data["device"]]
-        recovery = data["device"] == device
+        gone = self.returning(a, data) if data["device"] == device else None
+        recovery = data["device"] == device and gone is None
         try:
             raw = unb64(data["statement"])
             said = json.loads(raw)
@@ -624,11 +639,11 @@ class FakeHub:
             raise Refused(400, "fields") from None
         if (canonical(said) != raw or said.get("kind") != "add" or said.get("account") != account or said.get("epoch") != data["epoch"]
                 or said.get("device") != data["device"] or said.get("sign_pub") != target["sign_pub"] or said.get("box_pub") != target["box_pub"]
-                or said.get("via") != ("recovery" if recovery else "approval") or said.get("signer") != ("recovery" if recovery else device)
+                or gone is None and (said.get("via"), said.get("signer")) != (("recovery", "recovery") if recovery else ("approval", device))
                 or said.get("envelope_sha256") != hashlib.sha256(unb64(data["ciphertext"])).hexdigest()
                 or said.get("cert_sha256") != hashlib.sha256(unb64(data["cert"])).hexdigest()):
             raise Refused(400, "bad_statement")
-        key = a["recovery_auth_pub"] if recovery else a["devices"][device]["sign_pub"]
+        key = a["recovery_auth_pub"] if recovery else (gone or a["devices"][device])["sign_pub"]
         if not key or not signed(key, data["statement_signature"], b"luma-sync-membership-v1\0" + raw):
             raise Refused(403 if recovery else 400, "recovery_proof" if recovery else "bad_signature")
         if not signed(a["devices"][device]["sign_pub"], data["signature"], envelope_message(account, data["device"], data["epoch"], data["ciphertext"])):
