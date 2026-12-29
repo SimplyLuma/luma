@@ -1718,7 +1718,7 @@ index 4f76d9f..e0e2a7a 100644
                  /* Verify also the current location to prevent jumps to parent
                   * in case of autofs.
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index a436680..db367b9 100644
+index cfdfe86..403f877 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
 @@ -58,6 +58,8 @@
