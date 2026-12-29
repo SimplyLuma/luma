@@ -56,7 +56,7 @@
       "pending": {
         "reason": "Wording for one event, and an icon without a painted date, and it says when its things are only here; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "579cf3e349d8daf8ac12f20d4dcbf8013e97cde2865b378ef090a6944c712bc9"
+        "source_sha256": "e9c439313b022f449eef545d9e56d24f0ffd4ce330bb067067515b44e6eb7fb6"
       }
     },
     "org.projectluma.Camera": {
@@ -69,7 +69,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "38affcf28672a3cb9bd35d34963d7bfec0985d47e9f884e2c4c778f6eb458f16"
+        "source_sha256": "f814119764dd5b6671538b077aa1a31edcd57cc3e7283fa3cc683b5f8189a249"
       }
     },
     "org.projectluma.Charlie": {
@@ -90,7 +90,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "6879cc620ea88480d9c1ed530e5465d4e788c5cce77106b6682abc86e6048abd"
+        "source_sha256": "031888eb7d93d6435c2dad0e3c452c274b42e73dd11612b6a5df7e04d690e768"
       }
     },
     "org.projectluma.Connect": {
@@ -103,7 +103,7 @@
       "pending": {
         "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1), and it asks once what should follow a person; the installed app works unchanged with the new service. The photo questions (Lock Now, many deleted at once) are only in the new one; until then `luma-connect-sync photos` answers them. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "a37639fda9a767a9642cb62a86f426dd2493689901f0590caee46c0213e1cdb5"
+        "source_sha256": "77f133aa0cdcd85df444347835f7e79f212c76932188a423ace80666fa2e39f5"
       }
     },
     "org.projectluma.Contacts": {
@@ -116,7 +116,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, and it says when its things are only here; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "73de4cc1ed4bb070d55eec656202d6a757a27665a8cc80bdb14a14171aedcfee"
+        "source_sha256": "5c697199880f35cbce57d83deed2ead5090f5756d2f3cf769d2f786649fc90a3"
       }
     },
     "org.projectluma.Depot": {
@@ -157,7 +157,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "39a9b70e2dbcb7cb662d6da59cb0faa129d4ac86d79120c4f56fca9733e6c185"
+        "source_sha256": "bd7c81ecf4f540f56282f38409fe5560e44f558193099ae87433e607bface615"
       }
     },
     "org.projectluma.Mods": {
@@ -183,7 +183,7 @@
       "pending": {
         "reason": "Character codes, Esc and list keys while composing, and Ctrl+F, and it says when its things are only here; the installed app works as before without them; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "d9266c72a576a845dd88d4f25bc6318f11f92b00ace8fd7fe23a53dfb7568e06"
+        "source_sha256": "900ec636bd0d21b89bd0abdf9a5c9aa87c817d551fafac58b4b4b09507df1b20"
       }
     },
     "org.projectluma.Phone": {
@@ -196,7 +196,7 @@
       "pending": {
         "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "44db2c9a6884bd8aec98eb2283bd7a2c0ec6a11edeab509aa3ba541d98e26e7c"
+        "source_sha256": "c3bb247954d6b6e023c0ca6995f197520f8b208d04e3692664a2f59d58c61200"
       }
     },
     "org.projectluma.Photos": {
@@ -209,7 +209,7 @@
       "pending": {
         "reason": "Says how far locking the photos is, and Empty Recently Deleted; plays videos, with sound, and it says when its things are only here; the installed app works as before without it, the system's worker locks the photos all the same; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b739bf2c94cb66b3ec7ecf42a9d6f3a534e8f3d7c8e582b3ee2561ab0f8afaf7"
+        "source_sha256": "4899206ddde0a06834c32ff83c1bef2c4f8b871c42afff13307a80f753c504d7"
       }
     },
     "org.projectluma.Tasks": {
@@ -222,7 +222,7 @@
       "pending": {
         "reason": "An empty list stays above the phone bar, and wording for one task; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f10f760a2e9259090c405485cba63e0b9c4df3eb541709b34252894b92a09b9f"
+        "source_sha256": "20e371e0f1c6fe39b09f6bc14644a6b80f2f8a64fdd37e93b9ae4bad10fa271c"
       }
     },
     "org.projectluma.Tide": {
@@ -256,7 +256,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "a4de6defff3b264bcec31eb395b8e78f285730461d895c43e3fe6e39f8495236"
+        "source_sha256": "79579da1f7137426a13ed3a5855719052ac5e0ac450dc134393d6850eb7bdaf5"
       }
     },
     "org.projectluma.Weather": {
@@ -269,7 +269,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "10a7045743dc3a1b4287f50f8fc528ada3d8a6041004d8a2254d459ed413fde5"
+        "source_sha256": "a287cf4027cb17a2f4645a10d231355584481b0f09b2568015d9211ad79fd3e7"
       }
     }
   }
