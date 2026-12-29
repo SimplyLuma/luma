@@ -469,7 +469,7 @@ impl Save {
         match r {
             Ok(()) => { self.applied = op.seq; if matches!(op.what, What::Finish { .. }) { self.safe.store(op.seq, Ordering::Relaxed); } self.done() }
             // Nothing half stays, and the room it took is free again.
-            Err(e) if matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO) && self.vol.gone_soon() => { self.err = Some(libc::ENODEV); let _ = e; Rsp::Err(libc::ENODEV) }
+            Err(e) if self.vol.pulled(e) => { self.err = Some(libc::ENODEV); let _ = e; Rsp::Err(libc::ENODEV) }
             Err(e) => { self.err = Some(eno(e)); self.drop_all(); Rsp::Err(eno(e)) }
         }
     }
