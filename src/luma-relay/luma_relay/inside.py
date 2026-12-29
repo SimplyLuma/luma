@@ -58,7 +58,12 @@ class Folder:
             self.descriptor = -1
 
     def names(self) -> list[str]:
-        return os.listdir(self.descriptor)
+        # Opened anew: on Btrfs a folder that is open doesn't list what came since its last listing.
+        descriptor = os.open(".", _FOLDER, dir_fd=self.descriptor)
+        try:
+            return os.listdir(descriptor)
+        finally:
+            os.close(descriptor)
 
     def mode(self, name: str) -> int:
         """The kind of an entry itself, 0 when there is none."""
