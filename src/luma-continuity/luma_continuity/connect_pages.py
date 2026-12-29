@@ -561,11 +561,13 @@ class OverviewMixin:
             text = Gtk.Box()
             text.add_css_class("cn-quota-line")
             text.append(label(f"{storage['used']} of {storage['quota']}", "cn-12", "cn-dim"))
-            if (storage["kinds"] or storage["apart"]) and self._ov_mode() != "phone":
-                kinds = label(" · ".join([f"{k} {v}" for k, v, _ in storage["kinds"]] + [storage["apart"]] * bool(storage["apart"])), "cn-12", "cn-dim", xalign=1, ellipsize=True)
+            if storage["kinds"] and self._ov_mode() != "phone":
+                kinds = label(" · ".join(f"{k} {v}" for k, v, _ in storage["kinds"]), "cn-12", "cn-dim", xalign=1, ellipsize=True)
                 kinds.set_hexpand(True)
                 text.append(kinds)
             quota.append(text)
+            if storage["apart"]:
+                quota.append(label(storage["apart"], "cn-12", "cn-dim"))
             card.append(quota)
         box.append(card)
         if not self.ov["devices"]:
