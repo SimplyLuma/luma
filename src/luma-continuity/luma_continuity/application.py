@@ -1314,7 +1314,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         if self.paused_dialog is not None:return
         if self.cloud is None:self.welcome_wanted=(begin,);return      # pressed while this window is still starting
         self.welcome_wanted=None
-        if older(self.sync_state()) and not isinstance(self.cloud.get('start_question'),dict):
+        if (self.ov_absent or older(self.sync_state())) and not isinstance(self.cloud.get('start_question'),dict):
             self._ov_settings('sync');return            # what this page would call isn't there yet
         tv=self.ov_tv();phone=self.compact and not tv
         begin=begin or ('join' if (self.sync_state() or {}).get('join') in OPEN_JOINS else 'ask')

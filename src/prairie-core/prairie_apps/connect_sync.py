@@ -24,6 +24,7 @@ except ImportError:  # not on Linux; the lock is best effort
     fcntl = None
 from datetime import datetime, timezone
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -248,6 +249,12 @@ def load_identity(environment: dict[str, str] | None = None) -> DeviceIdentity |
     )
 
 
+def _unreachable(url: str, error: Exception) -> ConnectError:
+    """In a person's words (the sign-in shows them); what exactly failed is in the journal."""
+    logging.getLogger(__name__).warning("%s: %s", url, getattr(error, "reason", error))
+    return ConnectError("Luma could not be reached. Check your internet connection, then try again.")
+
+
 def send_json(url: str, payload: dict[str, object], *, token: str = "",
               timeout: float = REQUEST_TIMEOUT) -> dict[str, object]:
     """POST JSON and return the decoded reply. Never logs the payload."""
@@ -263,11 +270,7 @@ def send_json(url: str, payload: dict[str, object], *, token: str = "",
     except HTTPError as error:
         raise _response_error(error) from None
     except (URLError, TimeoutError, OSError) as error:
-        reason = getattr(error, "reason", error)
-        raise ConnectError(
-            f"The hub at {url} could not be reached ({reason}). Check the address, "
-            "the network, and that the hub is running."
-        ) from None
+        raise _unreachable(url, error) from None
     if not text.strip():
         return {}
     try:
@@ -289,8 +292,7 @@ class HubClient:
         except HTTPError as error:
             raise _response_error(error) from None
         except (URLError, TimeoutError, OSError) as error:
-            reason = getattr(error, "reason", error)
-            raise ConnectError(f"The hub at {request.full_url} could not be reached ({reason}).") from None
+            raise _unreachable(request.full_url, error) from None
 
     @staticmethod
     def _headers(token: str, extra: dict[str, str] | None = None) -> dict[str, str]:
