@@ -1580,3 +1580,10 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0487-devices-says-why-its-list-is-empty.patch`: Quick Options > Devices is
+there while Connect Sync is off too, and says so with Turn On (ConnectSync1
+OpenConnect, Luma Connect's page). While this computer doesn't let the person's
+other devices in (HopAuth1 `Enabled` false) a line over the list says it; Turn
+On is `SetEnabled`, with its password question. Close is kept in
+`~/.local/state/luma-off-here.json`, the file of LumaUI's OffHere.
