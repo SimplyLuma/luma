@@ -157,6 +157,10 @@ impl Volume {
     }
     /// The errors come first, the news that it was pulled out a moment later.
     pub fn gone_soon(&self) -> bool { (0..20).any(|_| self.gone() || { std::thread::sleep(Duration::from_millis(100)); false }) }
+    /// Whether `e` only says that the disk was pulled out. A FAT that is gone says of every file that there is none.
+    pub fn pulled(&self, e: Errno) -> bool {
+        match e { Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO => self.gone_soon(), Errno::NOENT => self.jail.loose && !self.name.is_empty() && self.gone(), _ => false }
+    }
     fn room<T>(&self, need: u64, f: impl Fn() -> Result<T, Errno>) -> Result<T, Errno> {
         match f() {
             // Earlier versions give way before anybody's own file has no room.

@@ -141,8 +141,8 @@ impl Server {
     /// The errors of a disk that was pulled out come before the news of it, and each file system has its own: a dead XFS
     /// says EIO to everything. Told is ENODEV, and who asked waits for the disk.
     fn why(&self, path: &[u8], e: Errno) -> i32 {
-        if !matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO) { return eno(e); }
-        match self.at(path) { Err(Errno::NODEV) => libc::ENODEV, Ok((v, _)) if v.name.is_empty() && v.gone() || !v.name.is_empty() && v.gone_soon() => libc::ENODEV, _ => eno(e) }
+        if !matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO | Errno::NOENT) { return eno(e); }
+        match self.at(path) { Err(Errno::NODEV) => libc::ENODEV, Ok((v, _)) if v.name.is_empty() && e != Errno::NOENT && v.gone() || !v.name.is_empty() && v.pulled(e) => libc::ENODEV, _ => eno(e) }
     }
 
     pub fn about(&self, all: Vec<DriveInfo>) {
@@ -306,7 +306,7 @@ impl Server {
                 point("change: asked");
                 let had = if again { self.happened(peer, was, &change) } else { None };
                 let on = match &change { Change::Rename { from: p, .. } | Change::Mkdir { path: p, .. } | Change::Symlink { path: p, .. } | Change::Remove { path: p, .. } | Change::Set { path: p, .. } | Change::Create { path: p, .. } => self.at(p).ok().map(|(v, _)| v) };
-                let r = had.unwrap_or_else(|| self.change(peer, change).unwrap_or_else(|e| Rsp::Err(if matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO) && on.is_some_and(|v| v.gone_soon()) { libc::ENODEV } else { eno(e) })));
+                let r = had.unwrap_or_else(|| self.change(peer, change).unwrap_or_else(|e| Rsp::Err(if on.is_some_and(|v| v.pulled(e)) { libc::ENODEV } else { eno(e) })));
                 if matches!(r, Rsp::Err(libc::ENODEV)) { return Ok(r); } // it is asked again when the disk is back
                 point("change: done");
                 let mut a = self.answers.lock().unwrap();
