@@ -2,7 +2,6 @@
 """What was taken is on the disk before it replaces the app's folder."""
 from __future__ import annotations
 
-import os
 import sys
 import time
 import unittest
@@ -25,10 +24,10 @@ class Tests(test_appdata_gone.GoneTests):
         self.sync(self.a)
         folder, seen = self.b.target(APP).folder, []
 
-        def synced() -> None:
+        def written(_staging) -> None:
             new = [p for p in folder.parent.glob(f".{folder.name}.luma-sync-*") if (p / NOTE).is_file()]
             seen.append(([(p / NOTE).read_text() for p in new], (folder / NOTE).read_text()))
-        with mock.patch.object(os, "sync", synced):
+        with mock.patch.object(appdata, "write_out", written):
             self.sync(self.b)
         self.assertEqual(seen, [(["note 2"], "note 1")])
         self.assertEqual(self.files(self.b)[NOTE], "note 2")
