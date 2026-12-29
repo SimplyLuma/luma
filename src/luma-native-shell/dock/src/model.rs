@@ -58,6 +58,8 @@ pub struct App {
     pub pinned: bool,
     /// The person may move or unpin it (a window without an app can't be pinned).
     pub movable: bool,
+    /// The button for all apps: first, apart from the rest, not an app itself.
+    pub launcher: bool,
     pub marks: Vec<Mark>,
     pub badge: Option<Badge>,
 }
@@ -72,7 +74,7 @@ impl App {
             _ => None,
         };
         let id = v["id"].as_str().filter(|id| !id.is_empty())?.to_string();
-        Some(App { id, name: text("name"), icon: text("icon"), plate: v["plate"].as_f64().map(|p| p as f32), pinned: v["pinned"] == true, movable: v["movable"] != false, marks: marks(&windows), badge })
+        Some(App { id, name: text("name"), icon: text("icon"), plate: v["plate"].as_f64().map(|p| p as f32), pinned: v["pinned"] == true, movable: v["movable"] != false, launcher: v["launcher"] == true, marks: marks(&windows), badge })
     }
 }
 
@@ -124,12 +126,16 @@ pub struct Place {
 pub struct Layout {
     pub apps: Vec<Place>,
     pub divider: Option<f32>,
+    /// The line after the launcher.
+    pub lead: Option<f32>,
     pub length: f32,
 }
 
 impl Model {
-    pub fn pinned(&self) -> usize {
-        self.apps.iter().filter(|a| a.pinned).count()
+    /// The pinned apps' places in the list: after the launcher, before the running ones.
+    pub fn pinned(&self) -> std::ops::Range<usize> {
+        let first = self.apps.iter().take_while(|a| a.launcher).count();
+        first..first + self.apps.iter().filter(|a| a.pinned).count()
     }
 
     /// Every app's place, counted from the start of the Dock's contents. A gap half a tile long
@@ -137,38 +143,43 @@ impl Model {
     pub fn layout(&self) -> Layout {
         let pinned = self.pinned();
         let gap = self.carry.as_ref().and_then(|c| {
-            let own = self.apps[..pinned].iter().position(|a| a.id == c.id);
+            let own = self.apps.iter().position(|a| a.id == c.id && a.pinned);
             c.slot.filter(|s| own.is_none_or(|own| *s != own && *s != own + 1))
         });
         let mut at = 0f32;
         let mut apps = vec![];
-        let mut divider = None;
+        let (mut divider, mut lead) = (None, None);
         for i in 0..=self.apps.len() {
             if gap == Some(i) {
                 at += DOCK_TILE / 2. + DOCK_GAP;
             }
-            if i == pinned && pinned > 0 && pinned < self.apps.len() {
+            if i == pinned.end && !pinned.is_empty() && i < self.apps.len() {
                 divider = Some(at);
                 at += DOCK_DIVIDER_WIDTH + DOCK_GAP;
             }
             if i < self.apps.len() {
                 apps.push(Place { at, length: DOCK_TILE });
                 at += DOCK_TILE + DOCK_GAP;
+                if self.apps[i].launcher {
+                    lead = Some(at - DOCK_GAP + DOCK_LEAD_GAP);
+                    at += 2. * DOCK_LEAD_GAP + DOCK_DIVIDER_WIDTH - DOCK_GAP;
+                }
             }
         }
-        Layout { apps, divider, length: (at - DOCK_GAP).max(0.) }
+        Layout { apps, divider, lead, length: (at - DOCK_GAP).max(0.) }
     }
 
     /// Where among the pinned apps something let go at `at` lands. Over the open gap it stays.
     pub fn slot(&self, at: f32) -> usize {
         let layout = self.layout();
         let before = layout.apps.iter().filter(|p| at > p.at + p.length / 2.).count();
-        before.min(self.pinned())
+        before.clamp(self.pinned().start, self.pinned().end)
     }
 
     /// The place in the list without the carried app itself: what the shell stores.
     pub fn stored_slot(&self, id: &str, slot: usize) -> usize {
-        self.apps[..slot.min(self.pinned())].iter().filter(|a| a.id != id).count()
+        let pinned = self.pinned();
+        self.apps[pinned.start..slot.clamp(pinned.start, pinned.end)].iter().filter(|a| a.id != id).count()
     }
 
     pub fn hit(&self, at: f32) -> Option<usize> {
@@ -178,11 +189,11 @@ impl Model {
 }
 
 /// The marks' boxes inside a tile's cell, the island's own edge at `thickness` or 0.
-pub fn mark_boxes(edge: Edge, centre: f32, thickness: f32, marks: &[Mark], rtl: bool, k: f32) -> Vec<Rect> {
+pub fn mark_boxes(edge: Edge, centre: f32, thickness: f32, pad: f32, marks: &[Mark], rtl: bool, k: f32) -> Vec<Rect> {
     let depth = DOCK_MARK_DEPTH * k;
     let total = marks.iter().map(|m| mark_length(*m)).sum::<f32>() * k + (marks.len().max(1) - 1) as f32 * DOCK_MARK_GAP * k;
     let start = (centre - total / 2.).round();
-    let clear = (DOCK_PADDING - 2.) * k;
+    let clear = (pad - 2.) * k;
     let across = match edge {
         Edge::Top | Edge::Left => clear - depth,
         _ => thickness - clear,
@@ -207,7 +218,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, pinned: bool) -> App {
-        App { id: id.into(), name: id.into(), icon: String::new(), plate: None, pinned, movable: true, marks: vec![], badge: None }
+        App { id: id.into(), name: id.into(), icon: String::new(), plate: None, pinned, movable: true, launcher: false, marks: vec![], badge: None }
     }
     fn dock(pinned: usize, running: usize) -> Model {
         let apps = (0..pinned + running).map(|i| app(&format!("app{i}"), i < pinned)).collect();
@@ -250,6 +261,17 @@ mod tests {
     }
 
     #[test]
+    fn the_launcher_stands_apart_and_nothing_lands_before_it() {
+        let mut d = dock(2, 1);
+        d.apps.insert(0, App { launcher: true, movable: false, ..app("all", false) });
+        let l = d.layout();
+        assert_eq!((l.apps[0].at, l.lead, l.apps[1].at), (0., Some(49.), 59.));
+        assert_eq!(d.slot(-5.), 1);
+        assert_eq!(d.stored_slot("app1", 1), 0);
+        assert_eq!(l.length, 59. + dock(2, 1).layout().length);
+    }
+
+    #[test]
     fn nothing_lands_among_the_running_apps() {
         assert_eq!(dock(2, 3).slot(1000.), 2);
         assert_eq!(dock(2, 3).slot(-5.), 0);
@@ -258,10 +280,10 @@ mod tests {
     #[test]
     fn marks_mirror_in_right_to_left_but_not_on_a_side() {
         let two = [Mark::Focused, Mark::Open];
-        let (ltr, rtl) = (mark_boxes(Edge::Bottom, 30., 60., &two, false, 1.), mark_boxes(Edge::Bottom, 30., 60., &two, true, 1.));
+        let (ltr, rtl) = (mark_boxes(Edge::Bottom, 30., 60., 10., &two, false, 1.), mark_boxes(Edge::Bottom, 30., 60., 10., &two, true, 1.));
         assert_eq!((ltr[0].x, ltr[0].y, ltr[0].w, ltr[0].h), (21., 52., 12., 4.));
         assert_eq!(rtl[0].x, 27.);
-        let side = mark_boxes(Edge::Left, 30., 60., &two, true, 1.);
+        let side = mark_boxes(Edge::Left, 30., 60., 10., &two, true, 1.);
         assert_eq!((side[0].x, side[0].y, side[0].w, side[0].h), (4., 21., 4., 12.));
     }
 

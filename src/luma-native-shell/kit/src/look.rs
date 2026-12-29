@@ -7,6 +7,7 @@ pub const DOCK_PADDING: f32 = 10.0;
 pub const DOCK_RADIUS: f32 = 18.0;
 pub const DOCK_DIVIDER_LENGTH: f32 = 24.0;
 pub const DOCK_DIVIDER_WIDTH: f32 = 1.0;
+pub const DOCK_LEAD_GAP: f32 = 9.0;
 pub const DOCK_HOVER_LIFT: f32 = 2.0;
 pub const DOCK_PRESS_DIM: f32 = 0.08;
 pub const DOCK_DRAG_SOURCE_ALPHA: f32 = 0.35;
@@ -77,6 +78,7 @@ pub struct Treatment {
     pub edge: Color,
     pub ink: Color,
     pub divider: Color,
+    pub lead_divider: Color,
     pub label: Color,
     pub label_ink: Color,
     pub ring: Color,
@@ -89,6 +91,7 @@ pub fn treatment(name: &str) -> Treatment {
             edge: Color(255, 255, 255, 0.82),
             ink: Color(52, 56, 61, 1.0),
             divider: Color(25, 27, 31, 0.12),
+            lead_divider: Color(255, 255, 255, 0.08),
             label: Color(246, 247, 248, 1.0),
             label_ink: Color(52, 56, 61, 1.0),
             ring: Color(236, 238, 241, 1.0),
@@ -98,6 +101,7 @@ pub fn treatment(name: &str) -> Treatment {
             edge: Color(255, 255, 255, 0.82),
             ink: Color(52, 56, 61, 1.0),
             divider: Color(25, 27, 31, 0.12),
+            lead_divider: Color(255, 255, 255, 0.08),
             label: Color(248, 249, 250, 0.9),
             label_ink: Color(31, 38, 45, 1.0),
             ring: Color(233, 235, 237, 1.0),
@@ -107,6 +111,7 @@ pub fn treatment(name: &str) -> Treatment {
             edge: Color(255, 255, 255, 0.82),
             ink: Color(52, 56, 61, 1.0),
             divider: Color(25, 27, 31, 0.12),
+            lead_divider: Color(255, 255, 255, 0.08),
             label: Color(250, 250, 251, 0.85),
             label_ink: Color(22, 27, 32, 1.0),
             ring: Color(223, 226, 229, 1.0),
@@ -116,6 +121,7 @@ pub fn treatment(name: &str) -> Treatment {
             edge: Color(255, 255, 255, 0.06),
             ink: Color(231, 233, 232, 1.0),
             divider: Color(255, 255, 255, 0.1),
+            lead_divider: Color(255, 255, 255, 0.08),
             label: Color(40, 40, 45, 0.74),
             label_ink: Color(231, 233, 232, 1.0),
             ring: Color(40, 40, 45, 1.0),
@@ -125,6 +131,7 @@ pub fn treatment(name: &str) -> Treatment {
             edge: Color(255, 255, 255, 0.06),
             ink: Color(231, 233, 232, 1.0),
             divider: Color(255, 255, 255, 0.1),
+            lead_divider: Color(255, 255, 255, 0.08),
             label: Color(37, 42, 48, 1.0),
             label_ink: Color(231, 233, 232, 1.0),
             ring: Color(33, 37, 43, 1.0),

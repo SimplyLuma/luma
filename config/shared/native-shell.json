@@ -1,7 +1,7 @@
 {
   "_doc": "The look of the shell's native pieces, one source: scripts/developer/generate-native-shell-look.py writes src/luma-native-shell/kit/src/look.rs from it. Lengths in logical pixels, times in ms. While the JavaScript Dock ships as well, tests/unit/test_native_shell_look.py holds both to the same numbers.",
   "dock": {
-    "tile": 40, "gap": 8, "padding": 10, "radius": 18, "divider_length": 24, "divider_width": 1,
+    "tile": 40, "gap": 8, "padding": 10, "radius": 18, "divider_length": 24, "divider_width": 1, "lead_gap": 9,
     "hover_lift": 2, "press_dim": 0.08, "drag_source_alpha": 0.35, "drag_scale": 1.12, "edge_hover": 0.16, "edge_press": 0.24, "wash_hover": 0.015, "wash_press": 0.025,
     "mark_gap": 2, "mark_depth": 4, "mark_focused": 12, "mark_open": 4, "mark_more": 2, "marks_max": 3, "mark_alpha": 0.55,
     "surface_gap": 8, "inset": 16
@@ -11,11 +11,11 @@
   "label": {"font": 11, "weight": 650, "padding_x": 9, "padding_y": 5, "radius": 8, "delay": 300, "show": 150, "hide": 100},
   "motion": {"hover": 140, "item": 160, "mark": 150, "badge_pop": 340, "auto_hide_in": 120, "auto_hide_out": 160},
   "treatments": {
-    "dark": {"island": "#21252b", "edge": "rgba(255,255,255,0.06)", "ink": "#e7e9e8", "divider": "rgba(255,255,255,0.10)", "label": "#252a30", "label_ink": "#e7e9e8", "ring": "#21252b"},
-    "light": {"island": "#eceef1", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "label": "#f6f7f8", "label_ink": "#34383d", "ring": "#eceef1"},
-    "frost": {"island": "rgba(248,249,250,0.90)", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "label": "rgba(248,249,250,0.90)", "label_ink": "#1f262d", "ring": "#e9ebed"},
-    "glass": {"island": "rgba(250,250,251,0.85)", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "label": "rgba(250,250,251,0.85)", "label_ink": "#161b20", "ring": "#dfe2e5"},
-    "smoke": {"island": "rgba(40,40,45,0.74)", "edge": "rgba(255,255,255,0.06)", "ink": "#e7e9e8", "divider": "rgba(255,255,255,0.10)", "label": "rgba(40,40,45,0.74)", "label_ink": "#e7e9e8", "ring": "#28282d"}
+    "dark": {"island": "#21252b", "edge": "rgba(255,255,255,0.06)", "ink": "#e7e9e8", "divider": "rgba(255,255,255,0.10)", "lead_divider": "rgba(255,255,255,0.08)", "label": "#252a30", "label_ink": "#e7e9e8", "ring": "#21252b"},
+    "light": {"island": "#eceef1", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "lead_divider": "rgba(255,255,255,0.08)", "label": "#f6f7f8", "label_ink": "#34383d", "ring": "#eceef1"},
+    "frost": {"island": "rgba(248,249,250,0.90)", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "lead_divider": "rgba(255,255,255,0.08)", "label": "rgba(248,249,250,0.90)", "label_ink": "#1f262d", "ring": "#e9ebed"},
+    "glass": {"island": "rgba(250,250,251,0.85)", "edge": "rgba(255,255,255,0.82)", "ink": "#34383d", "divider": "rgba(25,27,31,0.12)", "lead_divider": "rgba(255,255,255,0.08)", "label": "rgba(250,250,251,0.85)", "label_ink": "#161b20", "ring": "#dfe2e5"},
+    "smoke": {"island": "rgba(40,40,45,0.74)", "edge": "rgba(255,255,255,0.06)", "ink": "#e7e9e8", "divider": "rgba(255,255,255,0.10)", "lead_divider": "rgba(255,255,255,0.08)", "label": "rgba(40,40,45,0.74)", "label_ink": "#e7e9e8", "ring": "#28282d"}
   },
   "shadows": [
     {"y": 8, "blur": 24, "spread": -4, "color": "rgba(0,0,0,0.24)"},

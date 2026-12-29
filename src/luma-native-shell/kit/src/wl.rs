@@ -113,6 +113,12 @@ impl Sheet {
     }
 }
 
+/// Is there something to read, within `ms`?
+pub fn ready(fd: i32, ms: i32) -> bool {
+    let mut on = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    unsafe { libc::poll(&mut on, 1, ms) > 0 }
+}
+
 /// Waits for the compositor, the shell, or the next moment something is due. True: the shell spoke.
 pub fn wait(wayland: i32, until: Option<f64>) -> (bool, bool) {
     let left = until.map_or(-1, |t| (t - crate::motion::now_ms()).max(0.).ceil() as i32);

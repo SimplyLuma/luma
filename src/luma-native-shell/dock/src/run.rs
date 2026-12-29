@@ -5,7 +5,7 @@ use luma_piece::link::Link;
 use luma_piece::look::*;
 use luma_piece::motion::{now_ms, Tween};
 use luma_piece::paint::{Picture, Rect};
-use luma_piece::wl::{wait, Busy, Sheet};
+use luma_piece::wl::{ready, wait, Busy, Sheet};
 use serde_json::{json, Value};
 use std::os::fd::{AsFd, AsRawFd};
 use std::sync::atomic::Ordering;
@@ -71,9 +71,21 @@ struct Dock {
     label_due: Option<f64>,
     label_of: Option<String>,
     told_length: f32,
+    debug: bool,
 }
 
 pub fn run() {
+    // The shell says everything as it starts the Dock, and is busy itself for a while after: hear it
+    // first and have the tiles ready, so that nothing is left to do once the shell can answer.
+    let mut link = Link::default();
+    let mut early = vec![];
+    while !early.iter().any(|m: &Value| m["t"] == "items") && ready(0, 100) {
+        match link.read() {
+            Some(messages) => early.extend(messages),
+            None => return,
+        }
+    }
+    early.iter().filter(|m| m["t"] == "items").for_each(|m| View::warm(&apps_of(m)));
     let Ok(connection) = Connection::connect_to_env() else { return eprintln!("luma-dock: no compositor") };
     let (globals, mut queue) = registry_queue_init::<Dock>(&connection).expect("a registry");
     let qh = queue.handle();
@@ -112,10 +124,13 @@ pub fn run() {
         qh, compositor, shm, shell, outputs, root, layer: None, apps, label, label_place, hand, hand_place, pointer: None, touch: None, keyboard: None,
         model: Model::default(), view: View::new(), unpin: "Unpin".into(), output: String::new(),
         from: Rect::default(), goal: Rect::default(), way: Tween::at(1.), outside: Rect::default(), shown: true, placed: false, configured: false, drawn: false, waiting: false, dirty: false, dirty_island: true,
-        at: None, press: None, label_due: None, label_of: None, told_length: -1.,
+        at: None, press: None, label_due: None, label_of: None, told_length: -1., debug: std::env::var_os("LUMA_PIECE_DEBUG").is_some(),
     };
-    queue.roundtrip(&mut dock).ok();
-    let mut link = Link::default();
+    // The monitors' names take another round trip: only worth it when there is a choice.
+    if dock.outputs.len() > 1 {
+        queue.roundtrip(&mut dock).ok();
+    }
+    early.iter().for_each(|m| dock.hear(m));
     let fd = connection.as_fd().as_raw_fd();
     loop {
         if queue.dispatch_pending(&mut dock).is_err() {
@@ -144,6 +159,10 @@ pub fn run() {
     }
 }
 
+fn apps_of(m: &Value) -> Vec<App> {
+    m["apps"].as_array().into_iter().flatten().filter_map(App::read).collect()
+}
+
 impl Dock {
     fn thickness(&self) -> f32 {
         DOCK_TILE + 2. * DOCK_PADDING
@@ -152,7 +171,7 @@ impl Dock {
         if self.view.edge.vertical() { r.h } else { r.w }
     }
     fn inner(&self) -> f32 {
-        self.along_of(self.goal) - 2. * DOCK_PADDING
+        self.along_of(self.goal) - 2. * self.view.pad
     }
     fn overflow(&self) -> f32 {
         (self.model.layout().length - self.inner()).max(0.)
@@ -162,6 +181,9 @@ impl Dock {
 
     fn hear(&mut self, m: &Value) {
         let now = now_ms();
+        if self.debug {
+            eprintln!("piece {now:.0} hears {m}");
+        }
         match m["t"].as_str() {
             Some("look") => {
                 self.view.look = treatment(m["treatment"].as_str().unwrap_or("dark"));
@@ -174,7 +196,7 @@ impl Dock {
                 self.dirty_island = true;
             }
             Some("items") => {
-                self.model.apps = m["apps"].as_array().into_iter().flatten().filter_map(App::read).collect();
+                self.model.apps = apps_of(m);
                 if self.press.as_ref().is_some_and(|p| !self.model.apps.iter().any(|a| a.id == p.id)) {
                     self.let_go();
                 }
@@ -199,7 +221,7 @@ impl Dock {
             }
             Some("over") => {
                 // Something of the shell's own is dragged over the Dock (from the app grid).
-                let slot = m["at"].as_f64().map(|at| self.model.slot(at as f32 - DOCK_PADDING + self.view.scroll));
+                let slot = m["at"].as_f64().map(|at| self.model.slot(at as f32 - self.view.pad + self.view.scroll));
                 self.model.carry = slot.map(|slot| Carry { id: m["id"].as_str().unwrap_or_default().into(), slot: Some(slot) });
                 self.follow(now);
                 if let (Some(slot), true) = (slot, m["drop"] == true) {
@@ -252,6 +274,7 @@ impl Dock {
         let glide = self.placed && self.drawn && !turned && self.view.motion && m["animate"] != false;
         self.from = if glide { here } else { goal };
         self.goal = goal;
+        self.view.pad = ((if edge.vertical() { goal.w } else { goal.h } - DOCK_TILE) / 2.).max(0.);
         self.way = Tween::at(if glide { 0. } else { 1. });
         self.way.go(1., MOTION_ITEM, now);
         self.placed = true;
@@ -717,6 +740,9 @@ impl Dispatch<WlSeat, ()> for Dock {
 impl Dispatch<WlPointer, ()> for Dock {
     fn event(d: &mut Self, _: &WlPointer, e: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         use wl_pointer::{ButtonState, Event::*};
+        if d.debug {
+            eprintln!("piece {:.0} pointer {e:?}", now_ms());
+        }
         match e {
             Enter { surface_x, surface_y, .. } | Motion { surface_x, surface_y, .. } => {
                 d.at = Some((surface_x as f32, surface_y as f32));

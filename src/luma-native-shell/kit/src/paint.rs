@@ -178,31 +178,39 @@ impl Canvas<'_> {
         }
     }
 
-    /// CSS `box-shadow` of a box, left out under the box itself. The blur of a box is the product
-    /// of its two blurred sides; near a rounded corner the box is measured from its own edge.
+    /// CSS `box-shadow` of a box, left out under the box itself: a rounded box, blurred. Along x the
+    /// blur of each row is exact; along y it is summed over a few rows, which know the corner's curve.
     pub fn shadow(&mut self, b: Rect, radii: Radii, dy: f32, blur: f32, spread: f32, color: Color) {
+        const ROWS: usize = 12;
         let s = b.shift(0., dy).grow(spread);
         if s.w <= 0. || s.h <= 0. {
             return;
         }
         let sigma = (blur / 2.).max(0.1);
+        let r = (radii[0] + spread).clamp(0., s.w.min(s.h) / 2.);
         let (x0, y0, x1, y1) = self.span(s.grow(sigma * 3.));
-        let across: Vec<f32> = (x0..x1)
-            .map(|x| {
-                let px = x as f32 + 0.5;
-                soft_edge(px - s.x, sigma) - soft_edge(px - s.x - s.w, sigma)
-            })
-            .collect();
         for y in y0..y1 {
             let py = y as f32 + 0.5;
-            let down = soft_edge(py - s.y, sigma) - soft_edge(py - s.y - s.h, sigma);
+            let (top, bottom) = ((py - 3. * sigma).max(s.y), (py + 3. * sigma).min(s.y + s.h));
+            if top >= bottom {
+                continue;
+            }
+            let step = (bottom - top) / ROWS as f32;
+            let rows: [(f32, f32); ROWS] = std::array::from_fn(|i| {
+                let (from, at) = (top + step * i as f32, top + step * (i as f32 + 0.5));
+                let weight = soft_edge(py - from, sigma) - soft_edge(py - from - step, sigma);
+                let into = (r - (at - s.y).min(s.y + s.h - at)).max(0.);
+                (weight, r - (r * r - into * into).max(0.).sqrt())
+            });
             for x in x0..x1 {
-                let strength = down * across[x - x0];
+                let px = x as f32 + 0.5;
+                let open = 1. - cover(px, py, b, radii);
+                if open <= 0. {
+                    continue;
+                }
+                let strength: f32 = rows.iter().map(|(weight, inset)| weight * (soft_edge(px - s.x - inset, sigma) - soft_edge(px - s.x - s.w + inset, sigma))).sum();
                 if strength > 0.002 {
-                    let open = 1. - cover(x as f32 + 0.5, py, b, radii);
-                    if open > 0. {
-                        blend(&mut self.px[y * self.w + x], color.at(strength * open));
-                    }
+                    blend(&mut self.px[y * self.w + x], color.at(strength * open));
                 }
             }
         }

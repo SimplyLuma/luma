@@ -31,12 +31,15 @@ pub struct View {
     pub island: bool,
     pub radii: Radii,
     pub scroll: f32,
+    /// From the island's edge to the tiles: what the island's thickness leaves on both sides.
+    pub pad: f32,
     pub hover: Option<String>,
     pub pressed: Option<String>,
     pub focus: Option<String>,
     items: Vec<Item>,
     divider: Tween,
     divider_shown: bool,
+    lead: Option<f32>,
     text: Option<Text>,
     counts: HashMap<String, Line>,
 }
@@ -47,8 +50,8 @@ pub const ROOM: f32 = 40.;
 impl View {
     pub fn new() -> View {
         View {
-            edge: Edge::Bottom, k: 1., rtl: false, motion: true, look: treatment("dark"), island: true, radii: [DOCK_RADIUS; 4], scroll: 0., hover: None, pressed: None, focus: None,
-            items: vec![], divider: Tween::at(0.), divider_shown: false, text: None, counts: HashMap::new(),
+            edge: Edge::Bottom, k: 1., rtl: false, motion: true, look: treatment("dark"), island: true, radii: [DOCK_RADIUS; 4], scroll: 0., pad: DOCK_PADDING, hover: None, pressed: None, focus: None,
+            items: vec![], divider: Tween::at(0.), divider_shown: false, lead: None, text: None, counts: HashMap::new(),
         }
     }
 
@@ -91,15 +94,26 @@ impl View {
             }
             item.app = app.clone();
             let carried = model.carry.as_ref().is_some_and(|c| c.id == app.id);
-            let up = self.hover.as_ref() == Some(&app.id) && !carried;
+            let up = self.hover.as_ref() == Some(&app.id) && !carried && !app.launcher;
             item.lift.go(if up { 1. } else { 0. }, hover_time, now);
             item.alpha.go(if carried { DOCK_DRAG_SOURCE_ALPHA } else { 1. }, item_time.max(hover_time), now);
         }
+        self.lead = layout.lead;
         self.divider_shown = layout.divider.is_some();
         if let Some(at) = layout.divider {
             self.divider.go(at, if self.divider.to == 0. { 0. } else { item_time }, now);
         }
         self.load_tiles();
+    }
+
+    /// Has the usual tiles made if they are not in the cache yet (at scale 1; others follow the monitor).
+    pub fn warm(apps: &[App]) {
+        let wanted: Vec<Wanted> = apps.iter().map(|a| Self::wanted(a, DOCK_TILE as usize)).collect();
+        tiles(&wanted);
+    }
+
+    fn wanted(app: &App, px: usize) -> Wanted {
+        Wanted { file: app.icon.clone(), plate: app.plate, bare: app.launcher, px }
     }
 
     /// The scale changed: every tile is asked for again at the new size.
@@ -114,7 +128,7 @@ impl View {
     fn load_tiles(&mut self) {
         let px = (DOCK_TILE * self.k).round() as usize;
         let need: Vec<usize> = (0..self.items.len()).filter(|i| self.items[*i].tile.is_none() && !self.items[*i].app.icon.is_empty()).collect();
-        let wanted: Vec<Wanted> = need.iter().map(|i| Wanted { file: self.items[*i].app.icon.clone(), plate: self.items[*i].app.plate, px }).collect();
+        let wanted: Vec<Wanted> = need.iter().map(|i| Self::wanted(&self.items[*i].app, px)).collect();
         for (i, tile) in need.into_iter().zip(tiles(&wanted)) {
             self.items[i].tile = tile;
             self.items[i].shadows = [vec![], vec![]];
@@ -130,10 +144,10 @@ impl View {
     /// An app's tile in logical pixels, relative to the island. `length`: the island's inner length.
     fn tile_box(&self, at: f32, size: f32, length: f32) -> Rect {
         let along = at - self.scroll;
-        let along = if self.rtl && !self.edge.vertical() { length - along - DOCK_TILE } else { along } + DOCK_PADDING;
+        let along = if self.rtl && !self.edge.vertical() { length - along - DOCK_TILE } else { along } + self.pad;
         let shrink = DOCK_TILE * (1. - size) / 2.;
         let side = DOCK_TILE * size;
-        if self.edge.vertical() { Rect::new(DOCK_PADDING + shrink, along + shrink, side, side) } else { Rect::new(along + shrink, DOCK_PADDING + shrink, side, side) }
+        if self.edge.vertical() { Rect::new(self.pad + shrink, along + shrink, side, side) } else { Rect::new(along + shrink, self.pad + shrink, side, side) }
     }
 
     pub fn boxes(&self, model: &Model, length: f32) -> Vec<Rect> {
@@ -142,8 +156,8 @@ impl View {
 
     /// Where along the contents a point on the island lies.
     pub fn along(&self, x: f32, y: f32, length: f32) -> f32 {
-        let at = if self.edge.vertical() { y } else if self.rtl { length + 2. * DOCK_PADDING - x } else { x };
-        at - DOCK_PADDING + self.scroll
+        let at = if self.edge.vertical() { y } else if self.rtl { length + 2. * self.pad - x } else { x };
+        at - self.pad + self.scroll
     }
 
     /// The island and its shadow. `b`: the island on this canvas, in real pixels.
@@ -167,7 +181,7 @@ impl View {
         c.clear();
         let k = self.k;
         let vertical = self.edge.vertical();
-        let length = (if vertical { b.h } else { b.w }) / k - 2. * DOCK_PADDING;
+        let length = (if vertical { b.h } else { b.w }) / k - 2. * self.pad;
         let thickness = if vertical { b.w } else { b.h };
         let rim = k.round().max(1.);
         // The rim answers the pointer: brighter under it, brighter still under a press.
@@ -178,12 +192,13 @@ impl View {
             c.fill(b, radii, Color(255, 255, 255, wash));
             c.edge(b, radii, rim, Color(255, 255, 255, edge - self.look.edge.3));
         }
-        if self.divider_shown {
-            let at = self.divider.get(now) - self.scroll;
-            let at = if self.rtl && !vertical { length - at - DOCK_DIVIDER_WIDTH } else { at } + DOCK_PADDING;
-            let across = (DOCK_PADDING * 2. + DOCK_TILE - DOCK_DIVIDER_LENGTH) / 2.;
+        let running = self.divider_shown.then(|| (self.divider.get(now), self.look.divider));
+        for (at, ink) in running.into_iter().chain(self.lead.map(|at| (at, self.look.lead_divider))) {
+            let at = at - self.scroll;
+            let at = if self.rtl && !vertical { length - at - DOCK_DIVIDER_WIDTH } else { at } + self.pad;
+            let across = (self.pad * 2. + DOCK_TILE - DOCK_DIVIDER_LENGTH) / 2.;
             let line = if vertical { Rect::new(across, at, DOCK_DIVIDER_LENGTH, DOCK_DIVIDER_WIDTH) } else { Rect::new(at, across, DOCK_DIVIDER_WIDTH, DOCK_DIVIDER_LENGTH) };
-            c.fill(line.scale(k).shift(b.x, b.y).round(), [0.; 4], self.look.divider);
+            c.fill(line.scale(k).shift(b.x, b.y).round(), [0.; 4], ink);
         }
         let (dx, dy) = self.edge.inward();
         for i in 0..self.items.len() {
@@ -194,7 +209,7 @@ impl View {
             let pressed = self.pressed.as_ref() == Some(&app.id);
             let kinds = app.marks.clone();
             let centre = if vertical { rest.y - b.y + rest.h / 2. } else { rest.x - b.x + rest.w / 2. };
-            for (kind, m) in kinds.iter().zip(mark_boxes(self.edge, centre, thickness, &kinds, self.rtl, k)) {
+            for (kind, m) in kinds.iter().zip(mark_boxes(self.edge, centre, thickness, self.pad, &kinds, self.rtl, k)) {
                 let ink = self.look.ink.fade(size * if *kind == Mark::Focused { 1. } else { DOCK_MARK_ALPHA });
                 let radius = m.w.min(m.h) / 2.;
                 c.fill(m.shift(b.x, b.y), [radius; 4], ink);

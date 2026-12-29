@@ -28,6 +28,9 @@ impl Link {
 
     pub fn send(message: Value) {
         let mut line = message.to_string();
+        if std::env::var_os("LUMA_PIECE_DEBUG").is_some() {
+            eprintln!("piece {:.0} says {line}", crate::motion::now_ms());
+        }
         line.push('\n');
         let _ = std::io::stdout().lock().write_all(line.as_bytes());
         let _ = std::io::stdout().flush();
