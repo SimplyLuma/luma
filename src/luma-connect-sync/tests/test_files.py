@@ -523,7 +523,13 @@ class MoveTests(FilesBase):
         self.assertTrue(self.fa.move_state(ZONE)["closed"])
 
     def test_a_hub_from_before_changes_nothing(self) -> None:
-        with mock.patch.object(self.a.hub, "get", side_effect=HubError(404, "no")):
+        real = self.a.hub.get
+
+        def get(path, *more, **how):
+            if path.startswith("photos/"):
+                raise HubError(404, "no")
+            return real(path, *more, **how)
+        with mock.patch.object(self.a.hub, "get", side_effect=get):
             state = self.fa.move_state(ZONE)
         self.assertEqual((state["offered"], state["closed"]), (False, False))
 
