@@ -595,7 +595,7 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
         return {"text": f"Your photos are locked. {'Turn on Sync on' if off else 'Add'} this {device}{'' if off else ' to Sync'} to see them here.",
                 "act": {"id": "sync", "label": "Turn On Sync" if off else f"Add This {device if device == 'TV' else device.capitalize()}"}}
     if shown.get("question") == "lock":
-        ask = {"id": "lock", "title": "Lock your photos so only you can open them?", "body": f"It takes a minute. {RECOVERY}",
+        ask = {"id": "lock", "title": "Lock your photos so only you can open them?", "body": f"You can keep using them meanwhile. {RECOVERY}",
                "yes": "Lock Photos", "no": "Not Now"}
         text = ("Photos stay on this " + device + " until they’re locked." if shown.get("waits") else
                 "Your photos on Luma’s server aren’t locked. Luma could open them.")
