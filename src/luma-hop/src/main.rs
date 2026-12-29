@@ -250,17 +250,25 @@ async fn lists(bus: zbus::Connection, state: Arc<host::State>, wanted: Arc<Wante
     }
 }
 
-/// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there.
+/// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there. Signed out it can't be:
+/// then nothing is asked until the account changes (each try would start luma-coeditd for a minute).
 async fn start_p2p(bus: zbus::Connection, key: Arc<keys::DeviceKey>, dir: peers::Directory, reload: Arc<tokio::sync::Notify>) {
+    use futures_util::StreamExt;
     let mut said = String::new();
+    let mut waiting = |e: String| if e != said { eprintln!("luma-hop: Hop across networks is waiting: {e}"); said = e; };
     loop {
-        match p2p::start(&bus, &key, dir.admit(reload.clone())).await {
-            Ok(_) => return,
-            Err(e) => {
-                if e != said { eprintln!("luma-hop: Hop across networks is waiting: {e}"); said = e; }
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            }
+        // Before the question, so a sign-in right after it is heard.
+        let signals = connect_signals(&bus).await;
+        if account::sign_in(account::ask(&bus, "GetState").await).is_ok_and(|device| device.is_empty()) {
+            waiting("signed out of Luma Connect".into());
+            // The five minutes are for a signal that was missed.
+            let missed = tokio::time::sleep(std::time::Duration::from_secs(300));
+            match signals { Some(mut s) => tokio::select! { _ = s.next() => {} _ = missed => {} }, None => missed.await }
+            continue;
         }
+        drop(signals);
+        match p2p::start(&bus, &key, dir.admit(reload.clone())).await { Ok(_) => return, Err(e) => waiting(e) }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }
 
