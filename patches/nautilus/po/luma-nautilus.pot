@@ -927,11 +927,11 @@ msgstr ""
 
 #: src/nautilus-filer-devices.c
 #, c-format
-msgid "%s went away"
+msgid "Can’t reach %s right now"
 msgstr ""
 
 #: src/nautilus-filer-devices.c
-msgid "Its files are here again when it’s back."
+msgid "It may be off or asleep, or this network blocks direct connections."
 msgstr ""
 
 #: src/nautilus-filer-devices.c

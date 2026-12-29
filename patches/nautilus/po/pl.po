@@ -935,12 +935,12 @@ msgstr "Ta sieć blokuje bezpośrednie połączenia. Inna sieć Wi-Fi może zadz
 
 #: src/nautilus-filer-devices.c
 #, c-format
-msgid "%s went away"
-msgstr "%s zniknęło"
+msgid "Can’t reach %s right now"
+msgstr "Teraz nie można połączyć się z %s"
 
 #: src/nautilus-filer-devices.c
-msgid "Its files are here again when it’s back."
-msgstr "Jego pliki wrócą, gdy znów będzie dostępne."
+msgid "It may be off or asleep, or this network blocks direct connections."
+msgstr "Może być wyłączone lub uśpione albo ta sieć blokuje bezpośrednie połączenia."
 
 #: src/nautilus-filer-devices.c
 #, c-format

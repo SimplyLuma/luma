@@ -76,7 +76,7 @@ index 1900ad9..d193e95 100644
      {
 diff --git a/src/nautilus-filer-devices-ui.c b/src/nautilus-filer-devices-ui.c
 new file mode 100644
-index 0000000..2fab579
+index 0000000..960f5dd
 --- /dev/null
 +++ b/src/nautilus-filer-devices-ui.c
 @@ -0,0 +1,431 @@
@@ -276,7 +276,7 @@ index 0000000..2fab579
 +    GMenu *menu = g_menu_new ();
 +    g_autoptr (GMenu) now = g_menu_new ();
 +    g_autoptr (GMenu) about = g_menu_new ();
-+    if (g_str_equal (device->state, "here"))
++    if (g_str_equal (device->state, "here") || g_str_equal (device->state, "idle"))
 +        menu_item (now, device, _("Open files"), "files", "folder-open");
 +    for (guint i = 0; i < G_N_ELEMENTS (things); i++)
 +        if (filer_device_can (device, things[i].what))
@@ -541,10 +541,10 @@ index 0000000..97aebb3
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..9004628
+index 0000000..a4f9bcc
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,504 @@
 +/* My devices: a client of org.projectluma.Files1.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -1017,8 +1017,8 @@ index 0000000..9004628
 +    if (g_str_equal (device->state, "away"))
 +    {
 +        *glyph = "wifi-off";
-+        *title = g_strdup_printf (_("%s went away"), device->name);
-+        *line = g_strdup (_("Its files are here again when it’s back."));
++        *title = g_strdup_printf (_("Can’t reach %s right now"), device->name);
++        *line = g_strdup (_("It may be off or asleep, or this network blocks direct connections."));
 +        *action = _("Try again"), *call_ = "open";
 +        return TRUE;
 +    }
@@ -1039,7 +1039,8 @@ index 0000000..9004628
 +        *action = _("Open"), *call_ = g_str_equal (device->needs, "password") ? "password" : "confirm";
 +        return TRUE;
 +    }
-+    if (g_str_equal (device->state, "connecting"))
++    /* idle: nobody has opened it yet. */
++    if (g_str_equal (device->state, "connecting") || g_str_equal (device->state, "idle"))
 +    {
 +        *glyph = filer_device_glyph (device);
 +        *title = g_strdup_printf (_("Opening %s"), device->name);
@@ -1050,7 +1051,7 @@ index 0000000..9004628
 +}
 diff --git a/src/nautilus-filer-devices.h b/src/nautilus-filer-devices.h
 new file mode 100644
-index 0000000..d06b216
+index 0000000..2fa5f7c
 --- /dev/null
 +++ b/src/nautilus-filer-devices.h
 @@ -0,0 +1,75 @@
@@ -1075,7 +1076,7 @@ index 0000000..d06b216
 +    char *name;
 +    char *owner;     /* first name of the person, for "Maya’s folders", or "" */
 +    char *kind;      /* laptop | computer | storage | tv | phone | tablet */
-+    char *state;     /* here | connecting | away | asleep | off | no-route */
++    char *state;     /* idle | here | connecting | away | asleep | off | no-route */
 +    char *needs;     /* none | password | confirm | wait */
 +    char *way;       /* near | internet | slow | "" */
 +    char **can;      /* what it can do right now: hop borrow beam send wake stop */
@@ -1373,7 +1374,7 @@ index 5831766..18c83f8 100644
      {
          g_signal_connect_object (nautilus_trash_monitor_get (), "trash-state-changed",
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index bb862a7..5187f87 100644
+index bb862a7..ec4cb60 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
 @@ -57,6 +57,8 @@
@@ -1395,7 +1396,7 @@ index bb862a7..5187f87 100644
      NautilusFile *count_file;
  
      GtkWidget *network_address_bar;
-@@ -561,6 +566,72 @@ on_location_count_ready (NautilusFile *file,
+@@ -561,6 +566,74 @@ on_location_count_ready (NautilusFile *file,
          update_location_header (window);
  }
  
@@ -1429,6 +1430,8 @@ index bb862a7..5187f87 100644
 +                                                         on_device_drive_opened, window);
 +    if (window->device_drives != NULL)
 +        gtk_box_append (GTK_BOX (window->location_box), window->device_drives);
++    if (g_str_equal (device->state, "idle") && gtk_widget_get_mapped (GTK_WIDGET (window)))
++        filer_devices_call (filer_devices_get (), device->id, "open", NULL, NULL);
 +    if (g_str_equal (device->needs, "none") || g_str_equal (device->state, "here") == FALSE)
 +        g_clear_pointer (&window->device_asked, g_free);
 +    else if (!g_str_equal (device->needs, "wait") && g_strcmp0 (window->device_asked, device->id) != 0 &&
@@ -1468,7 +1471,7 @@ index bb862a7..5187f87 100644
  static void
  update_location_header (NautilusWindow *window)
  {
-@@ -627,7 +698,25 @@ update_location_header (NautilusWindow *window)
+@@ -627,7 +700,25 @@ update_location_header (NautilusWindow *window)
      {
          gtk_box_remove (GTK_BOX (window->location_meta), child);
      }
@@ -1495,7 +1498,7 @@ index bb862a7..5187f87 100644
      {
          append_location_crumb (window, _("Home"), home);
          if (relative != NULL && *relative != '\0')
-@@ -1832,6 +1921,8 @@ filer_is_place_root (GFile *location,
+@@ -1832,6 +1923,8 @@ filer_is_place_root (GFile *location,
          if (g_file_equal (parent, root))
              return TRUE;
      }
@@ -1504,7 +1507,7 @@ index bb862a7..5187f87 100644
      g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
      if (mount != NULL)
      {
-@@ -3083,6 +3174,7 @@ nautilus_window_finalize (GObject *object)
+@@ -3083,6 +3176,7 @@ nautilus_window_finalize (GObject *object)
      g_clear_object (&window->action_more_item);
      g_clear_pointer (&window->search_placeholder, g_free);
      g_clear_pointer (&window->nearby, filer_nearby_free);
@@ -1512,7 +1515,7 @@ index bb862a7..5187f87 100644
      filer_drop_hold (window);
      filer_cancel_count (window);
  
-@@ -3677,6 +3769,9 @@ nautilus_window_init (NautilusWindow *window)
+@@ -3677,6 +3771,9 @@ nautilus_window_init (NautilusWindow *window)
                              g_object_ref (window), g_object_unref);
      }
  
