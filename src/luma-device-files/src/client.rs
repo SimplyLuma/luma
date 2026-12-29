@@ -54,6 +54,8 @@ pub struct Link {
     /// Folders that somebody has in front of them: they want to hear of changes, so the connection stays.
     pub looks: Mutex<Vec<Path>>,
     pub up: Notify,
+    /// It says that it is somewhere else: a call to the old place needn't end first.
+    moved: Notify,
     /// Somebody saves while the device is away, or a save is over.
     pub waits: Arc<Notify>,
     fresh: Arc<Notify>,
@@ -70,7 +72,7 @@ fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -107,7 +109,8 @@ impl Link {
             if let Some(quinn_reason) = c.as_ref().and_then(|c| c.conn.close_reason()) {
                 if matches!(&quinn_reason, luma_hop_net::quinn::ConnectionError::ApplicationClosed(a) if a.error_code == 1u32.into()) { return Err(libc::EACCES); }
             }
-            let dial = self.dial();
+            let moved = self.moved.notified();
+            let dial = async { tokio::select! { r = self.dial() => r, _ = moved => Err(io::Error::other("it is somewhere else now")) } };
             match tokio::time::timeout(Duration::from_secs(8).min(end.saturating_duration_since(Instant::now()) + Duration::from_millis(500)), dial).await {
                 Ok(Ok(new)) => {
                     log::info!("connected in {:?}, {:?}", new.setup, new.route().map(|r| r.label));
@@ -128,7 +131,9 @@ impl Link {
     }
     /// It said that it ends: whoever waits for it finds out now.
     pub async fn leave(&self) { if let Some(c) = self.conn.lock().await.take() { c.conn.close(0u32.into(), b"gone"); } }
-    pub fn moved_to(&self, addrs: Vec<SocketAddr>) { if !addrs.is_empty() { *self.addrs.lock().unwrap() = addrs; } }
+    pub fn moved_to(&self, addrs: Vec<SocketAddr>) { let mut a = self.addrs.lock().unwrap(); if !addrs.is_empty() && *a != addrs { *a = addrs; self.moved.notify_waiters(); } }
+    /// The connection if there is one. Nobody is called.
+    pub async fn live(&self) -> Option<Conn> { self.conn.lock().await.as_ref().filter(|c| c.conn.close_reason().is_none()).cloned() }
     async fn dial(&self) -> io::Result<Conn> {
         let all = self.addrs.lock().unwrap().clone();
         if all.is_empty() { return self.node.connect(self.peer).await; }

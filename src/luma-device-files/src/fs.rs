@@ -94,10 +94,9 @@ pub async fn watch(s: Arc<Shared>, n: Notifier, mount: std::path::PathBuf) {
     let (tell, ops) = tokio::sync::mpsc::channel(4096);
     tokio::spawn(crate::poke::run(s.poke.clone(), mount, ops));
     loop {
-        // The service has connected before there was a folder to show: then nothing is waited for.
         let up = s.link.up.notified();
-        if !s.link.connected() { up.await; }
-        let Ok(c) = s.link.conn().await else { continue };
+        // The service has connected before there was a folder to show: then nothing is waited for.
+        let Some(c) = s.link.live().await else { up.await; continue };
         let run = async {
             let (mut tx, mut rx) = c.conn.open_bi().await.map_err(std::io::Error::other)?;
             crate::proto::send(&mut tx, &Req::Events).await?;

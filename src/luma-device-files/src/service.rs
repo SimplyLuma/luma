@@ -215,17 +215,31 @@ impl Files1 {
     async fn stop(&self, id: &str) -> zbus::fdo::Result<()> {
         let s = &self.0;
         s.asked();
-        let (Some(x), Some(k)) = (&s.session, s.key_of(id)) else { return Err(failed("no such device")) };
-        // The process that serves writes it down itself. While it doesn't run nobody else does.
-        let mut now = x.serving.lock().await;
-        match now.as_mut() {
-            Some(p) => { use tokio::io::AsyncWriteExt; let l = format!("{}\n", serde_json::to_string(&crate::News { revoke: Some(k), ..Default::default() }).map_err(failed)?); p.feed.write_all(l.as_bytes()).await.map_err(failed)?; }
-            None => crate::grants::Grants::open(x.state.join("grants.json")).revoke(&k).map_err(failed)?,
-        }
-        drop(now);
+        s.take_back(&s.key_of(id).ok_or_else(|| failed("no such device"))?).await.map_err(failed)?;
         tokio::time::sleep(Duration::from_millis(100)).await;
         s.changed().await;
         Ok(())
+    }
+    /// "Take Back All": every device has to ask again.
+    async fn stop_all(&self) -> zbus::fdo::Result<()> {
+        let s = &self.0;
+        s.asked();
+        let Some(x) = &s.session else { return Ok(()) };
+        for (k, _) in crate::grants::Grants::open(x.state.join("grants.json")).all() { s.take_back(&k).await.map_err(failed)?; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        s.changed().await;
+        Ok(())
+    }
+    /// How much the earlier versions take that are kept here of what other devices changed or deleted.
+    async fn earlier_versions(&self) -> u64 {
+        self.0.asked();
+        let all = self.0.kept();
+        tokio::task::spawn_blocking(move || all.iter().map(|p| crate::keep::size(p)).sum()).await.unwrap_or(0)
+    }
+    async fn clear_earlier_versions(&self) -> zbus::fdo::Result<()> {
+        self.0.asked();
+        let all = self.0.kept();
+        tokio::task::spawn_blocking(move || all.iter().try_for_each(|p| crate::keep::clear(p))).await.map_err(failed)?.map_err(failed)
     }
     /// open, confirm. What it needs afterwards.
     #[zbus(name = "Do")]
@@ -371,6 +385,30 @@ impl Service {
         }
         Ok(())
     }
+    /// The process that serves writes it down itself. While it doesn't run nobody else does.
+    async fn take_back(&self, key: &str) -> io::Result<()> {
+        let Some(x) = &self.session else { return Ok(()) };
+        match x.serving.lock().await.as_mut() {
+            Some(p) => { use tokio::io::AsyncWriteExt; p.feed.write_all(format!("{}\n", serde_json::to_string(&crate::News { revoke: Some(key.into()), ..Default::default() })?).as_bytes()).await }
+            None => crate::grants::Grants::open(x.state.join("grants.json")).revoke(key),
+        }
+    }
+    /// A device that left the account, by itself or because it was lost, must give the password again should it ever come
+    /// back. `new`: the account's devices as they are now.
+    async fn left(&self, x: &Session, new: &[Peer]) {
+        let f = x.state.join("keys.json");
+        let was: HashMap<String, String> = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut now = was.clone();
+        now.retain(|d, _| new.iter().any(|p| &p.device == d));
+        for p in new { if let Some(k) = p.key { now.insert(p.device.clone(), k.to_hex()); } }
+        if now == was { return; }
+        for k in was.values().filter(|k| !now.values().any(|n| n == *k)) { if let Err(e) = self.take_back(k).await { log::error!("a device that left keeps its place: {e}"); return; } }
+        if let Err(e) = serde_json::to_vec(&now).map_err(io::Error::other).and_then(|b| { let t = x.state.join("keys.new"); std::fs::write(&t, b)?; std::fs::rename(t, f) }) { log::error!("the devices' keys aren't kept: {e}"); }
+    }
+    fn kept(&self) -> Vec<PathBuf> {
+        let Some(x) = &self.session else { return vec![] };
+        std::iter::once(x.home.clone()).chain(x.drives.lock().unwrap().now.iter().filter(|d| d.shared && !d.at.is_empty()).map(|d| d.at.clone().into())).map(|p| p.join(crate::jail::KEPT)).collect()
+    }
     fn users(&self) -> Vec<Dict> {
         let Some(x) = &self.session else { return vec![] };
         let (now, m) = (x.users.lock().unwrap().clone(), self.members.lock().unwrap());
@@ -425,6 +463,7 @@ impl Service {
             if *seen != was { if let Ok(b) = serde_json::to_vec(&*seen) { let (f, t) = (x.state.join("shared.json"), x.state.join("shared.new")); let _ = std::fs::write(&t, b).and_then(|_| std::fs::rename(&t, &f)); } }
         }
         account::keep(&mut new, &self.members.lock().unwrap());
+        self.left(x, &new).await;
         let left: Vec<String> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| !p.here && m.iter().any(|o| o.device == p.device && o.here)).map(|p| p.device.clone()).collect() };
         // One that couldn't be reached and says now where it is: worth another try, and whoever looks at it makes it.
         let back: Vec<(String, Vec<std::net::SocketAddr>)> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| p.here && m.iter().any(|o| o.device == p.device && (!o.here || o.addrs != p.addrs))).map(|p| (p.device.clone(), p.addrs.clone())).collect() };
@@ -473,7 +512,9 @@ impl Service {
                 }
             }
             // An offer is good for ten minutes. Without the switch and without an open device nothing is left to do here.
-            let until = tokio::time::Instant::now() + Duration::from_secs(if self.node.lock().await.is_some() || x.on.load(Relaxed) { 290 } else { 60 });
+            // Connect may be busy just after signing in: until it has taken the offer nobody finds this computer.
+            let unsaid = x.on.load(Relaxed) && x.offered.lock().await.is_none();
+            let until = tokio::time::Instant::now() + Duration::from_secs(if unsaid { 15 } else if self.node.lock().await.is_some() || x.on.load(Relaxed) { 290 } else { 60 });
             tokio::select! {
                 _ = x.news.notified() => {}
                 _ = tokio::time::sleep_until(until) => { if !busy && x.used.lock().unwrap().elapsed() > Duration::from_secs(55) { return Ok(()); } }

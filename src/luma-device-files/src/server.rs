@@ -89,6 +89,7 @@ impl Server {
         for s in v.recover() { self.saves.lock().unwrap().insert((s.peer, s.id), Arc::new(tokio::sync::Mutex::new(s))); }
         self.vols.write().unwrap().push(v);
     }
+    fn tidy(&self) { let v = self.vols.read().unwrap().clone(); std::thread::spawn(move || v.iter().for_each(|v| v.tidy())); }
     /// A disk was pulled out. Its saves stay as they are on it, with their notes.
     pub fn remove(self: &Arc<Self>, name: &str) {
         let mut v = self.vols.write().unwrap();
@@ -113,11 +114,13 @@ impl Server {
     }
     /// The disks there are now, by the list that says it (`--drives FILE`: [{"name", "path"}]).
     pub fn drives(self: &Arc<Self>, now: &[(String, std::path::PathBuf)], brake: usize) {
+        let had = self.vols.read().unwrap().clone();
+        for v in had.iter().filter(|v| !v.name.is_empty()) { if !now.iter().any(|(n, p)| *n == v.name && v.is_at(p)) { log::info!("{} is gone", v.name); self.remove(&v.name); } }
+        drop(had);
         let have: Vec<String> = self.vols.read().unwrap().iter().map(|v| v.name.clone()).collect();
-        for h in have.iter().filter(|h| !h.is_empty()) { if !now.iter().any(|(n, _)| n == h) { log::info!("{h} is gone"); self.remove(h); } }
         for (n, p) in now {
             if have.contains(n) || n.is_empty() || n.contains('/') { continue; }
-            match Volume::new(p, n.clone(), brake) { Ok(v) => { log::info!("{n} is here"); self.add(v); } Err(e) => log::warn!("{n} can't be used: {e}") }
+            match Volume::new(p, n.clone(), brake) { Ok(v) => { log::info!("{n} is here"); self.add(v); self.tidy(); } Err(e) => log::warn!("{n} can't be used: {e}") }
         }
     }
     fn at<'a>(&self, path: &'a [u8]) -> Result<(Arc<Volume>, &'a [u8]), Errno> {
@@ -177,10 +180,12 @@ impl Server {
             }
             s.using.lock().unwrap().remove(&peer);
             (s.says.get().unwrap())(&peer, false);
+            s.tidy();
         });
     }
 
     pub async fn run(self: Arc<Self>, node: Node) {
+        self.tidy();
         // Both sleep until there is something to do.
         let s = self.clone();
         tokio::spawn(async move { loop { while s.saves.lock().unwrap().is_empty() { s.work.notified().await; } tokio::time::sleep(Duration::from_secs(10)).await; s.sweep().await; } });

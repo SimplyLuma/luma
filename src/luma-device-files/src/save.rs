@@ -46,6 +46,7 @@ pub struct Volume {
     /// Said once when that happens: whoever waits with a file of it open lets go.
     pub left: tokio::sync::Notify,
     dev: u64,
+    tidied: std::sync::Mutex<Option<Instant>>,
 }
 
 /// `<id>.save`
@@ -129,7 +130,7 @@ impl Volume {
             if jail.loose { rfs::syncfs(std::fs::File::open(&s)?)?; }
         }
         let dev = jail.stat(b"").map_err(io::Error::from)?.dev;
-        Ok(Volume { name, away: false.into(), left: Default::default(), dev, jail, keep, saves: rfs::open(&s, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, root, dirty: false.into() })
+        Ok(Volume { name, away: false.into(), left: Default::default(), dev, jail, keep, saves: rfs::open(&s, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, root, dirty: false.into(), tidied: Default::default() })
     }
     /// Whether an error means that the disk is no longer there. Btrfs has made-up device numbers: there the list says it.
     pub fn gone(&self) -> bool {
@@ -138,6 +139,14 @@ impl Volume {
         let dead = self.jail.dir(b"").is_ok_and(|d| matches!(rfs::fstatvfs(&d).map(|_| ()), Err(Errno::IO)) || matches!(rfs::statx(&d, "", rfs::AtFlags::EMPTY_PATH | rfs::AtFlags::STATX_FORCE_SYNC, rfs::StatxFlags::INO), Err(Errno::IO)));
         if dead || a != 0 && !jail::made_up(self.dev) && !std::path::Path::new(&format!("/sys/dev/block/{a}:{b}")).exists() || self.hurt() { self.away.store(true, Ordering::Relaxed); }
         self.away.load(Ordering::Relaxed)
+    }
+    /// Whether `p` is still this disk: pulled out and plugged in again in between, it may have the same name, place and number.
+    pub fn is_at(&self, p: &std::path::Path) -> bool {
+        let id = |r: rustix::io::Result<rfs::Statx>| r.ok().map(|s| s.stx_mnt_id);
+        !self.away.load(Ordering::Relaxed) && self.jail.dir(b"").is_ok_and(|d| {
+            let ours = id(rfs::statx(d, "", AtFlags::EMPTY_PATH, rfs::StatxFlags::MNT_ID));
+            ours.is_some() && ours == id(rfs::statx(rfs::CWD, p, AtFlags::empty(), rfs::StatxFlags::MNT_ID))
+        })
     }
     /// The system lets nobody write to it any more: it found the disk's own tables damaged, as FAT's are after the power
     /// went. The service has it repaired; until then it counts as not plugged in, so who saves waits.
@@ -174,6 +183,13 @@ impl Volume {
         r
     }
     fn rm(&self, name: &str) { let _ = rfs::unlinkat(&self.saves, name, AtFlags::empty()); }
+    /// Earlier versions have limits (keep.rs). Looked at when the disk comes and after it was used, once an hour at most.
+    pub fn tidy(&self) {
+        let mut at = self.tidied.lock().unwrap();
+        if self.jail.fixed || self.away.load(Ordering::Relaxed) || at.is_some_and(|at| at.elapsed() < Duration::from_secs(3600)) { return; }
+        *at = Some(Instant::now());
+        self.keep.tidy(&self.root);
+    }
     /// Something was changed that isn't on the disk yet.
     pub fn touch(&self) { if !self.dirty.swap(true, Ordering::Relaxed) { DIRTY.notify_one(); } }
     pub fn sync(&self) { if self.dirty.swap(false, Ordering::Relaxed) { let _ = rfs::syncfs(&self.saves); } }

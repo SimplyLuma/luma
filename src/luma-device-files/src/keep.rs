@@ -21,6 +21,13 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Earlier versions stay this long, and take no more than a tenth of their disk and 20 GB together, the oldest going
+/// first. A file that was deleted in the last seven days has only this copy: it stays whatever happens.
+const DAYS: u64 = 86_400_000;
+const KEPT_DAYS: u64 = 30 * DAYS;
+const ONLY_DAYS: u64 = 7 * DAYS;
+const KEPT_MOST: u64 = 20_000_000_000;
+
 /// What a device made itself in the last hour is its own: an app's temporary files don't fill the folder.
 const FRESH: Duration = Duration::from_secs(3600);
 
@@ -222,18 +229,54 @@ impl Keep {
     }
 
     /// Frees at least `need` bytes, the oldest versions first. False: there was nothing left to free.
-    pub fn make_room(&self, root: &Path, need: u64) -> bool {
+    pub fn make_room(&self, root: &Path, need: u64) -> bool { self.free(&root.join(KEPT), |_, _, freed| freed < need) > 0 }
+    /// Takes away what is too old or too much, and the log's lines about it.
+    pub fn tidy(&self, root: &Path) {
         let p = root.join(KEPT);
-        let (mut freed, mut any) = (0, false);
-        for l in lines(&p).unwrap_or_default().iter().filter(|l| good_id(&l.id)) {
+        let most = rfs::statvfs(&p).map_or(KEPT_MOST, |s| (s.f_blocks * s.f_frsize / 10).min(KEPT_MOST));
+        let (mut all, now) = (size(&p), now());
+        let n = self.free(&p, |l, len, _| { let go = now.saturating_sub(l.at) > KEPT_DAYS || all > most; if go { all = all.saturating_sub(len); } go });
+        if n > 0 { log::info!("{n} earlier versions were old or too much: gone"); }
+        self.shorten_log(&p, now);
+    }
+    /// The oldest first, as long as `go` says so. How many went.
+    fn free(&self, p: &Path, mut go: impl FnMut(&Line, u64, u64) -> bool) -> usize {
+        let (mut freed, mut n, now) = (0, 0, now());
+        for l in lines(p).unwrap_or_default().iter().filter(|l| good_id(&l.id)) {
+            if l.what == "remove" && now.saturating_sub(l.at) < ONLY_DAYS { continue; }
             let f = p.join(&l.id);
             let Ok(m) = f.symlink_metadata() else { continue };
-            if std::fs::remove_file(&f).is_ok() { any = true; freed += m.len(); }
-            if freed >= need { break; }
+            if !go(l, room_of(&m), freed) { break; }
+            if std::fs::remove_file(&f).is_ok() { n += 1; freed += room_of(&m); }
         }
-        any
+        n
+    }
+    /// Lines older than the oldest version say nothing any more.
+    fn shorten_log(&self, p: &Path, now: u64) {
+        let mut log = self.log.lock().unwrap();
+        let all = lines(p).unwrap_or_default();
+        let old = |l: &Line| now.saturating_sub(l.at) > KEPT_DAYS && (l.id.is_empty() || p.join(&l.id).symlink_metadata().is_err());
+        if all.iter().filter(|l| old(l)).count() < 1000 { return; } // not worth writing it anew
+        let new = p.join("log.new");
+        let r = (|| {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&new)?);
+            for l in all.iter().filter(|l| !old(l)) { serde_json::to_writer(&mut f, l)?; f.write_all(b"\n")?; }
+            f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            std::fs::rename(&new, p.join("log.jsonl"))?;
+            std::fs::OpenOptions::new().append(true).open(p.join("log.jsonl"))
+        })();
+        match r { Ok(f) => *log = f, Err(e) => log::warn!("the log stays as long as it is: {e}") }
     }
 }
+
+/// What a file really takes: one that shares its blocks or has holes counts as what the disk says.
+fn room_of(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
+fn versions(kept: &Path) -> impl Iterator<Item = std::fs::DirEntry> { std::fs::read_dir(kept).into_iter().flatten().flatten().filter(|e| e.file_name().to_str().is_some_and(|n| good_id(n) && n.contains('-'))) }
+/// All earlier versions on this disk together.
+pub fn size(kept: &Path) -> u64 { versions(kept).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| room_of(&m)).sum() }
+/// The person here wants the room back: all of them go, also those of deleted files.
+pub fn clear(kept: &Path) -> std::io::Result<()> { for e in versions(kept) { if e.file_type()?.is_file() { std::fs::remove_file(e.path())?; } } Ok(()) }
 
 fn lines(kept: &Path) -> std::io::Result<Vec<Line>> {
     let f = match std::fs::File::open(kept.join("log.jsonl")) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), r => r? };
@@ -299,4 +342,31 @@ pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::i
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn limits() {
+        let root = std::env::temp_dir().join(format!("keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = root.join(KEPT);
+        let k = Keep::new(&p, 0).unwrap();
+        let put = |days: u64, what: &str, n: usize| { let id = new_id(format!("{what}-{days}").as_bytes()); std::fs::write(p.join(&id), vec![1; n]).unwrap(); k.write(&Line { at: now() - days * DAYS, device: "a".into(), what: what.into(), path: b"x".to_vec(), id: id.clone(), ..Default::default() }); p.join(id) };
+        let (old, gone_long, older, kept) = (put(31, "replace", 8192), put(40, "remove", 8192), put(20, "edit", 8192), put(3, "remove", 8192));
+        k.tidy(&root);
+        assert_eq!([&old, &gone_long, &older, &kept].map(|f| f.exists()), [false, false, true, true]);
+        assert_eq!(size(&p), 16384);
+        assert!(k.make_room(&root, 1) && !older.exists() && kept.exists(), "the oldest gives way");
+        assert!(!k.make_room(&root, 1) && kept.exists(), "the only copy of what was just deleted doesn't");
+        for _ in 0..1000 { k.write(&Line { at: now() - 50 * DAYS, what: "is".into(), path: b"y".to_vec(), ..Default::default() }); }
+        k.tidy(&root);
+        assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 0);
+        k.write(&Line { at: now(), what: "is".into(), ..Default::default() });
+        assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 1, "written into the new log");
+        clear(&p).unwrap();
+        assert!(size(&p) == 0 && p.join("log.jsonl").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
