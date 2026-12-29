@@ -222,13 +222,14 @@ class ViewerWindow(ViewerUI, AppWindow):
         if (self.fixture and self.facts.extra.get("gone")) or (not self.fixture and not target.is_file()):
             self._show_missing(self.facts)
         else:
-            entry = self.recents.record(str(target), kind=self.facts.kind)
+            entry = self.recents.record(str(target), kind=self.facts.kind, size=self.facts.size)
             self.page = max(entry.page, 0)
             self._render()
         self._refresh_pager()
         self._refresh_files()
         self._refresh_info()
         self._refresh_actions()
+        if not self.fixture:self.recents.look_again(lambda:GLib.idle_add(self._refresh_files_soon))
 
     def _show_missing(self, facts: FileFacts) -> None:
         self._clear_stage()
@@ -454,17 +455,22 @@ class ViewerWindow(ViewerUI, AppWindow):
     def _store_thumbnail(self, pixbuf) -> None:
         if self.facts is None:
             return
-        try:
-            width, height = pixbuf.get_width(), pixbuf.get_height()
-            scale = 76 / max(width, height, 1)
-            small = pixbuf.scale_simple(max(int(width * scale), 1),
-                                        max(int(height * scale), 1), 2)
-            if self.recents.store_thumbnail(str(self.facts.path), small) is not None:
-                # The row was drawn before the thumbnail existed; draw it again
-                # now that it does, rather than leaving a generic icon.
-                self._refresh_files()
-        except Exception:
-            pass
+        path = str(self.facts.path)
+
+        def work() -> None:
+            try:
+                width, height = pixbuf.get_width(), pixbuf.get_height()
+                scale = 76 / max(width, height, 1)
+                small = pixbuf.scale_simple(max(int(width * scale), 1),
+                                            max(int(height * scale), 1), 2)
+                if self.recents.store_thumbnail(path, small) is not None:
+                    # The row was drawn before the thumbnail existed; draw it again
+                    # now that it does, rather than leaving a generic icon.
+                    GLib.idle_add(self._refresh_files_soon)
+            except Exception:
+                pass
+
+        self.recents.beside(work)
 
     def _render_pdf_async(self, facts: FileFacts, token: int) -> None:
         spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.CENTER,

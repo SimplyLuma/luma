@@ -16,7 +16,7 @@ class FileNavigationTests(unittest.TestCase):
             for p in ('/first','/second','/gone','/third')]
         window=SimpleNamespace(saving=False,guard_open=False,loaded=True,mode=mode,
             facts=SimpleNamespace(path=Path('/first')),get_focus=lambda:None)
-        window.recents=SimpleNamespace(grouped=lambda:[('',entries)])
+        window.recents=SimpleNamespace(grouped=lambda:[('',entries)],there=lambda entry:entry.exists)
         visited=[]
         def opening(path,**_kwargs):
             visited.append(path)

@@ -97,6 +97,41 @@ class Downloads(unittest.TestCase):
             self.assertTrue(callers.came_from_internet(str(outside), str(downloads)))
 
 
+class WindowsPrograms(unittest.TestCase):
+    """They go to Valet: in a shell they only give an error."""
+
+    def make(self, folder, name, content):
+        path = Path(folder) / name
+        path.write_bytes(content); path.chmod(0o755)
+        return str(path)
+
+    def test_known_by_content_and_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for machine in (0x014c, 0x8664, 0xaa64):
+                program = bytearray(512)
+                program[:2] = b'MZ'; program[60] = 0x80; program[0x80:0x84] = b'PE\0\0'
+                program[0x84:0x86] = machine.to_bytes(2, 'little')
+                for name in ('tool.exe', 'TOOL.EXE', 'my tool (1).exe', 'no-ending'):
+                    with self.subTest(machine=hex(machine), name=name):
+                        self.assertTrue(callers.is_windows_program(self.make(tmp, name, bytes(program))))
+            for name, content in (('setup.msi', b'\xd0\xcf\x11\xe0'), ('broken.exe', b''),
+                                  ('start.bat', b'@echo off\r\n'), ('START.CMD', b'echo hi\r\n')):
+                with self.subTest(name=name):
+                    self.assertTrue(callers.is_windows_program(self.make(tmp, name, content)))
+            for name, content in (('build.cmd', b'#!/bin/sh\n'), ('run.sh', b'#!/bin/sh\n'),
+                                  ('tool', b'\x7fELF' + bytes(100)), ('mz', b'MZ' + bytes(100))):
+                with self.subTest(name=name):
+                    self.assertFalse(callers.is_windows_program(self.make(tmp, name, content)))
+
+    def test_handed_to_the_installer_as_one_argument(self):
+        with mock.patch.object(callers.shutil, 'which', return_value='/usr/bin/luma-install'), \
+                mock.patch.object(callers.subprocess, 'Popen') as start:
+            self.assertTrue(callers.open_windows_program('/home/a/my tool; ls.exe'))
+        self.assertEqual(start.call_args.args[0], ['/usr/bin/luma-install', '/home/a/my tool; ls.exe'])
+        with mock.patch.object(callers.shutil, 'which', return_value=None):
+            self.assertFalse(callers.open_windows_program('/home/a/tool.exe'))
+
+
 class ProcessHandle(unittest.TestCase):
     class Fds:
         def __init__(self, descriptors, broken=False):
