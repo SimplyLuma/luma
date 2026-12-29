@@ -70,7 +70,7 @@ impl Service {
         all.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.device.cmp(&b.device)));
         all
     }
-    async fn link(&self, id: &str) -> io::Result<Arc<Link>> {
+    async fn link(self: &Arc<Self>, id: &str) -> io::Result<Arc<Link>> {
         let mut node = self.node.lock().await; // one after another, so that nothing is made twice
         let p = self.devices().into_iter().find(|d| d.device == id).ok_or(io::ErrorKind::NotFound)?;
         {

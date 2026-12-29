@@ -171,11 +171,24 @@ class Disk:
     # FAT, exFAT and Btrfs can't be switched off: IMAGE is the file behind DISK. A copy of it is what a power cut leaves;
     # it is written back before the disk is mounted again.
     image, copy, how = os.environ.get("IMAGE"), None, os.environ.get("MOUNT", "defaults")
+    # Every one of them can be switched off under a running program where DISK is a real SCSI or USB disk (in a virtual
+    # machine): SCSI=1 takes it away from the kernel as pulling the plug does, and finds it again.
+    scsi = os.path.realpath(f"/sys/block/{os.path.basename(dev)}/device") if os.environ.get("SCSI") else None
+    @classmethod
+    def find(c):
+        host = c.scsi.split("/target")[0]
+        for _ in range(100):
+            now = [d for d in os.listdir("/sys/block") if os.path.realpath(f"/sys/block/{d}/device").startswith(host + "/")]
+            if now and os.path.exists("/dev/" + now[0]) and int(open(f"/sys/block/{now[0]}/size").read()): c.dev = "/dev/" + now[0]; return
+            if not now: open(f"/sys/class/scsi_host/{os.path.basename(host)}/scan", "w").write("- - -")
+            time.sleep(0.05)
+        raise SystemExit("the disk doesn't come back")
     @classmethod
     def again(c):
         # A dead XFS answers nothing, not even "is this a folder?".
         if f" {c.dir} " not in open("/proc/mounts").read(): os.makedirs(c.dir, exist_ok=True)
         else: subprocess.run(["umount", c.dir], check=True)
+        if c.scsi: c.find()
         if c.copy: subprocess.run(["dd", "if=" + c.copy, "of=" + c.dev, "bs=1M", "conv=fsync", "status=none"], check=True); c.copy = None
         subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True)
         if "shutdown" in open("/proc/mounts").read().split(c.dir + " ")[1].split("\n")[0]: raise SystemExit("the old disk is still in use")
@@ -192,6 +205,7 @@ class Disk:
         """`program`: it ends with the power. Were it still running while the disk is copied, it would say "that's on the
         disk" about something the copy doesn't have, and no power cut can do that."""
         if os.environ.get("SHOW"): print("the power goes at %.6f" % time.monotonic(), flush=True)
+        if c.scsi: open(os.path.realpath(f"/sys/block/{os.path.basename(c.dev)}/device") + "/delete", "w").write("1"); return
         if c.image:
             if program:
                 program.send_signal(signal.SIGSTOP)
@@ -206,7 +220,7 @@ class Disk:
 def one(name, how, at, keep=False):
     fn, want = SCEN[name]
     long = how in ("long cut",)
-    g = Rig(patience=3 if long else 120 if Disk.image else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
+    g = Rig(patience=3 if long else 120 if Disk.image or Disk.scsi else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
     if how in ("pulled", "drive back"):
         Disk.again()
         if (Disk.how + Disk.dev).startswith("utf8"): subprocess.run(["umount", Disk.dir]); subprocess.run(["fsck.vfat", "-a", Disk.dev], stdout=subprocess.DEVNULL); Disk.again()  # each run begins on a sound disk
@@ -255,12 +269,19 @@ def one(name, how, at, keep=False):
         g.relay.open = True
         if how == "asking side killed": wait(20); subprocess.run(["fusermount3", "-uz", g.at], stderr=subprocess.DEVNULL); mid = state(g.home); g.mount(); os.listdir(g.at); time.sleep(0.1)
         elif a is None:
-            end = time.time() + (130 if Disk.image else 40)
+            end = time.time() + (130 if Disk.image or Disk.scsi else 40)
             while a is None and time.time() < end:
                 a = wait(0.3)
                 # FAT has no journal: after a power cut the kernel may find its table damaged and close the disk for
                 # writing. The service has it repaired then (watch.rs, `mend`), here the test does the same.
                 if a is None and how == "pulled" and Disk.closed(): g.server.kill(); g.server.wait(); Disk.mend(); g.serve()
+                if a is None and how == "drive back" and Disk.closed():
+                    g.plugged(False)
+                    for _ in range(300):
+                        if subprocess.run(["umount", Disk.dir], stderr=subprocess.DEVNULL).returncode == 0: break
+                        time.sleep(0.02)
+                    else: return f"{where}: a drive that needs a repair is still held", where, g
+                    subprocess.run(["mount", "-o", Disk.how, Disk.dev, Disk.dir], check=True); Disk.mend(); g.plugged(True)
         if a is None and how != "asking side killed": return f"{where}: the app never got an answer", where, g
         # the next look makes the connection again and lets both sides clean up
         for _ in range(60):

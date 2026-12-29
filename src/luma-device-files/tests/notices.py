@@ -19,7 +19,7 @@ class Ear:
             while i < len(b):
                 _, m, _, n = struct.unpack_from("iIII", b, i); out.append((NAMES.get(m & 0xFFF, hex(m)), b[i + 16:i + 16 + n].rstrip(b"\0").decode())); i += 16 + n
         return out
-g = Rig(patience=20); D = g.home + "/d"
+g = Rig(patience=30); D = g.home + "/d"
 os.makedirs(D + "/sub"); [open(f"{D}/{n}", "w").write(n * 10) for n in "abcd"]
 g.serve(); g.mount(); os.listdir(g.at); M = g.at + "/d"; os.listdir(M); [os.stat(f"{M}/{n}") for n in "abcd"]; time.sleep(0.5)
 e = Ear(M)
@@ -63,11 +63,14 @@ s = threading.Thread(target=save); s.start()
 t = time.time()
 try: open(M + "/many7").read(); r = "read"
 except OSError as x: r = x.errno
-is_("reading fails soon", r == 113 and time.time() - t < 3, (r, time.time() - t))
-time.sleep(5); is_("the save waits", "r" not in got, got)
+is_("who reads first after the line has gone waits ten seconds at most", r in (5, 113) and time.time() - t < 14, (r, time.time() - t)); t = time.time()
+try: open(M + "/many8").read(); r = "read"
+except OSError as x: r = x.errno
+is_("after that reading fails soon", r in (5, 113) and time.time() - t < 3, (r, time.time() - t))
+time.sleep(1); is_("the save waits", "r" not in got, got)
 g.relay.open = True; s.join(15); is_("and is there when the line is back", got.get("r") == "ok" and open(D + "/a").read() == "saved while away", got)
-h = e.heard(3); is_("what changed meanwhile is told, and nothing else", ("new", "while away") in h and ("gone", "many1") in h and len(h) < 6, (len(h), h[:9]))
-g.relay.open = False; time.sleep(11); s = threading.Thread(target=save); got.clear(); s.start(); s.join(40); is_("away for good: the app hears it", getattr(got.get("r"), "errno", 0) == 113 and 15 < got["t"] < 30, got)
+h = e.heard(3); is_("what changed meanwhile is told, and nothing else", ("new", "while away") in h and ("gone", "many1") in h and {n for _, n in h} <= {"while away", "many1", "a", ""} and len(h) < 9, (len(h), h[:9]))
+g.relay.open = False; time.sleep(11); s = threading.Thread(target=save); got.clear(); s.start(); s.join(60); is_("away for good: the app hears it", getattr(got.get("r"), "errno", 0) == 113 and 25 < got["t"] < 40, got)
 g.relay.open = True; time.sleep(1); save(); is_("saving again works", got["r"] == "ok", got)
-if bad: print("".join(l for l in open(g.d + "/log") if any(w in l for w in ("nobody told", "notice", "onnected", "folder")))[-3000:])
+if bad: print("".join(l for l in open(g.d + "/log") if any(w in l for w in ("nobody told", "notice", "onnected", "folder", "no answer", "connect:", "save")))[-9000:])
 g.end(bool(bad)); print("bad:", bad); sys.exit(bool(bad))

@@ -39,7 +39,7 @@ pub struct Link {
     /// How long an app waits for a device that went away before it gets an error.
     patience: Duration,
     /// The other device was waited for in vain: until it's back nobody waits long again.
-    away: std::sync::atomic::AtomicBool,
+    away: Mutex<Option<Instant>>,
     run: u64,
     /// This start of the computer; another number after a lock-out here.
     start: u64,
@@ -70,7 +70,7 @@ fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -92,10 +92,16 @@ impl Link {
     }
 
     /// For looking at something: once the device was waited for in vain, nobody waits long again until it's back.
-    async fn look_until(&self, end: Instant) -> Res<Conn> { self.conn_until(if self.away.load(Ordering::Relaxed) { end.min(Instant::now() + Duration::from_secs(1)) } else { end }).await }
+    /// A program that looks at several things in a row waits once, not each time.
+    async fn look_until(&self, end: Instant) -> Res<Conn> {
+        let away = *self.away.lock().unwrap();
+        if away.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) && !self.connected() { return Err(libc::EHOSTUNREACH); }
+        self.conn_until(if away.is_some() { end.min(Instant::now() + Duration::from_secs(1)) } else { end }).await
+    }
     async fn conn_until(&self, end: Instant) -> Res<Conn> {
         *self.used.lock().unwrap() = Instant::now();
-        let mut c = self.conn.lock().await;
+        // Somebody more patient may be calling the other device right now: nobody waits longer for that than for a call of their own.
+        let Ok(mut c) = tokio::time::timeout_at((end + Duration::from_millis(500)).into(), self.conn.lock()).await else { return self.lost() };
         loop {
             if let Some(c) = c.as_ref().filter(|c| c.conn.close_reason().is_none()) { return Ok(c.clone()); }
             if let Some(quinn_reason) = c.as_ref().and_then(|c| c.conn.close_reason()) {
@@ -106,7 +112,7 @@ impl Link {
                 Ok(Ok(new)) => {
                     log::info!("connected in {:?}, {:?}", new.setup, new.route().map(|r| r.label));
                     if let Err(e) = self.hello(&new).await { log::debug!("hello: {e}"); if refused(&new) || e.kind() == io::ErrorKind::PermissionDenied { return Err(libc::EACCES); } new.conn.close(0u32.into(), b"hello"); if Instant::now() >= end { return self.lost(); } continue; }
-                    self.away.store(false, Ordering::Relaxed);
+                    *self.away.lock().unwrap() = None;
                     *c = Some(new.clone());
                     self.times.fetch_add(1, Ordering::Relaxed);
                     self.up.notify_waiters();
@@ -135,7 +141,7 @@ impl Link {
     pub fn made(&self, a: &Attr) { let mut m = self.made.lock().unwrap(); if m.len() > 4096 { m.clear(); } m.insert(a.id()); }
     pub fn made_here(&self, a: &Attr) -> bool { self.made.lock().unwrap().contains(&a.id()) }
     pub fn let_go(&self, save: u64) { self.live.lock().unwrap().remove(&save); self.waits.notify_one(); }
-    fn lost<T>(&self) -> Res<T> { self.away.store(true, Ordering::Relaxed); Err(libc::EHOSTUNREACH) }
+    fn lost<T>(&self) -> Res<T> { *self.away.lock().unwrap() = Some(Instant::now()); Err(libc::EHOSTUNREACH) }
     /// First thing on a connection: what the other side may forget.
     async fn hello(&self, c: &Conn) -> io::Result<()> {
         let open = self.live.lock().unwrap().keys().copied().collect();
@@ -163,7 +169,13 @@ impl Link {
 
     /// Asks until there is an answer or patience ends. Every request can be asked twice (`Req::Change` has its id).
     pub async fn ask(&self, req: Req) -> Res<Rsp> { let (long, patient) = (self.wait(&req), matches!(req, Req::Change { .. })); self.ask_for(req, long, patient).await }
-    async fn ask_for(&self, mut req: Req, long: Duration, patient: bool) -> Res<Rsp> {
+    async fn ask_for(&self, req: Req, long: Duration, patient: bool) -> Res<Rsp> {
+        let what = log::log_enabled!(log::Level::Debug).then(|| format!("{req:?}"));
+        let r = self.asked(req, long, patient).await;
+        if let (Some(what), Err(libc::EHOSTUNREACH)) = (what, &r) { log::debug!("no answer within {long:?}: {what}"); }
+        r
+    }
+    async fn asked(&self, mut req: Req, long: Duration, patient: bool) -> Res<Rsp> {
         let end = Instant::now() + long;
         loop {
             let c = if patient { self.conn_until(end).await? } else { self.look_until(end).await? };
@@ -193,7 +205,7 @@ impl Link {
     }
     /// The name of a file that is being saved right now.
     pub fn saving(&self) -> Option<String> { self.live.lock().unwrap().values().next().map(|p| String::from_utf8_lossy(p.rsplit(|b| *b == b'/').next().unwrap_or(p)).into_owned()) }
-    pub async fn drives(&self) -> Res<Vec<DriveInfo>> { match self.ask(Req::Drives).await? { Rsp::Drives(d) => Ok(d), _ => Err(libc::EIO) } }
+    pub async fn drives(&self) -> Res<Vec<DriveInfo>> { let long = if self.away.lock().unwrap().is_some() { Duration::from_secs(1) } else { self.patience.min(LOOK) }; match self.ask_for(Req::Drives, long, true).await? { Rsp::Drives(d) => Ok(d), _ => Err(libc::EIO) } }
     pub async fn stat(&self, path: Path) -> Res<Attr> {
         match self.ask(Req::Stat { path }).await? { Rsp::Attr(a) => Ok(a), _ => Err(libc::EIO) }
     }
@@ -268,8 +280,9 @@ impl Drop for Waiting<'_> { fn drop(&mut self) { self.0.let_go(self.1); } }
 #[derive(Clone)]
 pub struct Source { pub path: Path, pub dev: u64, pub ino: u64, pub save: Option<u64> }
 
-async fn start(link: &Link, s: &Source, off: u64, len: u64, end: Instant) -> Res<Result<(luma_hop_net::quinn::RecvStream, Attr), ()>> {
-    let c = link.conn_until(end).await?;
+/// `patient`: somebody is in the middle of it. Who only begins hears soon that the device is away.
+async fn start(link: &Link, s: &Source, off: u64, len: u64, end: Instant, patient: bool) -> Res<Result<(luma_hop_net::quinn::RecvStream, Attr), ()>> {
+    let c = if patient { link.conn_until(end).await? } else { link.look_until(end).await? };
     let go = async {
         let (mut tx, mut rx) = c.conn.open_bi().await.map_err(io::Error::other)?;
         send(&mut tx, &Req::Read { path: s.path.clone(), dev: s.dev, ino: s.ino, save: s.save, off, len }).await?;
@@ -284,7 +297,7 @@ async fn start(link: &Link, s: &Source, off: u64, len: u64, end: Instant) -> Res
 pub async fn read_once(link: &Link, s: &Source, off: u64, len: usize) -> Res<Vec<u8>> {
     let end = Instant::now() + link.patience;
     while Instant::now() < end {
-        let Ok((mut rx, _)) = start(link, s, off, len as u64, end).await? else { tokio::time::sleep(Duration::from_millis(50)).await; continue };
+        let Ok((mut rx, _)) = start(link, s, off, len as u64, end, s.save.is_some()).await? else { tokio::time::sleep(Duration::from_millis(50)).await; continue };
         match rx.read_to_end(len).await {
             Ok(b) => return Ok(b),
             Err(luma_hop_net::quinn::ReadToEndError::Read(luma_hop_net::quinn::ReadError::Reset(_))) => return Err(libc::EIO),
@@ -354,11 +367,12 @@ impl Reader {
 
 async fn fill(link: &Link, src: &Source, st: &(Mutex<Ahead>, Notify, Notify)) -> Res<()> {
     let mut at = st.0.lock().unwrap().from;
-    let mut end = Instant::now() + link.patience;
+    // Opening is looking: only who has begun to read waits for the rest.
+    let mut end = Instant::now() + link.patience.min(LOOK);
     let mut first: Option<Attr> = None;
     let src_from = at;
     loop {
-        let Ok((mut rx, a)) = start(link, src, at, u64::MAX - at, end).await? else {
+        let Ok((mut rx, a)) = start(link, src, at, u64::MAX - at, end, at > src_from).await? else {
             if Instant::now() > end { return link.lost(); }
             tokio::time::sleep(Duration::from_millis(50)).await; continue };
         // Half of one version and half of the next is worse than an error.

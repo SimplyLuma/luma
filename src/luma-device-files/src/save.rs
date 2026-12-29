@@ -204,6 +204,9 @@ impl Volume {
             let id = &n[..n.len() - 5];
             let note = rfs::openat(&self.saves, n.as_str(), RD, Mode::empty()).ok().and_then(|f| { let mut b = vec![]; File::from(f).read_to_end(&mut b).ok()?; decode::<Note>(b.get(4..)?).ok() });
             match note.ok_or(Errno::INVAL).and_then(|note| Save::again(self, note)) {
+                // Another length for a file, in one go (server.rs, `Set`): nobody goes on with it, it is asked for anew. It goes
+                // back before anybody uses the file, or it would do so later, over what was written since.
+                Ok(mut s) if s.run == 0 => { s.drop_all(); if jail::stat_at(&self.saves, OsStr::new(n)).is_ok() { keep.push(id.to_string()); } }
                 Ok(s) => out.push(s),
                 Err(e) if !matches!(e, Errno::CANCELED | Errno::NOENT | Errno::INVAL | Errno::ISDIR | Errno::LOOP | Errno::NOTDIR) => { log::error!("a save from before stays as it is for now: {e}"); keep.push(id.to_string()); }
                 Err(e) => { log::info!("a save from before can't go on ({e}): cleaned up"); self.rm(n); self.rm(&format!("{id}.part")); }
