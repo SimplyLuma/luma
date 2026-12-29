@@ -209,14 +209,14 @@ impl Volume {
     }
     /// The save is over. Of two notes the older one goes first, and for good, or it would speak again after a restart.
     fn no_note(&self, id: u64) {
-        if self.jail.loose {
+        if self.jail.old_format() {
             let last = self.last_note(id).map_or(0, |(_, _, slot)| slot);
             if rfs::unlinkat(&self.saves, note_name(id, 1 - last).as_str(), AtFlags::empty()).is_ok() { let _ = rfs::fsync(&self.saves); }
             self.rm(&note_name(id, last));
         } else { self.rm(&note_name(id, 0)); }
     }
     fn note(&self, n: &Note, sync: bool) -> Result<(), Errno> {
-        if self.jail.loose { return self.note_in_turn(n, sync); }
+        if self.jail.old_format() { return self.note_in_turn(n, sync); }
         let (name, new) = (note_name(n.id, 0), format!("{:016x}.new", n.id));
         let r = self.room(4096, || {
             let mut f = File::from(rfs::openat(&self.saves, new.as_str(), OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?);
@@ -263,10 +263,10 @@ impl Volume {
         self.keep.put_back_moved(&self.jail);
         let Ok(d) = rfs::Dir::read_from(&self.saves) else { return out };
         let names: Vec<String> = d.filter_map(|e| e.ok()?.file_name().to_str().ok().map(str::to_owned)).filter(|n| !n.starts_with('.')).collect();
-        let ids: std::collections::BTreeSet<u64> = names.iter().filter_map(|n| n.split_once('.').filter(|(_, e)| *e == "save" || self.jail.loose && *e == "save2").and_then(|(id, _)| u64::from_str_radix(id, 16).ok())).collect();
+        let ids: std::collections::BTreeSet<u64> = names.iter().filter_map(|n| n.split_once('.').filter(|(_, e)| *e == "save" || self.jail.old_format() && *e == "save2").and_then(|(id, _)| u64::from_str_radix(id, 16).ok())).collect();
         for number in ids {
             let (n, id) = (&note_name(number, 0), &format!("{number:016x}"));
-            let note = if self.jail.loose { self.last_note(number).map(|(note, ..)| note) } else { rfs::openat(&self.saves, n.as_str(), RD, Mode::empty()).ok().and_then(|f| { let mut b = vec![]; File::from(f).read_to_end(&mut b).ok()?; decode::<Note>(b.get(4..)?).ok() }) };
+            let note = if self.jail.old_format() { self.last_note(number).map(|(note, ..)| note) } else { rfs::openat(&self.saves, n.as_str(), RD, Mode::empty()).ok().and_then(|f| { let mut b = vec![]; File::from(f).read_to_end(&mut b).ok()?; decode::<Note>(b.get(4..)?).ok() }) };
             match note.ok_or(Errno::INVAL).and_then(|note| Save::again(self, note)) {
                 // Another length for a file, in one go (server.rs, `Set`): nobody goes on with it, it is asked for anew. It goes
                 // back before anybody uses the file, or it would do so later, over what was written since.
