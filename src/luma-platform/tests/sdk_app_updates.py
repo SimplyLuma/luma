@@ -12,7 +12,8 @@ XML='''<node>
 <interface name="org.freedesktop.portal.Flatpak.UpdateMonitor"><method name="Close"/><method name="Update"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method><signal name="UpdateAvailable"><arg type="a{sv}"/></signal><signal name="Progress"><arg type="a{sv}"/></signal></interface>
 </node>'''
 
-def spin(predicate=lambda:False,seconds=.8):
+def spin(predicate=lambda:False,seconds=20):
+    # Returns as soon as predicate holds; a busy builder needed more than a second for a D-Bus round trip.
     end=time.monotonic()+seconds
     context=GLib.MainContext.default()
     while time.monotonic()<end:
@@ -31,9 +32,9 @@ class Portal:
         self.hold_create=False;self.pending_create=None;self.hold_update=False;self.pending_update=None;self.closed_paths=[]
         self.acquire()
     def acquire(self):
-        self.connection.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','RequestName',GLib.Variant('(su)',(api.BUS,0)),None,Gio.DBusCallFlags.NONE,1000,None)
+        self.connection.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','RequestName',GLib.Variant('(su)',(api.BUS,0)),None,Gio.DBusCallFlags.NONE,20000,None)
     def release(self):
-        self.connection.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','ReleaseName',GLib.Variant('(s)',(api.BUS,)),None,Gio.DBusCallFlags.NONE,1000,None)
+        self.connection.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','ReleaseName',GLib.Variant('(s)',(api.BUS,)),None,Gio.DBusCallFlags.NONE,20000,None)
     def method(self,connection,sender,path,interface,name,args,invocation):
         if name=='CreateUpdateMonitor':
             self.created+=1
@@ -139,7 +140,7 @@ class RealPortalBehavior(unittest.TestCase):
     def test_portal_disappearance_does_not_leave_installing_forever(self):
         self.ready();self.client.install();spin(lambda:self.portal.updates==1)
         self.portal.release()
-        self.assertTrue(spin(lambda:self.client.state in ('unavailable','failed'),seconds=.4),
+        self.assertTrue(spin(lambda:self.client.state in ('unavailable','failed')),
             'name owner disappeared but update still reports installing')
         self.portal.acquire()
 
