@@ -101,9 +101,9 @@
       "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
       "version": "0.68.0",
       "pending": {
-        "reason": "Connect asks for the account when its relay page opens (application.py); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
+        "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "28692b579bab4619ee18e3d377fb47e60b77ef3dde222ff0594c82a7773987bc"
+        "source_sha256": "69f311cd3bbdd7cdbe88f2caffa78edff1c03795b40288e3829a8110eea95a3f"
       }
     },
     "org.projectluma.Contacts": {
