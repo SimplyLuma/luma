@@ -1580,3 +1580,12 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0076, which
+loads a background at the size the monitors can show. `background.js` waits for
+the image its `Meta.Background` uses (`load_image`) instead of loading the file
+through the cache; `layout.js` makes the background actors for changed monitors
+before it destroys the old ones, so the picture in memory stays on screen until
+the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
+(sizes per style, SVG, broken and transparent files, a 4K monitor that comes
+and goes with a colour check all the while, a file that changes).
