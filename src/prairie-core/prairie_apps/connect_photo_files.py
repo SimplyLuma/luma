@@ -89,8 +89,20 @@ def key(scope: str, name: str) -> str:
 
 # ── The step ───────────────────────────────────────────────────────────────
 
-def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: str, environment: dict[str, str] | None,
-         remote_changed: bool, accept_drop: bool = False, files=None, zone=None, signed_in=None, save=None) -> str:
+def sync(*, environment: dict[str, str] | None, **how) -> str:
+    """``_sync``, and once more after a damaged catalog was mended: without that, no pass would ever get past it."""
+    import sqlite3
+    try:
+        return _sync(environment=environment, **how)
+    except sqlite3.DatabaseError as error:
+        from .connect_photo_library import damaged, mend
+        if not damaged(error) or not (mended := mend(environment)):
+            raise
+        return f"{mended}\n{_sync(environment=environment, **how)}"
+
+
+def _sync(*, address: str, token: str, device_id: str, http, state: dict, scope: str, environment: dict[str, str] | None,
+          remote_changed: bool, accept_drop: bool = False, files=None, zone=None, signed_in=None, save=None) -> str:
     """``save``: writes the sync state; called before the first thing that can't be taken back. ``files`` and ``zone``:
     the service, for tests."""
     from .connect_adopt import adopting

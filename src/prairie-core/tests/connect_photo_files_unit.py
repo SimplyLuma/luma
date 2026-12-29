@@ -362,6 +362,68 @@ class PhotoFiles(unittest.TestCase):
         self.a.sync()
         return len(self.a.here())
 
+    def test_a_catalog_damaged_by_a_power_cut_is_mended_and_sync_goes_on(self):
+        self.begin(range(30))
+        self.rounds(2)
+        name = lambda device: sorted(row.name for row in device.catalog.albums())  # noqa: E731
+        with sqlite3.connect(self.a.catalog.database) as db:
+            asset = db.execute("SELECT id FROM assets WHERE display_name='photo-3.png'").fetchone()[0]
+        album = self.a.catalog.create_album("Trip")
+        self.a.catalog.add_to_album(album.id, [asset])
+        self.rounds(2)
+        database = self.b.catalog.database
+
+        def stale_index():                      # rows the index doesn't know: what was found after a real power cut
+            db = sqlite3.connect(database, isolation_level=None)
+            db.execute("PRAGMA writable_schema=1")
+            kept = db.execute("SELECT * FROM sqlite_master WHERE name='copies_asset_state_idx'").fetchone()
+            db.execute("DELETE FROM sqlite_master WHERE name='copies_asset_state_idx'")
+            db.close()
+            db = sqlite3.connect(database, isolation_level=None)
+            db.execute("UPDATE copies SET trashed=1-trashed")
+            db.execute("UPDATE copies SET trashed=1-trashed WHERE rowid>3")
+            db.execute("UPDATE copies SET trashed=0")
+            db.execute("DELETE FROM copies WHERE rowid=2")
+            db.execute("PRAGMA writable_schema=1")
+            db.execute("INSERT INTO sqlite_master VALUES(?,?,?,?,?)", kept)
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.close()
+
+        def torn_pages():
+            db = sqlite3.connect(database, isolation_level=None)
+            pages = [row[0] for row in db.execute("SELECT rootpage FROM sqlite_master WHERE name IN ('copies','assets')")]
+            size = db.execute("PRAGMA page_size").fetchone()[0]
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.close()
+            with open(database, "r+b") as file:
+                for page in pages:
+                    file.seek((page - 1) * size)
+                    file.write(b"\x07" * size)
+        for damage, said in ((stale_index, "made anew"), (torn_pages, "a new one takes")):
+            with self.subTest(said):
+                damage()
+                self.a.trash(5 if damage is stale_index else 6)
+                self.a.sync()
+                files = len(self.b.here())
+                if damage is stale_index:       # goes unnoticed until a pass meets one of these rows
+                    self.assertFalse(cpl._sound(database))
+                    self.assertIn(said, cpl.mend(self.b.env))
+                else:
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        cpf._sync(address="http://hub", token="t", device_id=self.b.id, http=self.http, state=json.loads(json.dumps(self.b.state)),
+                                  scope=self.b.scope, environment=self.b.env, remote_changed=True, files=self.b.files, zone=self.b.zone)
+                    with mock.patch.object(self.b.catalog, "scan_source"):
+                        self.assertIn(said, self.b.sync())
+                self.assertTrue(database.with_name("library-damaged.sqlite3").is_file())
+                self.assertTrue(cpl._sound(database))
+                self.b.catalog = PhotoLibrary(database)
+                self.b.source = self.b.catalog.add_source(self.b.pictures)
+                self.rounds(3)
+                self.assertGreaterEqual(len(self.b.here()), files - 1, "no picture of the person is gone")
+                self.assertEqual(name(self.b), ["Trip"], "albums come back from the account")
+                self.assertEqual((len(self.a.here()), len(self.b.here())), (29, 29) if damage is stale_index else (28, 28))
+        self.assertEqual(cpl.mend(self.b.env), "", "nothing damaged: nothing done")
+
     def test_a_long_pass_says_what_it_does_meanwhile(self):
         """A computer just added to Sync: its first pass takes minutes, and "add this computer" is over from its start."""
         self.begin(range(8))

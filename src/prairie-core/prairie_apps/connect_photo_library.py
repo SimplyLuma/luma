@@ -58,7 +58,7 @@ Safety rules:
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -394,6 +394,50 @@ class Zone:
 
 def catalog_path(environment: dict[str, str] | None = None) -> Path:
     return _data_home(environment) / "luma-photos" / "library.sqlite3"
+
+
+def damaged(error: BaseException) -> bool:
+    """SQLITE_CORRUPT or SQLITE_NOTADB: a power cut on a disk that hadn't kept its word, a dying disk."""
+    return isinstance(error, sqlite3.DatabaseError) and (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF in (11, 26)
+
+
+def _sound(path: Path, *, again: bool = False) -> bool:
+    try:
+        with closing(sqlite3.connect(path, timeout=20)) as db:
+            if again:
+                db.execute("REINDEX")
+                db.commit()
+            return db.execute("PRAGMA integrity_check(1)").fetchone()[0] == "ok"
+    except sqlite3.DatabaseError as error:
+        if not damaged(error):
+            raise                               # locked, or no room: nothing is known about it
+        return False
+
+
+def mend(environment: dict[str, str] | None) -> str:
+    """Photos' catalog and this device's copies of the account's records, each made whole again. A copy of a damaged
+    catalog stays beside it. Its indexes are made anew, which is enough when the rows are right; else it is set aside, and
+    Photos' next one takes the pictures from the folder and albums, favourites and captions from the account (a new
+    catalog agrees nothing, so nothing is deleted anywhere). No file of a person is touched. "": nothing was damaged."""
+    said = []
+    catalog = catalog_path(environment)
+    mirrors = sorted((_data_home(environment) / "luma" / "connect").glob("photos-library-*.sqlite"))
+    for path in [catalog, *mirrors]:
+        if not path.is_file() or _sound(path):
+            continue
+        beside = path.with_name("library-damaged.sqlite3")
+        if path == catalog:
+            shutil.copy2(path, beside)
+        if _sound(path, again=True):
+            said.append(f"{path.name}: its indexes were damaged and are made anew")
+            continue
+        for end in ("-wal", "-shm", ""):
+            Path(f"{path}{end}").unlink(missing_ok=True)
+        said.append(f"{path.name}: was damaged; a new one takes what the account has")
+    if not catalog.exists() and said:
+        from .photos_backend import PhotoLibrary
+        PhotoLibrary(catalog)
+    return "; ".join(said)
 
 
 def photos_data(environment: dict[str, str] | None = None) -> Path:
