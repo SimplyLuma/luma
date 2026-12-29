@@ -71,6 +71,10 @@ install -m 0644 "$repo_root/patches/tiling-shell/0021-luma-shaped-windows-sit-in
 install -m 0644 "$repo_root/patches/tiling-shell/0022-drag-selects-whole-zones-of-the-current-layout.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0023-a-carried-window-is-not-tiled-where-it-lands.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0024-luma-ask-a-window-only-for-what-it-can-take.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/tiling-shell/0025-luma-super-swaps-two-windows.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/tiling-shell/org.projectluma.tiling.gschema.xml" \
+  "$repo_root/patches/tiling-shell/50-luma-tiling.xml" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/tiling-shell/swap/model.mjs" "$rpmbuild_dir/SOURCES/swap-model.mjs"
 install -m 0644 "$repo_root/patches/tiling-shell/90_luma-tiling-shell.gschema.override" \
   "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-tiling-shell.spec" \
@@ -194,6 +198,9 @@ install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-luma-tiling-togg
       "$extension_dir/components/lumaWindowMemory/windowMemory.js"
     test "$(GSETTINGS_SCHEMA_DIR="$extension_dir/schemas" \
       gsettings get org.gnome.shell.extensions.tilingshell luma-remember-window-positions)" = true
+    grep -Fq "export default class LumaDragSwap" "$extension_dir/components/lumaSwap/dragSwap.js"
+    test -f ./usr/share/glib-2.0/schemas/org.projectluma.tiling.gschema.xml
+    test -f ./usr/share/gnome-control-center/keybindings/50-luma-tiling.xml
 
     toggle_verify_dir=$(mktemp -d)
     cd "$toggle_verify_dir"
