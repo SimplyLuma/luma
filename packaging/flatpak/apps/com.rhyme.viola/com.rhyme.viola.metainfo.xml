@@ -17,7 +17,7 @@
   <releases>
     <release version="0.2.10.45" date="2026-12-29">
       <description>
-        <p>Links open with their page instead of an empty window, and pages show in virtual machines without 3D graphics. If something goes wrong, your windows stay open. A page that doesn't change no longer keeps the computer busy.</p>
+        <p>Links open with their page instead of an empty window, and pages show in virtual machines without 3D graphics. If a command fails, your windows stay open. An open window does less work while its page stays the same.</p>
       </description>
     </release>
     <release version="0.2.10.44" date="2026-12-28">
