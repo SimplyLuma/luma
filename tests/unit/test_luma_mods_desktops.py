@@ -4,6 +4,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -178,6 +179,27 @@ class Service(unittest.TestCase):
             later.assert_called_once()
             self.assertEqual(self.service._authority.check.call_args.args[1:],
                              ("org.projectluma.mods.switch-desktop", False))
+
+    def test_use_now_keeps_apps_open_from_then_on_where_luma_can(self):
+        self.manifests["kde-plasma"].update(on=True, desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
+        for works in (True, False):
+            with mock.patch.object(sessions, "held_name", {"kde-plasma": "kde", "prairie": "prairie"}.get), \
+                    mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0 if works else 1)) as ran:
+                _invocation, saved, _later = self.use("kde-plasma")
+            ran.assert_called_once_with("systemctl", "start", "luma-hold-on@1000:kde.service", check=False)
+            # a computer where that fails still signs in to the desktop, the way it always did
+            self.assertEqual(saved.call_count, 0 if works else 1)
+
+    def test_only_a_computer_with_that_desktop_known_there(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sessions, "HOLD", Path(folder)), \
+                mock.patch.object(engine, "device_presentation", lambda: "desktop"):
+            self.assertEqual(sessions.held_name("kde-plasma"), "")
+            (Path(folder) / "kde").mkdir()
+            (Path(folder) / "kde/conf").write_text("")
+            self.assertEqual(sessions.held_name("kde-plasma"), "kde")
+            self.assertEqual(sessions.held_name("cinnamon"), "")
+            with mock.patch.object(engine, "device_presentation", lambda: "mobile"):
+                self.assertEqual(sessions.held_name("kde-plasma"), "")
 
     def test_use_now_of_a_desktop_that_is_off_changes_nothing(self):
         self.manifests["kde-plasma"].update(desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})

@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+import socket
 from typing import Callable
 
 BUS_NAME = "org.projectluma.ModTransactions1"
@@ -62,6 +63,20 @@ class Desktop:
             return session in {name.casefold() for name in self.sessions}
         current = {name.casefold() for name in environ.get("XDG_CURRENT_DESKTOP", "").split(":") if name}
         return bool(current & {name.casefold() for name in self.desktop_names})
+
+
+def held_now(path: str = "/run/luma-swap/ask") -> str:
+    """The desktop on the screen, asked from the part of Luma that changes desktops under open apps ("" where
+    it isn't used). A window's own surroundings are those of the desktop it was opened in."""
+    try:
+        with socket.socket(socket.AF_UNIX) as door:
+            door.settimeout(0.4)
+            door.connect(path)
+            door.sendall(b"now\n")
+            words = door.recv(4096).decode(errors="replace").split()
+    except OSError:
+        return ""
+    return {"kde": "kde-plasma"}.get(words[1], words[1]) if words[:1] == ["now"] and len(words) > 1 else ""
 
 
 @dataclass(frozen=True)

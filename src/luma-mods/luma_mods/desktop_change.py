@@ -20,6 +20,7 @@ from pathlib import Path
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
@@ -28,7 +29,7 @@ from .desktop_gallery import BROKEN, COLORS, MISSING, READY, DesktopGallery, Ite
 
 APP_ID = "org.projectluma.Mods.Desktops"
 ASK = "/run/luma-swap/ask"
-PICTURES = Path("/usr/share/luma/mods/desktops")
+PICTURES = Path(__file__).parent / "pictures"
 # The Mod's name here, and the desktop's name for the controller.
 NAMES = {"kde-plasma": "kde"}
 TRY_AGAIN = "You’re still in {here}, and nothing was closed."
@@ -153,15 +154,11 @@ class GalleryWindow(Gtk.ApplicationWindow):
         (self.add_css_class if 0 < self.view.get_width() < 700 else self.remove_css_class)("lg-small")
 
     def _stored(self, name: str) -> None:
-        """The last picture of that desktop on this computer, or the one Luma brings."""
-        for folder in (Path(GLib.get_user_cache_dir()) / "luma-mods/desktops", PICTURES):
-            try:
-                picture = Gdk.Texture.new_from_filename(str(folder / f"{name}.jpg"))
-                soft = folder / f"{name}-soft.jpg"
-                self.view.set_picture(name, picture, Gdk.Texture.new_from_filename(str(soft)) if soft.exists() else None)
-                return
-            except GLib.Error:
-                continue
+        """What an empty one looks like. The person's own is never kept: their windows would be on it."""
+        try:
+            self.view.set_picture(name, *(Gdk.Texture.new_from_filename(str(PICTURES / f"{name}{kind}.jpg")) for kind in ("", "-soft")))
+        except GLib.Error:
+            pass  # a desktop without one: its card has its colours
 
     # ── the controller ────────────────────────────────────────────────────
 
@@ -233,6 +230,12 @@ class GalleryWindow(Gtk.ApplicationWindow):
             self.door.close()
             self.door = None
         return False
+
+
+def start() -> None:
+    """From Mods: a process of its own, for while the desktop changes this window stays behind on the screen and
+    Mods moves along with the other apps."""
+    Gio.Subprocess.new([sys.executable, "-m", "luma_mods.desktop_change"], Gio.SubprocessFlags.NONE)
 
 
 def main() -> int:

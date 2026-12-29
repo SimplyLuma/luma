@@ -59,6 +59,7 @@ class DesktopsSection:
         self._listing = False
         self._poll = 0
         self._closed = False
+        self.held = ""
         self._views: dict[str, tuple[ProgressLine, Gtk.Label]] = {}
 
     # ── the service ───────────────────────────────────────────────────────
@@ -172,7 +173,11 @@ class DesktopsSection:
         self.client.switch(name, on, started)
 
     def use(self, where: Gtk.Widget, name: str, title: str) -> None:
-        """Use now (a Mod) or Use Prairie: the sheet, then UseDesktop."""
+        """Use now (a Mod) or Use Prairie: the sheet, then UseDesktop. Where desktops change under open apps
+        the gallery does it."""
+        if model.held_now():
+            self.open_gallery()
+            return
         question, line = model.use_words(title)
         Confirm.ask(where, title=question, body=line, icon="log-out", destructive=False,
                     action="Use Prairie" if name == "prairie" else "Use now",
@@ -214,6 +219,7 @@ class DesktopsSection:
         """The section (heading and cards), or None when there is nothing to show: no desktop Mods here
         (a phone, or a computer without any), or, with `only_on`, none turned on."""
         self._views.clear()
+        self.held = model.held_now()
         if not self.loaded:
             self.load()
             return None
@@ -240,12 +246,9 @@ class DesktopsSection:
         button.connect("clicked", lambda _b: self.open_gallery())
         return button
 
-    @staticmethod
-    def open_gallery() -> None:
-        """A process of its own: while the desktop changes its window stays behind on the screen, and Mods moves along with the other apps."""
-        import sys
-        from gi.repository import Gio
-        Gio.Subprocess.new([sys.executable, "-m", "luma_mods.desktop_change"], Gio.SubprocessFlags.NONE)
+    def open_gallery(self) -> None:
+        from . import desktop_change
+        desktop_change.start()
 
     def _head(self, title: str, summary: str, status: str) -> tuple[Gtk.Box, Gtk.Box]:
         head = Gtk.Box(spacing=12)
@@ -260,8 +263,11 @@ class DesktopsSection:
         head.append(words)
         return head, words
 
+    def _current(self, desktop: model.Desktop) -> bool:
+        return desktop.name == self.held if self.held else desktop.current(self.environ)
+
     def _prairie(self) -> Gtk.Widget:
-        current = not any(desktop.current(self.environ) for desktop in self.desktops)
+        current = not any(self._current(desktop) for desktop in self.desktops)
         head, words = self._head(model.PRAIRIE, "Luma's own shell." if self.shells else "Luma's own desktop.",
                                  "In use now" if current else "Always on")
         if not current and self.can_use:
@@ -278,7 +284,7 @@ class DesktopsSection:
         words.append(button)
 
     def _card(self, desktop: model.Desktop) -> Gtk.Widget:
-        current = desktop.current(self.environ)
+        current = self._current(desktop)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         head, words = self._head(desktop.title, desktop.summary, model.status_words(desktop, current))
         running = self.transaction if self.busy and self.transaction.mod == desktop.name else None

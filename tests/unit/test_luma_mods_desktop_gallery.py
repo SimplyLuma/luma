@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The gallery of desktops: where the cards stand, how they move, what each one is."""
 from pathlib import Path
+import socket
 import sys
+import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +41,28 @@ class Gallery(unittest.TestCase):
         items = change.items_of((one(), one(on=True), one(on=True, needs_repair=True)))
         self.assertEqual([(i.state, i.note) for i in items],
                          [("ready", ""), ("missing", "340 MB"), ("ready", ""), ("broken", "Needs repair · turn it on again.")])
+
+    def test_the_controller_says_where_one_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "ask")
+            self.assertEqual(desktops.held_now(path), "")
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(path)
+            server.listen()
+
+            def answer():
+                for _ in range(2):
+                    with server.accept()[0] as one:
+                        one.recv(100)
+                        one.sendall(b"now kde cosmic gnome hyprland kde prairie\n")
+            thread = threading.Thread(target=answer)
+            thread.start()
+            self.assertEqual(desktops.held_now(path), "kde-plasma")
+            door = change.Door.open(lambda *_words: None, path)
+            self.assertEqual(door.ask("now")[:2], ["now", "kde"])
+            door.close()
+            thread.join()
+            server.close()
 
 
 if __name__ == "__main__":

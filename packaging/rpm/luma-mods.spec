@@ -215,6 +215,10 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- A desktop chosen in Mods is signed in to with luma-hold where it is installed:
+  from then on desktops change under open apps.
+
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.36
 - Signing in without a Mod no longer starts the recovery of Mods.
 
