@@ -751,3 +751,6 @@ missing.
 
 `0205-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
 photos out for an account whose photos are encrypted (GetState, photos_locked).
+
+`0206-settings-window-test-waits-for-the-window.patch`: the test of the narrow window
+waits until the new layout is on the screen, at most ten seconds.
