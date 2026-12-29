@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.74.experiment%{?dist}
+Release:        0.75.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -144,7 +144,7 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
-* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.75.experiment
 - The Overview says when Sync is off, opens its page through Connect Sync, and
   is gone after signing out.
 
