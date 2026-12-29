@@ -86,7 +86,7 @@ class OldRoutes:
             state = self.hub["photo_state"]
             return {"state": state["state"], "offered": state["state"] != "open" or state["offered"], "readable": {"count": len(self.hub["photos"])}}
         self._open()
-        return {"items": [{"sha256": name, **{k: row[k] for k in ("name", "size", "mime", "taken_at")}} for name, row in self.hub["photos"].items() if row["bytes"]]}
+        return {"items": [{"sha256": name, **{k: row[k] for k in ("name", "size", "mime", "taken_at")}} for name, row in self.hub["photos"].items() if row["bytes"] and not row["hidden"]]}
 
     def post_json(self, _url, data, token=None):
         self._open()
@@ -215,6 +215,60 @@ class PhotoFiles(unittest.TestCase):
         self.rounds()
         self.assertEqual(self.http.sent, [])
         self.assertIn(sha(png(20)), self.b.here())
+
+    def albums(self, device) -> dict[str, set[str]]:
+        db = sqlite3.connect(device.catalog.database)
+        rows = db.execute("SELECT b.name,a.display_name FROM album_assets l JOIN albums b ON b.id=l.album_id JOIN assets a ON a.id=l.asset_id").fetchall()
+        names = {name: set() for (name,) in db.execute("SELECT name FROM albums")}
+        db.close()
+        for album, name in rows:
+            names[album].add(name)
+        return names
+
+    def test_what_no_device_has_comes_into_an_album(self):
+        with mock.patch.object(cpf, "no_time_for_more", return_value="power"):
+            self.begin(range(3), readable=(7, 8, 9))
+            for seed in (7, 8):
+                self.http.hub["photos"][sha(png(seed))]["hidden"] = True
+            self.rounds(4)
+            self.assertEqual((self.http.hub["photos"], self.http.hub["photo_state"]["state"]), ({}, "sealed"), "nothing readable waits for it")
+            self.assertEqual(self.a.here(), {sha(png(seed)) for seed in (0, 1, 2, 9)})
+            self.assertEqual(cpf.notice(self.a.shown(), "computer"),
+                             {"text": "2 older photos from your Luma account will come here when this computer is plugged in."})
+        with mock.patch.object(cpf, "no_time_for_more", return_value=""):
+            with mock.patch.object(cpf, "KEEP_FREE_EARLIER", 1 << 60):
+                self.a.sync()
+                self.assertIn("has more room", cpf.notice(self.a.shown(), "computer")["text"])
+                self.assertFalse(cpf.goes_on(self.a.state, self.a.scope))
+            self.rounds(3)
+            for device in (self.a, self.b):
+                self.assertEqual(device.here(), {sha(png(seed)) for seed in (0, 1, 2, 7, 8, 9)})
+                self.assertEqual(self.albums(device), {cpf.EARLIER_NAME: {"photo-7.png", "photo-8.png"}})
+                self.assertEqual(cpf.notice(device.shown(), "computer"), {"text": "2 photos that were only on Luma are in your library now."})
+            for device in (self.a, self.b):
+                device.state[f"{device.scope}|photos-earlier"]["at"] -= 4 * 86400
+            self.rounds()
+            self.assertEqual(cpf.notice(self.a.shown(), "computer"), {})
+            # Who doesn't want them deletes them like any others, and nothing puts one back into the album.
+            self.a.trash(7)
+            db = sqlite3.connect(self.a.catalog.database)
+            db.execute("DELETE FROM album_assets")
+            db.commit(), db.close()
+            self.rounds(4)
+            self.assertEqual(self.albums(self.b), {cpf.EARLIER_NAME: set()})
+            self.assertNotIn(sha(png(7)), self.b.here() | self.a.here())
+
+    def test_power(self):
+        supplies = self.root / "power"
+        for name, facts in {"BAT0": {"type": "Battery"}, "AC": {"type": "Mains", "online": "0"}, "mouse": {"type": "Battery", "scope": "Device"}}.items():
+            (supplies / name).mkdir(parents=True)
+            for fact, value in facts.items():
+                (supplies / name / fact).write_text(value + "\n")
+        self.assertEqual(cpf.no_time_for_more(supplies), "power")
+        (supplies / "AC/online").write_text("1\n")
+        self.assertNotEqual(cpf.no_time_for_more(supplies), "power")
+        shutil.rmtree(supplies / "BAT0"), (supplies / "AC/online").write_text("0\n")
+        self.assertNotEqual(cpf.no_time_for_more(supplies), "power")
 
     def test_waits_for_an_older_device_and_says_so(self):
         self.begin(range(2), readable=(7,))
@@ -410,7 +464,7 @@ class Words(unittest.TestCase):
         for shown in ({"full": 1}, {"server_full": True}, {"no_room": 2}, {"clock": 3}, {"clock_off": True}, {"incomplete": "older"}, {"to_send": 1}, {"to_get": 5},
                       {"others": ["Kitchen"]}, {"others": ["Kitchen", "Phone", "Den"]}, {"too_big": 1}, {"trash": 30}, {"delete": 1},
                       {"waits": "off"}, {"waits": "not-member"}, {"question": "lock"}, {"question": "lock", "waits": "keys"},
-                      {"question": "key"}):
+                      {"question": "key"}, {"earlier": [42, "room"]}, {"earlier": [1, "power"]}, {"earlier": [2, "metered"]}, {"earlier_here": 42}, {"damaged": 1}):
             text = cpf.notice(shown, "phone")["text"]
             self.assertTrue(text.endswith("."), text)
             self.assertNotIn("{", text)

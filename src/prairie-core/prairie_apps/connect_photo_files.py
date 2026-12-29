@@ -27,8 +27,9 @@ import os
 from pathlib import Path
 import shutil
 import time
+import uuid
 
-from .connect_photo_library import (AccountChanged, PhotoLibrarySyncError, RecordsClient, Zone, ZoneUnavailable,
+from .connect_photo_library import (AccountChanged, PhotoLibrarySyncError, RecordsClient, Zone, ZoneUnavailable, shard,
                                     sync_photo_library, take_back)
 
 ZONE = "photos-files"
@@ -37,6 +38,10 @@ LARGEST = 4 * 1024 ** 3
 ROUND_SECONDS = 110
 LONG = 50 * 1024 ** 2
 KEEP_FREE = 1024 ** 3           # never fill the disk with other devices' photos
+KEEP_FREE_EARLIER = 5 * KEEP_FREE       # nor come near it with what only Luma's server had (``kept`` in a file's record)
+EARLIER_ALBUM = str(uuid.uuid5(uuid.NAMESPACE_URL, "https://simplyluma.com/photos/from-your-account"))
+EARLIER_NAME = "From your Luma account"
+SAID_DAYS = 3
 OTHERS_WAIT_MS = 3_600_000      # the device that deleted deletes in the account; another only when it doesn't
 
 
@@ -124,6 +129,8 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
         if not merging:
             opened = zone or Zone(environment)
             try:
+                if move.get("brought"):         # no device had these: the album first, then they arrive in it
+                    move = files.move(ZONE, {"in_album": sorted(into_album(opened, set(move["brought"])))})
                 about: dict = {}
                 lines.append(sync_photo_library(
                     environment=environment, state=state, scope=scope, zone=opened, signed_in=signed_in,
@@ -162,6 +169,41 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
         if mine is not None:
             mine.close()
         state[key(scope, "shown")] = shown
+
+
+def into_album(zone, shas: set[str]) -> set[str]:
+    """Photos no device had go to an album of their own, the same one from whichever device. Which of them are through."""
+    zone.fetch()
+    if zone.value(f"a:{EARLIER_ALBUM}") is None:
+        zone.save(f"a:{EARLIER_ALBUM}", {"n": EARLIER_NAME, "c": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())})
+    dirty: dict[str, dict] = {}
+    for sha in shas:
+        value = dirty.setdefault(shard(sha), {name: st for name, st in (zone.value(shard(sha)) or {}).items() if isinstance(st, dict)})
+        if not {"t", "x"} & set(value.setdefault(sha, {})):
+            value[sha].setdefault("al", {})[EARLIER_ALBUM] = int(time.time() * 1000)
+    saved = zone.save_many(dirty)
+    return {sha for sha in shas if saved[shard(sha)][0]}
+
+
+def no_time_for_more(supplies: Path = Path("/sys/class/power_supply")) -> str:
+    """Why this device doesn't fetch now what nobody waits for: "power" (on its battery), "metered", or nothing."""
+    def told(supply: Path, name: str) -> str:
+        try:
+            return (supply / name).read_text().strip()
+        except OSError:
+            return ""
+    here = sorted(supplies.glob("*")) if supplies.is_dir() else []
+    battery = any(told(each, "type") == "Battery" and told(each, "scope") != "Device" for each in here)
+    if battery and not any(told(each, "online") not in ("", "0") for each in here):
+        return "power"
+    try:
+        from gi.repository import Gio, GLib
+        answer = Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+            "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", ("org.freedesktop.NetworkManager", "Metered")), GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, 5000, None)
+        return "metered" if answer.unpack()[0] in (1, 3) else ""        # yes, and guessed so
+    except Exception:  # noqa: BLE001 - no NetworkManager here
+        return ""
 
 
 def goes_on(state: dict, scope: str) -> bool:
@@ -236,6 +278,7 @@ class _Round:
         self.listed: set[str] = set()
         self.broken: set[str] = set()
         self.token = -1
+        self.no_room_for_earlier = 0
 
     @property
     def record(self) -> dict:
@@ -313,12 +356,15 @@ class _Round:
         emptied, skip = set(record.get("emptied", {})), set(record.get("skip", []))
         send = [item for item in items if item["sha256"] not in withheld | emptied and
                 (item["sha256"] not in self.listed or item["sha256"] in self.broken)]
-        fetch = [item for sha, item in self.items.items() if len(sha) == 64 and not item.get("kept")
-                 and sha not in had | skip | withheld]
+        fetch = [item for sha, item in self.items.items() if len(sha) == 64 and sha not in had | skip | withheld]
+        earlier = [item for item in fetch if item.get("kept")]
+        if earlier and (not_now := no_time_for_more()):
+            self.shown["earlier"] = [len(earlier), not_now]
+            fetch = [item for item in fetch if not item.get("kept")]
         # The newest first, long videos after everything else: they take a slow line for hours.
         for some in (send, fetch):
             some.sort(key=lambda item: str(item["taken_at"]), reverse=True)
-            some.sort(key=lambda item: int(item["size"]) > LONG)
+            some.sort(key=lambda item: (bool(item.get("kept")), int(item["size"]) > LONG))
         sent = got = 0
         try:
             sent = self._send(send, paths, begun + ROUND_SECONDS / (2 if fetch else 1))
@@ -332,7 +378,8 @@ class _Round:
                 look(signed, self.environment)      # this account's, also when their drive goes before the next pass
             if too_big:
                 self.shown["too_big"] = len(too_big)
-        left, more = len(send) - sent, len(fetch) - got
+        left, more = len(send) - sent, len(fetch) - got - self.no_room_for_earlier
+        self._say_earlier({item["sha256"] for item in earlier} & had)
         self.shown.update({name: count for name, count in (("to_send", left), ("to_get", more), ("sent", sent), ("got", got)) if count})
         if self.merging and not self.shown.get("more"):         # what found no room goes, or comes, like anything new
             self.state[f"{self.scope}|photos"] = {**record, "manifest": "", "more": False, "carry": []}
@@ -340,6 +387,17 @@ class _Round:
         elif not left and not more and not self.shown.get("incomplete"):
             self.files.look_after(ZONE)
         return f"photos: {len(items)} in library, sent {sent}, received {got}" + (", more next round" if self.shown.get("more") else "")
+
+    def _say_earlier(self, arrived: set[str]) -> None:
+        """Said once, when they're all here, for a few days: how many of the account's photos only Luma's server had."""
+        name = key(self.scope, "earlier")
+        said = self.state.get(name, {})
+        if arrived:
+            said = self.state[name] = {"count": said.get("count", 0) + len(arrived), "at": int(time.time())}
+        if said and "earlier" not in self.shown and 0 <= time.time() - said["at"] < SAID_DAYS * 86400:
+            self.shown["earlier_here"] = said["count"]
+        elif said and "earlier" not in self.shown:
+            self.state.pop(name)
 
     def _send(self, items: list[dict], paths: dict[str, str], until: float) -> int:
         sent, room = 0, int(self.moving.get("quota", 0)) - int(self.moving.get("bytes", 0)) if self.moving.get("quota") else LARGEST * 1000
@@ -380,7 +438,11 @@ class _Round:
             folder.mkdir(mode=0o755, parents=True, exist_ok=True)
         for item in items:
             sha = item["sha256"]
-            if shutil.disk_usage(folder).free - int(item["size"]) < KEEP_FREE:
+            if shutil.disk_usage(folder).free - int(item["size"]) < (KEEP_FREE_EARLIER if item.get("kept") else KEEP_FREE):
+                if item.get("kept"):
+                    self.no_room_for_earlier += 1
+                    self.shown["earlier"] = [self.no_room_for_earlier, "room"]
+                    continue
                 self.shown["no_room"] = self.shown.get("no_room", 0) + 1
                 continue
             part = folder / f".luma-hub-{sha[:32]}.part"        # the same name each round: a large one goes on
@@ -418,7 +480,8 @@ class _Round:
     def move(self, now: bool) -> None:
         paths = {entry[2]: os.path.abspath(path) for path, entry in self.record.get("cache", {}).items()}
         try:
-            after = self.files.move(ZONE, {"paths": paths, "deleted": sorted(self.record.get("emptied", {})), "now": now})
+            after = self.files.move(ZONE, {"paths": paths, "deleted": sorted(self.record.get("emptied", {})),
+                                              "trashed": self.record.get("skip", []), "now": now})
         except FileError as error:
             if error.code == "Quota":
                 self.shown["full"] = self.shown.get("full", 0) + 1
@@ -428,6 +491,8 @@ class _Round:
             self.state[key(self.scope, "closed")] = True
         if after["state"] == "sealed":
             self.state.pop(key(self.scope, "now"), None)
+        elif after.get("damaged"):
+            self.shown["damaged"] = after["damaged"]
         elif after["state"] == "moving":
             self.shown["moving"] = [int(after.get("moved", 0)), int(after.get("moved", 0)) + int(after.get("left", 0))]
             self.shown["more"] = self.shown.get("more") or not after.get("elsewhere")
@@ -550,9 +615,17 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
         return {"text": f"Sending {_count(number, 'photo', 'photos')}."}
     if number := shown.get("to_get"):
         return {"text": f"Getting {_count(number, 'photo', 'photos')} from your other devices."}
+    if earlier := shown.get("earlier"):
+        when = {"room": f"when this {device} has more room", "power": f"when this {device} is plugged in",
+                "metered": f"when this {device} is on a connection without a data limit"}[earlier[1]]
+        return {"text": f"{_count(earlier[0], 'older photo', 'older photos')} from your Luma account will come here {when}."}
     if others := shown.get("others"):
         names = others[0] if len(others) == 1 else f"{others[0]} and {_count(len(others) - 1, 'other device', 'other devices')}"
         return {"text": f"Your photos lock once {names} {'has' if len(others) == 1 else 'have'} updated Luma.", "act": {"id": "now", "label": "Lock Now"}}
+    if number := shown.get("earlier_here"):
+        return {"text": f"{_count(number, 'photo that was', 'photos that were')} only on Luma {'is' if number == 1 else 'are'} in your library now."}
+    if number := shown.get("damaged"):
+        return {"text": f"{_count(number, 'older photo', 'older photos')} on Luma’s server {'is' if number == 1 else 'are'} damaged and can’t be locked."}
     if number := shown.get("too_big"):
         return {"text": f"{_count(number, 'video is', 'videos are')} larger than 4 GB and only on this {device}."}
     return {}
