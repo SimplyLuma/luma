@@ -139,7 +139,10 @@ def _local_apps(sync) -> list[str]:
 
 def record(sync) -> dict:
     # Apps follow me (on | ask | off): another device's Depot ticks this one's "Also on" chip only when it is on.
-    return {**local(sync.device_class), "categories": category_states(sync), "apps_follow": sync.settings().get("apps_follow", "on")}
+    value = {**local(sync.device_class), "categories": category_states(sync), "apps_follow": sync.settings().get("apps_follow", "on")}
+    # Which recovery key was made here and which one the person has kept here (sync.recovery_owed).
+    recovery = {k: v for k, v in {"made": sync.local.get("recovery_made"), "kept": sync.local.get("recovery_kept")}.items() if v}
+    return {**value, "recovery": recovery} if recovery else value
 
 
 def _digest(value: dict) -> str:

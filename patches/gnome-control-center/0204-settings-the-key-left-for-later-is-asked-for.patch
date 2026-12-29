@@ -1,0 +1,393 @@
+From 96a17e05c2f5e4053f6a8312f0c3df4bfa0ff12a Mon Sep 17 00:00:00 2001
+From: x <x@x>
+Date: Mon, 28 Dec 2026 18:23:43 -0600
+Subject: [PATCH] Settings: a recovery key left for later is asked for until
+ somebody has it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Sync can be turned on with Later for the recovery key. While nobody has said
+they keep it (recovery.owed), its group stands right under the state and says
+so, Show… gives new words after the password (ReplaceRecoveryKey, never those
+made first), and turning Sync off or removing a device says what is missing.
+Luma Connect can show words too, and only the last ones shown count: Done with
+older ones closes the sheet and says so.
+---
+ shell/cc-luma-said.c           |   1 +
+ shell/cc-luma-view-sync.c      | 154 +++++++++++++++++++++++----------
+ shell/test-luma-connect-sync.c |  44 +++++++++-
+ 3 files changed, 149 insertions(+), 50 deletions(-)
+
+diff --git a/shell/cc-luma-said.c b/shell/cc-luma-said.c
+index 6e80d5d..71b73fb 100644
+--- a/shell/cc-luma-said.c
++++ b/shell/cc-luma-said.c
+@@ -65,6 +65,7 @@ static const char * const plain[] = {
+   N_("That device is no longer around"),
+   N_("That device isn’t pairing"),
+   N_("That display isn’t connected"),
++  N_("That key was replaced by a newer one. Show it again"),
+   N_("That microphone isn’t connected"),
+   N_("That network is out of range"),
+   N_("That output isn’t connected"),
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 83b0d48..ced193f 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -22,6 +22,7 @@
+ /* Words that don't count yet: they do from Done on (AcknowledgeRecoveryKey). */
+ #define KEY_WORDS_COMING N_("Save these words, then choose Done. Until then your old words still work. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_KNOWN N_("The device you removed knew your old words. Save these, then choose Done. Until then the old ones still work. Luma never sees them and can’t reset them.")
++#define KEY_WORDS_FIRST N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away.")
+ #define KEY_WORDS N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them.")
+ 
+ /* ── Small readers ─────────────────────────────────────────────────── */
+@@ -494,7 +495,17 @@ finish (GObject *source, GAsyncResult *result, GError **error)
+ {
+   if (!source) return g_task_propagate_pointer (G_TASK (result), error);  /* refused before the call; a call's own result is a GTask too */
+   GVariant *reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, error);
+-  if (!reply && error && *error) g_dbus_error_strip_remote_error (*error);
++  if (!reply && error && *error)
++    {
++      /* Luma Connect showed newer words since: its reason stays, or "try again" would be the wrong advice. */
++      g_autofree char *name = g_dbus_error_get_remote_error (*error);
++      g_dbus_error_strip_remote_error (*error);
++      if (name && g_str_has_suffix (name, ".ShownAgain"))
++        {
++          g_clear_error (error);
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CLOSED, _("That key was replaced by a newer one. Show it again"));
++        }
++    }
+   return reply;
+ }
+ 
+@@ -525,6 +536,7 @@ typedef struct {
+   gboolean ticked, setup, finished, capture;
+   gboolean asked;           /* the new key: the person replaced it, no device was removed */
+   gboolean approved;        /* joining: the other device approved; the answer here is missing */
++  gboolean first;           /* Sync was turned on with Later for the key: nobody has had one yet, so nothing is replaced */
+   gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
+   char *typed[3];
+   char *name;               /* this device's name */
+@@ -536,6 +548,7 @@ typedef struct {
+ } Sheet;
+ 
+ static void sheet_draw (Sheet *s);
++static gboolean key_owed (JsonObject *st);
+ 
+ static void
+ sheet_free (Sheet *s)
+@@ -767,8 +780,16 @@ new_key_acknowledged (GObject *source, GAsyncResult *result, gpointer data)
+   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+   if (!reply)
+     {
++      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CLOSED))
++        {
++          g_autoptr (GtkWidget) root = s->root ? g_object_ref (s->root) : NULL;
++          sheet_close (s);                /* these words are over: nobody should keep them */
++          not_kept (root, error->message);
++          return;
++        }
+       View *v = s->root ? g_object_get_data (G_OBJECT (s->root), "cf-view") : NULL;
+       if (v) cc_luma_view_report_error (v, error);
++      if (s->cont) gtk_widget_set_sensitive (s->cont, TRUE);
+       return;
+     }
+   refresh_root (s);
+@@ -866,7 +887,9 @@ static void
+ draw_key (Sheet *s, gboolean phone)
+ {
+   gboolean show = s->step == SHEET_SHOW, fresh = s->step == SHEET_NEWKEY;
+-  if (fresh)
++  if (fresh && s->first)
++    heading (s, NULL, "key-round", _("Your recovery key"), _(KEY_WORDS_FIRST));
++  else if (fresh)
+     heading (s, NULL, "key-round", _("Your new recovery key"),
+              s->coming ? (s->asked ? _(KEY_WORDS_COMING) : _(KEY_WORDS_KNOWN)) : s->asked ? _(KEY_WORDS_ASKED) : _(KEY_WORDS_NEW));
+   else
+@@ -902,7 +925,7 @@ draw_key (Sheet *s, gboolean phone)
+   gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
+   gtk_box_append (GTK_BOX (box), glyph ("check", NULL));
+   gtk_box_append (GTK_BOX (line), box);
+-  const char *tick = fresh && s->coming ? _("I’ve saved my new recovery key") : fresh ? _("I’ve saved my new recovery key and thrown away the old one") : _("I’ve saved my recovery key somewhere safe");
++  const char *tick = fresh && s->first ? _("I’ve saved my recovery key somewhere safe") : fresh && s->coming ? _("I’ve saved my new recovery key") : fresh ? _("I’ve saved my new recovery key and thrown away the old one") : _("I’ve saved my recovery key somewhere safe");
+   /* the new key's longer words wrap inside a phone's sheet (sheet.html ?posture=phone: two lines) */
+   GtkWidget *tick_label = label (tick, NULL);
+   gtk_label_set_wrap (GTK_LABEL (tick_label), TRUE);
+@@ -1420,6 +1443,8 @@ sheet_new (GtkWidget *root, Step step, const char *name)
+   s->cancel = g_cancellable_new ();
+   s->step = step;
+   s->name = g_strdup (name);
++  View *v = step == SHEET_NEWKEY && root ? g_object_get_data (G_OBJECT (root), "cf-view") : NULL;
++  s->first = v && key_owed (cc_luma_sync_state (sync_of (v)));
+   s->card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   gtk_widget_add_css_class (s->card, "lumaui-dialog");
+   gtk_widget_add_css_class (s->card, "cs-sheet");
+@@ -1596,6 +1621,8 @@ stop_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root
+   write_key (v, "syncOn", off);
+ }
+ 
++static char *and_the_key (JsonObject *st, const char *words);
++
+ static void
+ main_switch_clicked (GtkButton *button, gpointer data)
+ {
+@@ -1609,10 +1636,9 @@ main_switch_clicked (GtkButton *button, gpointer data)
+       return;
+     }
+   g_autofree char *title = g_strdup_printf (_("Stop syncing %s?"), device_name (sync));
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    _("Everything on it stays. Your other devices keep syncing."), _("Stop syncing"), "cloud-off", NULL);
++  g_autofree char *body = and_the_key (st, _("Everything on it stays. Your other devices keep syncing."));
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, _("Stop syncing"), "cloud-off", NULL);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (stop_confirmed), v->root, 0);
+-  (void) st;
+ }
+ 
+ /* ── The page ───────────────────────────────────────────────────────── */
+@@ -1626,6 +1652,22 @@ new_key (JsonObject *st)
+   return g_strcmp0 (str (obj (st, "attention"), "reason"), "new_recovery_key") == 0;
+ }
+ 
++/* Sync was turned on with Later for the recovery key, and nobody has it yet, on any device (recovery.owed). Its words are
++ * always new ones (ReplaceRecoveryKey), which count from Done on: those made first may have been seen by a program. */
++static gboolean
++key_owed (JsonObject *st)
++{
++  return member (st) && !new_key (st) && flag (obj (st, "recovery"), "owed", FALSE);
++}
++
++/* What a question before leaving says more while that key is missing; free it. */
++static char *
++and_the_key (JsonObject *st, const char *words)
++{
++  return key_owed (st) ? g_strconcat (words, "\n\n", _("You haven’t kept your recovery key yet. Without it, what you synced can’t come back once your devices are gone."), NULL)
++                       : g_strdup (words);
++}
++
+ /* why: "asked" (Replace…, recovery-key --replace) or "removed" (the device that kept it went; older notices). */
+ static gboolean
+ asked_for (JsonObject *sync)
+@@ -2086,8 +2128,8 @@ remove_clicked (GtkButton *button, View *v)
+ {
+   const char *name = g_object_get_data (G_OBJECT (button), "cs-name");
+   g_autofree char *title = g_strdup_printf (_("Remove %s from Sync?"), name);
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    _("It keeps what it has but won’t get anything new. Your other devices get new keys."), _("Remove"),
++  g_autofree char *body = and_the_key (cc_luma_sync_state (sync_of (v)), _("It keeps what it has but won’t get anything new. Your other devices get new keys."));
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, _("Remove"),
+     g_object_get_data (G_OBJECT (button), "cs-icon"), NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-device", g_strdup (g_object_get_data (G_OBJECT (button), "cs-device")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (remove_confirmed), v->root, 0);
+@@ -2200,6 +2242,13 @@ replace_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *r
+   sync_call ("ReplaceRecoveryKey", NULL, "(ass)", NULL, replaced, g_object_ref (root));
+ }
+ 
++/* Show… while the key is owed: straight to the words, after the password. There are no old words to lose. */
++static void
++keep_key_clicked (GtkButton *button, View *v)
++{
++  replace_confirmed (NULL, FALSE, v->root);
++}
++
+ /* The confirm rises from the action bar when the window shows one; otherwise LumaUI's own confirm. */
+ static void
+ replace_key_clicked (GtkButton *button, View *v)
+@@ -2659,6 +2708,54 @@ fixture_state (View *v, JsonObject *sync)
+ 
+ static gboolean capture_scroll (gpointer data);
+ 
++/* The key, its state and what can be done with it; right under the state while nobody has it yet. */
++static void
++recovery_group (View *v, JsonObject *st, gint64 now)
++{
++  GtkBox *card = cf_group (v, _("Recovery key"), NULL);
++  gint64 saved_at = num (obj (st, "recovery"), "saved_at", 0);
++  g_autofree char *line = NULL;
++  if (saved_at > 0)
++    {
++      g_autoptr (GDateTime) t = g_date_time_new_from_unix_local (saved_at);
++      g_autofree char *day = g_date_time_format (t, "%-d %b");
++      line = g_strdup_printf (_("Saved %s · the only way back if you lose every device"), day);
++    }
++  if (str (obj (st, "recovery"), "due"))
++    {
++      g_free (line);
++      line = g_strdup (_("Still works · a device that is gone knew it too"));
++    }
++  gboolean owed = key_owed (st);
++  if (owed)
++    {
++      g_free (line);
++      line = g_strdup (_("Not kept yet · the only way back if you lose every device"));
++    }
++  if (new_key (st))
++    {
++      gint64 at = num (obj (st, "attention"), "at", 0);
++      g_autofree char *day = at > 0 ? cc_luma_sync_day (at, now) : NULL;
++      g_free (line);
++      g_autofree char *on = day ? on_day (day) : NULL;
++      line = day ? g_strdup_printf (_("Replaced %s · not saved yet"), on)
++                 : g_strdup (_("Replaced · not saved yet"));
++    }
++  GtkWidget *show = cf_button (new_key (st) ? _("Show new key…") : _("Show…"), "fill", TRUE);
++  gtk_widget_set_name (show, new_key (st) ? "cs-show-new-key-row" : owed ? "cs-keep-key" : "cs-show-key");
++  cc_luma_view_bind_command (v, show, new_key (st) ? G_CALLBACK (show_new_key_clicked) : owed ? G_CALLBACK (keep_key_clicked) : G_CALLBACK (show_key_clicked));
++  cf_row (card, cf_lead_icon ("key-round"), _("Recovery key"), line ? line : _("The only way back if you lose every device"), show, FALSE);
++  /* A key someone saw: new words, every device kept. Not while new words still wait to be written down. */
++  if (!new_key (st) && !owed)
++    {
++      GtkWidget *replace = cf_button (_("Replace…"), "fill", TRUE);
++      gtk_widget_set_name (replace, "cs-replace-key");
++      cc_luma_view_bind_command (v, replace, G_CALLBACK (replace_key_clicked));
++      cf_row (card, cf_lead_icon ("refresh-cw"), _("Replace recovery key"), _("Every device keeps syncing; the old words stop working"),
++              replace, FALSE);
++    }
++}
++
+ void
+ cc_luma_view_sync_render (View *v)
+ {
+@@ -2694,6 +2791,7 @@ cc_luma_view_sync_render (View *v)
+     }
+   GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
+   lock_line (v);
++  if (key_owed (st)) recovery_group (v, st, now);
+   JsonObject *cats = obj (st, "categories");
+   GtkBox *card = cf_group (v, _("What syncs"), NULL);
+   GtkWidget *keep = wrap (label (_("Viola’s browsing doesn’t sync yet. Documents, Downloads and the desktop stay on each device."), "cs-note"));
+@@ -2755,45 +2853,7 @@ cc_luma_view_sync_render (View *v)
+           gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
+         }
+     }
+-  if (member (st))
+-    {
+-      card = cf_group (v, _("Recovery key"), NULL);
+-      gint64 saved_at = num (obj (st, "recovery"), "saved_at", 0);
+-      g_autofree char *line = NULL;
+-      if (saved_at > 0)
+-        {
+-          g_autoptr (GDateTime) t = g_date_time_new_from_unix_local (saved_at);
+-          g_autofree char *day = g_date_time_format (t, "%-d %b");
+-          line = g_strdup_printf (_("Saved %s · the only way back if you lose every device"), day);
+-        }
+-      if (str (obj (st, "recovery"), "due"))
+-        {
+-          g_free (line);
+-          line = g_strdup (_("Still works · a device that is gone knew it too"));
+-        }
+-      if (new_key (st))
+-        {
+-          gint64 at = num (obj (st, "attention"), "at", 0);
+-          g_autofree char *day = at > 0 ? cc_luma_sync_day (at, now) : NULL;
+-          g_free (line);
+-          g_autofree char *on = day ? on_day (day) : NULL;
+-          line = day ? g_strdup_printf (_("Replaced %s · not saved yet"), on)
+-                     : g_strdup (_("Replaced · not saved yet"));
+-        }
+-      GtkWidget *show = cf_button (new_key (st) ? _("Show new key…") : _("Show…"), "fill", TRUE);
+-      gtk_widget_set_name (show, new_key (st) ? "cs-show-new-key-row" : "cs-show-key");
+-      cc_luma_view_bind_command (v, show, new_key (st) ? G_CALLBACK (show_new_key_clicked) : G_CALLBACK (show_key_clicked));
+-      cf_row (card, cf_lead_icon ("key-round"), _("Recovery key"), line ? line : _("The only way back if you lose every device"), show, FALSE);
+-      /* A key someone saw: new words, every device kept. Not while new words still wait to be written down. */
+-      if (!new_key (st))
+-        {
+-          GtkWidget *replace = cf_button (_("Replace…"), "fill", TRUE);
+-          gtk_widget_set_name (replace, "cs-replace-key");
+-          cc_luma_view_bind_command (v, replace, G_CALLBACK (replace_key_clicked));
+-          cf_row (card, cf_lead_icon ("refresh-cw"), _("Replace recovery key"), _("Every device keeps syncing; the old words stop working"),
+-                  replace, FALSE);
+-        }
+-    }
++  if (member (st) && !key_owed (st)) recovery_group (v, st, now);
+   if (!live (v) && g_getenv ("LUMA_SETTINGS_SCROLL"))
+     for (guint ms = 400; ms <= 1600; ms += 600)
+       g_timeout_add (ms, capture_scroll, g_object_ref (v->body));
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index de980ca..0515cd2 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -97,7 +97,7 @@ static const char *words[] = { "orbit", "lantern", "cactus", "velvet", "harbor",
+ typedef struct {
+   GDBusConnection *bus;
+   GPtrArray *calls;
+-  gboolean enabled, set_up, wallpaper, member_off;
++  gboolean enabled, set_up, wallpaper, member_off, owed, outdated;
+   guint joins;
+   gboolean approve;                 /* Same code lets this device in at once: the other one had approved */
+   gboolean hold;                    /* RequestJoin isn't answered until the test does */
+@@ -112,9 +112,9 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+   if (g_str_equal (method, "GetState"))
+     {
+       g_autofree char *json = g_strdup_printf ("{\"state\":\"%s\",\"enabled\":%s,\"set_up\":%s,\"member\":%s,"
+-        "\"categories\":{\"apps\":true,\"app_data\":true,\"wallpaper\":%s},\"storage\":{\"used\":0,\"quota\":5000000000},\"devices\":1}",
++        "\"categories\":{\"apps\":true,\"app_data\":true,\"wallpaper\":%s},\"storage\":{\"used\":0,\"quota\":5000000000},\"devices\":1,\"recovery\":{\"owed\":%s}}",
+         s->enabled ? "up_to_date" : "off", s->enabled ? "true" : "false", s->set_up ? "true" : "false", s->set_up && !s->member_off ? "true" : "false",
+-        s->wallpaper ? "true" : "false");
++        s->wallpaper ? "true" : "false", s->owed ? "true" : "false");
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", json));
+       return;
+     }
+@@ -132,6 +132,11 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+     }
+   g_autofree char *args = g_variant_print (parameters, FALSE);
+   g_ptr_array_add (s->calls, g_strdup_printf ("%s %s", method, args));
++  if (g_str_equal (method, "AcknowledgeRecoveryKey") && s->outdated)
++    {
++      g_dbus_method_invocation_return_dbus_error (invocation, "org.projectluma.ConnectSync1.Error.ShownAgain", "shown again");
++      return;
++    }
+   if (g_str_equal (method, "ProbeAccount"))
+     {
+       /* The one Hub look Settings asks for when the person turns Sync on (the service is inert before). */
+@@ -512,6 +517,38 @@ test_live (void)
+   g_assert_null (named (window, "cs-sheet"));
+   spin (300);
+ 
++  /* Turned on with Later for the key: Show… gives new words after the password, never the ones made first; Done keeps them. */
++  s.owed = TRUE;
++  g_dbus_connection_emit_signal (s.bus, NULL, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "StateChanged", NULL, NULL);
++  WAIT_FOR (named (view, "cs-keep-key"));
++  g_assert_null (named (view, "cs-show-key"));
++  g_assert_null (named (view, "cs-replace-key"));
++  g_ptr_array_set_size (s.calls, 0);
++  CLICK_UNTIL (named (view, "cs-keep-key"), called (&s, "ReplaceRecoveryKey"));
++  card = sheet (window);
++  g_assert_nonnull (card);
++  g_assert_false (called (&s, "RevealRecoveryKey"));
++  g_assert_false (says (card, "your old words"));
++  click (button (card, "I’ve saved my recovery key somewhere safe"));
++  click (button (card, "Done"));
++  wait_call (&s, "AcknowledgeRecoveryKey");
++  WAIT_FOR (!named (window, "cs-sheet"));
++
++  /* Luma Connect showed newer words meanwhile: this sheet's are on nobody's list. It goes and says so. */
++  s.outdated = TRUE;
++  g_ptr_array_set_size (s.calls, 0);
++  WAIT_FOR (named (view, "cs-keep-key"));
++  CLICK_UNTIL (named (view, "cs-keep-key"), called (&s, "ReplaceRecoveryKey"));
++  card = sheet (window);
++  click (button (card, "I’ve saved my recovery key somewhere safe"));
++  click (button (card, "Done"));
++  WAIT_FOR (says (window, "That key was replaced by a newer one. Show it again"));
++  g_assert_true (says (window, "That key was replaced by a newer one. Show it again"));
++  WAIT_FOR (!named (window, "cs-sheet"));
++  g_assert_null (named (window, "cs-sheet"));
++  s.outdated = s.owed = FALSE;
++  spin (300);
++
+   /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
+   s.enabled = FALSE;
+   s.member_off = TRUE;
+@@ -640,6 +677,7 @@ test_states (void)
+     { ASKED ("joining", "compare"), "One step left", "compare the code", "Up to date" },
+     { ASKED ("off", "expired"), "Off", "None of your devices answered.", "Up to date" },
+     { STATE ("\"state\":\"up_to_date\"", "null") TAIL, "Up to date", "Viola’s browsing doesn’t sync yet.", "Sync has stopped" },
++    { STATE ("\"state\":\"up_to_date\",\"recovery\":{\"saved_at\":null,\"owed\":true}", "null") TAIL, "Not kept yet", "Up to date", "Replace recovery key" },
+     { STATE ("\"state\":\"attention\"", "{\"reason\":\"app_data\",\"detail\":\"Kiln couldn’t sync.\"}") TAIL, "Some app data isn’t synced", "Kiln couldn’t sync.", "Up to date" },
+     { STATE ("\"state\":\"attention\"", "{\"reason\":\"keys_unreadable\",\"detail\":\"The keyring is locked or not running.\"}") TAIL, "Sync has stopped", "The keyring is locked", "Up to date" },
+     { STATE ("\"state\":\"attention\",\"detail\":\"Something else.\"", "null") TAIL, "Sync has stopped", "Something else.", "Up to date" },
+-- 
+2.54.0 (Apple Git-157)
+
