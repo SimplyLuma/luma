@@ -1369,10 +1369,9 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
                          "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
                          **(held_row(service.id, environment) if enabled[service.id] else {"held": ""})})
         if service.id == "photos" and enabled["photos"]:
-            from .connect_photo_files import current
+            from .connect_photo_files import all_locked, current
             services[-1]["notice"] = current(environment)
-            state, photos = _load_state(environment), f"{result['hub']}|{identity.device_id}|photos-" if identity is not None else ""
-            services[-1]["locked"] = bool(photos and state.get(photos + "closed") and "moving" not in state.get(photos + "shown", {}))      # all of them
+            services[-1]["locked"] = identity is not None and all_locked(_load_state(environment), f"{result['hub']}|{identity.device_id}")
         elif service.id == "photos" and result["reachable"]:
             from .connect_photo_files import locks_first
             try:            # what turning them on here would mean

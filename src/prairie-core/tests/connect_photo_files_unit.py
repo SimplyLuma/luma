@@ -199,8 +199,12 @@ class PhotoFiles(unittest.TestCase):
         self.assertEqual(self.a.here(), {sha(png(seed)) for seed in (0, 1, 2, 7, 8)}, "as ever")
         self.assertEqual(len(self.http.sent), 3)
         self.assertFalse(self.a.state.get(f"{self.a.scope}|photos-closed"))
+        self.assertFalse(cpf.all_locked(self.a.state, self.a.scope))
         self.http.hub["photo_state"]["offered"] = True
         self.rounds()
+        self.assertTrue(cpf.all_locked(self.a.state, self.a.scope) and cpf.all_locked(self.b.state, self.b.scope))
+        self.assertFalse(cpf.all_locked({f"{self.a.scope}|photos-closed": True, f"{self.a.scope}|photos-shown": {"to_send": 3}}, self.a.scope),
+                         "being moved: readable ones are still there")
         self.assertEqual((self.http.hub["photos"], self.http.hub["photo_state"]["state"]), ({}, "sealed"))
         self.assertTrue(self.a.state[f"{self.a.scope}|photos-closed"] and self.b.state[f"{self.b.scope}|photos-closed"])
         self.assertEqual(self.a.here(), self.b.here())

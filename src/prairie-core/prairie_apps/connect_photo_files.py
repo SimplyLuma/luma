@@ -136,6 +136,8 @@ def _sync(*, address: str, token: str, device_id: str, http, state: dict, scope:
         move = status["move"]
         if move["closed"]:
             state[key(scope, "closed")] = True
+        if move["state"] == "sealed":
+            state[key(scope, "sealed")] = True
         closed = bool(state.get(key(scope, "closed")))
         answer = str(state.get(key(scope, "answer"), ""))
         merging = adopting(state, scope, "photos")
@@ -229,6 +231,12 @@ def goes_on(state: dict, scope: str) -> bool:
     if state.get(key(scope, "closed")) or "more" in state.get(key(scope, "shown"), {}):
         return bool(state.get(key(scope, "shown"), {}).get("more"))
     return bool(state.get(key(scope, "more")))          # connect_adopt.merge_photos, the readable way
+
+
+def all_locked(state: dict, scope: str) -> bool:
+    """Whether nothing readable of the account's photos is left on the server: the Hub said so to a member. ``closed`` only
+    means that nothing more goes there readable."""
+    return bool(state.get(key(scope, "closed")) and state.get(key(scope, "sealed")))
 
 
 def _view(http, address: str, token: str) -> dict:
@@ -529,6 +537,7 @@ class _Round:
         if after["closed"]:
             self.state[key(self.scope, "closed")] = True
         if after["state"] == "sealed":
+            self.state[key(self.scope, "sealed")] = True
             self.state.pop(key(self.scope, "now"), None)
         elif after.get("damaged"):
             self.shown["damaged"] = after["damaged"]
