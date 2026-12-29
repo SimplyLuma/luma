@@ -20,9 +20,9 @@ one is up; after three ends within a minute dash.js takes its place.
  js/ui/lumaShare.js        |   5 +-
  js/ui/main.js             |  11 +
  js/ui/overviewControls.js |  20 +-
- js/ui/shelf.js            | 160 +++++++--
+ js/ui/shelf.js            | 170 +++++++--
  js/ui/shelfArrange.js     |  12 +-
- 8 files changed, 1043 insertions(+), 31 deletions(-)
+ 8 files changed, 1053 insertions(+), 31 deletions(-)
 
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 --- a/js/js-resources.gresource.xml
@@ -1046,7 +1046,7 @@ index 0d73665..469265d 100644
          delete this._searchEntryBin;
          delete this._appDisplay;
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 071491f..a313cd4 100644
+index 071491f..1b4a731 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -18,12 +18,10 @@ import {FocusVisible} from './lumaFocusVisible.js';
@@ -1139,17 +1139,18 @@ index 071491f..a313cd4 100644
          this._dockPadding = new St.Bin({child: this._dockStrip});
          this._dockContent.add_child(this._dockPadding);
          this._dockScroll.set_child(this._dockContent);
-@@ -799,7 +815,8 @@ export const Shelf = GObject.registerClass({
+@@ -799,7 +815,9 @@ export const Shelf = GObject.registerClass({
          this._dockIsland.insert_child_below(this._dockIndicators, this._dockIsland._stroke);
          for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment])
              adjustment.connectObject('notify::value', () => this._queueIndicatorLayout(), this);
 -        this._dash._box.connectObject('notify::allocation', () => this._queueIndicatorLayout(), this);
 +        this._dockIsland.connectObject('notify::allocation', () => this._placeNativeDock(), this);
++        global.display.connectObject('in-fullscreen-changed', () => this._placeNativeDock(), this);
 +        this._dockStrip.connectObject('notify::allocation', () => this._dash._queueItems?.(), this);
          Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => this._queueIndicatorLayout(), this);
  
          // Dock folders. One rail, in whichever island the setting puts it:
-@@ -807,7 +824,9 @@ export const Shelf = GObject.registerClass({
+@@ -807,7 +825,9 @@ export const Shelf = GObject.registerClass({
          // Dash draws between the parts of a bar; separated it is the
          // 'folders' island, placed and dragged like any other (ADR-044).
          // Nothing is copied -- the rail actor moves.
@@ -1160,7 +1161,7 @@ index 071491f..a313cd4 100644
          this._foldersMaterial = new St.Bin({style_class: 'luma-shelf-folders-box'});
          this._foldersIsland = new ShelfIsland('luma-shelf-folders-island',
              this._foldersMaterial);
-@@ -816,9 +835,11 @@ export const Shelf = GObject.registerClass({
+@@ -816,9 +836,11 @@ export const Shelf = GObject.registerClass({
              () => this._syncDockFolders(),
              'changed::dock-folders-separate', () => this._syncDockFolders(),
              'changed::dock-folders-visible', () => this._syncDockFolders(), this);
@@ -1175,7 +1176,7 @@ index 071491f..a313cd4 100644
  
          // Keep secondary accessibility/input applets reachable in their own
          // island. The clock/status island itself has exactly one input target.
-@@ -1009,7 +1030,7 @@ export const Shelf = GObject.registerClass({
+@@ -1009,7 +1031,7 @@ export const Shelf = GObject.registerClass({
          Main.ctrlAltTabManager.addGroup(
              this, _('Dash'), 'shell-focus-dash-symbolic');
  
@@ -1184,7 +1185,7 @@ index 071491f..a313cd4 100644
          this._actionsBox.connectObject('notify::width', () => this._queueDockWidth(),
              'notify::height', () => this._queueDockWidth(), this);
          // The status viewport fixes its allocation. Clock text can need more
-@@ -1055,7 +1076,7 @@ export const Shelf = GObject.registerClass({
+@@ -1055,7 +1077,7 @@ export const Shelf = GObject.registerClass({
                  group.row.get_children().some(actor => actor.visible && actor.width > 0));
              const expected = AppFavorites.getAppFavorites().getFavorites().length;
              const ready = !Main.layoutManager._startingUp && groups.length > 0 &&
@@ -1193,7 +1194,7 @@ index 071491f..a313cd4 100644
                  groups.every(group => group.has_allocation() && group.width > 0 && group.height > 0);
              const key = JSON.stringify(groups.map(group => [group.x, group.y, group.width, group.height,
                  ...group.row.get_children().filter(a => a.visible).map(a => [a.width, a.height])]));
-@@ -1066,11 +1087,73 @@ export const Shelf = GObject.registerClass({
+@@ -1066,11 +1088,73 @@ export const Shelf = GObject.registerClass({
                  return GLib.SOURCE_CONTINUE;
              this._initialPresentationId = 0;
              this._initialLayoutReady = true;
@@ -1267,7 +1268,7 @@ index 071491f..a313cd4 100644
      _settingsChanged(key) {
          // Dash settings' Position moves the dock's edge. Once islands are
          // arranged, it carries every group on the dock's edge to the new one,
-@@ -2232,8 +2315,11 @@ export const Shelf = GObject.registerClass({
+@@ -2232,8 +2316,11 @@ export const Shelf = GObject.registerClass({
      // goes, because the gap is doing the separating.
      _syncDockFolders() {
          const folders = this.dockFolders;
@@ -1280,10 +1281,15 @@ index 071491f..a313cd4 100644
          const rail = folders.rail;
          const divider = folders.divider;
          const separate = folders.separate;
-@@ -2789,10 +2875,37 @@ export const Shelf = GObject.registerClass({
+@@ -2789,10 +2876,46 @@ export const Shelf = GObject.registerClass({
          }
      }
  
++    // As trackFullscreen decides it for the shelf's own actors.
++    _coveredByFullscreen(group) {
++        return global.window_group.visible && !!Main.layoutManager.monitors[group?.placement?.monitor]?.inFullscreen;
++    }
++
 +    // Allocations are only right once the layout this follows has run, so the
 +    // place is read a moment later, and again until the island has one.
 +    _placeNativeDock() {
@@ -1293,10 +1299,14 @@ index 071491f..a313cd4 100644
 +        this._nativeDockLater = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4, () => {
 +            this._nativeDockLater = 0;
 +            const group = this._groups.find(g => g.row.contains(this._dockIsland));
-+            const shown = this._dockIsland.visible && this._isDesktopSession() && !group?._autoHidden;
++            const shown = this._dockIsland.visible && this._isDesktopSession() && !group?._autoHidden &&
++                !this._coveredByFullscreen(group);
 +            this._dash.show_(shown);
-+            const tail = this._edge === 'left' || this._edge === 'right'
-+                ? this._dockMaterial.height - this._dockScroll.height : this._dockMaterial.width - this._dockScroll.width;
++            // The folders at the island's end, while they are on it.
++            const vertical = Arrangement.isVertical(group?.placement?.edge);
++            const length = actor => vertical ? actor.height : actor.width;
++            const tail = this.dockFolders?.rail.get_parent() === this._dockMaterial
++                ? length(this._dockMaterial) - length(this._dockScroll) : 0;
 +            const placed = this._dash.follow(this._dockIsland, tail, group,
 +                !group?.placement?.merged, this._dockIsland._radii);
 +            if (shown && !placed && !this._nativeDockLater) {
@@ -1318,7 +1328,7 @@ index 071491f..a313cd4 100644
          group.remove_transition('opacity');
          if (shown) {
              group.show();
-@@ -3234,6 +3347,7 @@ export const Shelf = GObject.registerClass({
+@@ -3234,6 +3357,7 @@ export const Shelf = GObject.registerClass({
              this._trackWorkArea(false);
          this._syncStruts(occupied, metrics);
          this._syncAutoHide();
@@ -1326,7 +1336,7 @@ index 071491f..a313cd4 100644
          this.emit('layout-changed');
      }
  
-@@ -3326,7 +3440,7 @@ export const Shelf = GObject.registerClass({
+@@ -3326,7 +3450,7 @@ export const Shelf = GObject.registerClass({
          for (const item of box.get_children()) {
              const delegate = item.child?._delegate;
              if (this._dockIndicators && delegate?._dot && !item._shelfIndicator) {
