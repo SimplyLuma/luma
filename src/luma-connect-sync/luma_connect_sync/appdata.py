@@ -30,6 +30,7 @@ written through a symlink, no symlink may point out of the folder or use
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import filecmp
 import fnmatch
 import glob
@@ -715,6 +716,19 @@ def remove_tree(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def write_out(folder: Path) -> None:
+    """Everything written so far on this folder's file system is on the disk, or OSError. sync(2) would wait for every
+    other drive as well: a slow stick or a busy hard disk held an app's update for as long as that took."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        if libc.syncfs(fd) != 0:
+            number = ctypes.get_errno()
+            raise OSError(number, os.strerror(number), str(folder))
+    finally:
+        os.close(fd)
+
+
 def without(manifest: dict, units: set[str]) -> dict:
     """The manifest with these units left out, for every CPU."""
     def rest(files: dict) -> dict:
@@ -1013,7 +1027,7 @@ class AppData:
                 if kept.keys() == files.keys() and all(filecmp.cmp(files[rel], kept[rel], shallow=False) for rel in files):
                     os.utime(same)
                     return
-            os.sync()                           # whole on the disk before anything it replaces goes
+            write_out(new)                      # whole on the disk before anything it replaces goes
             stamp = time.strftime("%Y%m%d-%H%M")
             number = next(n for n in range(1, 10_000) if not os.path.lexists(root / f"{stamp} {who}{f' {n}' if n > 1 else ''}"))
             os.replace(new, root / f"{stamp} {who}{f' {number}' if number > 1 else ''}")
@@ -1570,7 +1584,7 @@ class AppData:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
             # On the disk before the old folder goes: after a power cut, files without their contents would go out as a change.
-            os.sync()
+            write_out(staging)
             whole: list[str] = []
             if folder.is_dir():
                 whole = self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
