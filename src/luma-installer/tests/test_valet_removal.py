@@ -97,7 +97,8 @@ class SystemAppTests(unittest.TestCase):
 
     def test_system_app_offers_no_uninstall_and_no_data_checkbox(self):
         from luma_installer.removal import apply_view, removal_view
-        with patch.dict(sys.modules, fake_gi([NOTES])), no_records(), patch.object(workflow, 'write_record'):
+        with patch.dict(sys.modules, fake_gi([NOTES])), no_records(), patch.object(workflow, 'write_record'), \
+                patch('luma_installer.layered_apps.from_image', return_value=True):
             report, record = workflow.installed_report('org.projectluma.Notes.desktop')
         self.assertFalse(record['removable'])
         card = FakeCard(keep_active=False)
@@ -110,6 +111,24 @@ class SystemAppTests(unittest.TestCase):
         with patch.object(manager, 'remove') as removed:
             with self.assertRaisesRegex(InstallerError, 'part of Luma'):
                 workflow.remove(record, keep_data=False)
+            removed.assert_not_called()
+
+
+    def test_a_launcher_nobody_can_place_is_not_called_part_of_luma(self):
+        from luma_installer.removal import removal_view
+        own = FakeDesktop('beacon.desktop', 'Beacon', 'beacon')
+        own.get_filename = lambda: '/home/ann/.local/share/applications/beacon.desktop'
+        with patch.dict(sys.modules, fake_gi([own])), no_records(), patch.object(workflow, 'write_record') as written:
+            report, record = workflow.installed_report('beacon.desktop')
+        written.assert_not_called()
+        self.assertFalse(record['removable'])
+        view = removal_view(record, report.title)
+        self.assertEqual((view.action, view.message),
+                         ('Close', 'Luma can’t tell where this app came from.'))
+        self.assertEqual((report.details['Owner'], report.details['Removal']), ('Not known', 'Not possible from here'))
+        with patch.object(manager, 'remove') as removed:
+            with self.assertRaisesRegex(InstallerError, 'can’t tell where'):
+                workflow.remove(record)
             removed.assert_not_called()
 
 

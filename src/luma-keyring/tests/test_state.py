@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: MPL-2.0
 """What the state machine says, without a keyring daemon in sight."""
 
+import os
+import socket
+import struct
 import sys
+import tempfile
+import threading
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from luma_keyring import state  # noqa: E402
-from luma_keyring.secrets import Collection  # noqa: E402
+from luma_keyring.secrets import Collection, Keyring  # noqa: E402
 
 
 class FakeKeyring:
@@ -71,6 +77,42 @@ class StateTests(unittest.TestCase):
         self.assertTrue(reading.state.is_broken)
         self.assertFalse(reading.repairable)
         self.assertIn("cannot be re-keyed", reading.sentence)
+
+
+@unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "Linux")
+class FailedLoginTests(unittest.TestCase):
+    """gnome-keyring is told, as pam_gnome_keyring tells it, that the login keyring is open."""
+
+    def told(self, answer, password="k\u00e9y"):
+        with tempfile.TemporaryDirectory() as folder:
+            os.mkdir(os.path.join(folder, "keyring"))
+            heard = []
+            with socket.socket(socket.AF_UNIX) as daemon, \
+                    unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR=folder):
+                daemon.bind(os.path.join(folder, "keyring", "control"))
+                daemon.listen(1)
+
+                def serve():
+                    connection, _ = daemon.accept()
+                    with connection:
+                        heard.append(connection.recv(4096))
+                        connection.sendall(answer)
+                thread = threading.Thread(target=serve)
+                thread.start()
+                Keyring.forget_failed_login(object.__new__(Keyring), password)
+                thread.join(5)
+            return heard[0]
+
+    def test_the_message_is_gkd_controls_unlock(self):
+        secret = "k\u00e9y".encode()
+        self.assertEqual(self.told(struct.pack(">II", 8, 0)),
+                         b"\0" + struct.pack(">III", 12 + len(secret), 1, len(secret)) + secret)
+
+    def test_a_refusal_or_no_daemon_is_not_an_error(self):
+        self.told(struct.pack(">II", 8, 1))
+        self.told(b"")
+        with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/nonexistent"):
+            Keyring.forget_failed_login(object.__new__(Keyring), "x")
 
 
 if __name__ == "__main__":

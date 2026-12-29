@@ -151,8 +151,8 @@ def main() -> int:
                                GLib.Variant("(s)", (PROMPTER_NAME,)), None,
                                Gio.DBusCallFlags.NONE, -1, None).unpack()[0], 5)
     shell_owner = owner(bus)
-    check("asked, for a locked unenrolled automatic sign-in",
-          first_unlock.should_ask(keyring, autologin=True))
+    check("not asked at the start: only a TV is", autounlock.tv() or
+          not first_unlock.should_ask(keyring, autologin=True))
 
     app = Adw.Application(application_id="org.projectluma.KeyringSmoke",
                           flags=Gio.ApplicationFlags.NON_UNIQUE)

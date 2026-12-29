@@ -1,0 +1,214 @@
+Subject: [PATCH] Settings: show the connected VPN ahead of newer saved profiles
+
+Network has room for one VPN. Prefer an activated NetworkManager profile
+and watch state transitions even when the active list stays the same.
+Keep the previous timestamp ordering as the fallback.
+
+Exercise the native adapter and Network page with two profiles on the
+private NetworkManager bus. No VPN plugin or real tunnel is needed.
+
+diff --git a/shell/cc-luma-live-network.c b/shell/cc-luma-live-network.c
+--- a/shell/cc-luma-live-network.c
++++ b/shell/cc-luma-live-network.c
+@@ -221,17 +221,6 @@
+   g_ptr_array_sort (list, newest_first);
+   return list;
+ }
+-static NMConnection *
+-first_vpn (Net *n)
+-{
+-  const GPtrArray *all = nm_client_get_connections (n->client);
+-  g_autoptr (GPtrArray) list = g_ptr_array_new ();
+-  for (guint i = 0; all && i < all->len; i++)
+-    if (is_vpn (g_ptr_array_index (all, i))) g_ptr_array_add (list, g_ptr_array_index (all, i));
+-  if (!list->len) return NULL;
+-  g_ptr_array_sort (list, newest_first);
+-  return g_ptr_array_index (list, 0);
+-}
+ static NMActiveConnection *
+ active_for (Net *n, NMConnection *c)
+ {
+@@ -470,6 +459,34 @@
+   if (g_str_equal (ap_security (ap), "Enterprise")) json_object_set_boolean_member (o, "ent", TRUE); /* i18n: ignore */
+   json_object_set_string_member (o, "band", band_text (nm_access_point_get_frequency (ap)));
+   return o;
++}
++static NMConnection *
++first_vpn (Net *n)
++{
++  const GPtrArray *active = nm_client_get_active_connections (n->client);
++  NMConnection *connected = NULL;
++
++  /* The page has one row. A VPN can finish connecting without a change
++   * to the active connection list, so follow each candidate's state. */
++  for (guint i = 0; active && i < active->len; i++)
++    {
++      NMActiveConnection *ac = g_ptr_array_index (active, i);
++      NMRemoteConnection *remote = nm_active_connection_get_connection (ac);
++      if (!remote || !is_vpn (NM_CONNECTION (remote))) continue;
++      watch (n, ac);
++      if (nm_active_connection_get_state (ac) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED &&
++          (!connected || timestamp (NM_CONNECTION (remote)) > timestamp (connected)))
++        connected = NM_CONNECTION (remote);
++    }
++  if (connected) return connected;
++
++  const GPtrArray *all = nm_client_get_connections (n->client);
++  g_autoptr (GPtrArray) list = g_ptr_array_new ();
++  for (guint i = 0; all && i < all->len; i++)
++    if (is_vpn (g_ptr_array_index (all, i))) g_ptr_array_add (list, g_ptr_array_index (all, i));
++  if (!list->len) return NULL;
++  g_ptr_array_sort (list, newest_first);
++  return g_ptr_array_index (list, 0);
+ }
+ static void
+ publish_wired_and_vpn (Net *n, JsonObject *extra)
+diff --git a/tests/network/nm-utils/test-networkmanager-service.py b/tests/network/nm-utils/test-networkmanager-service.py
+--- a/tests/network/nm-utils/test-networkmanager-service.py
++++ b/tests/network/nm-utils/test-networkmanager-service.py
+@@ -1045,6 +1045,15 @@
+     def UpdateConnection(self, path, connection, verify_connection):
+         return settings.update_connection(connection, path, verify_connection)
+
++    @dbus.service.method(dbus_interface=IFACE_TEST, in_signature='ou', out_signature='')
++    def SetActiveConnectionState(self, path, state):
++        for ac in self.active_connections:
++            if ac.path == path:
++                ac.state = state
++                ac._dbus_property_notify(IFACE_ACTIVE_CONNECTION, PAC_STATE)
++                return
++        raise UnknownConnectionException("Active connection not found")
++
+     @dbus.service.method(dbus_interface=IFACE_TEST, in_signature='suu', out_signature='')
+     def SetDeviceState(self, path, state, reason):
+         for d in self.devices:
+diff --git a/shell/test-luma-live-network.c b/shell/test-luma-live-network.c
+--- a/shell/test-luma-live-network.c
++++ b/shell/test-luma-live-network.c
+@@ -63,6 +63,106 @@
+   g_autoptr(GError) error=NULL;g_autoptr(JsonNode) node=json_node_init_string(json_node_alloc(),value);
+   g_assert_true(cc_luma_fixture_write(m,key,node,&error));g_assert_no_error(error);
+ }
++static char *
++add_vpn (GDBusConnection *bus, const char *name, guint64 timestamp)
++{
++  g_autoptr (NMConnection) connection = nm_simple_connection_new ();
++  g_autofree char *uuid = nm_utils_uuid_generate ();
++  NMSetting *profile = nm_setting_connection_new ();
++  NMSetting *vpn = nm_setting_vpn_new ();
++
++  g_object_set (profile, NM_SETTING_CONNECTION_TYPE, NM_SETTING_VPN_SETTING_NAME,
++                NM_SETTING_CONNECTION_ID, name, NM_SETTING_CONNECTION_UUID, uuid,
++                NM_SETTING_CONNECTION_AUTOCONNECT, FALSE,
++                NM_SETTING_CONNECTION_TIMESTAMP, timestamp, NULL);
++  g_object_set (vpn, NM_SETTING_VPN_SERVICE_TYPE, "org.freedesktop.NetworkManager.openvpn", NULL);
++  nm_connection_add_setting (connection, profile);
++  nm_connection_add_setting (connection, vpn);
++  g_autoptr (GVariant) result = call (bus, NM_DBUS_PATH_SETTINGS, NM_DBUS_INTERFACE_SETTINGS,
++                                    "AddConnection", g_variant_new ("(@a{sa{sv}})",
++                                    nm_connection_to_dbus (connection, NM_CONNECTION_SERIALIZE_ALL)));
++  char *path;
++  g_variant_get (result, "(o)", &path);
++  return path;
++}
++
++static const char *
++vpn_name (CcLumaFixture *model)
++{
++  JsonObject *wifi = json_object_get_object_member (cc_luma_fixture_get_data (model), "CFWIFI");
++  if (!json_object_has_member (wifi, "vpn")) return NULL;
++  return json_object_get_string_member (json_object_get_object_member (wifi, "vpn"), "name");
++}
++
++static gboolean
++vpn_on (CcLumaFixture *model)
++{
++  JsonNode *value = cc_luma_fixture_get (model, "vpn");
++  return value && json_node_get_boolean (value);
++}
++
++static void
++set_vpn_state (GDBusConnection *bus, const char *path, NMActiveConnectionState state)
++{
++  g_autoptr (GVariant) result = call (bus, NM_DBUS_PATH, "org.freedesktop.NetworkManager.LibnmGlibTest",
++                                     "SetActiveConnectionState", g_variant_new ("(ou)", path, state));
++}
++
++static void
++check_vpn (GDBusConnection *bus, CcLumaFixture *model, GtkApplication *application)
++{
++  g_autofree char *older = add_vpn (bus, "Office VPN", 100);
++  g_autofree char *newer = add_vpn (bus, "Travel VPN", 200);
++  for (guint i = 0; i < 100 && g_strcmp0 (vpn_name (model), "Travel VPN"); i++) spin (20);
++  g_assert_cmpstr (vpn_name (model), ==, "Travel VPN");
++  g_assert_false (vpn_on (model));
++
++  g_autoptr (GVariant) device = call (bus, NM_DBUS_PATH, NM_DBUS_INTERFACE,
++                                     "GetDeviceByIpIface", g_variant_new ("(s)", "audit-wifi"));
++  const char *path;
++  g_variant_get (device, "(&o)", &path);
++  g_autoptr (GVariant) activated = call (bus, NM_DBUS_PATH, NM_DBUS_INTERFACE,
++                                        "ActivateConnection", g_variant_new ("(ooo)", older, path, "/"));
++  const char *active_path;
++  g_variant_get (activated, "(&o)", &active_path);
++  set_vpn_state (bus, active_path, NM_ACTIVE_CONNECTION_STATE_ACTIVATING);
++  spin (350);
++  g_assert_false (vpn_on (model));
++  set_vpn_state (bus, active_path, NM_ACTIVE_CONNECTION_STATE_ACTIVATED);
++  for (guint i = 0; i < 100 && !vpn_on (model); i++) spin (20);
++
++  g_autoptr (GError) error = NULL;
++  GtkWidget *view = cc_luma_view_new (model, "network", &error);
++  g_assert_no_error (error);
++  GtkWidget *window = luma_application_window_new (application, NULL);
++  gtk_window_set_default_size (GTK_WINDOW (window), 432, 480);
++  luma_application_window_set_body (LUMA_APPLICATION_WINDOW (window), view);
++  gtk_window_present (GTK_WINDOW (window));
++  spin (250);
++  capture (window, "vpn-active");
++  g_assert_cmpstr (vpn_name (model), ==, "Office VPN");
++  g_assert_true (vpn_on (model));
++  GtkWidget *row = named (view, "cf-vpn");
++  g_assert_nonnull (row);
++  GtkSwitch *toggle = g_object_get_data (G_OBJECT (row), "cf-switch");
++  g_assert_true (GTK_IS_SWITCH (toggle));
++  g_assert_true (gtk_switch_get_active (toggle));
++
++  g_autoptr (GSettings) appearance = g_settings_new ("org.project_luma.shell-state");
++  g_assert_true (g_settings_set_string (appearance, "surface-treatment", "light"));
++  gtk_window_set_default_size (GTK_WINDOW (window), 1024, 700);
++  spin (250);
++  capture (window, "vpn-active-desktop");
++
++  set_vpn_state (bus, active_path, NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
++  for (guint i = 0; i < 100 && vpn_on (model); i++) spin (20);
++  g_assert_false (vpn_on (model));
++  g_assert_cmpstr (vpn_name (model), ==, "Travel VPN");
++  g_print ("PASS VPN follows the connected profile and falls back after disconnection\n");
++  gtk_window_destroy (GTK_WINDOW (window));
++  spin (100);
++}
++
+ static void child_setup(gpointer unused) { prctl(PR_SET_PDEATHSIG,SIGTERM); }
+ int main(int argc,char **argv) {
+   g_test_init(&argc,&argv,NULL);
+@@ -91,7 +191,7 @@
+   }
+   add_profile(bus,"Luma audit saved","Luma audit first");add_profile(bus,"Luma audit saved","Luma audit duplicate");
+   if(!real)add_profile(bus,"Luma audit refused","Luma audit refuse-delete");
+-  g_autoptr(JsonParser) parser=json_parser_new();g_assert_true(json_parser_load_from_data(parser,"{\"version\":1,\"settings\":{\"bt\":false,\"proxy\":\"off\"},\"data\":{},\"pages\":[{\"id\":\"wifi\"},{\"id\":\"wifi-known\"},{\"id\":\"wifi-net\"},{\"id\":\"hotspot\"}]}",-1,NULL));
++  g_autoptr(JsonParser) parser=json_parser_new();g_assert_true(json_parser_load_from_data(parser,"{\"version\":1,\"settings\":{\"bt\":false,\"proxy\":\"off\"},\"data\":{},\"pages\":[{\"id\":\"wifi\"},{\"id\":\"network\"},{\"id\":\"wifi-known\"},{\"id\":\"wifi-net\"},{\"id\":\"hotspot\"}]}",-1,NULL));
+   g_autoptr(CcLumaFixture) model=cc_luma_fixture_new_live(json_parser_get_root(parser));
+   gpointer state=cc_luma_adapter_network.start(model);cc_luma_fixture_set_writer(model,write_owner,state);cc_luma_live_verify_network_keys(model);
+   for(guint i=0;i<100&&!ready;i++)spin(20);g_assert_true(ready);
+@@ -152,7 +252,9 @@
+     command(model,"CFKNOWN.forget","VirtWifi");spin(600);g_assert_false(saved(model,"VirtWifi"));capture(window,"wifi-real-owner-final");
+     g_print("PASS VM real NM join profile, disconnect, radio Off/On and persistent forget\n");
+   }
+-  gtk_window_destroy(GTK_WINDOW(window));spin(100);cc_luma_adapter_network.stop(state);spin(100);
++  gtk_window_destroy(GTK_WINDOW(window));spin(100);
++  if (!real) check_vpn (bus, model, application);
++  cc_luma_adapter_network.stop(state);spin(100);
+   for(guint i=0;i<40;i++){state=cc_luma_adapter_network.start(model);cc_luma_adapter_network.stop(state);}spin(400);g_print("PASS 40 startup-close cancellation races\n");
+   if(service){g_output_stream_close(g_subprocess_get_stdin_pipe(service),NULL,NULL);g_assert_true(g_subprocess_wait_check(service,NULL,&error));g_assert_no_error(error);}
+   if(private){g_subprocess_send_signal(private,SIGTERM);g_assert_true(g_subprocess_wait(private,NULL,NULL));}

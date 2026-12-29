@@ -1,0 +1,263 @@
+From 1f198317015060f1618a838b9ffcf1cfe9cd9591 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 05:52:14 -0600
+Subject: [PATCH] Settings: a refused switch goes back, times have a unit,
+ shorter errors
+
+When a change was refused at once (a locked setting, an app that is gone, no
+Thunderbolt), the switch stayed where it was pressed: the camera looked
+switched off and wasn't. The page is drawn again now, as it already is when
+the service refuses later.
+
+A time that was set elsewhere and isn't in the menu showed as a bare number:
+"Keep for 14", "Lock after 3600". It has its unit now and stands in the menu,
+as on the Screen lock page of the panel.
+
+Five errors of Privacy & Security were cut on a phone, at 360 and at 412 px,
+and spoke of the service's insides. They are short sentences now.
+---
+ shell/cc-luma-permissions.c    |  8 ++---
+ shell/cc-luma-view-devices.c   |  8 ++++-
+ shell/cc-luma-view-live-lock.c |  2 +-
+ shell/cc-luma-view-privacy.c   | 29 +++++++++++++++---
+ shell/cc-luma-view.c           | 11 +++----
+ shell/test-luma-view.c         | 55 ++++++++++++++++++++++++++++++++++
+ 6 files changed, 98 insertions(+), 15 deletions(-)
+
+diff --git a/shell/cc-luma-permissions.c b/shell/cc-luma-permissions.c
+index 1d34238..6d5f4db 100644
+--- a/shell/cc-luma-permissions.c
++++ b/shell/cc-luma-permissions.c
+@@ -17,7 +17,7 @@ static char *owner (GDBusConnection *connection, GCancellable *cancel, GError **
+     g_variant_new ("(s)", NAME), G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, cancel, error);
+   if (!result) return NULL;
+   const char *name; g_variant_get (result, "(&s)", &name);
+-  if (!g_dbus_is_unique_name (name)) { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, _("PermissionStore has no valid native owner")); return NULL; }
++  if (!g_dbus_is_unique_name (name)) { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, _("The permission service isn’t available")); return NULL; }
+   return g_strdup (name);
+ }
+ static gboolean owner_matches (GDBusConnection *connection, const char *expected, GCancellable *cancel, GError **error)
+@@ -25,7 +25,7 @@ static gboolean owner_matches (GDBusConnection *connection, const char *expected
+   g_autofree char *current = owner (connection, cancel, error);
+   if (!current) return FALSE;
+   if (g_str_equal (current, expected)) return TRUE;
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("PermissionStore owner changed during the operation")); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("The permission service has restarted")); return FALSE;
+ }
+ static GVariant *lookup (GDBusConnection *connection, Operation *op, const char *name, GCancellable *cancel, GError **error)
+ {
+@@ -73,13 +73,13 @@ static void set_worker (GTask *task, gpointer source, gpointer data, GCancellabl
+   g_autoptr(GVariant) before = g_variant_lookup_value (entries, op->app, G_VARIANT_TYPE_STRING_ARRAY);
+   if (!before || !g_variant_n_children (before) ||
+       (op->kind == CC_LUMA_PERMISSION_LOCATION && g_variant_n_children (before) < 2)) {
+-    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("The requested app has no editable native permission record")); return;
++    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("This permission can’t be changed")); return;
+   }
+   g_auto(GStrv) values = g_variant_dup_strv (before, NULL);
+   gboolean known = op->kind == CC_LUMA_PERMISSION_LOCATION ?
+     g_str_equal (values[0], "NONE") || g_str_equal (values[0], "EXACT") || g_str_equal (values[0], "CITY") || g_str_equal (values[0], "NEIGHBORHOOD") || g_str_equal (values[0], "STREET") :
+     g_str_equal (values[0], "yes") || g_str_equal (values[0], "no") || g_str_equal (values[0], "ask");
+-  if (!known) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Unknown native permission value remains unchanged")); return; }
++  if (!known) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Unknown permission value, left as it is")); return; }
+   const char *table = contracts[op->kind].table, *id = contracts[op->kind].id;
+   g_autofree char *identity = g_strjoin ("/", NAME, table, id, op->app, NULL);
+   g_autoptr(GVariant) record = g_variant_ref_sink (g_variant_new ("(sssv)", table, id, op->app, before));
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+index 55abeeb..23ef1ee 100644
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -16,7 +16,13 @@ static gboolean commit (View *v, GObject *control, JsonNode *value, gboolean ref
+   const char *page = g_object_get_data (control, "cf-dev-page");
+   g_autoptr (GError) error = NULL;
+   if (!set || !key || !page || !g_str_equal (page, v->page)) return FALSE;
+-  if (!set (v, key, value, &error)) { if (error) cc_luma_view_report_error (v, error); return FALSE; }
++  if (!set (v, key, value, &error))
++    {
++      if (error) cc_luma_view_report_error (v, error);
++      /* Refused: the control goes back to what is true. */
++      if (error && refresh) cc_luma_view_queue_refresh (v);
++      return FALSE;
++    }
+   if (refresh) cc_luma_view_queue_refresh (v);
+   return TRUE;
+ }
+diff --git a/shell/cc-luma-view-live-lock.c b/shell/cc-luma-view-live-lock.c
+index da2daab..66e3964 100644
+--- a/shell/cc-luma-view-live-lock.c
++++ b/shell/cc-luma-view-live-lock.c
+@@ -101,7 +101,7 @@ void cc_luma_live_lock_edit (View *v, const char *key, GVariant *value)
+   gint owner = owner_key (key, &native);
+   if (owner < 0 || !cc_luma_live_lock_editable (self, key)) {
+     g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+-      _("This native Screen lock preference is unavailable, locked or already being edited"));
++      _("Screen lock can’t be changed right now"));
+     cc_luma_view_report_error (v, error); cc_luma_view_queue_refresh (v); return;
+   }
+   self->write = g_cancellable_new (); LockWrite *write = g_new0 (LockWrite, 1);
+diff --git a/shell/cc-luma-view-privacy.c b/shell/cc-luma-view-privacy.c
+index be50154..3ae4d21 100644
+--- a/shell/cc-luma-view-privacy.c
++++ b/shell/cc-luma-view-privacy.c
+@@ -76,19 +76,40 @@ gboolean cc_luma_view_screen_touch (View *v)
+   }
+   return cc_luma_screen_touch_present (touch);
+ }
++/* A picker of times. A value set elsewhere that the menu doesn't offer stands
++ * in it with its unit, not as a bare number. */
++static void times (View *v, GtkBox *rows, const char *key, const char *title, const char *subtitle,
++                   const char * const *choices, GTimeSpan unit)
++{
++  const char *now = cc_luma_view_text (v, key);
++  guint64 number;
++  guint n = 0;
++  while (choices[n] && !g_str_equal (choices[n], now)) n += 2;
++  if (choices[n] || !g_ascii_string_to_unsigned (now, 10, 0, G_MAXUINT32, &number, NULL))
++    { cf_pk (v, rows, key, title, subtitle, choices); return; }
++  gboolean minutes = unit == G_TIME_SPAN_MINUTE || (unit == G_TIME_SPAN_SECOND && number && number % 60 == 0);
++  if (minutes && unit == G_TIME_SPAN_SECOND) number /= 60;
++  const char *format = unit == G_TIME_SPAN_DAY ? ngettext ("%u day", "%u days", number) :
++    minutes ? ngettext ("%u minute", "%u minutes", number) : ngettext ("%u second", "%u seconds", number);
++  g_autofree char *caption = g_strdup_printf (format, (guint) number);
++  g_autofree const char **all = g_new0 (const char *, n + 3);
++  for (guint i = 0; i < n; i++) all[i] = choices[i];
++  all[n] = now; all[n + 1] = caption;
++  cf_pk (v, rows, key, title, subtitle, all);
++}
+ static void screen_lock (View *v)
+ {
+   cf_header (v, _("Screen lock"), cc_luma_view_flag (v, "lock.auto") ? _("Locks when the screen turns off") : _("Locks only when you lock it"), NULL);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+   const char * const blank[] = { "1", _("1 minute"), "2", _("2 minutes"), "3", _("3 minutes"), "5", _("5 minutes"), "8", _("8 minutes"), "10", _("10 minutes"), "15", _("15 minutes"), "0", _("Never"), NULL };
+   const char * const delay[] = { "0", _("Straight away"), "30", _("30 seconds"), "60", _("1 minute"), "300", _("5 minutes"), NULL };
+-  cf_pk (v, rows, "lock.blank", _("Turn the screen off after"), NULL, blank);
++  times (v, rows, "lock.blank", _("Turn the screen off after"), NULL, blank, G_TIME_SPAN_MINUTE);
+   /* Published only where Mutter has double tap to wake (0060). */
+   JsonNode *wake = cc_luma_fixture_get (v->model, "lock.tapWake");
+   if (wake && JSON_NODE_HOLDS_VALUE (wake) && json_node_get_value_type (wake) == G_TYPE_BOOLEAN && cc_luma_view_screen_touch (v))
+     cf_sw (v, rows, "lock.tapWake", _("Double-tap to wake"), _("Tap the dark screen twice to turn it on"), NULL);
+   cf_sw (v, rows, "lock.auto", _("Lock when the screen turns off"), NULL, NULL);
+-  if (cc_luma_view_flag (v, "lock.auto")) cf_pk (v, rows, "lock.delay", _("Lock after"), _("Time to wake it without your password"), delay);
++  if (cc_luma_view_flag (v, "lock.auto")) times (v, rows, "lock.delay", _("Lock after"), _("Time to wake it without your password"), delay, G_TIME_SPAN_SECOND);
+   cf_sw (v, rows, "lock.notes", _("Notifications on the lock screen"), NULL, NULL);
+ }
+ static void permissions (View *v)
+@@ -200,12 +221,12 @@ static void files (View *v)
+   const char * const history[] = { "1", _("1 day"), "7", _("7 days"), "30", _("30 days"), "forever", _("Forever"), NULL };
+   const char * const age[] = { "1", _("1 day"), "7", _("7 days"), "30", _("30 days"), NULL };
+   cf_sw (v, rows, "hist", _("Remember files I open"), _("Shown in Recent and in search"), NULL);
+-  if (cc_luma_view_flag (v, "hist")) cf_pk (v, rows, "histKeep", _("Keep for"), NULL, history);
++  if (cc_luma_view_flag (v, "hist")) times (v, rows, "histKeep", _("Keep for"), NULL, history, G_TIME_SPAN_DAY);
+   command (v, rows, "cf-clearhist", _("Clear recent files"), NULL, _("Clear…"), TRUE, G_CALLBACK (clear_history));
+   rows = cf_group (v, _("Trash and temporary files"), NULL);
+   cf_sw (v, rows, "trash", _("Empty the trash on its own"), NULL, NULL);
+   cf_sw (v, rows, "temp", _("Delete temporary files on their own"), NULL, NULL);
+-  if (cc_luma_view_flag (v, "trash") || cc_luma_view_flag (v, "temp")) cf_pk (v, rows, "trashAge", C_("Trash", "After"), NULL, age);
++  if (cc_luma_view_flag (v, "trash") || cc_luma_view_flag (v, "temp")) times (v, rows, "trashAge", C_("Trash", "After"), NULL, age, G_TIME_SPAN_DAY);
+   command (v, rows, "cf-emptytrash", _("Empty the trash"), live (v) ? NULL : "1.2 GB in 214 items", _("Empty…"), TRUE, G_CALLBACK (empty_trash)); /* i18n: ignore */
+   command (v, rows, "cf-cleartemp", _("Delete temporary files"), live (v) ? NULL : "380 MB", _("Delete…"), FALSE, G_CALLBACK (clear_temp));
+   /* Fixture mode remains isolated. Live cleanup follows the native usage
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index ed14b32..557a9eb 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -199,18 +199,19 @@ static void switch_changed_page (GtkSwitch *widget, GParamSpec *pspec, GtkWidget
+   g_autoptr (GError) error = NULL;
+   if (cc_luma_privacy_page (v->page)) {
+     g_autoptr(JsonNode) value = json_node_init_boolean (json_node_alloc (), gtk_switch_get_active (widget));
+-    if (cc_luma_privacy_set (v->model, v->page, key, value, &error)) cc_luma_view_queue_refresh (v);
+-    else cc_luma_view_report_error (v, error);
++    /* Refused: the switch goes back to what is true. */
++    if (!cc_luma_privacy_set (v->model, v->page, key, value, &error)) cc_luma_view_report_error (v, error);
++    cc_luma_view_queue_refresh (v);
+     return;
+   }
+   if (g_str_equal (v->page, "a11y") || g_str_has_prefix (v->page, "a-")) {
+     g_autoptr(JsonNode) value = json_node_init_boolean (json_node_alloc (), gtk_switch_get_active (widget));
+-    if (cc_luma_a11y_set (v->model, key, value, &error)) cc_luma_view_queue_refresh (v);
+-    else cc_luma_view_report_error (v, error);
++    if (!cc_luma_a11y_set (v->model, key, value, &error)) cc_luma_view_report_error (v, error);
++    cc_luma_view_queue_refresh (v);
+     return;
+   }
+   if (!cc_luma_fixture_set_flag (v->model, key, gtk_switch_get_active (widget), &error))
+-    { cc_luma_view_report_error (v, error); return; }
++    { cc_luma_view_report_error (v, error); cc_luma_view_queue_refresh (v); return; }
+   if (g_str_equal (key, "bt") && cc_luma_fixture_is_live (v->model)) {
+     /* Keep the user's switch stable while the asynchronous owner replies.
+      * Its real readback drives the next frame; no optimistic model write. */
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index 6cf64ba..bbf73f1 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2718,6 +2718,59 @@ static void live_failure_keeps_pane (void)
+   g_assert_cmpstr (json_node_get_string (cc_luma_fixture_get (model, "devName")), ==, before);
+   gtk_window_destroy (GTK_WINDOW (window)); drain ();
+ }
++/* A refused change never leaves a switch showing what isn't true. */
++static void live_refused_switch (void)
++{
++  static const struct { const char *page, *key; } switches[] = { { "p-cam", "cam" }, { "p-loc", "loc" }, { "p-files", "hist" }, { "a-type", "sticky" } };
++  for (guint i = 0; i < G_N_ELEMENTS (switches); i++) {
++    g_autoptr (JsonParser) parser = json_parser_new ();
++    g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++    g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++    RetainedFailure r = { 0 };
++    cc_luma_fixture_set_writer (model, rejected_write, &r);
++    cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++    cc_luma_fixture_own_key (model, switches[i].key); cc_luma_fixture_verify_key (model, switches[i].key);
++    /* No apps: their icons aren't what this is about. */
++    const char *lists[] = { "appCam", "appLoc" };
++    for (guint k = 0; k < G_N_ELEMENTS (lists); k++) { g_autoptr (JsonNode) none = json_from_string ("{}", NULL); cc_luma_fixture_publish (model, lists[k], none); }
++    gboolean before = json_node_get_boolean (cc_luma_fixture_get (model, switches[i].key));
++    GtkWidget *window = gtk_window_new ();
++    g_autoptr (GError) error = NULL;
++    GtkWidget *view = cc_luma_view_new (model, switches[i].page, &error);
++    g_assert_no_error (error);
++    cc_luma_view_set_error_handler (view, retained_error, &r);
++    gtk_window_set_child (GTK_WINDOW (window), view);
++    gtk_window_present (GTK_WINDOW (window)); wait_ms (100);
++    g_autofree char *name = g_strconcat ("cf-", switches[i].key, NULL);
++    g_test_message ("%s on %s", switches[i].key, switches[i].page);
++    g_assert_nonnull (find_name (view, name)); g_assert_true (switch_on (find_name (view, name)) == before);
++    set_switch (find_name (view, name), !before); wait_ms (100);
++    g_assert_cmpuint (r.errors, ==, 1); g_assert_cmpuint (r.writes, ==, 1);
++    g_assert_true (switch_on (find_name (view, name)) == before);
++    gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  }
++}
++/* A time that was set elsewhere and isn't in the menu keeps its unit. */
++static void live_unlisted_times (void)
++{
++  static const struct { const char *page, *key, *value, *text; } odd[] = {
++    { "p-files", "histKeep", "14", "14 days" }, { "p-files", "trashAge", "1000", "1000 days" }, { "p-files", "histKeep", "7", "7 days" }, { "p-files", "histKeep", "forever", "Forever" },
++    { "p-lock", "lock.blank", "12", "12 minutes" }, { "p-lock", "lock.delay", "45", "45 seconds" }, { "p-lock", "lock.delay", "3600", "60 minutes" }, { "p-lock", "lock.delay", "0", "Straight away" } };
++  for (guint i = 0; i < G_N_ELEMENTS (odd); i++) {
++    g_autoptr (JsonParser) parser = json_parser_new ();
++    g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++    g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++    cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++    cc_luma_fixture_publish_string (model, odd[i].key, odd[i].value);
++    g_autoptr (GError) error = NULL;
++    GtkWidget *view = g_object_ref_sink (cc_luma_view_new (model, odd[i].page, &error));
++    g_assert_no_error (error);
++    g_autofree char *name = g_strconcat ("cf-", odd[i].key, NULL);
++    g_test_message ("%s = %s", odd[i].key, odd[i].value);
++    g_assert_nonnull (find_name (view, name)); g_assert_true (has_text (find_name (view, name), odd[i].text));
++    g_object_unref (view); drain ();
++  }
++}
+ 
+ int main (int argc, char **argv)
+ {
+@@ -2726,6 +2779,8 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/radio-bindings", radio_bindings);
+   g_test_add_func ("/settings/view/live-text-commit", live_text_commit);
+   g_test_add_func ("/settings/view/live-failure-keeps-pane", live_failure_keeps_pane);
++  g_test_add_func ("/settings/view/live-refused-switch", live_refused_switch);
++  g_test_add_func ("/settings/view/live-unlisted-times", live_unlisted_times);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);
+-- 
+2.54.0 (Apple Git-157)
+

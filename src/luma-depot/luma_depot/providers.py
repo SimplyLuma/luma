@@ -28,6 +28,8 @@ from typing import Callable
 
 from gi.repository import Gio, GLib  # noqa: E402
 
+from .names import reads_as_luma, safe_name
+
 from luma_installer import depot_icons
 
 
@@ -114,7 +116,9 @@ class App:
     # ADR-028 schema 4. Empty when the catalogue does not say.
     slug: str = ""              # the catalogue id: web page and reviews
     flatpak_id: str = ""        # the application id links and events use
-    tier: str = ""              # luma | verified | listed
+    #: luma | verified | listed. "luma" is the one proof that an app is Luma's own: only the readers of the
+    #: signed catalogues set it, from fields a developer can't (native.tier_of, catalogue_v1.seal_of_entry).
+    tier: str = ""
     developer_verified: str = ""  # organization | individual | ""
     sign_in: str = ""           # none | luma | third-party | required-third-party
     icon_url: str = ""
@@ -190,6 +194,13 @@ class App:
     shot_keys: tuple[str, ...] = ()
     #: How it is driven on a TV, the catalogue's `tv.input`: remote · controller · keyboard ("" unsaid).
     tv_input: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "developer", safe_name(self.developer))
+        object.__setattr__(self, "source_title", safe_name(self.source_title))
+        if (self.developer_verified or self.source_verified) and self.tier != "luma" and reads_as_luma(self.developer):
+            object.__setattr__(self, "developer_verified", "")
+            object.__setattr__(self, "source_verified", False)
 
     @property
     def version(self) -> str:

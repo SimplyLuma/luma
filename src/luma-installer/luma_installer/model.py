@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .package_signature import Signature
+
 
 @dataclass(frozen=True)
 class PackageReport:
@@ -20,7 +22,8 @@ class PackageReport:
     details: dict[str, str] = field(default_factory=dict)
     requires_system_change: bool = False
     requires_restart: bool = False
-    verified: bool = False
+    #: What was checked about who made it (package_signature); `publisher` is only what the package says.
+    signature: Signature = Signature()
     version: str = ""
     publisher: str = ""
     icon: str = "application-x-executable"

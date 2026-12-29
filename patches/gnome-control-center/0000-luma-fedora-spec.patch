@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,180 @@
+@@ -28,14 +28,235 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.113%{?dist}
++Release:        1.luma.136%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -16,6 +16,8 @@
 +Source1002:     0019-input-Adjustable-scroll-speed-for-mice-and-touchpads.patch
 +Source1003:     extract-scroll-schema.py
 +Source1004:     settings-v70.json
++# Settings › Nearby against the real luma-nearby-hand (0193).
++Source1006:     luma-nearby-hand.tar.gz
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source1005:     luma-po-pl.po
 +Patch1000:      0001-luma-preferred-choice-order.patch
@@ -169,6 +171,58 @@
 +Patch1148:      0149-settings-display-countdown-whole.patch
 +Patch1149:      0150-lumaui-pointer-translatable.patch
 +Patch1150:      0151-lumaui-accessibility-translatable.patch
++Patch1151:      0152-lumaui-bluetooth-translatable.patch
++Patch1152:      0153-lumaui-bluetooth-kind-in-the-model.patch
++Patch1153:      0154-lumaui-notifications-search-translatable.patch
++Patch1154:      0155-tests-live-services-on-a-busy-machine.patch
++Patch1155:      0156-lumaui-keyboard-translatable.patch
++Patch1156:      0157-lumaui-keyboard-hint-wraps.patch
++Patch1157:      0158-tests-connect-sync-on-a-busy-machine.patch
++Patch1158:      0159-power-skip-inconsistent-discharge-estimates.patch
++Patch1159:      0160-power-time-left-like-quick-options.patch
++Patch1160:      0161-settings-bind-typing-timings.patch
++Patch1161:      0162-settings-show-active-vpn.patch
++Patch1162:      0163-settings-vpn-while-connecting.patch
++Patch1163:      0164-settings-forget-disconnected-mixer.patch
++Patch1164:      0165-lumaui-printers-translatable.patch
++Patch1165:      0166-settings-volume-mixer-output.patch
++Patch1166:      0167-settings-printers-state-and-long-name.patch
++Patch1167:      0168-gvc-keep-trying-while-the-server-is-away.patch
++Patch1168:      0169-lumaui-apps-translatable.patch
++Patch1169:      0170-settings-apps-long-names-and-three-texts.patch
++Patch1170:      0171-lumaui-app-permissions-translatable.patch
++Patch1171:      0172-settings-app-permissions-long-names.patch
++Patch1172:      0173-lumaui-privacy-translatable.patch
++Patch1173:      0174-settings-sync-page-says-why-it-is-off.patch
++Patch1174:      0175-settings-privacy-refused-switch-units-errors.patch
++Patch1175:      0176-lumaui-users-translatable.patch
++Patch1176:      0177-settings-remove-person-keeps-files.patch
++Patch1177:      0178-lumaui-accounts-wellbeing-translatable.patch
++Patch1178:      0179-settings-reset-asks-wellbeing-week.patch
++Patch1179:      0180-lumaui-sync-setup-translatable.patch
++Patch1180:      0181-settings-new-key-says-why-save-failure-is-said.patch
++Patch1181:      0182-lumaui-sync-page-translatable.patch
++Patch1182:      0183-settings-sync-says-what-is-synced.patch
++Patch1183:      0184-lumaui-region-datetime-translatable.patch
++Patch1184:      0185-settings-region-time-say-what-happens.patch
++Patch1185:      0186-lumaui-sharing-remote-ssh-translatable.patch
++Patch1186:      0187-settings-sharing-says-what-is-open.patch
++Patch1187:      0188-settings-no-dead-clock-switches.patch
++Patch1188:      0189-lumaui-about-translatable.patch
++Patch1189:      0190-settings-about-shows-all-of-it.patch
++Patch1190:      0191-lumaui-nearby-translatable.patch
++Patch1191:      0192-settings-nearby-says-who-can-send.patch
++Patch1192:      0193-settings-nearby-one-choice-in-one-place.patch
++Patch1193:      0194-lumaui-beam-translatable.patch
++Patch1194:      0195-settings-beam-says-who-is-asked.patch
++Patch1195:      0196-settings-one-navigation-plain-toasts.patch
++Patch1196:      0197-settings-search-leaves-the-apps-list-whole.patch
++Patch1197:      0198-lumaui-dash-home-translatable.patch
++Patch1198:      0199-settings-new-recovery-key-counts-once-saved.patch
++Patch1199:      0200-settings-sync-says-what-luma-can-read.patch
++Patch1200:      0201-settings-sync-switches-for-networks-and-passwords.patch
++Patch1201:      0202-settings-joining-is-in-only-once-it-is.patch
++Patch1202:      0203-settings-languages-wait-for-their-page.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -177,16 +231,19 @@
 +BuildRequires:  dbus-daemon
 +BuildRequires:  python3-dbus
 +BuildRequires:  python3-gobject
++BuildRequires:  python3dist(cryptography)
 +BuildRequires:  xorg-x11-server-Xvfb
 +BuildRequires:  xorg-x11-xauth
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +251,15 @@
+@@ -85,6 +306,17 @@
  %endif
  
  # Versioned library deps
 +Requires:       luma-shell-state >= 0.2.0-1.luma.34
++# Who can send is chosen there for Beam too (0193).
++Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +Requires:       gnome-shell >= 50.3-1.luma.119.creator20261021.1
 +# 0109 draws Prairie's lumaui-layers-2 and lumaui-panel-top; 0111 its Connect Sync glyphs (cloud-off, loader-circle, …).
 +Requires:       luma-developer-platform >= 0.1.0-1.luma.158
@@ -198,7 +255,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +342,16 @@
+@@ -167,19 +399,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -223,7 +280,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +372,59 @@
+@@ -200,6 +429,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -251,6 +308,8 @@
 +xvfb-run -a --server-args="-screen 0 1920x1080x24" env GSK_RENDERER=cairo meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-bluetooth
 +# Native pointer clicks must stay in Luma and read back from their actual owner.
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-pointer
++# Beam: the switch, the choices and who is beaming here, against a stand-in luma-nearbyd (0195).
++xvfb-run -a --server-args="-screen 0 1600x1200x24" env GSK_RENDERER=cairo meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-beam
 +# Layer-shell switches reach a stand-in Shell's SetCapability and read back its Apps.
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-layer-shell
 +# Connect Sync (0111): the key sheet's gates and Cancel against a stand-in luma-connect-syncd.
@@ -258,6 +317,14 @@
 +# Native Wi-Fi confirmation, failure/readback and scan-refresh input preservation.
 +xvfb-run -a --server-args="-screen 0 1920x1080x24" env GSK_RENDERER=cairo GIO_USE_VFS=local meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-network
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-failure-keeps-pane
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-refused-switch
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-remove-person
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-reset-password
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-wellbeing
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-region-time
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-sharing
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-about
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-unlisted-times
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-unlisted-wallpaper
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-handheld-wallpaper
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/scroll-speed
@@ -265,6 +332,11 @@
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/nearby-in-place
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/tv-leave
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-window --tap
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-apps-list --tap
++# Luma: what Settings › Nearby shows and sets is what the service that receives files does: real sends (0193).
++tar -xf %{SOURCE1006}
++timeout -k 10 300 xvfb-run -a --server-args="-screen 0 1600x1200x24" env GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory \
++  python3 luma-nearby-hand/tests/who_can_send.py -- %{_vpath_builddir}/shell/test-luma-live-nearby
 +# Luma: the pointing stick page is called TrackPoint and says what it is (0021).
 +grep -Fq '>TrackPoint<' %{_vpath_builddir}/panels/mouse/cc-mouse-panel.ui
 +grep -Fq 'translatable="yes">The small pointer control in the middle of your keyboard.<' \

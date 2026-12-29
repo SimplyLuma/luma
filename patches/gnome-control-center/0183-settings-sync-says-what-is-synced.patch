@@ -1,0 +1,410 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 14:00:00 -0600
+Subject: [PATCH] Settings: the Sync page says what is synced and what isn't
+
+An app whose data couldn't be sent, keys that can't be opened and an account
+Sync isn't open to all came up as "Up to date": the page knew only some of the
+service's reasons. Now it says "Some app data isn't synced" or "Sync has
+stopped", with the service's reason.
+
+"Wi-Fi networks, passwords ... don't sync yet" is no longer true: the service
+syncs networks, and the passwords apps mark for it, since November. The note
+follows the service's own switches.
+
+App data goes between computers only. On a phone or a TV its switch stayed on
+when pressed, though the service leaves it off, and every app claimed "syncs
+when closed". The row says so there, and with App data off every app says "not
+syncing". A switch the service doesn't follow goes back.
+
+When another device lost an app's data, this one keeps its own and sends it
+back; the page said "Kept both". "today" is the day it happened.
+
+On a phone the button for a new recovery key, or to sign in again, has a line
+of its own: the page asked for 375 to 407 px. The words above it wrap instead
+of ending in "…", and so does a long name of an app or a device (459 px).
+---
+ shell/cc-luma-live-sync.c      |  12 +++-
+ shell/cc-luma-view-sync.c      | 111 +++++++++++++++++++++++++++-----
+ shell/test-luma-connect-sync.c |  60 ++++++++++++++++-
+ 3 files changed, 165 insertions(+), 18 deletions(-)
+
+diff --git a/shell/cc-luma-live-sync.c b/shell/cc-luma-live-sync.c
+index 4363a64..dcde7c1 100644
+--- a/shell/cc-luma-live-sync.c
++++ b/shell/cc-luma-live-sync.c
+@@ -17,7 +17,7 @@ typedef struct {
+   GCancellable *cancel;
+   GDBusConnection *bus;
+   guint state_signal, apps_signal;
+-  gboolean ready, reading, again;
++  gboolean ready, reading, again, redraw;
+   guint pending;
+   /* Never changed once published: CFSYNC shares them. */
+   JsonNode *state, *apps, *devices, *conflicts;
+@@ -38,7 +38,14 @@ publish (Sync *s)
+   if (s->error) json_object_set_string_member (sync, "error", s->error);
+   g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), sync);
+   g_autofree char *text = json_to_string (node, FALSE);
+-  if (s->ready && g_strcmp0 (text, s->published) == 0) return;
++  if (s->ready && g_strcmp0 (text, s->published) == 0)
++    {
++      /* A change the service didn't follow: its switch goes back to what is true. */
++      if (s->redraw && !s->again) cc_luma_fixture_changed (s->model);
++      s->redraw = s->redraw && s->again;
++      return;
++    }
++  s->redraw = FALSE;
+   g_free (s->published);
+   s->published = g_steal_pointer (&text);
+   cc_luma_fixture_publish_data (s->model, "CFSYNC", node);
+@@ -136,6 +143,7 @@ call_done (GObject *source, GAsyncResult *result, gpointer data)
+       g_dbus_error_strip_remote_error (error);
+       cc_luma_fixture_report_write_error (s->model, error);
+     }
++  s->redraw = TRUE;
+   read_all (s);
+ }
+ 
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index ca49d6b..109c1ab 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -14,7 +14,6 @@
+ /* TV posture draws the sheet at 1.5 times (sheet.html ?posture=tv). */
+ #define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
+ #define LOCK_LINE N_("Only your devices can read what syncs. Luma can’t.")
+-#define KEEP_NOTE N_("Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device.")
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+@@ -157,6 +156,27 @@ cc_luma_sync_app_line (JsonObject *app, gint64 now)
+   return g_strdup_printf (_("%s · syncs when closed"), size);
+ }
+ 
++/* App data syncs between computers only (sync.py, APP_DATA_CLASSES); on a phone or a TV its switch would do nothing. */
++static JsonObject *this_device (JsonObject *sync);
++static gboolean
++app_data_here (JsonObject *sync)
++{
++  const char *klass = str (this_device (sync), "class");
++  return !klass || g_str_equal (klass, "computer");
++}
++
++/* The app's line; no app's data goes anywhere while App data is off. */
++static char *
++app_line (JsonObject *sync, JsonObject *app, gint64 now)
++{
++  if (!flag (app, "uses_api", FALSE) && !flag (obj (cc_luma_sync_state (sync), "categories"), "app_data", TRUE))
++    {
++      g_autofree char *size = cc_luma_sync_size (num (app, "size", 0));
++      return g_strdup_printf (_("%s · not syncing"), size);
++    }
++  return cc_luma_sync_app_line (app, now);
++}
++
+ guint
+ cc_luma_sync_count_words (const char *text)
+ {
+@@ -250,6 +270,19 @@ glyph (const char *icon, const char *cls)
+   return i;
+ }
+ 
++/* What has no switch here. The service syncs Wi-Fi networks and the passwords apps mark for it (wifi.py, passwords.py). */
++static char *
++keep_note (JsonObject *cats)
++{
++  gboolean wifi = flag (cats, "wifi", FALSE), passwords = flag (cats, "passwords", FALSE);
++  return g_strdup_printf ("%s %s",
++                          wifi && passwords ? _("Wi-Fi networks and some app passwords sync too.")
++                          : wifi ? _("Wi-Fi networks sync too. Passwords don’t.")
++                          : passwords ? _("Some app passwords sync too. Wi-Fi networks don’t.")
++                          : _("Wi-Fi networks and passwords don’t sync."),
++                          _("Viola’s browsing doesn’t sync yet. Documents, Downloads and the desktop stay on each device."));
++}
++
+ /* A change the person made: the live model's key, or the fixture's own copy. */
+ static void
+ write_key (View *v, const char *key, JsonNode *value)
+@@ -324,6 +357,9 @@ title_line (const char *title, const char *tag, const char *tag_class)
+   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   GtkWidget *t = cf_text (title, "cf-title");
+   luma_ui_apply_type (t, "row-title");
++  /* A long name wraps; on a phone it pushed the page past the edge. */
++  gtk_label_set_wrap (GTK_LABEL (t), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (t), PANGO_WRAP_WORD_CHAR);
+   gtk_box_append (GTK_BOX (line), t);
+   if (tag)
+     {
+@@ -1597,6 +1633,19 @@ asked_for (JsonObject *sync)
+   return g_strcmp0 (str (obj (cc_luma_sync_state (sync), "attention"), "why"), "asked") == 0;
+ }
+ 
++/* The conflict the notice is about: which app, and "lost" when the other device's copy had started over. */
++static JsonObject *
++conflict_of (JsonObject *sync, JsonObject *attention)
++{
++  JsonArray *recent = arr (obj (sync, "conflicts"), "recent");
++  for (guint i = 0; recent && i < json_array_get_length (recent); i++)
++    {
++      JsonObject *c = json_array_get_object_element (recent, i);
++      if (g_strcmp0 (str (c, "app"), str (attention, "app")) == 0 && num (c, "at", 0) == num (attention, "at", 0)) return c;
++    }
++  return NULL;
++}
++
+ static Look
+ look_for (JsonObject *sync, gint64 now)
+ {
+@@ -1648,9 +1697,34 @@ look_for (JsonObject *sync, gint64 now)
+     }
+   if (g_strcmp0 (reason, "conflict") == 0)
+     {
++      JsonObject *c = conflict_of (sync, attention);
++      const char *name = str (c, "name"), *from = str (attention, "from");
++      gint64 at = num (attention, "at", 0);
++      g_autofree char *day = cc_luma_sync_day (at > 0 ? at : now, now), *title = NULL;
+       look.icon = "cloud-alert"; look.cls = "cs-warn";
+-      look.title = str (attention, "detail") ? str (attention, "detail") : _("Changed on two devices");
+-      look.line = g_strdup (_("Kept both · today"));
++      if (name && from && flag (c, "lost", FALSE))
++        {
++          /* Nothing was put together: this device keeps its data and sends it back (appdata.py, _send_back). */
++          title = g_strdup_printf (_("%s lost its data on %s"), name, from);
++          look.line = g_strdup (_("Its data is still here and is sent back"));
++        }
++      else
++        {
++          title = name ? g_strdup_printf (_("%s changed on two devices"), name)
++                       : g_strdup (str (attention, "detail") ? str (attention, "detail") : _("Changed on two devices"));
++          look.line = g_strdup_printf (_("Kept both · %s"), day);
++        }
++      look.title = g_intern_string (title);
++      return look;
++    }
++  gint64 last = num (st, "last_sync", 0);
++  if (g_strcmp0 (state, "attention") == 0)
++    {
++      /* An app's data that couldn't be sent, keys that can't be opened, an account Sync isn't open to: not "Up to date". */
++      const char *why = str (attention, "detail") ? str (attention, "detail") : detail;
++      look.icon = "cloud-alert"; look.cls = "cs-warn";
++      look.title = g_strcmp0 (reason, "app_data") == 0 ? _("Some app data isn’t synced") : _("Sync has stopped");
++      look.line = why && *why ? g_strdup (why) : last > 0 ? cc_luma_sync_when (last, now, FALSE) : g_strdup (_("This device doesn’t sync"));
+       return look;
+     }
+   if (g_strcmp0 (state, "syncing") == 0)
+@@ -1666,7 +1740,6 @@ look_for (JsonObject *sync, gint64 now)
+       return look;
+     }
+   look.cls = "cs-ok"; look.title = _("Up to date");
+-  gint64 last = num (st, "last_sync", 0);
+   look.line = last > 0 ? cc_luma_sync_when (last, now, FALSE) : g_strdup (_("Synced just now"));
+   return look;
+ }
+@@ -1737,16 +1810,17 @@ hero (View *v, JsonObject *sync)
+   gtk_box_set_homogeneous (GTK_BOX (tile), TRUE);
+   gtk_box_append (GTK_BOX (tile), g);
+   gtk_grid_attach (GTK_GRID (grid), tile, 0, 0, 1, 2);
+-  GtkWidget *title = label (look.title, "cs-state");
++  GtkWidget *title = wrap (label (look.title, "cs-state"));
+   gtk_widget_set_valign (title, GTK_ALIGN_END);
+   gtk_widget_set_hexpand (title, TRUE);
+   gtk_grid_attach (GTK_GRID (grid), title, 1, 0, 1, 1);
+-  GtkWidget *line = label (look.line, "cs-line");
++  GtkWidget *line = wrap (label (look.line, "cs-line"));
+   gtk_widget_set_valign (line, GTK_ALIGN_START);
+-  gtk_label_set_ellipsize (GTK_LABEL (line), PANGO_ELLIPSIZE_END);
+   gtk_grid_attach (GTK_GRID (grid), line, 1, 1, 1, 1);
+   g_free (look.line);
+   gboolean on = st && flag (st, "enabled", TRUE) && member (st) && g_strcmp0 (str (st, "state"), "off") != 0;
++  /* On a phone the button has a line of its own, under the words. */
++  int column = v->phone ? 1 : 2, row = v->phone ? 2 : 0, rows = v->phone ? 1 : 2;
+   if (new_key (st))
+     {
+       /* S1: Show new key… (polkit, RevealRecoveryKey) opens the new words; the switch waits until they're kept. */
+@@ -1755,7 +1829,8 @@ hero (View *v, JsonObject *sync)
+       gtk_widget_set_name (show, "cs-show-new-key");
+       gtk_widget_set_valign (show, GTK_ALIGN_CENTER);
+       cc_luma_view_bind_command (v, show, G_CALLBACK (show_new_key_clicked));
+-      gtk_grid_attach (GTK_GRID (grid), show, 2, 0, 1, 2);
++      if (v->phone) { gtk_widget_set_halign (show, GTK_ALIGN_START); gtk_widget_set_margin_top (show, 8); }
++      gtk_grid_attach (GTK_GRID (grid), show, column, row, 1, rows);
+     }
+   else if (removed (st))
+     {
+@@ -1765,7 +1840,8 @@ hero (View *v, JsonObject *sync)
+       gtk_widget_set_name (again, "cs-sign-in");
+       gtk_widget_set_valign (again, GTK_ALIGN_CENTER);
+       cc_luma_view_bind_command (v, again, G_CALLBACK (sign_in_clicked));
+-      gtk_grid_attach (GTK_GRID (grid), again, 2, 0, 1, 2);
++      if (v->phone) { gtk_widget_set_halign (again, GTK_ALIGN_START); gtk_widget_set_margin_top (again, 8); }
++      gtk_grid_attach (GTK_GRID (grid), again, column, row, 1, rows);
+     }
+   else
+     {
+@@ -1900,7 +1976,7 @@ app_row (View *v, GtkBox *card, JsonObject *app, gint64 now)
+   const char *id = str (app, "app");
+   g_autofree char *name = app_name (v, app);
+   gboolean api = flag (app, "uses_api", FALSE);
+-  g_autofree char *line = cc_luma_sync_app_line (app, now);
++  g_autofree char *line = app_line (sync_of (v), app, now);
+   GtkWidget *words;
+   if (api)
+     {
+@@ -1909,7 +1985,6 @@ app_row (View *v, GtkBox *card, JsonObject *app, gint64 now)
+       gtk_widget_add_css_class (words, "cs-subline");
+       g_autofree char *lead = g_strconcat (line, " · ", NULL);
+       GtkWidget *l = sub_label (lead);
+-      gtk_label_set_wrap (GTK_LABEL (l), FALSE);
+       gtk_box_append (GTK_BOX (words), l);
+       GtkWidget *rm = gtk_button_new_with_label (_("Delete synced data"));
+       gtk_widget_add_css_class (rm, "cs-rm");
+@@ -2148,6 +2223,11 @@ category_row (GtkBox *card, JsonObject *cats, guint i)
+ static void
+ app_data_row (View *v, GtkBox *card, JsonObject *sync, JsonObject *cats)
+ {
++  if (!app_data_here (sync))
++    {
++      cf_row (card, cf_lead_icon ("app-window"), _("App data"), _("Only between computers for now"), NULL, FALSE);
++      return;
++    }
+   /* App data: its own switch, and the row opens the full list. */
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   g_autofree char *size = cc_luma_sync_size (apps_storage (sync));
+@@ -2578,7 +2658,8 @@ cc_luma_view_sync_render (View *v)
+   lock_line (v);
+   JsonObject *cats = obj (st, "categories");
+   GtkBox *card = cf_group (v, _("What syncs"), NULL);
+-  GtkWidget *keep = wrap (label (_(KEEP_NOTE), "cs-note"));
++  g_autofree char *kept = keep_note (cats);
++  GtkWidget *keep = wrap (label (kept, "cs-note"));
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), keep);
+   for (guint i = 0; i < G_N_ELEMENTS (categories); i++)
+     {
+@@ -2590,7 +2671,7 @@ cc_luma_view_sync_render (View *v)
+   /* Hop reaches this device only from the account's member devices (ADR-054 bundle). */
+   if (member (st)) hop_group (v, sync);
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+-  if (apps->len)
++  if (apps->len && app_data_here (sync))
+     {
+       card = cf_group (v, _("App data"), NULL);
+       for (guint i = 0; i < apps->len && i < 4; i++) app_row (v, card, apps->pdata[i], now);
+@@ -2795,7 +2876,7 @@ cc_luma_view_sync_versions_render (View *v)
+   JsonObject *app = app_of (sync, id);
+   gint64 now = now_for (sync);
+   g_autofree char *name = app ? app_name (v, app) : g_strdup (id ? id : _("App"));
+-  g_autofree char *line = app ? cc_luma_sync_app_line (app, now) : NULL;
++  g_autofree char *line = app ? app_line (sync, app, now) : NULL;
+   cf_header (v, name, line, NULL);
+   JsonArray *kept = arr (obj (obj (sync, "conflicts"), "kept"), id ? id : "");
+   JsonArray *recent = arr (obj (sync, "conflicts"), "recent");
+@@ -2840,7 +2921,7 @@ cc_luma_view_sync_versions_render (View *v)
+       g_autofree char *title = g_strdup_printf (_("Sync %s’s data"), name);
+       GtkWidget *button = switch_button (title, flag (app, "enabled", TRUE), flip_app, "cs-app-switch");
+       g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (id), g_free);
+-      GtkWidget *t = cf_text (title, "cf-title");
++      GtkWidget *t = wrap (cf_text (title, "cf-title"));
+       luma_ui_apply_type (t, "row-title");
+       custom_row (card, app_lead (v, app, 30), t, NULL, g_object_get_data (G_OBJECT (button), "cf-switch"), button);
+     }
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index 1ff4294..92ec892 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -7,7 +7,9 @@
+  *   off; three typed words gate Turn on Sync, which calls FinishSetup and
+  *   SetEnabled; a category switch calls SetCategory; Replace… confirms, then
+  *   calls ReplaceRecoveryKey and shows the new words. A new key says why there
+- *   is one; a refusal is in the service's own words. */
++ *   is one; a refusal is in the service's own words. A switch the service
++ *   doesn't follow goes back;
++ * - states: what didn't sync is never "Up to date"; what syncs is said. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-sync.h"
+ #include "cc-luma-view.h"
+@@ -183,6 +185,7 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+       gboolean on;
+       g_variant_get (parameters, "(&sb)", &what, &on);
+       if (g_str_equal (what, "wallpaper")) s->wallpaper = on;
++      /* "keyboard" stays on, as App data stays off on a phone: accepted, and not followed. */
+     }
+   g_dbus_method_invocation_return_value (invocation, NULL);
+   g_dbus_connection_emit_signal (bus, NULL, path, iface, "StateChanged", NULL, NULL);
+@@ -432,6 +435,14 @@ test_live (void)
+   wait_call (&s, "SetCategory ('wallpaper', true)");
+   g_assert_true (s.wallpaper);
+ 
++  /* One the service doesn't follow: the switch goes back to what is true. */
++  #define SWITCH_ON(name) gtk_switch_get_active (GTK_SWITCH (g_object_get_data (G_OBJECT (named (view, name)), "cf-switch")))
++  g_assert_true (SWITCH_ON ("cs-cat-keyboard"));
++  CLICK_UNTIL (named (view, "cs-cat-keyboard"), called (&s, "SetCategory ('keyboard', false)"));
++  wait_call (&s, "SetCategory ('keyboard', false)");
++  WAIT_FOR (SWITCH_ON ("cs-cat-keyboard"));
++  g_assert_true (SWITCH_ON ("cs-cat-keyboard"));
++
+   /* Replace…: a confirm first (nothing called before it), then ReplaceRecoveryKey and its words in the new-key sheet. */
+   GtkWidget *replace = named (view, "cs-replace-key");
+   g_assert_nonnull (replace);
+@@ -548,6 +559,52 @@ test_no_state (void)
+     }
+ }
+ 
++/* Each state in the service's own words (sync.py, state): what didn't sync is never "Up to date". */
++static void
++test_states (void)
++{
++  #define STATE(more, attention) "{\"state\":{\"enabled\":true,\"member\":true,\"set_up\":true,\"last_sync\":1795292400," more ",\"attention\":" attention "}"
++  #define RECENT(more) ",\"conflicts\":{\"recent\":[{\"app\":\"k\",\"name\":\"Kiln\",\"from\":\"Atlas\",\"at\":1795200000" more "}]}"
++  #define CONFLICT "{\"reason\":\"conflict\",\"app\":\"k\",\"from\":\"Atlas\",\"at\":1795200000}"
++  #define TAIL ",\"now\":1795292580}"
++  const struct { const char *sync, *says, *also, *never; } pages[] = {
++    { STATE ("\"state\":\"up_to_date\"", "null") TAIL, "Up to date", "Wi-Fi networks and passwords don’t sync.", "Sync has stopped" },
++    { STATE ("\"state\":\"attention\"", "{\"reason\":\"app_data\",\"detail\":\"Kiln couldn’t sync.\"}") TAIL, "Some app data isn’t synced", "Kiln couldn’t sync.", "Up to date" },
++    { STATE ("\"state\":\"attention\"", "{\"reason\":\"keys_unreadable\",\"detail\":\"The keyring is locked or not running.\"}") TAIL, "Sync has stopped", "The keyring is locked", "Up to date" },
++    { STATE ("\"state\":\"attention\",\"detail\":\"Something else.\"", "null") TAIL, "Sync has stopped", "Something else.", "Up to date" },
++    { STATE ("\"state\":\"attention\"", CONFLICT) RECENT ("") TAIL, "Kiln changed on two devices", "Kept both · yesterday", "Up to date" },
++    { STATE ("\"state\":\"attention\"", CONFLICT) RECENT (",\"lost\":true") TAIL, "Kiln lost its data on Atlas", "Its data is still here", "Kept both" },
++    { STATE ("\"state\":\"up_to_date\",\"categories\":{\"wifi\":true,\"passwords\":true}", "null") TAIL, "Up to date", "Wi-Fi networks and some app passwords sync too.", "don’t sync" },
++    { STATE ("\"state\":\"up_to_date\",\"categories\":{\"app_data\":false}", "null")
++      ",\"devices\":[{\"device\":\"p\",\"name\":\"Phone\",\"class\":\"handheld\",\"this_device\":true}],\"apps\":[{\"app\":\"k\",\"name\":\"Kiln\",\"size\":1,\"state\":\"waiting\"}]" TAIL,
++      "Only between computers for now", "Up to date", "syncs when closed" },
++    { STATE ("\"state\":\"up_to_date\",\"categories\":{\"app_data\":false}", "null")
++      ",\"apps\":[{\"app\":\"k\",\"name\":\"Kiln\",\"size\":1,\"state\":\"waiting\"}]" TAIL, "1 MB · not syncing", "Up to date", "syncs when closed" },
++  };
++  adw_init ();
++  for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
++    {
++      g_autoptr (JsonNode) root = json_from_string (structure, NULL);
++      g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (root);
++      g_autoptr (GError) error = NULL;
++      g_autoptr (JsonNode) sync = json_from_string (pages[i].sync, &error);
++      g_assert_no_error (error);
++      cc_luma_fixture_publish_data (model, "CFSYNC", sync);
++      GtkWidget *view = cc_luma_view_new (model, "sync", &error);
++      g_assert_no_error (error);
++      GtkWidget *window = gtk_window_new ();
++      gtk_window_set_child (GTK_WINDOW (window), view);
++      gtk_window_present (GTK_WINDOW (window));
++      g_test_message ("%s", pages[i].says);
++      WAIT_FOR (says (view, pages[i].says));
++      g_assert_true (says (view, pages[i].says));
++      g_assert_true (says (view, pages[i].also));
++      g_assert_false (says (view, pages[i].never));
++      gtk_window_destroy (GTK_WINDOW (window));
++      spin (100);
++    }
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -555,5 +612,6 @@ main (int argc, char **argv)
+   g_test_add_func ("/settings/connect-sync/words", test_words);
+   g_test_add_func ("/settings/connect-sync/live", test_live);
+   g_test_add_func ("/settings/connect-sync/no-state", test_no_state);
++  g_test_add_func ("/settings/connect-sync/states", test_states);
+   return g_test_run ();
+ }
+-- 
+2.52.0

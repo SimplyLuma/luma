@@ -335,7 +335,7 @@ mod tests {
 
     fn peer() -> crate::peers::Peer {
         crate::peers::Peer { device: "dev1".into(), name: "Viewer".into(), class: String::new(), addrs: vec![], key: [7; 32],
-                             same_network: true, member: false }
+                             same_network: true, member: false, hosts: true }
     }
     /// Signed in, with this device on the list.
     fn listed(p: crate::peers::Peer) -> Arc<State> { let s = Arc::new(State::default()); s.dir.set(vec![p]); s }

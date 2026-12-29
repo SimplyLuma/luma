@@ -3,7 +3,7 @@ import gi
 gi.require_version("Flatpak", "1.0")
 from gi.repository import Flatpak, Gio, GLib
 from . import network
-from .errors import InstallerError
+from .errors import BackendError, InstallerError
 from .inspectors import architecture_name, host_architecture
 from .progress import current, Aggregate, Cancelled
 
@@ -98,7 +98,7 @@ def install(report):
             # to replay and the failure is reported as it is.
             if progress_state["started"] == 0 and network.is_transient(error):
                 raise _Transient(error) from error
-            raise InstallerError(f"Flatpak could not finish: {error.message}") from error
+            raise BackendError(error.message) from error
         finally:
             if controller:
                 with controller.lock:

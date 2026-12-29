@@ -31,7 +31,7 @@ class NearbyName(unittest.TestCase):
                     self.assertIn(polish["", "Nearby"], polish["", msgid])
 
     def test_a_close_device_is_translated_apart_from_the_feature(self):
-        for path in sorted(PATCHES.glob("*/po/*.po")):
+        for path in sorted(path for component in NAMED for path in (PATCHES / component / "po").glob("*.po")):
             with self.subTest(catalog=f"{path.parts[-3]}/{path.name}"):
                 self.assertTrue(catalog(path).get((CONTEXT, "Nearby")))
 
