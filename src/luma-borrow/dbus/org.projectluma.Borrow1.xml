@@ -3,12 +3,12 @@
      Sandboxed callers are refused. Dictionaries are a{sv}; unknown keys may appear. docs/borrow/dbus.md -->
 <node>
   <interface name="org.projectluma.Borrow1">
-    <!-- The feature switch and "Allow my devices to borrow" are on, and the compositor offers the interface. -->
+    <!-- luma-borrowd runs (README.md, "When it runs"). -->
     <property name="Available" type="b" access="read"/>
     <property name="Allowed" type="b" access="read"/>
     <!-- Every session this device hosts or shows. -->
     <property name="Sessions" type="aa{sv}" access="read"/>
-    <!-- The account's devices: id s, name s, class s, reachable b, granted b (password once was given). -->
+    <!-- The account's other computers: id s, name s, class s, reachable b, granted b (password once was given). -->
     <property name="Devices" type="aa{sv}" access="read"/>
 
     <!-- Show a window of DEVICE here. window: its MetaWindow id there, 0 for the session's windows. session: "" with a
@@ -21,7 +21,7 @@
     <method name="ShowOn"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
       <arg name="options" type="a{sv}" direction="in"/><arg name="request" type="u" direction="out"/></method>
     <!-- The switch a person has in Settings, "Allow my devices to borrow". Off: this device lends nothing and what it lends
-         comes back. It can still borrow. Allowed is false too when the feature is off. Only from outside a sandbox. -->
+         comes back. It can still borrow. Only from outside a sandbox. -->
     <method name="SetAllowed"><arg name="allowed" type="b" direction="in"/></method>
     <!-- A window pulled out of DEVICE (shell.md, "The drag"): the one a person is moving there right now. The move ends and
          the window waits, unseen, for Borrow or DragBack. Empty: nothing is being moved, or it can't leave. Shell only. -->
