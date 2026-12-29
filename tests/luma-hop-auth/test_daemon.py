@@ -268,7 +268,7 @@ class DaemonTest(unittest.TestCase):
     # -- op=check, luma-borrowd's question ------------------------------
     def ask(self, d, password, op="check", device="mac", borrow=True, **extra):
         """Over the real socket: who may ask is decided by the caller's group."""
-        d.borrow_gid = lambda: os.getgid() if borrow else -1
+        d.check_gids = lambda: {os.getgid()} if borrow else set()
         d.allowed_uids = lambda: {os.getuid()}
         caller, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         caller.sendall(request(op, password.encode(), device=device, name="Mac", **extra))
@@ -351,9 +351,18 @@ class DaemonTest(unittest.TestCase):
             self.assertEqual(self.ask(d, CANARY, op=op, connection="c1", route="local")["result"], "error", op)
         self.assertEqual((self.target.calls, d.connections), ([], {}))
 
+    def test_each_installed_program_may_check(self):
+        found = {"luma-borrow": 901, "luma-files": 902}
+        def group(name):
+            return unittest.mock.Mock(gr_gid=found[name])
+        with unittest.mock.patch.object(daemon.grp, "getgrnam", group):
+            self.assertEqual(daemon.Daemon.check_gids(), {901, 902})
+            del found["luma-borrow"]
+            self.assertEqual(daemon.Daemon.check_gids(), {902})
+
     def test_a_stranger_is_not_answered(self):
         d = self.make("locked")
-        d.borrow_gid, d.allowed_uids = lambda: -1, lambda: set()
+        d.check_gids, d.allowed_uids = lambda: set(), lambda: set()
         caller, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         caller.sendall(request("check", CANARY.encode(), device="mac"))
         d.serve_client(conn)

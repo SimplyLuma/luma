@@ -143,8 +143,9 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
     paused. The target shows a notification when it pauses.
   - `op=check` (borrow, `docs/borrow/wire.md`) counts here too. It asks whether a password is the one
     of the account that luma-borrowd runs as: same PAM service, same counts per device and per target,
-    also while Hop is off. It unlocks and signs in nothing. Only the setgid program luma-borrowd may
-    ask it (group `luma-borrow` in `SO_PEERCRED`), and it may ask nothing else. An account that did not
+    also while Hop is off. It unlocks and signs in nothing. Only the setgid programs luma-borrowd
+    and luma-device-files may ask it (groups `luma-borrow` and `luma-files` in `SO_PEERCRED`), and they may ask
+    nothing else. An account that did not
     turn Hop on has its own `auth-state-<uid>.json`, so it can't pause Hop.
 - **L-2.** The Hop host rate-limits tunnel handshakes: unauthenticated attempts per source address,
   and at most 10 connections a minute per device key.
