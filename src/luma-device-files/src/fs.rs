@@ -113,7 +113,9 @@ pub async fn watch(s: Arc<Shared>, n: Notifier, mount: std::path::PathBuf) {
                             for p in more { let _ = me.list(p).await; }
                         }); }
                     }
+                    Rsp::Drives(d) => { s.link.drives_now.send_replace(d); }
                     Rsp::Changed { dir, name, now } => {
+                        log::debug!("there: {} in {}", String::from_utf8_lossy(&name), String::from_utf8_lossy(&dir));
                         { let p = s.tree.lock().unwrap().find(&dir); if let Some(l) = p.and_then(|p| s.lists.lock().unwrap().names.get_mut(&p).map(|l| { l.insert(name.clone()); })) { let _ = l; } }
                         let hit = { let mut t = s.tree.lock().unwrap();
                                     t.find(&dir).map(|p| { let i = t.by.get(&(p, name.clone())).copied(); let mut was = None;
@@ -158,10 +160,13 @@ impl Shared {
         let Ok(new) = self.list(p).await else { return };
         let dir = self.tree.lock().unwrap().path(p);
         let mut was: HashMap<&[u8], Attr> = old.iter().map(|e| (&e.name[..], e.attr)).collect();
+        // Made from here after the list was read, and gone since: a save that was called off while the device was away.
+        let mine: Vec<(Vec<u8>, Attr)> = { let t = self.tree.lock().unwrap(); t.by.iter().filter(|((d, _), _)| *d == p).filter_map(|((_, name), i)| t.nodes.get(i).filter(|n| n.writers == 0).and_then(|n| Some((name.clone(), n.was?)))).collect() };
+        for (name, a) in &mine { was.entry(name).or_insert(*a); }
         let mut ops = vec![];
         for e in new.iter() { match was.remove(&e.name[..]) { None => ops.push((&e.name[..], Op::New(e.attr))), Some(w) if !w.same(&e.attr) || w.mode != e.attr.mode => ops.push((&e.name[..], Op::Changed(e.attr.kind))), _ => {} } }
         ops.extend(was.into_iter().map(|(name, a)| (name, Op::Gone(a))));
-        log::debug!("{} changes while nobody told", ops.len());
+        log::debug!("{} changes while nobody told, {} here, {} there", ops.len(), old.len(), new.len());
         if ops.is_empty() { return; }
         for (name, op) in &ops {
             let mut t = self.tree.lock().unwrap();
@@ -241,8 +246,9 @@ impl Shared {
         let l = Arc::new(self.link.list(path).await.inspect_err(|_| { self.lists.lock().unwrap().names.remove(&i); })?);
         let mut k = self.lists.lock().unwrap();
         k.last.retain(|(d, _)| *d != i);
-        if k.last.len() == 8 { k.last.pop_front(); }
         k.last.push_back((i, l.clone()));
+        // An open folder stays among them although its viewer counts what is in each folder it shows.
+        while k.last.len() > 1 && (k.last.len() > 64 || k.last.iter().map(|(_, l)| l.len()).sum::<usize>() > 100_000) { k.last.pop_front(); }
         // The device watches the first 1,024 folders; a folder that is huge or one of many is asked about as before.
         if watched && l.len() <= 20_000 && k.names.len() <= 256 { if let Some(n) = k.names.get_mut(&i) { n.extend(l.iter().map(|e| e.name.clone())); } } else { k.names.remove(&i); }
         if let Some(r) = self.smalls.lock().unwrap().run.get_mut(&i) { r.next = 0; }
@@ -623,6 +629,9 @@ impl Fs {
             return reply.ok();
         }
         go!(self, r, s, { s.doing(p, &name, false); let (path, was) = { let t = s.tree.lock().unwrap(); (t.child(p, &name), t.by.get(&(p, name.as_bytes().to_vec())).and_then(|i| t.nodes.get(i)?.was)) };
-            match s.link.change(Change::Remove { path, dir }, was).await { Ok(_) => { s.tree.lock().unwrap().drop_name(p, name.as_bytes()); reply.ok() } Err(e) => reply.error(e) } })
+            match s.link.change(Change::Remove { path, dir }, was).await { Ok(_) => { s.tree.lock().unwrap().drop_name(p, name.as_bytes()); reply.ok() }
+                // It was here and went by itself, as an unfinished save does: only an answer without an error is told to who looks at the folder.
+                Err(libc::ENOENT | libc::ESTALE) if was.is_some() => { s.tree.lock().unwrap().drop_name(p, name.as_bytes()); reply.ok() }
+                Err(e) => reply.error(e) } })
     }
 }

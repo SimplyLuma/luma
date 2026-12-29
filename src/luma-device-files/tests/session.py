@@ -8,7 +8,7 @@ each other; REFLECTOR is luma-hop-rendezvous. DELAY=MS and RATE=TC_RATE make the
 Real: luma-device-files as it is installed (setgid, no test options), luma-hop-auth with PAM and /etc/shadow, D-Bus.
 Stand-ins: Connect (the list and the offers, here in this file) and polkit (its answer is decided by the test).
 """
-import base64, grp, json, os, pwd, shutil, subprocess, sys, threading, time
+import base64, glob, grp, json, os, pwd, shutil, subprocess, sys, threading, time
 BIN, AUTH = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or polkit on the bus given
     from gi.repository import Gio, GLib
@@ -120,7 +120,13 @@ class Computer:
         if AWAY: return subprocess.Popen(["nsenter", "--net=/run/netns/" + self.name, "setpriv", f"--reuid={self.uid}", f"--regid={self.gid}", "--clear-groups", *a], env=self.env, stderr=self.log, stdout=self.log, cwd="/", **k)
         return subprocess.Popen(a, env=self.env, user=self.uid, group=self.gid, extra_groups=[], stderr=self.log, stdout=self.log, cwd="/", **k)
     def service(self): self.p = self.start([PROG, "service"]); return until(lambda: self.list() is not None)
-    def stop(self): self.p.terminate(); self.p.wait(10)
+    def stop(self):
+        self.p.terminate()
+        try: self.p.wait(10)
+        except subprocess.TimeoutExpired:
+            for t in glob.glob(f"/proc/{self.p.pid}/task/*"): print("still there:", *[open(f"{t}/{f}").read().split(chr(10))[0] for f in ("comm", "wchan", "stat")])
+            print(sh("ps", "-eo", "pid,ppid,stat,wchan:30,args").stdout)
+            raise
     def person(self, there): f = self.run + "/person"; open(f, "w").close() if there else os.path.exists(f) and os.unlink(f)
     def call(self, method, *a, fd=None):
         """In a process of its own, as this person."""
@@ -219,7 +225,7 @@ open(maya.run + "/answer", "w").close(); stick("Stick", "5555-6666"); is_("Don't
 os.makedirs(maya.home + "/Music"); stick("Music", "7777-8888"); is_("a drive called like a folder doesn't hide it", opened(lambda d: "Music (drive)" in d) and "'Music'" in ls(), f"{seen()} {ls()}")
 maya.stop(); print(sh("mount", "-i", "-o", "remount,ro", "/run/media/maya/Phone").stderr); maya.service()
 is_("a drive that can only be read is there, and says it", opened(lambda d: d.get("Phone", {}).get("note") == "read-only"), str(seen()))
-is_("and refuses to be changed", "Read-only" in sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"), sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"))
+is_("and refuses to be changed", any(w in sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')") for w in ("Read-only", "Permission denied")), sam.py(f"open({at!r} + '/Phone/x', 'w').write('x')"))
 is_("who was let in, and who uses files now", [(d["id"], d["using"]) for d in maya.call("Users")[0]] == [("sam", True)], str(maya.call("Users")))
 for n in ("Phone", "Stick", "Music", "Films"): pull(n)
 # A restart of Sam's computer.
@@ -260,7 +266,7 @@ is_("five wrong ones", [sam.call("Authenticate", "maya", "x") for _ in range(5)]
 maya.stop(); maya.service(); until(lambda: sam.call("Do", "maya", "open") == ["password"])
 is_("a restart there doesn't give five more", sam.call("Authenticate", "maya", "new horse") == ["wait"])
 # As if the quarter of an hour had passed.
-st = "/var/lib/luma-hop/auth-state-%d.json" % maya.uid; hop.kill(); hop.wait(); os.path.exists(st) and os.unlink(st); hop = hopd(); maya.stop(); maya.service()
+st = "/var/lib/luma-hop/auth-state-%d.json" % maya.uid; hop.kill(); hop.wait(); os.path.exists(st) and os.unlink(st); os.unlink("/run/luma-hop/auth.sock"); hop = hopd(); until(lambda: os.path.exists("/run/luma-hop/auth.sock")); maya.stop(); maya.service()
 asks = until(lambda: sam.call("Do", "maya", "open") == ["password"]); r = sam.call("Authenticate", "maya", "new horse"); is_("later the right one opens it", asks and r == ["none"], f"{asks} {r} {sam.device('maya')}")
 maya.call("SetAllowed", False)
 is_("switched off: ends at once", until(lambda: "Documents" not in ls(), 5) and not sh("pgrep", "-f", "serve --feed").stdout)

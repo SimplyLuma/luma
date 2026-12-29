@@ -140,10 +140,12 @@ impl Jail {
         Ok((self.dir(dir)?, OsStr::from_bytes(name)))
     }
     pub fn stat(&self, path: &[u8]) -> Res<Attr> {
-        if path.is_empty() { return stat_fd(self.dir(path)?); }
+        if path.is_empty() { return Ok(self.seen(stat_fd(self.dir(path)?)?)); }
         let (dir, name) = self.split(path)?;
-        stat_at(&dir, name)
+        Ok(self.seen(stat_at(&dir, name)?))
     }
+    /// On a drive that can only be read nothing looks as if it could be changed: no app offers it.
+    pub fn seen(&self, mut a: Attr) -> Attr { if self.fixed { a.mode &= 0o555; } a }
 }
 
 /// FAT gives a renamed file an entry of size 0 and fills it in when the file itself is written down: until then a power cut

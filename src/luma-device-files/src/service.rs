@@ -90,6 +90,17 @@ impl Service {
         let link = Link::new(node.clone().unwrap(), key, p.addrs, self.patience, self.start);
         if let Some(x) = &self.session { let _ = link.far.set(x.far.clone()); }
         self.mind(id, &p.name, &link);
+        // A drive that is plugged in or pulled out there: the device's page shows it at once.
+        let (s, device, mut drives) = (Arc::downgrade(self), id.to_string(), link.drives_now.subscribe());
+        tokio::spawn(async move {
+            while drives.changed().await.is_ok() {
+                let now = drives.borrow_and_update().clone();
+                let Some(s) = s.upgrade() else { return };
+                let mut new = false;
+                s.set(&device, |d| { new = d.drives != now; if new { d.drives = now; } });
+                if new { s.changed().await; }
+            }
+        });
         // The sentence that goes with an error, for Filer: the same one not again within half a minute.
         let (heard, mut said) = tokio::sync::mpsc::unbounded_channel::<(&'static str, String)>();
         let _ = link.says.set(Box::new(move |what, file| { let _ = heard.send((what, file)); }));
@@ -609,7 +620,9 @@ impl Service {
 }
 
 impl Serving {
-    async fn end(mut self) { drop(self.feed); let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await; let _ = self.child.kill().await; }
+    async fn end(mut self) { drop(self.feed); let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await; let _ = self.child.start_kill();
+        // One that waits for a slow disk goes when the disk has answered; nobody waits for that here.
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await; }
 }
 
 impl Session {

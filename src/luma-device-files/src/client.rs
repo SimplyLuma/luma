@@ -58,6 +58,8 @@ pub struct Link {
     moved: Notify,
     /// Somebody saves while the device is away, or a save is over.
     pub waits: Arc<Notify>,
+    /// The drives there as they are now, whenever one came or went.
+    pub drives_now: tokio::sync::watch::Sender<Vec<DriveInfo>>,
     fresh: Arc<Notify>,
     /// What an app only hears as an error number, for the person: what happened, and to which file.
     /// The person called off what was going on with this file, or with everything in this folder.
@@ -82,7 +84,7 @@ fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 impl Drop for Link { fn drop(&mut self) { self.up.notify_waiters(); self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), quit: tokio::sync::watch::channel(vec![]).0, times: 0.into(), far: Default::default(), no_way: false.into(), pace: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), drives_now: Default::default(), fresh: Default::default(), says: Default::default(), quit: tokio::sync::watch::channel(vec![]).0, times: 0.into(), far: Default::default(), no_way: false.into(), pace: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {

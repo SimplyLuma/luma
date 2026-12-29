@@ -47,6 +47,8 @@ pub struct Server {
     known: Mutex<std::collections::HashSet<String>>,
     /// What is said about them, also about those that aren't plugged in.
     about: Mutex<Vec<DriveInfo>>,
+    /// A drive came or went: who looks at files here is told.
+    plugged: tokio::sync::watch::Sender<()>,
     /// Who may come has changed: whoever is connected is looked at again.
     who: tokio::sync::watch::Sender<()>,
     /// There is a save that may have to be cleaned up.
@@ -57,6 +59,7 @@ pub struct Server {
     pub says: std::sync::OnceLock<Box<dyn Fn(&PeerKey, bool) + Send + Sync>>,
 }
 const QUIET: Duration = Duration::from_secs(60);
+const TIDY: Duration = Duration::from_secs(120);
 
 type Watch = Arc<Mutex<Option<(OwnedFd, HashMap<i32, Path>)>>>;
 
@@ -65,7 +68,7 @@ async fn block<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 
 impl Server {
     pub fn new(name: String, allowed: Allowed, grants: Option<(Arc<Grants>, Check)>) -> Arc<Server> {
-        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default(), about: Default::default(), who: Default::default(), work: Default::default(), using: Default::default(), says: Default::default() })
+        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default(), about: Default::default(), plugged: Default::default(), who: Default::default(), work: Default::default(), using: Default::default(), says: Default::default() })
     }
     fn door(&self, peer: &PeerKey) -> Door { self.grants.as_ref().map_or(Door::Open, |(g, _)| g.door(&peer.to_hex())) }
     /// In the account, and let in. Asked at every request.
@@ -149,6 +152,7 @@ impl Server {
         let mut k = self.known.lock().unwrap();
         for d in &all { k.insert(d.name.clone()); }
         *self.about.lock().unwrap() = all;
+        self.plugged.send_replace(());
     }
     fn disks(&self) -> Vec<DriveInfo> {
         let mut all = self.about.lock().unwrap().clone();
@@ -170,7 +174,10 @@ impl Server {
         let s = self.clone();
         tokio::spawn(async move {
             (s.says.get().unwrap())(&peer, true);
+            let mut tidied = Instant::now();
             loop {
+                // Who writes for hours doesn't fill the disk with what was there before.
+                if tidied.elapsed() > TIDY { tidied = Instant::now(); s.tidy(); }
                 let Some(at) = s.using.lock().unwrap().get(&peer).copied() else { return };
                 let left = QUIET.saturating_sub(at.elapsed());
                 // A long copy is one request: its connection is asked for, too.
@@ -446,7 +453,7 @@ impl Server {
                     let name = e.file_name().to_bytes();
                     if path.is_empty() && std::str::from_utf8(name).is_ok_and(|n| s.known.lock().unwrap().contains(n)) { continue; } // a disk has that name
                     if !jail::good_name(name) || jail::closed(&if rest.is_empty() { name.to_vec() } else { [rest, b"/", name].concat() }) { continue; }
-                    let attr = match jail::stat_at(&dir, OsStr::from_bytes(name)) { Ok(a) => a, Err(Errno::IO) => return Err(Errno::IO), Err(_) => continue }; // never a short list that looks whole
+                    let attr = match jail::stat_at(&dir, OsStr::from_bytes(name)) { Ok(a) => v.jail.seen(a), Err(Errno::IO) => return Err(Errno::IO), Err(_) => continue }; // never a short list that looks whole
                     size += name.len() + 64;
                     batch.push(Entry { name: name.to_vec(), attr });
                     if size > MAX_FRAME / 2 {
@@ -480,7 +487,7 @@ impl Server {
                 f.read_exact_at(&mut b, 0).map_err(|_| Errno::IO)?;
                 // Written to meanwhile: the usual way sorts that out.
                 if !jail::stat_fd(&f)?.same(&a) { return Err(Errno::AGAIN); }
-                Ok((a, b))
+                Ok((v.jail.seen(a), b))
             };
             if out.blocking_send(match one() { Ok((a, b)) => (Rsp::Small(a), b), Err(e) => (Rsp::Err(s.why(&dir, e)), vec![]) }).is_err() { return; }
         });
@@ -636,9 +643,27 @@ async fn events(self: Arc<Self>, mut tx: SendStream, watch: Watch) -> io::Result
     // SAFETY: the descriptor is owned by `poll` and stays open for as long as it does.
     let poll = unsafe { tokio::io::unix::AsyncFd::register(fd.try_clone()?)? };
     *watch.lock().unwrap() = Some((fd, HashMap::new()));
+    let mut plugged = self.plugged.subscribe();
+    let of = |all: &[DriveInfo]| all.iter().map(|d| (d.name.clone(), d.here, d.note.clone())).collect::<Vec<_>>();
+    let mut had = { let s = self.clone(); block(move || s.disks()).await };
     send(&mut tx, &Rsp::Ok).await?;
+    send(&mut tx, &Rsp::Drives(had.clone())).await?;
     loop {
-        let mut ready = tokio::select! { r = poll.readable() => r?, _ = tx.stopped() => break };
+        let mut ready = tokio::select! { r = poll.readable() => r?, _ = tx.stopped() => break, _ = plugged.changed() => {
+            let s = self.clone();
+            let now = block(move || s.disks()).await;
+            if of(&now) == of(&had) { continue; }
+            // Each is a folder of this computer's page, so it comes and goes like one.
+            let here = |all: &[DriveInfo]| all.iter().filter(|d| d.here).map(|d| d.name.clone()).collect::<std::collections::BTreeSet<_>>();
+            for name in here(&now).symmetric_difference(&here(&had)) {
+                let (s, n) = (self.clone(), name.clone());
+                let a = block(move || s.at(n.as_bytes()).and_then(|(v, p)| v.jail.stat(p)).ok()).await;
+                send(&mut tx, &Rsp::Changed { dir: vec![], name: name.clone().into_bytes(), now: a }).await?;
+            }
+            send(&mut tx, &Rsp::Drives(now.clone())).await?;
+            had = now;
+            continue;
+        } };
         let mut out: Vec<(Path, Vec<u8>)> = vec![];
         {
             let mut buf = [std::mem::MaybeUninit::uninit(); 16384];

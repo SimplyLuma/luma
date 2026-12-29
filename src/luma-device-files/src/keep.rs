@@ -233,9 +233,9 @@ impl Keep {
     /// Takes away what is too old or too much, and the log's lines about it.
     pub fn tidy(&self, root: &Path) {
         let p = root.join(KEPT);
-        let most = rfs::statvfs(&p).map_or(KEPT_MOST, |s| (s.f_blocks * s.f_frsize / 10).min(KEPT_MOST));
+        let (most, short) = rfs::statvfs(&p).map_or((KEPT_MOST, 0), |s| limits(s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize));
         let (mut all, now) = (size(&p), now());
-        let n = self.free(&p, |l, len, _| { let go = now.saturating_sub(l.at) > KEPT_DAYS || all > most; if go { all = all.saturating_sub(len); } go });
+        let n = self.free(&p, |l, len, freed| { let go = now.saturating_sub(l.at) > KEPT_DAYS || all > most || freed < short; if go { all = all.saturating_sub(len); } go });
         if n > 0 { log::info!("{n} earlier versions were old or too much: gone"); }
         self.shorten_log(&p, now);
     }
@@ -269,6 +269,10 @@ impl Keep {
         match r { Ok(f) => *log = f, Err(e) => log::warn!("the log stays as long as it is: {e}") }
     }
 }
+
+/// For a disk of this size with so much free: how much the versions may take, and how much they have to give back now.
+/// The last twentieth, or 5 GB, belongs to the person here: their own programs can't ask the versions to go.
+fn limits(size: u64, free: u64) -> (u64, u64) { ((size / 10).min(KEPT_MOST), (size / 20).min(5_000_000_000).saturating_sub(free)) }
 
 /// What a file really takes: one that shares its blocks or has holes counts as what the disk says.
 fn room_of(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
@@ -365,6 +369,8 @@ mod tests {
         assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 0);
         k.write(&Line { at: now(), what: "is".into(), ..Default::default() });
         assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 1, "written into the new log");
+        let gb = 1_000_000_000;
+        assert_eq!([(1000 * gb, 400 * gb), (1000 * gb, 2 * gb), (100 * gb, 50 * gb), (10 * gb, 0)].map(|(s, f)| limits(s, f)), [(20 * gb, 0), (20 * gb, 3 * gb), (10 * gb, 0), (gb, gb / 2)]);
         clear(&p).unwrap();
         assert!(size(&p) == 0 && p.join("log.jsonl").exists());
         std::fs::remove_dir_all(&root).unwrap();
