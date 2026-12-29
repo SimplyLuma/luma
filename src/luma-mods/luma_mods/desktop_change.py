@@ -32,6 +32,7 @@ ASK = "/run/luma-swap/ask"
 PICTURES = Path(__file__).parent / "pictures"
 # The Mod's name here, and the desktop's name for the controller.
 NAMES = {"kde-plasma": "kde"}
+SIGN_OUT = 15  # seconds; a sign-out that is asked about is over by then or was called off
 TRY_AGAIN = "You’re still in {here}, and nothing was closed."
 
 
@@ -171,12 +172,19 @@ class GalleryWindow(Gtk.ApplicationWindow):
             self.door.say(f"to {NAMES.get(name, name)} growing {APP_ID}")
         else:
             self.client.use(name, lambda _value, error: error is not None and self._failed(error.message))
+            # this window ends with the session. Still here: an app asked to stay, or the person called it off
+            GLib.timeout_add_seconds(SIGN_OUT, self._still_here, name)
 
-    def _failed(self, why: str = "") -> None:
+    def _still_here(self, name: str) -> bool:
+        if self.chosen == name:
+            self._failed("You’re still signed in.", "Nothing was closed. You can try again.")
+        return False
+
+    def _failed(self, why: str = "", then: str = "") -> None:
         title = next((item.title for item in self.view.items if item.name == self.chosen), "It")
         here = self.view.items[self.view.here].title
         self.chosen = ""
-        self.view.failed(f"{why or f'{title} didn’t start.'} {TRY_AGAIN.format(here=here)}")
+        self.view.failed(f"{why or f'{title} didn’t start.'} {then or TRY_AGAIN.format(here=here)}")
 
     def _heard(self, word: str, rest: str, fd: int | None) -> None:
         if word == "picture" and self.chosen:

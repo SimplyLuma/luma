@@ -25,6 +25,7 @@ PRAIRIE = "gnome"
 # luma-hold: desktops change under open apps. The Mod's name here, and the desktop's name there.
 HOLD = Path(os.environ.get("LUMA_HOLD_DESKTOPS", "/usr/share/luma/desktops"))
 HOLD_CONTROLLER = "/usr/libexec/luma-swap/swapd"
+HOLD_SEAT = Path("/run/luma-swap/seat")
 HELD = {"prairie": "prairie", "kde-plasma": "kde", "gnome": "gnome", "hyprland": "hyprland", "cosmic": "cosmic"}
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
@@ -130,6 +131,18 @@ def held_name(name: str) -> str:
     return held
 
 
+def held_seat() -> int | None:
+    """Whose session luma-hold looks after now."""
+    try:
+        for line in HOLD_SEAT.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, _tab, value = line.partition("\t")
+            if key == "uid" and value.isdecimal():
+                return int(value)
+    except OSError:
+        pass
+    return None
+
+
 def hold(uid: int, held: str) -> bool:
     return run("systemctl", "start", f"luma-hold-on@{uid}:{held}.service", check=False).returncode == 0
 
@@ -164,7 +177,7 @@ def end_session(uid: int) -> bool:
     manager ends Prairie and the shells gnome-session started (no prompt); any other session is ended by
     logind."""
     from . import builtin_engine as engine
-    if os.path.exists("/run/luma-swap/seat") and run(HOLD_CONTROLLER, "signout", check=False).returncode == 0:
+    if held_seat() == uid and run(HOLD_CONTROLLER, "signout", check=False).returncode == 0:
         return True
     try:
         user = pwd.getpwuid(uid).pw_name
