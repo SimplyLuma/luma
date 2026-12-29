@@ -18,6 +18,7 @@ BuildRequires:  python3-gobject-base
 BuildRequires:  desktop-file-utils
 BuildRequires:  python3-devel
 BuildRequires:  shared-mime-info
+BuildRequires:  systemd-rpm-macros
 Requires:       bubblewrap
 Requires:       gtk4
 Requires:       libadwaita
@@ -73,6 +74,13 @@ install -D -m 0644 data/org.projectluma.Relay.metainfo.xml \
   %{buildroot}%{_datadir}/metainfo/org.projectluma.Relay.metainfo.xml
 install -D -m 0644 data/org.projectluma.Relay.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Relay.svg
+install -D -m 0644 systemd/luma-windows-ready.service %{buildroot}%{_userunitdir}/luma-windows-ready.service
+install -D -m 0644 systemd/luma-windows-ready.path %{buildroot}%{_userunitdir}/luma-windows-ready.path
+install -D -m 0755 systemd/luma-windows-ready-downloads \
+  %{buildroot}%{_prefix}/lib/systemd/user-generators/luma-windows-ready-downloads
+install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../luma-windows-ready.path \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path
 install -D -m 0644 config/relay.conf %{buildroot}%{_sysconfdir}/luma/relay.conf
 install -D -m 0644 config/fex.json %{buildroot}%{_datadir}/luma-relay/backends/fex.json
 
@@ -102,6 +110,10 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_bindir}/luma-relay-settings
 %{_bindir}/luma-relay-session
 %{python3_sitelib}/luma_relay/
+%{_userunitdir}/luma-windows-ready.service
+%{_userunitdir}/luma-windows-ready.path
+%{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path
+%{_prefix}/lib/systemd/user-generators/luma-windows-ready-downloads
 %{_datadir}/applications/org.projectluma.Relay.desktop
 %{_datadir}/applications/org.projectluma.RelayInstaller.desktop
 %{_datadir}/mime/packages/luma-relay.xml

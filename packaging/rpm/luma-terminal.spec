@@ -25,6 +25,8 @@ BuildRequires:  xorg-x11-server-Xvfb
 # Vte-3.91.typelib, the GTK 4 VTE the terminal widget comes from.
 BuildRequires:  vte291-gtk4
 Requires:       python3
+# Programs for Windows are handed to luma-install.
+Recommends:     luma-application-installer
 Requires:       python3-gobject
 Requires:       gtk4
 Requires:       libadwaita
