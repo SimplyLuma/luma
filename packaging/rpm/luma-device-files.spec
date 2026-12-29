@@ -11,7 +11,7 @@ Summary:        Files of a person's other devices
 License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)
 URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
-# The crate with every dependency vendored against Cargo.lock, and luma-hop-net beside it.
+# scripts/packages/build-luma-device-files-source.sh: the crate with every dependency vendored against Cargo.lock, and luma-hop-net beside it.
 Source0:        luma-device-files.tar.gz
 
 BuildRequires:  cargo >= 1.85

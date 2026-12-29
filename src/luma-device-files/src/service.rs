@@ -466,6 +466,7 @@ impl Session {
         self.drives.lock().unwrap().now.iter().map(|d| HashMap::from([
             ("id".into(), val(if d.here && !d.node.is_empty() { format!("/dev/{}", d.node) } else { d.id.clone() })), ("key".into(), val(d.id.as_str())), ("name".into(), val(d.name.as_str())), ("kind".into(), val(d.kind)),
             ("path".into(), val(d.at.as_str())), ("here".into(), val(d.here)), ("shared".into(), val(d.shared)), ("locked".into(), val(d.locked)), ("size".into(), val(d.size)),
+            ("free".into(), val(if d.at.is_empty() || d.off.is_some() { 0 } else { rustix::fs::statvfs(d.at.as_str()).map_or(0, |s| s.f_bavail * s.f_frsize) })),
             ("why".into(), val(match d.off { None => "", Some(Why::Gadget) => "gadget", Some(Why::Installer) => "installer", Some(Why::OtherSystem) => "other-system", Some(Why::Network) => "network", Some(Why::Disc) => "disc", Some(Why::Image) => "image" }))])).collect()
     }
 }
