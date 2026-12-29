@@ -8,7 +8,7 @@
 
 Name:           gnome-shell-extension-tiling-shell
 Version:        17.3
-Release:        1.luma.32%{?dist}
+Release:        1.luma.33%{?dist}
 Summary:        Advanced tiling window management for GNOME Shell
 License:        GPL-3.0-or-later
 URL:            https://github.com/domferr/tilingshell
@@ -196,7 +196,7 @@ echo "payload modes: $payload_entries entries, every dir 0755 and every file 064
 %{_datadir}/gnome-control-center/keybindings/50-luma-tiling.xml
 
 %changelog
-* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 17.3-@RELEASE@
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 17.3-1.luma.33
 - Hold Super while dragging a window over another one to swap the two, or
   press Super+Ctrl and an arrow
 
