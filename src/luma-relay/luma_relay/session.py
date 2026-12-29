@@ -40,7 +40,7 @@ def _create_notification_broker(
 
 def split_arguments(line: str) -> list[str]:
     """The arguments of a shortcut, split where Windows splits them."""
-    return [part.replace('"', "") for part in re.findall(r'(?:[^\s"]|"[^"]*"?)+', line)]
+    return [part.replace('"', "") for part in re.findall(r'(?:[^\s"]|"[^"]*"?)+', line.split("\0", 1)[0])]
 
 
 def _outside(root: Path, executable: str) -> Path:
