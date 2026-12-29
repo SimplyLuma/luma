@@ -1,0 +1,84 @@
+From 440a33e0b33128ff32d531e38c53c61d9fabcbfd Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 18:06:22 -0600
+Subject: [PATCH] Settings: removing a device from Sync asks whether it is lost
+ or stolen
+
+Then the old recovery words end at once: the new ones are on screen, count
+already, and the person is told to change the password too.
+---
+ shell/cc-luma-view-sync.c | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index c5dafae..e11239a 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -524,6 +524,7 @@ typedef struct {
+   int check[3];             /* 1-based positions to type back */
+   gboolean ticked, setup, finished, capture;
+   gboolean asked;           /* the new key: the person replaced it, no device was removed */
++  gboolean lost;            /* the new key: a lost device was removed, the old words are over */
+   gboolean approved;        /* joining: the other device approved; the answer here is missing */
+   gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
+   char *typed[3];
+@@ -536,6 +537,7 @@ typedef struct {
+ } Sheet;
+ 
+ static void sheet_draw (Sheet *s);
++static void change_password_clicked (GtkButton *b, Sheet *s);
+ 
+ static void
+ sheet_free (Sheet *s)
+@@ -883,6 +885,16 @@ draw_key (Sheet *s, gboolean phone)
+   gtk_box_append (GTK_BOX (tools), save);
+   gtk_box_append (GTK_BOX (tools), print);
+   gtk_box_append (GTK_BOX (s->card), tools);
++  if (fresh && s->lost)
++    {
++      GtkWidget *say = wrap (label (_("Change your Luma password too: it may be saved on the lost device."), "cs-note"));
++      GtkWidget *change = luma_text_button_new (_("Change password…"), "lock", "fill");
++      luma_text_button_set_small (GTK_BUTTON (change), TRUE);
++      gtk_widget_set_halign (change, GTK_ALIGN_START);
++      g_signal_connect (change, "clicked", G_CALLBACK (change_password_clicked), s);
++      gtk_box_append (GTK_BOX (s->card), say);
++      gtk_box_append (GTK_BOX (s->card), change);
++    }
+   GtkWidget *row = NULL;
+   if (show)
+     {
+@@ -2060,8 +2072,11 @@ remove_done (GObject *source, GAsyncResult *result, gpointer data)
+       g_variant_get (reply, "(^a&s)", &words);
+       if (words && words[0])
+         {
++          /* Lost or stolen: the old words are over already, and the password may be with the device. */
++          gboolean lost = g_object_get_data (G_OBJECT (root), "cs-removed-lost") != NULL;
+           Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
+-          s->coming = TRUE;
++          s->coming = !lost;
++          s->lost = lost;
+           s->words = g_strdupv ((char **) words);
+           sheet_present (s);
+         }
+@@ -2076,7 +2091,8 @@ remove_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *ro
+   const char *device = g_object_get_data (G_OBJECT (dialog), "cs-device");
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v || !device || !live (v)) return;
+-  sync_call ("RemoveDevice", g_variant_new ("(sb)", device, FALSE), "(as)", NULL, remove_done, g_object_ref (root));
++  g_object_set_data (G_OBJECT (root), "cs-removed-lost", GINT_TO_POINTER (checked));
++  sync_call ("RemoveDevice", g_variant_new ("(sb)", device, checked), "(as)", NULL, remove_done, g_object_ref (root));
+ }
+ 
+ static void
+@@ -2086,7 +2102,7 @@ remove_clicked (GtkButton *button, View *v)
+   g_autofree char *title = g_strdup_printf (_("Remove %s from Sync?"), name);
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+     _("It keeps what it has but won’t get anything new. Your other devices get new keys."), _("Remove"),
+-    g_object_get_data (G_OBJECT (button), "cs-icon"), NULL);
++    g_object_get_data (G_OBJECT (button), "cs-icon"), _("It’s lost or stolen: your recovery key changes now"));
+   g_object_set_data_full (G_OBJECT (dialog), "cs-device", g_strdup (g_object_get_data (G_OBJECT (button), "cs-device")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (remove_confirmed), v->root, 0);
+ }
+-- 
+2.54.0 (Apple Git-157)
+

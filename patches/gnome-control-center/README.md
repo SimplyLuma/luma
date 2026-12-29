@@ -742,3 +742,7 @@ another one is not "Up to date" before the code was compared here (GetState's
 `member` false, `join` "compare"); turning Sync on brings the same code back. A
 request nobody answered says so. The signed-out page has Sign In…. The join
 sheet was read after closing had freed it.
+
+`0203-settings-remove-a-lost-device.patch`: Remove… on the Sync page has "It's
+lost or stolen": the old recovery words end at once (`RemoveDevice`'s second
+argument), the new ones are shown and count already.
