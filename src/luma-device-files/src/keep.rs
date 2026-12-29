@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Nothing another device changes or deletes here is gone: the earlier file stays in a folder of its own on the same
+//! disk, by rename or hard link, so it costs no copying. A log says who did what, and `undo` puts it back. A device
+//! that changes very much very fast is stopped until the person here says go on: this is what ransomware looks like.
+//!
+//! Every step is written down before it is done, so a power cut leaves the file in its place or in the folder with its
+//! name, never nowhere.
+use crate::fault::point;
+use crate::jail::{self, KEPT};
+use crate::proto::{Attr, Kind};
+use luma_hop_net::PeerKey;
+use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{OsStr, OsString};
+use std::io::{BufRead, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// What a device made itself in the last hour is its own: an app's temporary files don't fill the folder.
+const FRESH: Duration = Duration::from_secs(3600);
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Line { pub at: u64, pub device: String, pub what: String, pub path: Vec<u8>, pub id: String }
+
+pub struct Keep {
+    dir: OwnedFd,
+    log: Mutex<std::fs::File>,
+    fresh: Mutex<HashMap<(u64, u64), (PeerKey, Instant)>>,
+    /// The empty file that held a name, and the file that has it now.
+    became: Mutex<VecDeque<((u64, u64), (u64, u64))>>,
+    recent: Mutex<HashMap<PeerKey, VecDeque<Instant>>>,
+    /// This many in a minute, then stop. 0: never.
+    brake: usize,
+    stopped: Mutex<HashMap<PeerKey, ()>>,
+}
+
+pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+
+/// Names a kept file so that it can be put back even without the log: `ms-random.name`.
+fn new_id(name: &[u8]) -> String {
+    let mut s = format!("{:x}-{:04x}.", now(), rand::random::<u16>());
+    for b in name {
+        if s.len() > 240 { break; }
+        if b.is_ascii_alphanumeric() || b"._-".contains(b) { s.push(*b as char) } else { s.push_str(&format!("%{b:02x}")) }
+    }
+    s
+}
+fn good_id(id: &str) -> bool { id.len() < 256 && !id.contains('/') && id.as_bytes().first().is_some_and(u8::is_ascii_hexdigit) }
+
+/// A copy that shares the blocks where the disk can; false when it can't and nothing was made.
+pub fn clone_to(from: &OwnedFd, dir: &OwnedFd, name: &str, mode: u16) -> Result<bool, Errno> {
+    let to = rfs::openat(dir, name, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, Mode::from_raw_mode(mode.into()))?;
+    if rfs::ioctl_ficlone(&to, from).is_ok() { return Ok(true); }
+    let _ = rfs::unlinkat(dir, name, AtFlags::empty());
+    Ok(false)
+}
+fn copy_to(from: &OwnedFd, dir: &OwnedFd, name: &str, mode: u16) -> Result<(), Errno> {
+    if clone_to(from, dir, name, mode)? { return Ok(()); }
+    let to = rfs::openat(dir, name, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, Mode::from_raw_mode(mode.into()))?;
+    let r = std::io::copy(&mut std::fs::File::from(from.try_clone().map_err(|_| Errno::IO)?), &mut std::fs::File::from(to.try_clone().map_err(|_| Errno::IO)?));
+    let r = r.map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO)).and_then(|_| rfs::fdatasync(&to));
+    if r.is_err() { let _ = rfs::unlinkat(dir, name, AtFlags::empty()); }
+    r
+}
+
+impl Keep {
+    pub fn new(root: &Path, brake: usize) -> std::io::Result<Keep> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let p = root.join(KEPT);
+        if !p.is_dir() { std::fs::DirBuilder::new().mode(0o700).create(&p)?; }
+        let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(p.join("log.jsonl"))?;
+        let mut k = Keep { dir: rfs::open(&p, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, log: Mutex::new(log),
+                  fresh: Default::default(), became: Default::default(), recent: Default::default(), brake, stopped: Default::default() };
+        k.lost_lines(&p)?;
+        Ok(k)
+    }
+
+    /// Kept files the log doesn't know (the power went): back into the log by the name they carry.
+    fn lost_lines(&mut self, p: &Path) -> std::io::Result<()> {
+        let known: std::collections::HashSet<String> = lines(p)?.into_iter().map(|l| l.id).collect();
+        for e in std::fs::read_dir(p)? {
+            let Ok(id) = e?.file_name().into_string() else { continue };
+            let Some((_, name)) = id.split_once('.').filter(|(a, _)| a.contains('-')) else { continue };
+            if known.contains(&id) || !good_id(&id) { continue; }
+            let (mut n, mut b) = (vec![], name.trim_end_matches(".undo").bytes());
+            while let Some(c) = b.next() { n.push(if c == b'%' { let h = [b.next().unwrap_or(b'0'), b.next().unwrap_or(b'0')]; u8::from_str_radix(std::str::from_utf8(&h).unwrap_or("5f"), 16).unwrap_or(b'_') } else { c }); }
+            log::warn!("kept file without a line in the log: {}", String::from_utf8_lossy(&n));
+            self.line("", "found", &n, &id);
+        }
+        Ok(())
+    }
+
+    pub fn became(&self, hold: (u64, u64), file: (u64, u64)) { let mut b = self.became.lock().unwrap(); if b.len() > 1024 { b.pop_front(); } b.push_back((hold, file)); }
+    pub fn now(&self, id: (u64, u64)) -> (u64, u64) { self.became.lock().unwrap().iter().rev().find(|(h, _)| *h == id).map_or(id, |(_, f)| *f) }
+    pub fn made(&self, peer: PeerKey, id: (u64, u64)) {
+        let mut f = self.fresh.lock().unwrap();
+        if f.len() > 4096 { f.retain(|_, (_, t)| t.elapsed() < FRESH); }
+        f.insert(id, (peer, Instant::now()));
+    }
+
+    fn brake(&self, peer: PeerKey) -> Result<(), Errno> {
+        if self.brake == 0 { return Ok(()); }
+        if self.stopped.lock().unwrap().contains_key(&peer) { return Err(Errno::PERM); }
+        let mut r = self.recent.lock().unwrap();
+        let q = r.entry(peer).or_default();
+        while q.front().is_some_and(|t| t.elapsed() > Duration::from_secs(60)) { q.pop_front(); }
+        if q.len() >= self.brake {
+            self.stopped.lock().unwrap().insert(peer, ());
+            log::warn!("{peer} changed {} files in a minute: stopped until somebody here says go on", q.len());
+            return Err(Errno::PERM);
+        }
+        q.push_back(Instant::now());
+        Ok(())
+    }
+
+    fn line(&self, device: &str, what: &str, path: &[u8], id: &str) {
+        let l = Line { at: now(), device: device.into(), what: what.into(), path: path.to_vec(), id: id.into() };
+        let mut l = serde_json::to_string(&l).expect("plain data");
+        l.push('\n');
+        let _ = self.log.lock().unwrap().write_all(l.as_bytes());
+    }
+
+    /// Whether the state `a` is worth keeping before `peer` changes it; counts it.
+    pub fn wants(&self, peer: PeerKey, a: &Attr) -> Result<bool, Errno> {
+        if a.kind == Kind::Dir || a.size == 0 || self.fresh.lock().unwrap().get(&a.id()).is_some_and(|(p, t)| *p == peer && t.elapsed() < FRESH) { return Ok(false); }
+        self.brake(peer)?;
+        Ok(true)
+    }
+
+    /// `name` goes away: it moves into the folder. False: nothing to keep, the caller deletes it.
+    pub fn removed(&self, peer: PeerKey, dir: &OwnedFd, name: &OsStr, path: &[u8]) -> Result<bool, Errno> {
+        let a = jail::stat_at(dir, name)?;
+        if !self.wants(peer, &a)? { return Ok(false); }
+        let id = new_id(name.as_bytes());
+        self.line(&peer.to_hex(), "remove", path, &id);
+        point("remove: written down");
+        match rfs::renameat(dir, name, &self.dir, id.as_str()) {
+            Err(Errno::XDEV) => { // another Btrfs subvolume
+                copy_to(&rfs::openat(dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?, &self.dir, &id, a.mode)?;
+                Ok(false)
+            }
+            r => r.map(|_| true),
+        }
+    }
+
+    /// Something else is about to take the place of `name`. True: the name is free already (a disk without hard links);
+    /// `restore` puts it back when that something never came.
+    pub fn replaced(&self, peer: PeerKey, dir: &OwnedFd, name: &OsStr, path: &[u8]) -> Result<bool, Errno> {
+        let a = match jail::stat_at(dir, name) { Err(Errno::NOENT) => return Ok(false), r => r? };
+        if !self.wants(peer, &a)? { return Ok(false); }
+        let id = new_id(name.as_bytes());
+        self.line(&peer.to_hex(), "replace", path, &id);
+        point("replace: written down");
+        match rfs::linkat(dir, name, &self.dir, id.as_str(), AtFlags::empty()) {
+            Err(Errno::XDEV | Errno::MLINK) => copy_to(&rfs::openat(dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?, &self.dir, &id, a.mode).map(|_| false),
+            Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS) => rfs::renameat(dir, name, &self.dir, id.as_str()).map(|_| true),
+            r => r.map(|_| false),
+        }
+    }
+
+    /// What `Undo` (save.rs) saved becomes the earlier version.
+    pub fn edited(&self, peer: PeerKey, saves: &OwnedFd, undo: &str, whole: bool, name: &OsStr, path: &[u8]) -> Result<(), Errno> {
+        let id = format!("{}{}", new_id(name.as_bytes()), if whole { "" } else { ".undo" });
+        self.line(&peer.to_hex(), "edit", path, &id);
+        rfs::renameat(saves, undo, &self.dir, id.as_str())
+    }
+
+    /// The newest earlier version of `path` goes back to its place, if that is empty.
+    pub fn restore(&self, root: &Path, dir: &OwnedFd, name: &OsStr, path: &[u8]) -> bool {
+        let Ok(all) = lines(&root.join(KEPT)) else { return false };
+        let Some(l) = all.iter().rev().find(|l| l.path == path && l.what == "replace" && good_id(&l.id)) else { return false };
+        rfs::renameat_with(&self.dir, l.id.as_str(), dir, name, rfs::RenameFlags::NOREPLACE).is_ok()
+    }
+
+    /// Frees at least `need` bytes, the oldest versions first. False: there was nothing left to free.
+    pub fn make_room(&self, root: &Path, need: u64) -> bool {
+        let p = root.join(KEPT);
+        let (mut freed, mut any) = (0, false);
+        for l in lines(&p).unwrap_or_default().iter().filter(|l| good_id(&l.id)) {
+            let f = p.join(&l.id);
+            let Ok(m) = f.symlink_metadata() else { continue };
+            if std::fs::remove_file(&f).is_ok() { any = true; freed += m.len(); }
+            if freed >= need { break; }
+        }
+        any
+    }
+}
+
+fn lines(kept: &Path) -> std::io::Result<Vec<Line>> {
+    let f = match std::fs::File::open(kept.join("log.jsonl")) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), r => r? };
+    Ok(std::io::BufReader::new(f).split(b'\n').map_while(|l| l.ok()).filter_map(|l| serde_json::from_slice(&l).ok()).collect())
+}
+
+/// Puts back everything `device` (or anyone) changed since `since` (ms), the newest first. How many.
+pub fn undo(root: &Path, since: u64, device: Option<&str>) -> std::io::Result<usize> {
+    let kept = root.join(KEPT);
+    let mut n = 0;
+    for l in lines(&kept)?.iter().rev().filter(|l| l.at >= since && device.is_none_or(|d| l.device == d)) {
+        if l.path.split(|b| *b == b'/').any(|p| !jail::good_name(p)) || !good_id(&l.id) { continue; }
+        let to = root.join(OsString::from_vec(l.path.clone()));
+        if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; }
+        let from = kept.join(&l.id);
+        if !from.exists() { continue; }
+        if l.id.ends_with(".undo") {
+            let f = std::fs::OpenOptions::new().read(true).write(true).open(&to)?;
+            crate::save::apply_undo(&std::fs::File::open(&from)?, &f)?;
+            std::fs::remove_file(from)?;
+        } else { std::fs::rename(from, to)?; }
+        n += 1;
+    }
+    Ok(n)
+}

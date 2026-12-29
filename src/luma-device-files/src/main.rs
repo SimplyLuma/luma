@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Proof: `serve` shows one folder to the account's devices. Who is in the account comes from
+//! Connect Sync's HopPeers answer (`--members FILE`, read again when it changes).
+mod fault;
+mod jail;
+mod keep;
+mod proto;
+mod save;
+mod server;
+
+use luma_hop_net::{Config, Identity, Node, PeerKey};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Members = Arc<Mutex<HashMap<PeerKey, serde_json::Value>>>;
+
+fn base64(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut acc, mut bits) = (vec![], 0u32, 0);
+    for c in s.bytes().filter(|c| *c != b'=') {
+        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|x| *x == match c { b'-' => b'+', b'_' => b'/', c => c })? as u32;
+        acc = acc << 6 | v; bits += 6;
+        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
+    }
+    Some(out)
+}
+
+fn read_members(file: &std::path::Path) -> Option<HashMap<PeerKey, serde_json::Value>> {
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    Some(list.into_iter().filter_map(|v| Some((PeerKey(base64(v["key"].as_str()?)?.try_into().ok()?), v))).collect())
+}
+
+fn members(file: PathBuf) -> Members {
+    let m: Members = Arc::new(Mutex::new(read_members(&file).unwrap_or_default()));
+    let out = m.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        // An answer that can't be read says nothing; the list stays.
+        if let Some(new) = read_members(&file) { *m.lock().unwrap() = new; }
+    });
+    out
+}
+
+/// Whatever goes wrong in this process, it can touch only the served folder.
+fn confine(root: &std::path::Path, also: &[&std::path::Path]) -> Result<bool, landlock::RulesetError> {
+    use landlock::*;
+    let abi = ABI::V5;
+    let mut r = Ruleset::default().handle_access(AccessFs::from_all(abi))?.create()?;
+    if let Ok(fd) = PathFd::new(root) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; }
+    for p in also { if let Ok(fd) = PathFd::new(p) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_read(abi)))?; } }
+    #[cfg(feature = "faults")]
+    if let Some(fd) = std::env::var("LUMA_FAULT").ok().and_then(|v| PathFd::new(v.split_once(':')?.1).ok()) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi)))?; }
+    Ok(r.restrict_self()?.ruleset != RulesetStatus::NotEnforced)
+}
+
+fn main() -> std::io::Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error")).init();
+    let args: Vec<String> = std::env::args().collect();
+    let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
+    let need = |n: &str| opt(n).unwrap_or_else(|| { eprintln!("needs {n}"); std::process::exit(2) });
+    let id = || Identity::load_or_create(&PathBuf::from(need("--key")));
+    let cfg = |port: u16| Config { port, reflector: opt("--reflector"), port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
+    match args.get(1).map(String::as_str) {
+        Some("key") => { use std::io::Write; writeln!(std::io::stdout(), "{}", id()?.public().to_hex()) }
+        Some("undo") => {
+            let since = opt("--minutes").and_then(|m| m.parse::<u64>().ok()).map_or(0, |m| keep::now() - m * 60_000);
+            println!("{} files put back", keep::undo(&PathBuf::from(need("--root")), since, opt("--device").as_deref())?);
+            Ok(())
+        }
+        Some("serve") => {
+            let (id, root, file) = (id()?, PathBuf::from(need("--root")), PathBuf::from(need("--members")));
+            let m = members(file.clone());
+            let ok: server::Allowed = Arc::new(move |k| m.lock().unwrap().contains_key(k));
+            let s = server::Server::new(need("--name"), ok.clone());
+            let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
+            s.add(save::Volume::new(&root, String::new(), brake)?);
+            // The threads of the runtime are made after this and inherit it.
+            match confine(&root, &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
+                Ok(true) => log::info!("confined to {}", root.display()), r => log::warn!("NOT confined: {r:?}") }
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+            rt.block_on(async move {
+                let node = Node::bind(id, ok, cfg(need("--port").parse().unwrap())).await?;
+                log::info!("serving {} on udp {}", root.display(), node.local().port);
+                s.run(node).await;
+                Ok(())
+            })
+        }
+        _ => { eprintln!("luma-device-files key|serve|undo"); std::process::exit(2) }
+    }
+}

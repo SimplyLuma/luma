@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The device that has the files.
+use crate::jail;
+use crate::fault::point;
+use crate::save::*;
+use crate::proto::*;
+use bytes::Bytes;
+use luma_hop_net::quinn::{RecvStream, SendStream};
+use luma_hop_net::{Conn, Node, PeerKey};
+use rustix::fs::{self as rfs, AtFlags, Mode, OFlags, RenameFlags, Timespec, Timestamps};
+use rustix::io::Errno;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const OPEN_FILES: usize = 256;
+const ANSWERS: usize = 4096;
+/// So much may lie between two moments at which a big save is known to be on the disk.
+const CHECKPOINT: u64 = 16 << 20;
+
+/// Who may use the files right now; asked for every request, so taking a device back ends it at once.
+pub type Allowed = Arc<dyn Fn(&PeerKey) -> bool + Send + Sync>;
+
+pub struct Server {
+    /// The disks. With one that has no name its folder is the device's folder; otherwise each is a folder there.
+    vols: std::sync::RwLock<Vec<Arc<Volume>>>,
+    name: String,
+    allowed: Allowed,
+    /// Files being read, so that one replaced meanwhile is read to its end as on a local disk.
+    files: Mutex<VecDeque<((u64, u64), Arc<File>)>>,
+    answers: Mutex<VecDeque<((PeerKey, u64), Rsp)>>,
+    saves: Mutex<HashMap<(PeerKey, u64), Arc<tokio::sync::Mutex<Save>>>>,
+    runs: Mutex<HashMap<PeerKey, u64>>,
+    /// Names of disks that were here.
+    known: Mutex<std::collections::HashSet<String>>,
+}
+
+type Watch = Arc<Mutex<Option<(OwnedFd, HashMap<i32, Path>)>>>;
+
+fn eno(e: Errno) -> i32 { e.raw_os_error() }
+async fn block<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T { tokio::task::spawn_blocking(f).await.expect("no panics") }
+
+impl Server {
+    pub fn new(name: String, allowed: Allowed) -> Arc<Server> {
+        Arc::new(Server { vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default() })
+    }
+    /// A disk is there. What was under way on it goes on.
+    pub fn add(&self, v: Volume) {
+        let v = Arc::new(v);
+        for s in v.recover() { self.saves.lock().unwrap().insert((s.peer, s.id), Arc::new(tokio::sync::Mutex::new(s))); }
+        self.vols.write().unwrap().push(v);
+    }
+    /// A disk was pulled out. Its saves stay as they are on it, with their notes.
+    pub fn remove(&self, name: &str) {
+        let mut v = self.vols.write().unwrap();
+        let Some(i) = v.iter().position(|v| v.name == name) else { return };
+        let v = v.remove(i);
+        v.away.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.known.lock().unwrap().insert(name.to_string());
+        let dev = v.jail.stat(b"").map(|a| a.dev).ok();
+        self.files.lock().unwrap().retain(|((d, _), _)| Some(*d) != dev);
+        self.saves.lock().unwrap().retain(|_, s| s.try_lock().map_or(true, |s| !Arc::ptr_eq(&s.vol, &v)));
+    }
+    /// The disks there are now, by the list that says it (`--drives FILE`: [{"name", "path"}]).
+    pub fn drives(&self, now: &[(String, std::path::PathBuf)], brake: usize) {
+        let have: Vec<String> = self.vols.read().unwrap().iter().map(|v| v.name.clone()).collect();
+        for h in &have { if !now.iter().any(|(n, _)| n == h) { log::info!("{h} is gone"); self.remove(h); } }
+        for (n, p) in now {
+            if have.contains(n) || n.is_empty() || n.contains('/') { continue; }
+            match Volume::new(p, n.clone(), brake) { Ok(v) => { log::info!("{n} is here"); self.add(v); } Err(e) => log::warn!("{n} can't be used: {e}") }
+        }
+    }
+    fn at<'a>(&self, path: &'a [u8]) -> Result<(Arc<Volume>, &'a [u8]), Errno> {
+        let v = self.vols.read().unwrap();
+        if let [one] = &v[..] { if one.name.is_empty() { return Ok((one.clone(), path)); } }
+        let (first, rest) = match path.iter().position(|b| *b == b'/') { Some(i) => (&path[..i], &path[i + 1..]), None => (path, &b""[..]) };
+        let v = v.iter().find(|v| v.name.as_bytes() == first).cloned();
+        // Not plugged in is not the same as never heard of: whoever saves there waits.
+        let v = v.ok_or_else(|| if std::str::from_utf8(first).is_ok_and(|f| self.known.lock().unwrap().contains(f)) { Errno::NODEV } else { Errno::NOENT })?;
+        if v.away.load(std::sync::atomic::Ordering::Relaxed) { return Err(Errno::NODEV); }
+        Ok((v, rest))
+    }
+
+    pub async fn run(self: Arc<Self>, node: Node) {
+        let s = self.clone();
+        tokio::spawn(async move { loop { tokio::time::sleep(Duration::from_secs(10)).await; s.sweep().await; } });
+        let s = self.clone(); // a power cut costs a second at most
+        tokio::spawn(async move { loop { tokio::time::sleep(Duration::from_secs(1)).await; let v = s.vols.read().unwrap().clone(); block(move || v.iter().for_each(|v| v.sync())).await; } });
+        while let Some(conn) = node.accept().await {
+            log::info!("{} connected ({:?})", conn.peer, conn.route().map(|r| r.label));
+            tokio::spawn(self.clone().connection(conn));
+        }
+    }
+
+    async fn sweep(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let all: Vec<_> = self.saves.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
+        for (k, s) in all {
+            let ok = (self.allowed)(&k.0);
+            let Ok(mut s) = s.try_lock_owned() else { continue };
+            if ok && s.streams.load(Relaxed) > 0 { continue; }
+            let t = s.seen.elapsed();
+            if !ok || t > PART_WAITS || !s.waiting() && !s.edits() && t > HOLD_WAITS { self.saves.lock().unwrap().remove(&k); block(move || s.drop_all()).await; }
+            else if s.holds() && t > HOLD_WAITS || s.edits() && t > EDIT_WAITS { block(move || s.let_go()).await; }
+        }
+    }
+    /// Saves of `peer` that nobody will go on with.
+    async fn forget(&self, peer: PeerKey, which: impl Fn(&Save) -> bool) {
+        let all: Vec<_> = self.saves.lock().unwrap().iter().filter(|(k, _)| k.0 == peer).map(|(k, v)| (*k, v.clone())).collect();
+        for (k, s) in all {
+            let mut s = s.lock_owned().await;
+            if which(&s) { self.saves.lock().unwrap().remove(&k); block(move || s.drop_all()).await; }
+        }
+    }
+
+    async fn connection(self: Arc<Self>, conn: Conn) {
+        let watch: Watch = Default::default();
+        let guard = { // taken back while it is connected
+            let (s, c) = (self.clone(), conn.clone());
+            tokio::spawn(async move {
+                let mut n = 0;
+                while (s.allowed)(&c.peer) {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    n += 1;
+                    if n % 8 == 0 && log::log_enabled!(log::Level::Trace) { let p = c.conn.stats().path; log::trace!("rtt {:?} window {} sent {} lost {} setbacks {} mtu {}", p.rtt, p.cwnd, p.sent_packets, p.lost_packets, p.congestion_events, p.current_mtu); }
+                }
+                log::info!("{} is no longer allowed: closed", c.peer);
+                c.conn.close(1u32.into(), b"not allowed");
+            })
+        };
+        while let Ok((tx, rx)) = conn.conn.accept_bi().await {
+            let (s, peer, watch) = (self.clone(), conn.peer, watch.clone());
+            tokio::spawn(async move { if let Err(e) = s.stream(peer, tx, rx, watch).await { log::debug!("{peer}: {e}"); } });
+        }
+        guard.abort();
+        log::info!("{} disconnected", conn.peer);
+    }
+
+    async fn stream(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, mut rx: RecvStream, watch: Watch) -> io::Result<()> {
+        let Some(req) = recv::<Req>(&mut rx).await? else { return Ok(()) };
+        if !(self.allowed)(&peer) { return send(&mut tx, &Rsp::Err(libc::EACCES)).await; }
+        match req {
+            Req::Read { path, dev, ino, save, off, len } => self.read(peer, tx, path, (dev, ino), save, off, len).await,
+            Req::Hello { run, open, .. } => {
+                self.runs.lock().unwrap().insert(peer, run);
+                self.forget(peer, |s| s.run != run || !open.contains(&s.id)).await;
+                send(&mut tx, &Rsp::Hello { v: VERSION, name: self.name.clone() }).await
+            }
+            Req::Write { .. } => self.write(peer, tx, rx, req).await,
+            Req::List { path } => self.list(tx, path, watch).await,
+            Req::Events => events(tx, watch).await,
+            other => {
+                let s = self.clone();
+                let r = block(move || s.simple(peer, other)).await.unwrap_or_else(|e| Rsp::Err(eno(e)));
+                send(&mut tx, &r).await
+            }
+        }
+    }
+
+    fn simple(&self, peer: PeerKey, req: Req) -> Result<Rsp, Errno> {
+        Ok(match req {
+            Req::Stat { path } if path.is_empty() => Rsp::Attr(Attr { kind: Kind::Dir, mode: 0o700, size: 0, blocks: 0, mtime: (0, 0), dev: 0, ino: 1 }),
+            Req::Stat { path } => { let (v, p) = self.at(&path)?; Rsp::Attr(v.jail.stat(p)?) }
+            Req::Readlink { path } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                Rsp::Link(jail::link(v.root.as_os_str().as_bytes(), path, rfs::readlinkat(d, n, vec![])?.as_bytes()).ok_or(Errno::ACCESS)?)
+            }
+            Req::Space { path } => {
+                let (v, _) = self.at(&path)?;
+                let s = rfs::fstatvfs(v.jail.dir(b"")?)?;
+                Rsp::Space { size: s.f_blocks * s.f_frsize, free: s.f_bavail * s.f_frsize, files: s.f_files, files_free: s.f_ffree }
+            }
+            Req::Change { id, again, was, change } => {
+                if let Some((_, r)) = self.answers.lock().unwrap().iter().find(|(k, _)| *k == (peer, id)) { return Ok(r.clone()); }
+                point("change: asked");
+                let had = if again { self.happened(peer, was, &change) } else { None };
+                let on = match &change { Change::Rename { from: p, .. } | Change::Mkdir { path: p, .. } | Change::Symlink { path: p, .. } | Change::Remove { path: p, .. } | Change::Set { path: p, .. } | Change::Create { path: p, .. } => self.at(p).ok().map(|(v, _)| v) };
+                let r = had.unwrap_or_else(|| self.change(peer, change).unwrap_or_else(|e| Rsp::Err(if matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO) && on.is_some_and(|v| v.gone_soon()) { libc::ENODEV } else { eno(e) })));
+                if matches!(r, Rsp::Err(libc::ENODEV)) { return Ok(r); } // it is asked again when the disk is back
+                point("change: done");
+                let mut a = self.answers.lock().unwrap();
+                if a.len() >= ANSWERS { a.pop_front(); }
+                a.push_back(((peer, id), r.clone()));
+                r
+            }
+            _ => return Err(Errno::INVAL),
+        })
+    }
+
+    /// Asked again after this service was started anew: did the change happen before? What is there says so.
+    fn happened(&self, peer: PeerKey, was: Option<(u64, u64)>, c: &Change) -> Option<Rsp> {
+        let look = |p: &Path| -> Option<Attr> { let (v, p) = self.at(p).ok()?; v.jail.stat(p).ok() };
+        match c {
+            Change::Mkdir { path, .. } => look(path).filter(|a| a.kind == Kind::Dir).map(Rsp::Attr),
+            Change::Symlink { path, .. } => look(path).filter(|a| a.kind == Kind::Link).map(Rsp::Attr),
+            Change::Rename { from, to, .. } if look(from).is_none_or(|a| was.is_some_and(|w| w != a.id())) => look(to).filter(|a| was == Some(a.id())).map(Rsp::Attr),
+            // The app knows only the empty file it made; a save that finished without an answer took its place.
+            Change::Remove { path, .. } if look(path).is_none_or(|a| was.is_some_and(|w| w != a.id() && self.at(path).map_or(true, |(v, _)| v.keep.now(w) != a.id()))) => Some(Rsp::Ok),
+            Change::Create { path, save, .. } if self.saves.lock().unwrap().contains_key(&(peer, *save)) => look(path).map(Rsp::Attr),
+            _ => None,
+        }
+    }
+
+    fn change(&self, peer: PeerKey, c: Change) -> Result<Rsp, Errno> {
+        use std::sync::atomic::Ordering::Relaxed;
+        Ok(match c {
+            Change::Mkdir { path, mode } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                rfs::mkdirat(&d, n, Mode::from_raw_mode((mode & 0o777).into()))?;
+                v.dirty.store(true, Relaxed);
+                Rsp::Attr(jail::stat_at(&d, n)?)
+            }
+            Change::Symlink { path, target } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                rfs::symlinkat(OsStr::from_bytes(&target), &d, n)?;
+                v.dirty.store(true, Relaxed);
+                Rsp::Attr(jail::stat_at(&d, n)?)
+            }
+            Change::Rename { from, to, keep } => {
+                let ((v, from), (w, to)) = (self.at(&from)?, self.at(&to)?);
+                if !Arc::ptr_eq(&v, &w) { return Err(Errno::XDEV); }
+                let ((fd, f), (td, t)) = (v.jail.split(from)?, v.jail.split(to)?);
+                let a = jail::stat_at(&fd, f)?;
+                if keep { rfs::renameat_with(&fd, f, &td, t, RenameFlags::NOREPLACE)?; }
+                else {
+                    let free = jail::stat_at(&td, t).is_ok_and(|b| b.id() != a.id()) && v.keep.replaced(peer, &td, t, to)?;
+                    point("rename: old one kept");
+                    if let Err(e) = rfs::renameat(&fd, f, &td, t) { if free { v.keep.restore(&v.root, &td, t, to); } return Err(e); }
+                }
+                rfs::fsync(&td)?; // how most apps save: "done" is said once it survives a power cut
+                v.dirty.store(true, Relaxed);
+                Rsp::Attr(jail::stat_at(&td, t)?)
+            }
+            Change::Remove { path, dir } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                let mine: Vec<_> = self.saves.lock().unwrap().iter().filter(|(k, _)| k.0 == peer).map(|(_, s)| s.clone()).collect();
+                for s in mine { let mut s = s.blocking_lock(); if Arc::ptr_eq(&s.vol, &v) && s.path == path && !dir { s.deleted(); } }
+                if dir { rfs::unlinkat(&d, n, AtFlags::REMOVEDIR)?; }
+                else if !v.keep.removed(peer, &d, n, path)? { rfs::unlinkat(&d, n, AtFlags::empty())?; }
+                v.dirty.store(true, Relaxed);
+                Rsp::Ok
+            }
+            Change::Create { path, mode, excl, save } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                let new = jail::stat_at(&d, n).is_err();
+                if new { v.create(&d, n, mode)?; } else if excl { return Err(Errno::EXIST); }
+                let a = jail::stat_at(&d, n)?;
+                if new { v.keep.made(peer, a.id()); }
+                point("create: name held");
+                if new || a.size == 0 {
+                    let run = self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0);
+                    match Save::begin(&v, peer, run, save, &path.to_vec(), true, None, new.then_some(a), 0) {
+                        Ok(s) => { self.saves.lock().unwrap().insert((peer, save), Arc::new(tokio::sync::Mutex::new(s))); }
+                        Err(e) => { if new { let _ = rfs::unlinkat(&d, n, AtFlags::empty()); } return Err(e); }
+                    }
+                }
+                Rsp::Attr(a)
+            }
+            Change::Set { path, mode, size, mtime } => {
+                let (v, path) = self.at(&path)?;
+                let (d, n) = v.jail.split(path)?;
+                let a = jail::stat_at(&d, n)?;
+                if a.kind == Kind::Link { return Ok(Rsp::Attr(a)); }
+                if let Some(m) = mode { match rfs::chmodat(&d, n, Mode::from_raw_mode((m & 0o777).into()), AtFlags::empty()) { Ok(()) | Err(Errno::PERM) => {} Err(e) => return Err(e) } } // FAT has none
+                if let Some(s) = size {
+                    // The same way as any other edit in place, in one go.
+                    let mut e = Save::begin(&v, peer, 0, rand::random(), &path.to_vec(), false, None, None, 0)?;
+                    for (seq, what) in [(1, What::Size(s)), (2, What::Finish { sync: false })] { if let Rsp::Err(e) = e.apply(Op { seq, what }, &[]) { return Err(Errno::from_raw_os_error(e)); } }
+                    e.drop_all();
+                }
+                if let Some((s, ns)) = mtime {
+                    let t = Timespec { tv_sec: s, tv_nsec: ns.min(999_999_999) as _ };
+                    rfs::utimensat(&d, n, &Timestamps { last_access: Timespec { tv_sec: 0, tv_nsec: rfs::UTIME_OMIT as _ }, last_modification: t }, AtFlags::SYMLINK_NOFOLLOW)?;
+                }
+                v.dirty.store(true, Relaxed);
+                Rsp::Attr(jail::stat_at(&d, n)?)
+            }
+        })
+    }
+
+    async fn list(self: Arc<Self>, mut tx: SendStream, path: Path, watch: Watch) -> io::Result<()> {
+        let (out, mut batches) = tokio::sync::mpsc::channel::<Rsp>(4);
+        let s = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let run = || -> Result<(), Errno> {
+                if path.is_empty() && !s.vols.read().unwrap().first().is_some_and(|v| v.name.is_empty()) {
+                    let all = s.vols.read().unwrap().iter().filter_map(|v| Some(Entry { name: v.name.clone().into(), attr: v.jail.stat(b"").ok()? })).collect::<Vec<_>>();
+                    if !all.is_empty() { let _ = out.blocking_send(Rsp::Entries(all)); }
+                    let _ = out.blocking_send(Rsp::Entries(vec![]));
+                    return Ok(());
+                }
+                let (v, rest) = s.at(&path)?;
+                let dir = v.jail.dir(rest)?;
+                if let Some((ino, map)) = watch.lock().unwrap().as_mut() { // before reading, so nothing falls between
+                    use rfs::inotify::WatchFlags as W;
+                    let link = format!("/proc/self/fd/{}", dir.as_raw_fd());
+                    if map.len() < 1024 {
+                        if let Ok(w) = rfs::inotify::add_watch(&*ino, link.as_str(), W::CREATE | W::DELETE | W::MOVE | W::CLOSE_WRITE | W::ATTRIB | W::ONLYDIR) { map.insert(w, path.clone()); }
+                    }
+                }
+                let (mut batch, mut size) = (Vec::with_capacity(512), 0);
+                for e in rfs::Dir::read_from(&dir)? {
+                    let e = e?;
+                    let name = e.file_name().to_bytes();
+                    if !jail::good_name(name) || jail::closed(&if rest.is_empty() { name.to_vec() } else { [rest, b"/", name].concat() }) { continue; }
+                    let Ok(attr) = jail::stat_at(&dir, OsStr::from_bytes(name)) else { continue };
+                    size += name.len() + 64;
+                    batch.push(Entry { name: name.to_vec(), attr });
+                    if size > MAX_FRAME / 2 {
+                        size = 0;
+                        if out.blocking_send(Rsp::Entries(std::mem::take(&mut batch))).is_err() { return Ok(()); }
+                    }
+                }
+                if !batch.is_empty() { let _ = out.blocking_send(Rsp::Entries(batch)); }
+                let _ = out.blocking_send(Rsp::Entries(vec![]));
+                Ok(())
+            };
+            if let Err(e) = run() { let _ = out.blocking_send(Rsp::Err(eno(e))); }
+        });
+        while let Some(b) = batches.recv().await { send(&mut tx, &b).await?; }
+        let _ = tx.finish();
+        Ok(())
+    }
+
+    fn file(&self, path: &[u8], id: (u64, u64)) -> Result<Arc<File>, Errno> {
+        let mut f = self.files.lock().unwrap();
+        if let Some(i) = f.iter().position(|(k, _)| *k == id) {
+            let e = f.remove(i).unwrap();
+            f.push_back(e.clone());
+            return Ok(e.1);
+        }
+        let (v, path) = self.at(path)?;
+        let fd = v.jail.open(path, OFlags::RDONLY)?;
+        let a = jail::stat_fd(&fd)?;
+        if a.kind != Kind::File { return Err(Errno::ISDIR); }
+        if (a.dev, a.ino) != id { return Err(Errno::STALE); }
+        let file = Arc::new(File::from(fd));
+        if f.len() >= OPEN_FILES { f.pop_front(); }
+        f.push_back((id, file.clone()));
+        Ok(file)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn read(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, path: Path, id: (u64, u64), save: Option<u64>, mut off: u64, len: u64) -> io::Result<()> {
+        let saved = save.and_then(|n| self.saves.lock().unwrap().get(&(peer, n)).cloned());
+        let file = match saved {
+            Some(s) => Ok(s.lock().await.file.clone()),
+            None => { let s = self.clone(); block(move || s.file(&path, id)).await }
+        };
+        let file = match file { Ok(f) => f, Err(e) => return send(&mut tx, &Rsp::Err(eno(e))).await };
+        let f = file.clone();
+        let a = match block(move || jail::stat_fd(f.as_fd())).await { Ok(a) => a, Err(e) => return send(&mut tx, &Rsp::Err(eno(e))).await };
+        send(&mut tx, &Rsp::Attr(a)).await?;
+        let end = off.saturating_add(len);
+        let piece = |off: u64| {
+            let (f, n) = (file.clone(), (end - off).min(CHUNK as u64) as usize);
+            tokio::task::spawn_blocking(move || {
+                let mut b = vec![0u8; n];
+                let mut got = 0;
+                while got < n {
+                    match f.read_at(&mut b[got..], off + got as u64) { Ok(0) => break, Ok(k) => got += k, Err(e) if e.kind() == io::ErrorKind::Interrupted => {}, Err(e) => return Err(e) }
+                }
+                b.truncate(got);
+                Ok(Bytes::from(b))
+            })
+        };
+        let mut next = piece(off);
+        while off < end {
+            let b = match next.await.expect("no panics") {
+                Ok(b) => b,
+                Err(e) => { log::warn!("reading: {e}"); let gone = self.vols.read().unwrap().iter().any(|v| v.jail.stat(b"").map_or(true, |a| a.dev == id.0) && v.gone()); let _ = tx.reset(if gone { 3u32 } else { 2 }.into()); return Ok(()); } // a failing disk: never short data that looks whole
+            };
+            if b.is_empty() { break; }
+            off += b.len() as u64;
+            next = piece(off);
+            tx.write_chunk(b).await.map_err(io::Error::other)?;
+        }
+        let _ = tx.finish();
+        Ok(())
+    }
+
+    async fn write(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, mut rx: RecvStream, req: Req) -> io::Result<()> {
+        let Req::Write { save: id, path, whole, base, from, fin } = req else { return Ok(()) };
+        let known = self.saves.lock().unwrap().get(&(peer, id)).cloned();
+        let save = match known {
+            Some(s) => { s.lock().await.resumed(fin); s }
+            None => {
+                let on = self.at(&path).ok().map(|(v, _)| v);
+                let (s, run) = (self.clone(), self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0));
+                match block(move || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from) }).await {
+                    Ok(s) => { let s = Arc::new(tokio::sync::Mutex::new(s)); self.saves.lock().unwrap().insert((peer, id), s.clone()); s }
+                    Err(e) => { let e = if matches!(e, Errno::IO | Errno::ROFS | Errno::NXIO) && on.is_some_and(|v| v.gone()) { libc::ENODEV } else { eno(e) }; return send(&mut tx, &Rsp::Err(e)).await; }
+                }
+            }
+        };
+        struct Here(Arc<std::sync::atomic::AtomicU32>);
+        impl Drop for Here { fn drop(&mut self) { self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed); } }
+        let (here, hello) = { let s = save.lock().await; s.streams.fetch_add(1, std::sync::atomic::Ordering::Relaxed); (Here(s.streams.clone()), s.done()) };
+        // Answers have their own task: a checkpoint reports while the next piece is still arriving.
+        let (out, mut answers) = tokio::sync::mpsc::channel::<Rsp>(64);
+        let _ = out.send(hello).await;
+        let answering = tokio::spawn(async move { while let Some(a) = answers.recv().await { if send(&mut tx, &a).await.is_err() { return; } } let _ = tx.finish(); });
+        let busy = Arc::new(tokio::sync::Mutex::new(()));
+        // After a cut the device may have sent all it can hold, and waits to hear that it is safe: nothing else would say so.
+        tokio::spawn(checkpoints(save.clone(), busy.clone(), out.clone(), 1));
+        while let Some(op) = recv::<Op>(&mut rx).await? {
+            let data = match op.what {
+                What::Data { len, .. } if len as usize > CHUNK => return Err(bad("piece too long")),
+                What::Data { len, .. } => { let mut b = vec![0u8; len as usize]; rx.read_exact(&mut b).await.map_err(io::Error::other)?; b }
+                _ => vec![],
+            };
+            if !(self.allowed)(&peer) { return Err(bad("not allowed any more")); }
+            let mut s = save.clone().lock_owned().await;
+            let (r, due) = block(move || { let r = s.apply(op, &data); (r, s.unsynced >= CHECKPOINT) }).await;
+            if due { tokio::spawn(checkpoints(save.clone(), busy.clone(), out.clone(), CHECKPOINT)); }
+            point("answer");
+            if matches!(r, Rsp::Err(libc::ENODEV)) { self.saves.lock().unwrap().remove(&(peer, id)); let _ = out.send(r).await; drop(out); let _ = answering.await; return Ok(()); }
+            if out.send(r).await.is_err() { return Err(io::Error::other("cut")); }
+        }
+        // The device closed the file. What never got a `Finish` is dropped, the file there is as it was.
+        drop(here);
+        let _one = busy.lock().await;
+        let ended = self.saves.lock().unwrap().remove(&(peer, id));
+        if let Some(s) = ended { let mut s = s.lock_owned().await; block(move || s.drop_all()).await; }
+        drop(out);
+        let _ = answering.await;
+        Ok(())
+    }
+}
+
+/// Brings what has arrived onto the disk and says so, until less than `due` bytes are left. One at a time (`busy`).
+async fn checkpoints(save: Arc<tokio::sync::Mutex<Save>>, busy: Arc<tokio::sync::Mutex<()>>, out: tokio::sync::mpsc::Sender<Rsp>, mut due: u64) {
+    loop {
+        let Ok(one) = busy.clone().try_lock_owned() else { return };
+        loop {
+            let c = { let mut s = save.lock().await; if s.unsynced < due || s.err.is_some() { None } else { s.checkpoint() } };
+            let Some(c) = c else { break };
+            due = CHECKPOINT;
+            if !block(c).await { return; } // the next write finds out what is wrong
+            let d = save.lock().await.done();
+            if out.send(d).await.is_err() { return; }
+        }
+        drop(one);
+        // Something may have arrived while the others saw us busy.
+        if save.lock().await.unsynced < due { return; }
+    }
+}
+
+async fn events(mut tx: SendStream, watch: Watch) -> io::Result<()> {
+    use rfs::inotify;
+    let fd = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
+    // SAFETY: the descriptor is owned by `poll` and stays open for as long as it does.
+    let poll = unsafe { tokio::io::unix::AsyncFd::register(fd.try_clone()?)? };
+    *watch.lock().unwrap() = Some((fd, HashMap::new()));
+    send(&mut tx, &Rsp::Ok).await?;
+    loop {
+        let mut ready = tokio::select! { r = poll.readable() => r?, _ = tx.stopped() => break };
+        let mut out = vec![];
+        {
+            let mut buf = [std::mem::MaybeUninit::uninit(); 16384];
+            let mut r = inotify::Reader::new(poll.get_ref(), &mut buf);
+            let w = watch.lock().unwrap();
+            let map = &w.as_ref().unwrap().1;
+            while let Ok(e) = r.next() {
+                if let (Some(dir), Some(n)) = (map.get(&e.wd()), e.file_name()) {
+                    if jail::good_name(n.to_bytes()) { out.push(Rsp::Changed { dir: dir.clone(), name: n.to_bytes().to_vec() }); }
+                }
+                if out.len() > 4096 { break; }
+            }
+        }
+        ready.clear_ready();
+        out.dedup_by(|a, b| matches!((a, b), (Rsp::Changed { dir: d, name: n }, Rsp::Changed { dir: e, name: m }) if d == e && n == m));
+        for e in &out { send(&mut tx, e).await?; }
+    }
+    *watch.lock().unwrap() = None;
+    Ok(())
+}
