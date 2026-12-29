@@ -1,4 +1,4 @@
-"""How Windows programs look: Luma's typeface, smooth text, dark or light, the display's scale.
+"""How Windows programs look: smooth text, dark or light, the display's scale.
 
 Written into the program's own registry before each start, so a change in
 Settings is there the next time it opens.
@@ -8,13 +8,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .fonts import SUBSTITUTES
 from .prefix_registry import set_values
-
-#: Figtree is within 3 % of Tahoma's width, so labels keep their room.
-FONTS = ("MS Shell Dlg", "MS Shell Dlg 2", "Tahoma", "MS Sans Serif", "Microsoft Sans Serif", "Segoe UI",
-         "Segoe UI Variable", "MS UI Gothic")
-TYPEFACE = "Figtree"
-
 
 def _desktop() -> tuple[bool, float]:
     """(dark, scale of the primary display); light at 100 % when the desktop doesn't say."""
@@ -50,7 +45,7 @@ def apply(prefix: Path) -> None:
     try:
         _write(prefix / "user.reg", [
             (r"Control Panel\Desktop", {
-                "FontSmoothing": '"2"', "FontSmoothingType": "dword:00000002",
+                "FontSmoothing": '"2"', "FontSmoothingType": "dword:00000001",
                 "FontSmoothingGamma": "dword:00000578", "FontSmoothingOrientation": "dword:00000001",
                 "LogPixels": f"dword:{max(96, min(480, round(96 * scale))):08x}"}),
             (r"Software\Microsoft\Windows\CurrentVersion\ThemeManager", {"ThemeActive": '"1"'}),
@@ -59,7 +54,7 @@ def apply(prefix: Path) -> None:
         ])
         _write(prefix / "system.reg", [
             (r"Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
-             {name: f'"{TYPEFACE}"' for name in FONTS}),
+             {name: f'"{font}"' for name, font in SUBSTITUTES.items()}),
         ])
     except OSError:
         pass

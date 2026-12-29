@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, engine, icons, identify, open as opening, package, prefix_registry, registry, sandbox,
-                        session, shortcuts)
+from luma_relay import (base, engine, fonts, icons, identify, open as opening, package, prefix_registry, registry,
+                        sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
 
@@ -331,6 +331,37 @@ class Installed(Files):
         self.assertEqual(os.read(reader, 9), b"\n")
         os.close(reader); lock.close()
         session._claim(self.folder).close()
+
+
+class Fonts(Files):
+    def test_only_the_sizes_for_smoothing_change(self):
+        font = b"\0\1\0\0" + struct.pack(">HHHH", 1, 0, 0, 0) + struct.pack(">4sIII", b"gasp", 0, 28, 16) + \
+            struct.pack(">HH6H", 0, 3, 8, 2, 17, 1, 65535, 3) + b"glyphs"
+        smooth = fonts.smoothed(font)
+        self.assertEqual(struct.unpack_from(">HH6H", smooth, 28), (0, 3, 8, 3, 17, 3, 65535, 3))
+        self.assertEqual((smooth[:28], smooth[44:]), (font[:28], font[44:]))
+        self.assertIsNone(fonts.smoothed(smooth))
+        for length in range(len(font)):
+            fonts.smoothed(font[:length])
+
+    def test_a_program_sees_the_copies_and_nothing_else_changes(self):
+        wine, liberation = self.folder / "wine", self.folder / "fonts"
+        (liberation / "liberation-sans-fonts").mkdir(parents=True); wine.mkdir()
+        font = b"\0\1\0\0" + struct.pack(">HHHH", 1, 0, 0, 0) + struct.pack(">4sIII", b"gasp", 0, 28, 8) + \
+            struct.pack(">HHHH", 0, 1, 65535, 1)
+        for path in (wine / "tahoma.ttf", wine / "arial.ttf", wine / "marlett.ttf", wine / "sserife.fon",
+                     liberation / "liberation-sans-fonts/LiberationSans-Regular.ttf"):
+            path.write_bytes(font)
+        with mock.patch.object(fonts, "WINE_FONTS", wine), mock.patch.object(fonts, "LIBERATION", liberation), \
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.folder / "data")}):
+            words, again = fonts.mounts(), fonts.mounts()
+        self.assertEqual(words, again)
+        shown = dict(zip(words[2::3], words[1::3]))
+        self.assertEqual(shown[str(wine / "arial.ttf")], "/dev/null")
+        self.assertEqual(shown[str(wine / "sserife.fon")], "/dev/null")
+        self.assertNotIn(str(wine / "marlett.ttf"), shown)
+        self.assertEqual(Path(shown[str(wine / "tahoma.ttf")]).read_bytes()[-2:], b"\0\3")
+        self.assertEqual((wine / "tahoma.ttf").read_bytes(), font)
 
 
 class Base(Files):
