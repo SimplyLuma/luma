@@ -1589,3 +1589,8 @@ before it destroys the old ones, so the picture in memory stays on screen until
 the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
 (sizes per style, SVG, broken and transparent files, a 4K monitor that comes
 and goes with a colour check all the while, a file that changes).
+
+`0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
+The script of `--automation-script` is loaded before the start-up begins. It was
+loaded during it, and a start-up that was over first left the script waiting for
+`startup-complete` for ever (seen in half the runs of `wallpaper-size`).

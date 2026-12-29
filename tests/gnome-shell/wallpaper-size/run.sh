@@ -5,6 +5,9 @@
 # installed. SIZE_OUT: a directory for the log and size.txt. SIZE_OVERLAY: a
 # directory with js/ui loaded over the Shell's. SIZE_FILES: more pictures.
 # The exit status is the number of failed checks.
+# The pictures are read in bubblewrap (glycin), so the container needs
+# --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt label=disable
+# It replaces /run/dbus/system_bus_socket: never on a computer or in a VM.
 set -u
 SIZE_HARNESS=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SIZE_OUT=${SIZE_OUT:-$(mktemp -d)}
