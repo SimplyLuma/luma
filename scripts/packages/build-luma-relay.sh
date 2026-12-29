@@ -33,7 +33,8 @@ chmod 0755 "$work_dir"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir/config"
 cp -R "$repo_root/src/luma-relay/luma_relay" "$repo_root/src/luma-relay/tests" "$source_dir/"
 cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" \
-  "$repo_root/src/luma-relay/systemd" "$repo_root/src/luma-relay/fonts" "$source_dir/"
+  "$repo_root/src/luma-relay/systemd" "$repo_root/src/luma-relay/fonts" \
+  "$repo_root/src/luma-relay/windows" "$source_dir/"
 cp "$repo_root/tools/luma-port/mac/fonts/"{Figtree*.ttf,OFL.txt} "$source_dir/fonts/"
 cp "$repo_root/config/relay/relay.conf" "$source_dir/config/"
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/luma-relay.tar.gz" luma-relay
@@ -47,7 +48,7 @@ chmod -R a+rX "$rpmbuild_dir"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$FEDORA_RPM_BUILD_CONTAINER" '
     set -euo pipefail
-    dnf5 -y install desktop-file-utils rpm-build shared-mime-info systemd-rpm-macros python3-devel python3-fonttools \
+    dnf5 -y install desktop-file-utils rpm-build shared-mime-info systemd-rpm-macros python3-devel python3-fonttools mingw64-gcc \
       dbus-daemon xorg-x11-server-Xvfb python3-gobject-base \
       platform/*.rpm
     rpmbuild -ba --define "_topdir $PWD" SPECS/luma-relay.spec

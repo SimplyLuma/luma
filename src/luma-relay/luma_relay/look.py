@@ -46,6 +46,8 @@ def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
                 "FontSmoothing": '"2"', "FontSmoothingType": "dword:00000001",
                 "FontSmoothingGamma": "dword:00000578", "FontSmoothingOrientation": "dword:00000001",
                 "LogPixels": f"dword:{max(96, min(480, round(96 * scale))):08x}"}),
+            # A program that crashed is told about in our words, not by Wine's debugger.
+            (r"Software\Wine\WineDbg", {"ShowCrashDialog": "dword:00000000"}),
             # Wine's own Wayland windows have a title bar of Wine's, and it isn't ours.
             (r"Software\Wine\Drivers", {"Graphics": '"x11"'}),
             (r"Software\Microsoft\Windows\CurrentVersion\ThemeManager", {"ThemeActive": '"1"'}),

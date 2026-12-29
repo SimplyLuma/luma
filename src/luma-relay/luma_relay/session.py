@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -22,6 +23,9 @@ from .native_notifications import NotificationBroker
 from .registry import capsule_root, read_manifest
 from .sandbox import sandbox_command
 from .shortcuts import host_path
+
+
+START = Path("/usr/share/luma-relay/windows/luma-start.exe")
 
 
 def _create_notification_broker(
@@ -97,11 +101,22 @@ def _working_folder(root: Path, executable: str) -> str:
     return f"/relay/{program.parent.relative_to(root)}" if program else "/relay"
 
 
+def _in_windows(executable: str) -> str:
+    return "Z:" + executable.replace("/", "\\") if executable.startswith("/") else executable
+
+
+def ordinary_user(executable: str) -> list[str]:
+    """What goes before a program so that it doesn't run as an administrator (windows/luma-start.c)."""
+    if platform.machine() != "x86_64" or not executable.lower().endswith(".exe") or not START.is_file():
+        return []
+    return [str(START)]
+
+
 def _console_script(root: Path, executable: str, name: str) -> bool:
     """A batch file that runs the program and waits; its name needs no quoting on a command line."""
     if any(ord(character) < 32 or character in '"\\' for character in executable):
         return False
-    path = ("Z:" + executable.replace("/", "\\")).replace("%", "%%")
+    path = _in_windows(executable).replace("%", "%%")
     title = "".join(character for character in name if character.isalnum() or character in " .-_()+")
     (root / "run").mkdir(mode=0o700, exist_ok=True)
     (root / "run/console.cmd").write_text(
@@ -157,6 +172,9 @@ def run(app_id: str) -> int:
     # A program made for the command line gets a console window that stays
     # until the person has read it.
     program = '/usr/bin/wine "$@"'
+    before = ordinary_user(executable)
+    if before:
+        executable = _in_windows(executable)
     if manifest.get("console") and _console_script(root, executable, str(manifest["name"])):
         program = r"/usr/bin/wineconsole cmd.exe /c 'Z:\relay\run\console.cmd'"
     command = [
@@ -168,6 +186,7 @@ def run(app_id: str) -> int:
         f'{program}; status=$?; /usr/bin/wineserver -w; exit "$status"',
         "luma-relay-session",
         _working_folder(root, executable),
+        *before,
         executable,
         *split_arguments(str(manifest.get("arguments", ""))),
     ]
