@@ -59,6 +59,7 @@ APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
 # Calls on the offers thread (see Service.offers_pool).
 OFFER_METHODS = {"PublishGlideOffer", "WithdrawGlideOffer", "PublishHopOffer", "WithdrawHopOffer", "PublishNearbyOffer",
                  "WithdrawNearbyOffer", "PublishBorrowOffer", "WithdrawBorrowOffer"}
+BORROW_NAME = "org.projectluma.Borrow1"
 # luma-borrowd's own, and what else it reads (callers.is_borrowd).
 BORROW_METHODS = {"PublishBorrowOffer", "WithdrawBorrowOffer", "BorrowPeers"}
 BORROWD_READS = {"GetState", "ListDevices"}
@@ -438,7 +439,23 @@ class Service(OverviewMethods, RecordsMethods):
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
+        if name == "BorrowPeersChanged":
+            self.offers_pool.submit(self._wake_borrowd)
         return False
+
+    def _wake_borrowd(self) -> None:
+        """luma-borrowd runs only while somebody uses it (docs/borrow/README.md, "When it runs"). An offer of another
+        computer of the account says that somebody there wants to: then it has to answer here as well. It ends by
+        itself. Without the package, or while it runs, nothing happens."""
+        try:
+            bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+            names = self.connection.call_sync(*bus, "ListActivatableNames", None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+            if BORROW_NAME not in names or callers.name_owner(self.connection, BORROW_NAME) or self.sync is None or not self._peers(self.sync.borrow):
+                return
+            self.connection.call_sync(*bus, "StartServiceByName", GLib.Variant("(su)", (BORROW_NAME, 0)), GLib.VariantType("(u)"),
+                                      Gio.DBusCallFlags.NONE, 30000, None)
+        except (GLib.Error, SyncStateError, HubError) as error:
+            log.info("luma-borrowd was not started (%s)", error)
 
     # ------------------------------------------------------------ D-Bus
     def run(self) -> None:

@@ -87,5 +87,37 @@ class GateTests(unittest.TestCase):
             self.assertEqual(self.call(method, borrowd=True, refused="sandbox"), "refused", method)
 
 
+@unittest.skipUnless(Gio, "needs GLib")
+class WakeTests(unittest.TestCase):
+    """Service._wake_borrowd: started by another computer's offer, and by nothing else."""
+
+    def started(self, *, installed: bool = True, runs: bool = False, peers=("tv",)) -> bool:
+        from luma_connect_sync import service
+        s = service.Service.__new__(service.Service)
+        calls = []
+
+        def call(_name, _path, _interface, method, *_rest):
+            calls.append(method)
+            names = [service.BORROW_NAME] if installed else ["org.example.Other"]
+            return SimpleNamespace(unpack=lambda: (names,))
+        s.connection = SimpleNamespace(call_sync=call)
+        s.apps = [SimpleNamespace()]
+        fake = SimpleNamespace(borrow=SimpleNamespace(peers=lambda **_: self.asked.append(1) or list(peers)))
+        self.asked = []
+        with unittest.mock.patch.object(service.Service, "sync", fake, create=True), \
+                unittest.mock.patch.object(callers, "name_owner", return_value=":1.7" if runs else ""):
+            s._wake_borrowd()
+        return "StartServiceByName" in calls
+
+    def test_another_computers_offer_starts_it(self) -> None:
+        self.assertTrue(self.started())
+
+    def test_nothing_else_does(self) -> None:
+        self.assertFalse(self.started(peers=()))
+        for how in ({"installed": False}, {"runs": True}):
+            self.assertFalse(self.started(**how))
+            self.assertEqual(self.asked, [], "the Hub isn't asked for that")
+
+
 if __name__ == "__main__":
     unittest.main()
