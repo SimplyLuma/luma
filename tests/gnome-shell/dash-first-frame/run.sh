@@ -17,13 +17,15 @@ if [ ! -S /run/dbus/system_bus_socket ]; then
   python3 "$here/../monitor-hotplug/fakegdm.py" >"$DASH_OUT/fakegdm.log" 2>&1 &
   trap 'kill %1' EXIT
 fi
-apps=$(find /usr/share/applications -maxdepth 1 -name '*.desktop' -printf "'%f'\n" | sort)
+apps=$(grep -LE '^(NoDisplay|Hidden|Terminal)=true|^(Only|Not)ShowIn' /usr/share/applications/*.desktop | sed "s|.*/|'|; s|$|'|" | sort)
 some() { head -n "$1" <<<"$apps" | paste -sd, | sed 's/.*/[&]/'; }
 
 one() { # one NAME +WxH[+WxH..] SHELL-STATE-LINES FAVORITES
   local run; run=$(mktemp -d); mkdir -p "$run/home/.config/glib-2.0/settings" "$run/run"; chmod 700 "$run/run"
   printf '[org/project-luma/shell-state]\n%b\n[org/gnome/shell]\n%b\n[org/gnome/desktop/interface]\n%b\n' \
     "$3" "${4:+favorite-apps=$4}" "${5:-}" >"$run/home/.config/glib-2.0/settings/keyfile"
+  # What this user's last session had: no network, sound or battery, as a container.
+  mkdir -p "$run/home/.local/share/gnome-shell"; : >"$run/home/.local/share/gnome-shell/luma-status-slots"
   DASH_CASE=$1 HOME=$run/home XDG_RUNTIME_DIR=$run/run timeout 60 dbus-run-session -- \
     gnome-shell --headless --no-x11 ${2//+/ --virtual-monitor } --automation-script="$PROBE" >"$DASH_OUT/$1.log" 2>&1
   cat "$DASH_OUT/$1" 2>/dev/null || echo "$1: FAILED no answer"
