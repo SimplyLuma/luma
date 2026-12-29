@@ -54,9 +54,9 @@
       "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
       "version": "0.1.13",
       "pending": {
-        "reason": "Wording for one event, and an icon without a painted date; the installed app works unchanged; rebuild with its next release",
+        "reason": "Wording for one event, and an icon without a painted date, and it says when its things are only here; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "99e58ff85aefff3d23cec0a21d4951af038a478fbdb5f0654b9d4fcb6d267ef4"
+        "source_sha256": "aa8677f6f90e4050932cc448181766055387921be5b2116d06f1fdc5fdec1741"
       }
     },
     "org.projectluma.Camera": {
@@ -69,7 +69,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f2f0c0db678c97bd614032c3d2044aca431d3c6b76c0abfb3bfe9436ebf02889"
+        "source_sha256": "0a5a23581af2bc98429732f59f2f5e7754b5fe05afdfd4bbdfed0a9f8768e7b2"
       }
     },
     "org.projectluma.Charlie": {
@@ -90,7 +90,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "998a616ce939be7930bd6bfb32caaa166c290fd3ca73e27238550985bf0ab2f7"
+        "source_sha256": "007c4bd6cb7a842c4b4f445f264a83ed3fc5a50e7292cee5a34bb13b1fccaafd"
       }
     },
     "org.projectluma.Connect": {
@@ -101,9 +101,9 @@
       "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
       "version": "0.68.0",
       "pending": {
-        "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
+        "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1), and it asks once what should follow a person; the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "69f311cd3bbdd7cdbe88f2caffa78edff1c03795b40288e3829a8110eea95a3f"
+        "source_sha256": "b9612c9f046fcfa68c9267924b7a1a107a0171651f4d1230451764e82e22f0a3"
       }
     },
     "org.projectluma.Contacts": {
@@ -114,9 +114,9 @@
       "source_sha256": "48ee23c22c7274b18f51c684537465280411d87c650a621668ace7a00b651492",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, and it says when its things are only here; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b470420a99404d19ca91ceea534e903ef6ddeb497e444bb10d64c9abe56df38d"
+        "source_sha256": "ac91174e3ffcd1661d9ad15c923591856ec4ffd74b4cb4eb7c81200a8e57258a"
       }
     },
     "org.projectluma.Depot": {
@@ -157,7 +157,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "c73873b55df6682631b4f1f55646d2dc062e57c8961c4f160a61b334c6e55326"
+        "source_sha256": "ece89b852ba32bcf2d4eadaa540a49acd5bc5d6d3a66398baf4dfd190965f696"
       }
     },
     "org.projectluma.Mods": {
@@ -181,9 +181,9 @@
       "source_sha256": "f85a7dcef2654025887c7f4bf322c65136a4262e2e52df34a81bbb6d0b20525b",
       "version": "0.1.13",
       "pending": {
-        "reason": "Character codes, Esc and list keys while composing, and Ctrl+F; the installed app works as before without them; rebuild with its next release",
+        "reason": "Character codes, Esc and list keys while composing, and Ctrl+F, and it says when its things are only here; the installed app works as before without them; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "66355ec7c98d6daa9d259e503042e50bb522f2d723f262feef1287b60460351e"
+        "source_sha256": "181beaba20c8b03530e48ceedd6873bd74d8011d8a14d30931a807863a72ffd1"
       }
     },
     "org.projectluma.Phone": {
@@ -196,7 +196,7 @@
       "pending": {
         "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "adacb6dc0f2943fb6b12bb78ec1951013618070cae81562f348def150a5371ea"
+        "source_sha256": "2a82d0abd90d9b4b177df7534eb0f2948956143b1669a3437af38a814e08d6dc"
       }
     },
     "org.projectluma.Photos": {
@@ -207,9 +207,9 @@
       "source_sha256": "354e920916ca7e5e0c9d9e9c5eb2cd87da72d7eec1b489dd6cb2259b41d3644a",
       "version": "0.1.14",
       "pending": {
-        "reason": "Plays videos, with sound; the installed app works as before without it; rebuild with its next release",
+        "reason": "Plays videos, with sound, and it says when its things are only here; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "5b0d9bfefbcbaba2437be840696418b68872a344e87323498291083411a85248"
+        "source_sha256": "ec35a60ce979942400249d1d4ba251ea8c0bdd0eb523cbb360d53ce6010325a6"
       }
     },
     "org.projectluma.Tasks": {
@@ -222,7 +222,7 @@
       "pending": {
         "reason": "An empty list stays above the phone bar, and wording for one task; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f74ae01a3efb71d5e6b1312b298ce56d9368d3d5cfb9dcbb1cf7c2d2440b28d8"
+        "source_sha256": "02f8626348568c32cf4eafe77e1aa94923ddfeb41012d482490f8a5c3d9f427b"
       }
     },
     "org.projectluma.Tide": {
@@ -256,7 +256,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "601f7590489d0a606c93eae05a65f93d642b6ff4aa9748ff3571423e52efd2a7"
+        "source_sha256": "270d0fab180ae04cb6ad7cc4137e6c49cd885256a93b258775d9674fa2d5976b"
       }
     },
     "org.projectluma.Weather": {
@@ -269,7 +269,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "1195ea07c0f7fed1357ac0396bdaaadf5e6a15be093086213e5fbf758f7f4349"
+        "source_sha256": "38b172958465ae5c6e08422e0db1c40b1e1e1753d9de822dd96b46be9f4ab4bb"
       }
     }
   }
