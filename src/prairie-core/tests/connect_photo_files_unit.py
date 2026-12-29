@@ -407,7 +407,7 @@ class Words(unittest.TestCase):
     def test_every_state_has_plain_words(self):
         said = cpf.notice({"moving": [412, 2000]}, "computer")
         self.assertEqual(said, {"text": "Locking your photos: 412 of 2,000. You can keep using them."})
-        for shown in ({"full": 1}, {"server_full": True}, {"no_room": 2}, {"clock": 3}, {"incomplete": "older"}, {"to_send": 1}, {"to_get": 5},
+        for shown in ({"full": 1}, {"server_full": True}, {"no_room": 2}, {"clock": 3}, {"clock_off": True}, {"incomplete": "older"}, {"to_send": 1}, {"to_get": 5},
                       {"others": ["Kitchen"]}, {"others": ["Kitchen", "Phone", "Den"]}, {"too_big": 1}, {"trash": 30}, {"delete": 1},
                       {"waits": "off"}, {"waits": "not-member"}, {"question": "lock"}, {"question": "lock", "waits": "keys"},
                       {"question": "key"}):

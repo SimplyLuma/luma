@@ -153,6 +153,11 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
         return "\n".join(line for line in lines if line)
     except AccountChanged:
         return "photos: not synced (the Luma account on this device is changing; next pass)"
+    except FileError as error:
+        if error.code != "SignatureRequired":
+            raise
+        shown["clock_off"] = True               # a signature is good for minutes; this device's time is another
+        return "photos: not synced (this device's clock is wrong)"
     finally:
         if mine is not None:
             mine.close()
@@ -535,6 +540,8 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
         return {"text": f"Luma’s server has no room for photos right now. New ones stay on this {device} for now."}
     if number := shown.get("no_room"):
         return {"text": f"This {device} is almost full. {_count(number, 'photo isn’t', 'photos aren’t')} here yet."}
+    if shown.get("clock_off"):
+        return {"text": f"This {device}’s clock is wrong. Photos sync again when it’s right."}
     if shown.get("clock"):
         return {"text": f"This {device}’s clock is wrong. Deleted photos stay until it’s right."}
     if shown.get("incomplete") == "older":
