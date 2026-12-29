@@ -1463,6 +1463,7 @@ class Sync:
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
                 "device_name": self.hub.registration.name,
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
+                "photos_locked": bool(self.local.get("files:photos-files:sealed")),        # nothing readable of a photo is left on the Hub
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
                 **_whose(getattr(self, "owners", None)),
