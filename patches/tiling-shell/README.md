@@ -170,3 +170,23 @@ was larger than its tile was asked for the tile, refused, put back twice
 (`tile-corrected`, `tile-refused`) and left frozen by the Shell's size change
 animation, which waited for a size change that never came. Tested by
 `tests/tiling-shell/min-size/run.sh`.
+
+`0025-luma-super-swaps-two-windows.patch`: Super held while a window is dragged
+over another one swaps the two when it is let go. `components/lumaSwap/dragSwap.js`
+is one object for all monitors, connected to `grab-op-begin` before the tiling
+managers, because they clear a dragged window's tile at once. An event filter
+hears Super (Mutter's drag holds a grab; key bindings do not run meanwhile, so
+Search never opens), and once per picture while Super is held the front ordinary
+window under the pointer is looked up again: the zones close, it gets the
+outline of the selected zone, and a softer one shows where it will go. Super
+counts from a press during the drag, not when the drag began with it. A place is
+a tile, maximized, or a floating rectangle; each window takes the other's,
+across monitors too, with one glide (a fade with reduced motion). A window that
+can't take the size sits in the middle and still holds the whole place, so
+swapping again brings back every rectangle to the pixel. Both count as placed by
+the person for window memory. Escape puts the dragged window back. Super+Ctrl and
+an arrow swaps with the neighbour on that side; these four shortcuts are in a
+schema of their own (`org.projectluma.tiling.gschema.xml`), which the system can
+read, and `50-luma-tiling.xml` lists them in Settings. `swapModel.js` holds the
+rules without a Shell; `%check` runs `tests/tiling-shell/swap/model.mjs` on it.
+Real windows, keys and a pointer: `tests/tiling-shell/swap/run.sh`.

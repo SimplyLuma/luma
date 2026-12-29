@@ -118,6 +118,7 @@ pub struct Shared {
     pub tiles: bool,                     // the desktop before gave every window the size of a tile
     pub at: String,                      // the desktop in use, by its socket
     pub leaving: Option<(i32, Instant)>, // the gallery the change was asked in: it closes, so the next desktop never sees it
+    pub staying: Option<u64>,            // the gallery that goes on in the desktop before until the next one is on the screen
 }
 /// While the desktops change, the keyboard belongs to the app that had it: the controller reads the keys, that app gets them, and what the
 /// desktops say about the same keys counts for nobody. The border on both sides is a time of the kernel's clock, so no key is lost or doubled.
@@ -2348,6 +2349,13 @@ impl Client {
         let t = s.top.upgrade()?;
         let t = t.borrow();
         Some((s.focus_at?, format!("{}\t{}", word(&t, "set_app_id"), word(&t, "set_title"))))
+    }
+    /// Has this app a window with that name for itself?
+    pub fn is_app(&self, name: &str) -> bool {
+        self.live.values().any(|o| {
+            let b = o.borrow();
+            b.iface.name == "xdg_toplevel" && word(&b, "set_app_id") == name
+        })
     }
     /// The window with the keyboard closes with this change: the one before it has it from now on.
     pub fn take_over(&mut self, sh: &Shared) {

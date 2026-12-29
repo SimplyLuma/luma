@@ -188,10 +188,10 @@ class EveryOtherFormat(unittest.TestCase):
 
     def test_android_and_windows(self):
         apk = mock.Mock(package_format="apk", native_abis=(), display_name="Google ✓")
-        exe = mock.Mock(processor="x64", authenticode_present=True)
+        exe = mock.Mock(processor="x64", authenticode_present=True, publisher="", version="")
         modules = {"luma_android": mock.Mock(), "luma_android.apk": mock.Mock(
                        inspect_android_package=lambda *_a: apk, architecture_notice=lambda _a: "", processor_summary=lambda _a: ""),
-                   "luma_android.config": mock.Mock(), "luma_relay": mock.Mock(), "luma_relay.config": mock.Mock(),
+                   "luma_android.config": mock.Mock(), "luma_relay": mock.Mock(icons=mock.Mock(preview=lambda *_a: "picture")), "luma_relay.config": mock.Mock(),
                    "luma_relay.package": mock.Mock(inspect_windows_package=lambda *_a: exe, host_supports=lambda *_a, **_k: (True, "")),
                    "luma_installer.apk_metadata": mock.Mock(metadata_for_package=mock.Mock(side_effect=ValueError))}
         with mock.patch.dict("sys.modules", modules):
