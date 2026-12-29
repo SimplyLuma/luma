@@ -40,6 +40,7 @@ Patch2:         0002-arm64ec-fex-support.patch
 Patch3:         0003-ntdll-load-the-translator-before-the-first-translated-call.patch
 Patch4:         0004-ntdll-bounds-check-RtlIsEcCode.patch
 Patch5:         0005-winegcc-pack-the-arm-libraries.patch
+Patch6:         0006-appwiz-fetch-the-web-part-without-asking.patch
 
 BuildRequires:  autoconf
 BuildRequires:  bison

@@ -176,6 +176,7 @@ def run(app_id: str) -> int:
     # A program made for the command line gets a console window that stays
     # until the person has read it.
     program = '/usr/bin/wine "$@"'
+    folder = _working_folder(root, executable)
     before = ordinary_user(executable)
     if before:
         executable = _in_windows(executable)
@@ -189,7 +190,7 @@ def run(app_id: str) -> int:
         f'while read -r _ </relay/run/again; do {program} & done & '
         f'{program}; status=$?; /usr/bin/wineserver -w; exit "$status"',
         "luma-relay-session",
-        _working_folder(root, executable),
+        folder,
         *before,
         executable,
         *split_arguments(str(manifest.get("arguments", ""))),
