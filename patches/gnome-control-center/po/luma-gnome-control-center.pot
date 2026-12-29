@@ -7117,3 +7117,11 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away."
 msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "It’s lost or stolen: your recovery key changes now"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Change your Luma password too: it may be saved on the lost device."
+msgstr ""

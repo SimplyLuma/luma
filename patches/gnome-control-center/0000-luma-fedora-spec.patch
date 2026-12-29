@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,238 @@
+@@ -28,14 +28,240 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.136%{?dist}
++Release:        1.luma.137%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -224,8 +224,10 @@
 +Patch1201:      0202-settings-joining-is-in-only-once-it-is.patch
 +Patch1202:      0203-settings-languages-wait-for-their-page.patch
 +Patch1203:      0204-settings-the-key-left-for-later-is-asked-for.patch
-+Patch1204:      0205-settings-sync-line-follows-locked-photos.patch
-+Patch1205:      0206-settings-window-test-waits-for-the-window.patch
++Patch1204:      0205-settings-remove-a-lost-device.patch
++Patch1205:      0206-settings-view-tests-run-to-their-end.patch
++Patch1206:      0207-settings-sync-line-follows-locked-photos.patch
++Patch1207:      0208-settings-window-test-waits-for-the-window.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -240,7 +242,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +309,17 @@
+@@ -85,6 +311,17 @@
  %endif
  
  # Versioned library deps
@@ -258,7 +260,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +402,16 @@
+@@ -167,19 +404,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -283,7 +285,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +432,74 @@
+@@ -200,6 +434,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  

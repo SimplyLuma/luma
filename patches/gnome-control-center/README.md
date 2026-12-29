@@ -749,8 +749,17 @@ stands right under the state, its Show… makes new words (ReplaceRecoveryKey,
 never RevealRecoveryKey), and stopping Sync or removing a device says what is
 missing.
 
-`0205-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
+`0205-settings-remove-a-lost-device.patch`: Remove… on the Sync page has "It's
+lost or stolen": the old recovery words end at once (`RemoveDevice`'s second
+argument), the new ones are shown and count already.
+
+`0206-settings-view-tests-run-to-their-end.patch`: test-luma-view ended at its
+Bluetooth page, so nothing after it was tested. The test waits for the page's
+100 ms, for the lock screen's record to reach the disk, and knows Dark before
+Light. In the sample data a device being paired says so again.
+
+`0207-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
 photos out for an account whose photos are encrypted (GetState, photos_locked).
 
-`0206-settings-window-test-waits-for-the-window.patch`: the test of the narrow window
+`0208-settings-window-test-waits-for-the-window.patch`: the test of the narrow window
 waits until the new layout is on the screen, at most ten seconds.
