@@ -1,0 +1,2191 @@
+//! luma-swapd: the controller, a system service. It owns the hold's control socket, starts each desktop in a login
+//! session of its own, moves the apps over, and ends the desktop before. It never touches a pixel or a key.
+//! Asked on /run/luma-swap/ask by the person signed in: "login NAME" (by the session program, stays connected) | "to NAME" | "status"
+//! A desktop is a folder in DESKTOPS: conf (key value lines), start (run in its login session), after, end (run as the person).
+#[path = "../bus.rs"]
+mod bus;
+#[path = "../proto.rs"]
+#[allow(dead_code)]
+mod proto;
+#[path = "../wire.rs"]
+#[allow(dead_code)]
+mod wire;
+use bus::{Bus, V};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use wire::Conn;
+
+const LIB: &str = "/usr/libexec/luma-swap";
+fn desktops() -> PathBuf {
+    std::env::var("LUMA_DESKTOPS").unwrap_or("/usr/share/luma/desktops".into()).into()
+}
+type Res<T> = Result<T, String>;
+
+struct Desk {
+    name: String,
+    vt: u32,
+    unit: String,
+    session: String,
+    sock: String,
+    conf: BTreeMap<String, String>,
+    public: Option<String>,
+}
+/// The person, as far as programs started for them need it; a thread can have its own.
+#[derive(Clone)]
+struct Who {
+    uid: u32,
+    user: String,
+    home: String,
+    rt: String,
+}
+/// A desktop that starts where nobody sees it. It becomes the one on the screen with a click, or goes again without a trace.
+struct Next {
+    d: Desk,
+    t0: Instant,
+    told: bool,
+    ready: bool,
+    whole: bool,
+    going: bool,
+    looked: Instant,
+    quiet: Option<Instant>,
+    lent: bool,
+    why: Option<String>,
+    by: u64,
+    until: Instant,
+    took: u128,
+    curtain: Option<Child>,
+    camera: Option<Child>,
+    keyboards: Vec<fs::File>,
+}
+struct Ending {
+    name: String,
+    group: Option<String>,
+    vt: u32,
+    done: Arc<AtomicBool>,
+}
+struct Seat {
+    who: Who,
+    login: String,
+    base: Vec<String>,
+    slots: [u32; 3],
+    cur: Option<Desk>,
+    next: Option<Next>,
+    want: Option<(String, u64, Instant)>,
+    ending: Vec<Ending>,
+    rest_at: Option<(Instant, Option<Desk>)>,
+    before: Vec<(u32, u32)>,
+    tx: Sender<Msg>,
+    leader: UnixStream,
+    names: Vec<(String, String)>,
+    ours: Vec<u64>,
+    x11: bool,
+    locked: bool,
+    fresh: bool,
+    count: u32,
+    fails: Vec<Instant>,
+    seen: BTreeMap<String, Vec<Win>>,
+    last: String,
+    gave: Option<String>,
+    asker: Option<(UnixStream, i32)>,
+}
+enum Msg {
+    Ask(String, UnixStream, u64, u32),
+    Left(u64),
+    LeaderGone,
+    DesktopGone(String, Option<i32>),
+    Ended,
+    HoldGone(u32),
+}
+
+fn say(s: &mut UnixStream, m: &str) {
+    let _ = s.write_all(format!("{m}\n").as_bytes());
+}
+fn run(c: &mut Command) -> Res<String> {
+    let o = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into())
+    } else {
+        Err(format!("{:?}: {}", c.get_program(), String::from_utf8_lossy(&o.stderr).trim()))
+    }
+}
+fn peer(s: &UnixStream) -> (i32, u32) {
+    let mut c = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
+    let mut l = std::mem::size_of_val(&c) as u32;
+    unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut c as *mut _ as _, &mut l) };
+    (c.pid, c.uid)
+}
+/// How a program ended, from its pidfd (the kernel tells it once somebody has collected the program, since 6.15): the status as wait() gives it.
+fn exit_code(fd: i32) -> Option<i32> {
+    for _ in 0..200 {
+        let mut b = [0u8; 64];
+        b[0] = 8;
+        if unsafe { libc::ioctl(fd, 0xC040_FF0Bu32 as _, b.as_mut_ptr()) } == 0 && b[0] & 8 != 0 {
+            return Some(i32::from_ne_bytes(b[60..64].try_into().unwrap()));
+        }
+        std::thread::sleep(Duration::from_millis(5))
+    }
+    None
+}
+fn tty_ioctl(vt: u32, nr: u64, v: i64) {
+    if let Ok(f) = fs::OpenOptions::new().read(true).write(true).open(format!("/dev/tty{vt}")) {
+        unsafe { libc::ioctl(f.as_raw_fd(), nr as _, v) };
+    }
+}
+/// Which picture each screen shows, as the kernel numbers them.
+fn pictures() -> Vec<(u32, u32)> {
+    fn io<T>(f: &fs::File, nr: u64, v: &mut T) -> bool {
+        let c = (3u64 << 30) | ((std::mem::size_of::<T>() as u64) << 16) | (0x64 << 8) | nr;
+        unsafe { libc::ioctl(f.as_raw_fd(), c as _, v as *mut T) == 0 }
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct All {
+        fb: u64,
+        crtc: u64,
+        conn: u64,
+        enc: u64,
+        n: [u32; 4],
+        a: [u32; 4],
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct One {
+        set: u64,
+        n: u32,
+        crtc: u32,
+        fb: u32,
+        x: [u32; 4],
+        mode: [u32; 17],
+    }
+    let mut v = vec![];
+    for e in fs::read_dir("/dev/dri").into_iter().flatten().flatten() {
+        if !e.file_name().to_string_lossy().starts_with("card") {
+            continue;
+        }
+        let Ok(f) = fs::OpenOptions::new().read(true).write(true).open(e.path()) else { continue };
+        unsafe { libc::ioctl(f.as_raw_fd(), 0x641F) }; // only a reader
+        let mut ids = [0u32; 32];
+        let mut r = All { crtc: ids.as_mut_ptr() as u64, n: [0, 32, 0, 0], ..Default::default() };
+        if !io(&f, 0xA0, &mut r) {
+            continue;
+        }
+        for i in ids.iter().take(r.n[1].min(32) as usize) {
+            let mut c = One { crtc: *i, ..Default::default() };
+            if io(&f, 0xA1, &mut c) && c.fb != 0 {
+                v.push((*i, c.fb))
+            }
+        }
+    }
+    v
+}
+fn vt_to(n: u32) {
+    tty_ioctl(0, 0x5606, n as i64)
+}
+fn vt_now() -> u32 {
+    fs::read_to_string("/sys/class/tty/tty0/active").ok().and_then(|s| s.trim().trim_start_matches("tty").parse().ok()).unwrap_or(0)
+}
+/// The hold's control socket: only root can open it.
+fn hold(uid: u32, line: &str, fd: Option<OwnedFd>, ms: u64) -> Res<String> {
+    let s = UnixStream::connect(format!("/run/luma-swap/hold-{uid}.ctl")).map_err(|e| format!("hold: {e}"))?;
+    let mut c = Conn::new(OwnedFd::from(s.try_clone().unwrap()));
+    c.push(format!("{line}\n").into_bytes(), fd.into_iter().map(Rc::new).collect());
+    c.flush();
+    s.set_read_timeout(Some(Duration::from_millis(ms))).unwrap();
+    let mut b = vec![];
+    let mut t = [0u8; 4096];
+    loop {
+        let n = (&s).read(&mut t).map_err(|e| format!("hold: {e}"))?;
+        if n == 0 {
+            return Err("hold closed".into());
+        }
+        b.extend_from_slice(&t[..n]);
+        let x = String::from_utf8_lossy(&b);
+        if x.ends_with("ok\n") || (x.ends_with('\n') && (x.starts_with("swapped") || x.starts_with("error"))) {
+            return if x.starts_with("error") { Err(x.trim().into()) } else { Ok(x.trim().into()) };
+        }
+    }
+}
+/// A question on a bus; the connection is made once and again when it broke.
+fn ask(which: &std::sync::Mutex<Option<(String, Bus)>>, path: &str, uid: u32, q: (&str, &str, &str, &str), a: &[V]) -> Res<Vec<V>> {
+    let mut b = which.lock().unwrap_or_else(|e| e.into_inner());
+    for turn in 0..2 {
+        if b.as_ref().map(|b| b.0 != path).unwrap_or(true) {
+            *b = Some((path.into(), Bus::connect(path, uid)?))
+        }
+        match b.as_mut().unwrap().1.call(q.0, q.1, q.2, q.3, a) {
+            Err(e) if e.starts_with("bus:") => {
+                *b = None;
+                if turn == 1 || e.contains("os error 11") {
+                    return Err(e);
+                }
+            }
+            r => return r,
+        }
+    }
+    Err("bus".into())
+}
+fn system(q: (&str, &str, &str, &str), a: &[V]) -> Res<Vec<V>> {
+    static B: std::sync::Mutex<Option<(String, Bus)>> = std::sync::Mutex::new(None);
+    ask(&B, "/run/dbus/system_bus_socket", 0, q, a)
+}
+fn session_path(session: &str) -> String {
+    let p: String = session
+        .bytes()
+        .enumerate()
+        .map(|(i, c)| if c.is_ascii_alphabetic() || i > 0 && c.is_ascii_digit() { (c as char).to_string() } else { format!("_{c:02x}") })
+        .collect();
+    format!("/org/freedesktop/login1/session/{p}")
+}
+/// Is this login session locked? None: not known.
+fn is_locked(session: &str) -> Option<bool> {
+    match system(
+        ("org.freedesktop.login1", &session_path(session), "org.freedesktop.DBus.Properties", "Get"),
+        &[V::S("org.freedesktop.login1.Session".into()), V::S("LockedHint".into())],
+    )
+    .ok()?
+    .first()
+    {
+        Some(V::B(b)) => Some(*b),
+        _ => None,
+    }
+}
+
+/// The login session a program runs in.
+fn session_of(pid: i32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        .unwrap_or_default()
+        .split_once("/session-")
+        .and_then(|x| x.1.split_once(".scope"))
+        .map(|x| x.0.into())
+        .unwrap_or_default()
+}
+/// What has to be asked about a desktop to know whether it is locked. One with a `locker` in its conf (Hyprland) has the lock screen as a program of its own, which
+/// tells it to the session of the sign-in instead of the desktop's; and when that program fails the screen stays locked without it.
+#[derive(Clone)]
+struct Lock {
+    session: String,
+    login: String,
+    locker: Option<String>,
+    uid: u32,
+}
+impl Lock {
+    fn there(&self) -> bool {
+        self.locker
+            .as_ref()
+            .map(|l| {
+                fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
+                    e.metadata().map(|m| m.uid() == self.uid).unwrap_or(false)
+                        && fs::read_link(e.path().join("exe")).map(|x| x == Path::new(l)).unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    }
+    fn on(&self) -> bool {
+        is_locked(&self.session) == Some(true) || self.locker.is_some() && (is_locked(&self.login) == Some(true) || self.there())
+    }
+    /// Not known to be open counts as locked.
+    fn maybe(&self) -> bool {
+        self.on() || is_locked(&self.session).is_none()
+    }
+    fn close(&self) -> bool {
+        let mut l = vec!["lock-session", &self.session];
+        if self.locker.is_some() && !self.login.is_empty() {
+            l.push(&self.login)
+        }
+        let _ = run(Command::new("loginctl").args(&l));
+        let t = Instant::now();
+        while !self.on() && t.elapsed().as_secs() < 6 {
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        self.on() && (self.locker.is_none() || self.there())
+    }
+}
+const STAY: Duration = Duration::from_secs(60); // a desktop started ahead waits this long for a click
+const AFTER: Duration = Duration::from_millis(1000); // the dissolve is over
+const SETTLE: Duration = Duration::from_millis(450); // from the click on: by then the picture before dissolves, even when a slow window is still at it
+const DWELL: Duration = Duration::from_millis(120); // passing over a card is no interest
+fn conf(name: &str) -> Res<BTreeMap<String, String>> {
+    let d = desktops().join(name);
+    if name.contains('/') || !d.join("conf").exists() {
+        return Err(format!("no desktop {name}"));
+    }
+    Ok(fs::read_to_string(d.join("conf"))
+        .map_err(|e| e.to_string())?
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(a, b)| (a.into(), b.trim().into()))
+        .collect())
+}
+fn group(name: &str) -> Option<String> {
+    fs::read_to_string(desktops().join(name).join("conf")).ok()?.lines().find_map(|l| l.strip_prefix("group ").map(String::from))
+}
+fn mem_free() -> u64 {
+    fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| s.lines().find(|l| l.starts_with("MemAvailable"))?.split_whitespace().nth(1)?.parse().ok())
+        .unwrap_or(0)
+        / 1024
+}
+/// Low on battery: it is not charged and a fifth or less is left.
+fn weak() -> bool {
+    let g = |p: &Path, n: &str| fs::read_to_string(p.join(n)).unwrap_or_default().trim().to_string();
+    let l: Vec<PathBuf> = fs::read_dir(std::env::var("LUMA_POWER").unwrap_or("/sys/class/power_supply".into()))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| g(p, "type") == "Battery" && g(p, "scope") != "Device")
+        .collect();
+    l.iter().any(|p| g(p, "status") == "Discharging" && g(p, "capacity").parse::<u32>().map(|c| c <= 20).unwrap_or(false))
+}
+/// Reasons not to start a desktop before it is asked for. The change itself works all the same, it only takes longer.
+fn too_little() -> Option<String> {
+    if mem_free() < 1536 {
+        Some("not enough free memory".into())
+    } else if weak() {
+        Some("low battery".into())
+    } else {
+        None
+    }
+}
+fn too_little_left() -> Option<String> {
+    if mem_free() < 512 {
+        Some("memory is short".into())
+    } else if weak() {
+        Some("low battery".into())
+    } else {
+        None
+    }
+}
+struct Inhibit(Option<Child>);
+impl Inhibit {
+    fn stop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+impl Drop for Inhibit {
+    fn drop(&mut self) {
+        self.stop()
+    }
+}
+
+impl std::ops::Deref for Seat {
+    type Target = Who;
+    fn deref(&self) -> &Who {
+        &self.who
+    }
+}
+impl Who {
+    fn as_user(&self, c: &str) -> Command {
+        let mut x = Command::new("bash");
+        x.args(["-c", c]).uid(self.uid).gid(self.uid).current_dir(&self.home).env_clear().envs([
+            ("PATH", "/usr/local/bin:/usr/bin"),
+            ("HOME", &self.home),
+            ("USER", &self.user),
+            ("LOGNAME", &self.user),
+            ("LUMA_SWAP_LIB", LIB),
+            ("XDG_RUNTIME_DIR", &self.rt),
+            ("DBUS_SESSION_BUS_ADDRESS", &format!("unix:path={}/bus", self.rt)),
+        ]);
+        x
+    }
+    fn dir(&self) -> String {
+        format!("{}/luma-hold", self.rt)
+    }
+    /// Everything a desktop started ends with it.
+    fn finish(&self, d: &Desk) {
+        let p = desktops().join(&d.name).join("end");
+        let s = if d.session.is_empty() { self.scope(d) } else { d.session.clone() };
+        let _ = run(Command::new("systemctl").args(["stop", &d.unit]));
+        // what the desktop started lives in its login session, not in the unit; apps have scopes of their own
+        if !s.is_empty() {
+            let _ = run(Command::new("loginctl").args(["terminate-session", &s]));
+        }
+        // the desktop's own programs that placed themselves elsewhere (cosmic-session puts each into a scope of the person's)
+        let mut l: Vec<String> = d.conf.get("shell").map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
+        l.extend(d.conf.get("compositor").cloned());
+        let own = |e: &str| {
+            l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e))
+                && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
+        };
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            let mut n = 0;
+            for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
+                let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+                if e.metadata().map(|m| m.uid() != self.uid).unwrap_or(true) {
+                    continue;
+                }
+                if let Ok(x) = fs::read_link(e.path().join("exe")) {
+                    if own(&x.to_string_lossy()) {
+                        unsafe { libc::kill(pid, sig) };
+                        n += 1
+                    }
+                }
+            }
+            if n == 0 {
+                break;
+            }
+            if sig == libc::SIGTERM {
+                std::thread::sleep(Duration::from_millis(150))
+            }
+        }
+        if p.exists() {
+            if let Err(e) = run(&mut self.as_user(&format!("exec {}", p.display()))) {
+                eprintln!("end {}: {e}", d.name)
+            }
+        }
+        let _ = fs::remove_file(&d.sock);
+        let _ = fs::remove_file(format!("{}.lock", d.sock));
+    }
+    fn scope(&self, d: &Desk) -> String {
+        // the login session the desktop runs in, from its first process: an older session on the same screen may still be closing
+        let pid = run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"])).unwrap_or_default();
+        session_of(pid.trim().parse().unwrap_or(0))
+    }
+}
+impl Seat {
+    /// A socket the apps find under `name`; whoever connects reaches the hold.
+    fn offer(&mut self, name: &str, desk: &str) -> Res<()> {
+        let (p, t) = (format!("{}/{name}", self.rt), format!("{}/new", self.dir()));
+        let _ = fs::remove_file(&t);
+        let l = UnixListener::bind(&t).map_err(|e| e.to_string())?;
+        fs::set_permissions(&t, fs::Permissions::from_mode(0o700)).ok();
+        std::os::unix::fs::chown(&t, Some(self.uid), Some(self.uid)).map_err(|e| e.to_string())?;
+        fs::rename(&t, &p).map_err(|e| e.to_string())?;
+        self.ours.extend(fs::metadata(&p).map(|m| m.ino()));
+        self.names.retain(|n| n.0 != name);
+        self.names.push((name.into(), desk.into()));
+        hold(self.uid, &format!("listen {desk}"), Some(OwnedFd::from(l)), 2000).map(|_| ())
+    }
+    /// An X server without a desktop behind it answers nobody, and programs wait for it: there is none until the first desktop is up.
+    fn no_x11(&mut self) {
+        self.x11 = false;
+        let _ = run(&mut self.as_user(
+            "systemctl --user stop luma-x11.socket luma-x11.service; pkill -u $UID -x Xwayland; rm -f /tmp/.X11-unix/X0 /tmp/.X0-lock",
+        ));
+    }
+    /// The same while a desktop that fell starts again; X11 apps that are open keep their server.
+    fn rest_x11(&mut self) {
+        self.x11 = false;
+        let _ = run(&mut self.as_user("systemctl --user is-active -q luma-x11.service || systemctl --user stop luma-x11.socket"));
+    }
+    /// A desktop that ends takes "its" socket name with it; the apps still need that name.
+    fn mend(&mut self) {
+        for (n, d) in self.names.clone() {
+            if !Path::new(&format!("{}/{n}", self.rt)).exists() {
+                if let Err(e) = self.offer(&n, &d) {
+                    eprintln!("mend {n}: {e}")
+                }
+            }
+        }
+    }
+    /// Take the socket a new compositor made: it moves to a place only the hold and the desktop's own parts use, and the hold answers under its old name.
+    fn adopt(&mut self, exe: &str, dst: &str) -> Option<String> {
+        for e in fs::read_dir(&self.rt).ok()?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if !n.starts_with("wayland-") || n.ends_with(".lock") || n.contains('.') {
+                continue;
+            }
+            let p = e.path();
+            if e.metadata().map(|m| self.ours.contains(&m.ino())).unwrap_or(true) {
+                continue;
+            }
+            let Ok(s) = UnixStream::connect(&p) else { continue };
+            let pid = peer(&s).0;
+            if fs::read_link(format!("/proc/{pid}/exe")).ok()? != Path::new(exe) {
+                continue;
+            }
+            fs::rename(&p, dst).ok()?;
+            let _ = fs::rename(p.with_extension("lock"), format!("{dst}.lock"));
+            if let Err(e) = self.offer(&n, dst) {
+                eprintln!("adopt {n}: {e}");
+                return None;
+            }
+            return Some(n);
+        }
+        None
+    }
+    fn setenv(&self, d: &str, names: &str, extra: &[String]) {
+        // what apps started from now on see
+        let mut c = String::from("systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment");
+        let mut l: Vec<String> = self
+            .base
+            .iter()
+            .filter(|x| {
+                !["WAYLAND_DISPLAY=", "DISPLAY=", "XDG_CURRENT_DESKTOP=", "XDG_SESSION_DESKTOP=", "XDG_SESSION_ID=", "XDG_VTNR="]
+                    .iter()
+                    .any(|k| x.starts_with(k))
+            })
+            .cloned()
+            .collect();
+        l.extend([
+            "WAYLAND_DISPLAY=wayland-0".into(),
+            "DISPLAY=:0".into(),
+            format!("XDG_CURRENT_DESKTOP={names}"),
+            format!("XDG_SESSION_DESKTOP={d}"),
+            "XDG_SESSION_TYPE=wayland".into(),
+        ]);
+        for e in extra {
+            let k = format!("{}=", e.split('=').next().unwrap());
+            l.retain(|y| !y.starts_with(&k));
+            l.push(e.clone())
+        } // what the desktop said about itself
+        for x in fs::read_to_string(format!("{}/{d}.env", self.dir())).unwrap_or_default().lines() {
+            if let Some((k, _)) = x.split_once('=') {
+                l.retain(|y| !y.starts_with(&format!("{k}=")));
+                l.push(x.into())
+            }
+        }
+        let mut each = vec![];
+        let mut seen = std::collections::HashSet::new();
+        l.reverse();
+        l.retain(|x| seen.insert(x.split('=').next().unwrap_or("").to_string())); // a name twice and the manager takes none of them
+        for x in l {
+            let k = x.split('=').next().unwrap_or("");
+            if !x.contains('=') || k.is_empty() || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') || x.contains('\n') {
+                eprintln!("environment: left out {k:?}");
+                continue;
+            }
+            each.push(format!("'{}'", x.replace('\'', "'\\''")))
+        }
+        // one the manager does not take must not cost all the others
+        if run(&mut self.as_user(&format!("{c} {}", each.join(" ")))).is_err() {
+            let all: String = each.iter().map(|x| format!("systemctl --user set-environment {x} || printf '%q\\n' {x} >&2; ")).collect();
+            if let Ok(o) = self.as_user(&all).stdin(Stdio::null()).output() {
+                eprintln!("environment: {}", String::from_utf8_lossy(&o.stderr).trim())
+            }
+        }
+    }
+    fn begin(&mut self, name: &str, vt: u32) -> Res<Desk> {
+        let d = desktops().join(name);
+        let conf = conf(name)?;
+        self.count += 1;
+        let unit = format!("luma-desktop-{}-{name}-{}", self.uid, self.count); // never the same name twice: news of an old one must not hit a new one
+        let sock = format!("{}/{name}", self.dir());
+        let _ = fs::remove_file(&sock);
+        let _ = fs::remove_file(format!("{sock}.told"));
+        let _ = fs::remove_file(format!("/run/luma-swap/{unit}.log"));
+        tty_ioctl(vt, 0x4B3A, 1); // no text console may show on the way
+        let _ = run(Command::new("systemctl").args(["reset-failed", &unit]));
+        let mut c = Command::new("systemd-run");
+        let names = conf.get("names").cloned().unwrap_or(name.into());
+        c.args([
+            "-q",
+            "--collect",
+            "--unit",
+            &unit,
+            &format!("--uid={}", self.uid),
+            "-p",
+            "PAMName=luma-desktop",
+            "-p",
+            &format!("TTYPath=/dev/tty{vt}"),
+            "-p",
+            "TTYReset=no",
+            "-p",
+            "TTYVHangup=no",
+            "-p",
+            "KillMode=control-group",
+            "-p",
+            "TimeoutStopSec=2",
+            "-p",
+            &format!("StandardOutput=append:/run/luma-swap/{unit}.log"),
+            "-p",
+            &format!("StandardError=append:/run/luma-swap/{unit}.log"),
+            "-p",
+            &format!("WorkingDirectory={}", self.home),
+            "-p",
+            "OOMScoreAdjust=-500",
+        ]);
+        for l in &self.base {
+            if !["XDG_SESSION_ID=", "XDG_VTNR=", "XDG_SEAT=", "WAYLAND_DISPLAY=", "DISPLAY=", "NOTIFY_SOCKET="]
+                .iter()
+                .any(|k| l.starts_with(k))
+            {
+                c.args(["-E", l]);
+            }
+        }
+        for e in [
+            "XDG_SEAT=seat0".into(),
+            format!("XDG_VTNR={vt}"),
+            "XDG_SESSION_TYPE=wayland".into(),
+            "XDG_SESSION_CLASS=user".into(),
+            format!("XDG_SESSION_DESKTOP={name}"),
+            format!("XDG_CURRENT_DESKTOP={names}"),
+            format!("LUMA_DESK={name}"),
+            format!("LUMA_SWAP_LIB={LIB}"),
+            "DISPLAY=:0".into(),
+        ] {
+            c.args(["-E", &e]);
+        }
+        if self.cur.is_none() && self.fresh {
+            c.args(["-E", "LUMA_FIRST=1"]);
+        }
+        self.fresh = false;
+        c.args(["setpriv", "--ambient-caps", "-all", "--inh-caps", "-all"]).arg(d.join("start"));
+        run(&mut c)?;
+        let pid: i32 = run(Command::new("systemctl").args(["show", &unit, "-p", "MainPID", "--value"]))?.trim().parse().unwrap_or(0);
+        self.tend(unit.clone(), pid);
+        Ok(Desk { name: name.into(), vt, unit, session: String::new(), sock, conf, public: None })
+    }
+    /// Tells when the desktop with this process is gone, and how it ended.
+    fn tend(&self, u: String, pid: i32) {
+        let tx = self.tx.clone();
+        let f = if pid > 0 { unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 } } else { -1 };
+        std::thread::spawn(move || {
+            // tells when the desktop is gone
+            let mut how = None;
+            if f >= 0 {
+                let mut p = libc::pollfd { fd: f, events: libc::POLLIN, revents: 0 };
+                while unsafe { libc::poll(&mut p, 1, -1) } < 1 {}
+                how = exit_code(f);
+                unsafe { libc::close(f) };
+            }
+            let _ = tx.send(Msg::DesktopGone(u, how));
+        });
+    }
+    /// The compositor by itself, where it is not the first program of its desktop: Hyprland and COSMIC start a new one when it falls, which knows nothing of the apps
+    /// that wait. So its fault ends the desktop. In good order it goes with the desktop, which then says how it was meant.
+    fn tend_compositor(&self, d: &Desk) {
+        let Ok(s) = UnixStream::connect(&d.sock) else { return };
+        let pid = peer(&s).0;
+        if pid <= 0
+            || run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"]))
+                .map(|m| m.trim() == pid.to_string())
+                .unwrap_or(true)
+        {
+            return;
+        }
+        let f = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 };
+        if f < 0 {
+            return;
+        }
+        let (tx, u) = (self.tx.clone(), d.unit.clone());
+        std::thread::spawn(move || {
+            let mut p = libc::pollfd { fd: f, events: libc::POLLIN, revents: 0 };
+            while unsafe { libc::poll(&mut p, 1, -1) } < 1 {}
+            let how = exit_code(f);
+            unsafe { libc::close(f) };
+            let fault = how.map(|c| !matches!(c & 0x7f, 0 | 15)).unwrap_or(false);
+            if !fault {
+                std::thread::sleep(Duration::from_secs(4))
+            }
+            let _ = tx.send(Msg::DesktopGone(u, how.filter(|c| *c != 0)));
+        });
+    }
+    /// The sign-in is over: the session program ends, and with it the session.
+    fn over(&mut self) {
+        let _ = fs::remove_file(SEAT);
+        say(&mut self.leader, "over");
+        let _ = self.leader.shutdown(std::net::Shutdown::Both);
+    }
+    fn ready(&mut self, d: &mut Desk) -> bool {
+        if d.public.is_none() {
+            d.public = self.adopt(d.conf.get("compositor").map(|s| s.as_str()).unwrap_or(""), &d.sock);
+            if d.public.is_none() {
+                return false;
+            }
+            self.tend_compositor(d);
+        }
+        let r = d.conf.get("ready").cloned().unwrap_or_default();
+        match r.split_once(':') {
+            Some(("log", t)) => fs::read_to_string(format!("/run/luma-swap/{}.log", d.unit)).map(|s| s.contains(t)).unwrap_or(false),
+            Some(("bus", t)) => run(&mut self.as_user(&format!("busctl --user status {t}"))).is_ok(),
+            _ => true,
+        }
+    }
+    fn vt_free(&self) -> u32 {
+        let used = |v: u32| {
+            self.cur.iter().chain(self.next.iter().map(|n| &n.d)).any(|d| d.vt == v)
+                || self.ending.iter().any(|e| e.vt == v && !e.done.load(SeqCst))
+        };
+        *self.slots.iter().find(|v| !used(**v)).unwrap_or(&self.slots[0])
+    }
+    /// End a desktop without keeping anybody waiting for it.
+    fn end(&mut self, d: Desk) {
+        let done = Arc::new(AtomicBool::new(false));
+        let e = Ending { name: d.name.clone(), group: d.conf.get("group").cloned(), vt: d.vt, done: done.clone() };
+        let (who, tx) = (self.who.clone(), self.tx.clone());
+        self.ending.retain(|e| !e.done.load(SeqCst));
+        self.ending.push(e);
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            who.finish(&d);
+            done.store(true, SeqCst);
+            eprintln!("{} is gone after {} ms", d.name, t.elapsed().as_millis());
+            let _ = tx.send(Msg::Ended);
+        });
+    }
+    /// A desktop can't start while an older one of its kind still ends.
+    fn in_the_way(&self, name: &str) -> bool {
+        let g = group(name);
+        self.ending.iter().any(|e| !e.done.load(SeqCst) && (e.name == name || g.is_some() && e.group == g))
+    }
+    fn settle(&mut self, which: impl Fn(&Ending) -> bool) {
+        let t = Instant::now();
+        while t.elapsed().as_secs() < 10 && self.ending.iter().any(|e| !e.done.load(SeqCst) && which(e)) {
+            std::thread::sleep(Duration::from_millis(5))
+        }
+    }
+
+    /// Somebody shows interest in a desktop: its card is pointed at, focused or touched.
+    fn look(&mut self, name: &str, by: u64) -> Res<String> {
+        self.afterwards(true);
+        if self.cur.as_ref().map(|c| c.name == name).unwrap_or(true) {
+            self.leave("not needed");
+            return Ok("here".into());
+        }
+        if !desktops().join(name).join("conf").exists() || name.contains('/') {
+            return Err(format!("no desktop {name}"));
+        }
+        if let Some(n) = self.next.as_mut().filter(|n| n.d.name == name) {
+            n.by = by;
+            n.until = Instant::now() + STAY;
+            self.want = None;
+            return Ok(if n.whole { "whole" } else { "starting" }.into());
+        }
+        self.leave("another one");
+        if let Some(w) = too_little() {
+            return Err(w);
+        }
+        self.want = Some((name.into(), by, Instant::now() + DWELL));
+        Ok("starting".into())
+    }
+    /// The interest is over: what was started for it goes, and everything is as before.
+    fn leave(&mut self, why: &str) {
+        self.want = None;
+        let Some(n) = self.next.take() else { return };
+        eprintln!("{} not used: {why}", n.d.name);
+        if let Some(o) = self.cur.take() {
+            if n.lent {
+                self.shell(&o.name, "Reclaim", &[]);
+            }
+            self.tell_parts(&[&o]);
+            if n.told {
+                self.environment(&o, None);
+            }
+            self.cur = Some(o);
+        }
+        let _ = fs::remove_file(format!("{}/{}.told", self.dir(), n.d.name));
+        for mut c in [n.curtain, n.camera].into_iter().flatten() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.end(n.d);
+    }
+    /// Programs that belong to these desktops are joined to them directly.
+    fn tell_parts(&self, l: &[&Desk]) {
+        let _ = hold(
+            self.uid,
+            &format!("shell {}", l.iter().filter_map(|d| d.conf.get("shell").cloned()).collect::<Vec<_>>().join(" ")),
+            None,
+            2000,
+        );
+    }
+    fn lock_of(&self, d: &Desk) -> Lock {
+        Lock { session: d.session.clone(), login: self.login.clone(), locker: d.conf.get("locker").cloned(), uid: self.uid }
+    }
+    fn environment(&self, d: &Desk, address: Option<&str>) {
+        self.setenv(
+            &d.name,
+            d.conf.get("names").unwrap_or(&d.name),
+            &address.map(|a| vec![format!("WAYLAND_DISPLAY={a}")]).unwrap_or_default(),
+        )
+    }
+
+    fn prepare(&mut self, name: &str, by: u64) -> Res<()> {
+        self.want = None;
+        let t0 = Instant::now();
+        // two desktops with the same names on the bus: the one on the screen lends them until the new one has started
+        let lent = self.cur.as_ref().map(|o| o.conf.contains_key("group") && o.conf.get("group") == group(name).as_ref()).unwrap_or(false);
+        let old = self.cur.as_ref().map(|o| o.name.clone()).unwrap_or_default();
+        if lent {
+            self.shell(&old, "Yield", &[]);
+        }
+        let vt = self.vt_free();
+        let d = match self.begin(name, vt) {
+            Ok(d) => d,
+            Err(e) => {
+                if lent {
+                    self.shell(&old, "Reclaim", &[]);
+                }
+                return Err(e);
+            }
+        };
+        self.tell_parts(&std::iter::once(&d).chain(&self.cur).collect::<Vec<_>>());
+        if self.cur.is_none() {
+            vt_to(vt)
+        }
+        let first = self.cur.is_none();
+        self.next = Some(Next {
+            d,
+            t0,
+            told: first,
+            ready: false,
+            whole: false,
+            going: false,
+            looked: Instant::now(),
+            quiet: None,
+            lent,
+            why: None,
+            by,
+            until: Instant::now() + STAY,
+            took: 0,
+            curtain: None,
+            camera: if first { None } else { Seat::camera() },
+            keyboards: if first { vec![] } else { Keys::open() },
+        });
+        Ok(())
+    }
+    /// One look at how far the hidden desktop is.
+    fn progress(&mut self) {
+        let Some(mut n) = self.next.take() else { return };
+        let old = self.cur.is_some();
+        if n.whole || n.why.is_some() {
+            self.next = Some(n);
+            return;
+        }
+        let limit = if old { std::env::var("LUMA_SWAP_LIMIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8) } else { 40 };
+        if n.t0.elapsed() > Duration::from_secs(limit) {
+            n.why = Some("did not start in time".into())
+        }
+
+        if n.why.is_none() && !n.ready {
+            // the services of the new desktop start while it is hidden: what they are told must lead to it, not to the one on the screen
+            let r = self.ready(&mut n.d);
+            if let (false, Some(p)) = (n.told, n.d.public.clone()) {
+                n.told = true;
+                self.environment(&n.d, Some(&p));
+                let _ = fs::write(format!("{}/{}.told", self.dir(), n.d.name), "");
+            } else if r && n.told {
+                n.ready = true
+            }
+        }
+        // the panels and the wallpaper of a desktop with programs of its own: whole when they have nothing more to say
+        if n.why.is_none() && n.ready {
+            let done = !old || !n.d.conf.contains_key("quiet") || self.panels(&mut n);
+            if done {
+                let s = desktops().join(&n.d.name).join("hidden");
+                if old && s.exists() {
+                    let _ = run(&mut self.as_user(&format!("LUMA_DESK={} exec {}", n.d.name, s.display())));
+                }
+                if old {
+                    n.curtain = self.hang(&n.d);
+                }
+                n.whole = true;
+                n.took = n.t0.elapsed().as_millis();
+                if old && !n.going {
+                    self.rest(&mut n)
+                }
+            }
+        }
+        self.next = Some(n);
+    }
+    fn panels(&self, n: &mut Next) -> bool {
+        let t = *n.quiet.get_or_insert_with(Instant::now);
+        let ms = t.elapsed().as_millis();
+        let q = hold(self.uid, "quiet", None, 500).unwrap_or_default();
+        let v: Vec<u32> = q.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        if ms < 1500 && !(v.len() == 2 && v[0] > 0 && v[1] >= 120) {
+            return false;
+        }
+        if n.d.conf.get("helper").map(|h| h == "kwin") != Some(true) {
+            return true;
+        }
+        if self.kwin(&n.d, "out(workspace.stackingOrder.some(w => w.dock && w.frameGeometry.height > 8) && workspace.stackingOrder.some(w => w.desktopWindow))").map(|s| s.contains("true")).unwrap_or(true) { return true }
+        if ms >= 2500 {
+            eprintln!("kde is not whole: {:?}", self.kwin(&n.d, "for (const w of workspace.stackingOrder) out([w.resourceClass, w.caption, w.dock, w.desktopWindow, w.frameGeometry.height].join(' ')); out(workspace.screens.length)"));
+        }
+        ms >= 2500
+    }
+    /// It is ready and nobody has clicked yet: names and environment belong to the desktop in use until then.
+    fn rest(&mut self, n: &mut Next) {
+        let Some(o) = &self.cur else { return };
+        if n.lent {
+            n.lent = false;
+            self.gave = Some(n.d.unit.clone());
+            let t = Instant::now();
+            while self
+                .bus((&format!("org.simplyluma.Swap.{}", n.d.name), "/org/simplyluma/Swap", "org.simplyluma.Swap", "State"), &[])
+                .is_err()
+                && t.elapsed().as_millis() < 1500
+            {
+                std::thread::sleep(Duration::from_millis(15))
+            }
+            self.shell(&n.d.name, "Yield", &[]);
+            self.shell(&o.name, "Reclaim", &[]);
+        }
+        self.environment(o, None);
+        eprintln!("{} waits, whole after {} ms", n.d.name, n.took);
+    }
+    /// Called again and again while something is started ahead.
+    fn tick(&mut self) {
+        self.afterwards(false);
+        if let Some((name, by, at)) = self.want.clone() {
+            if Instant::now() >= at && !self.in_the_way(&name) {
+                if let Err(e) = self.prepare(&name, by) {
+                    eprintln!("ahead: {e}")
+                }
+            }
+        }
+        self.progress();
+        let Some(n) = &mut self.next else { return };
+        if let Some(w) = n.why.clone() {
+            self.leave(&w);
+            return;
+        }
+        if Instant::now() > n.until {
+            self.leave("nobody came");
+            return;
+        }
+        if n.whole && n.looked.elapsed().as_millis() > 900 {
+            n.looked = Instant::now();
+            let g = self.cur.as_ref().map(|o| self.lock_of(o).on()).unwrap_or(false);
+            if g {
+                self.leave("the screen is locked")
+            } else if let Some(w) = too_little_left() {
+                self.leave(&w)
+            }
+        }
+    }
+
+    /// The whole change. Until the apps are moved every failure ends on the desktop before, untouched.
+    fn swap(&mut self, name: &str) -> Res<String> {
+        let t0 = Instant::now();
+        let mut m: Vec<(&str, u128)> = vec![];
+        let debug = Path::new("/run/luma-swap/debug").exists();
+        macro_rules! mark {
+            ($n:expr) => {{
+                m.push(($n, t0.elapsed().as_millis()));
+                if debug {
+                    let _ = fs::write("/dev/kmsg", format!("MARK {name} {}", $n));
+                }
+            }};
+        }
+        if self.cur.as_ref().map(|o| o.name == name).unwrap_or(false) {
+            return Err(format!("{name} is already there"));
+        }
+        self.afterwards(true);
+        let was = self.cur.as_ref().map(|o| self.lock_of(o));
+        let lock = move || was.as_ref().map(|l| l.maybe()).unwrap_or(false);
+        if lock() {
+            self.leave("the screen is locked");
+            return Err("the screen is locked".into());
+        }
+        // sleep and power-off wait for the end of the change
+        let mut inh = Inhibit(
+            Command::new("systemd-inhibit")
+                .args(["--what=sleep:shutdown", "--mode=delay", "--who=Luma", "--why=Changing the desktop", "sleep", "20"])
+                .stdin(Stdio::null())
+                .spawn()
+                .ok(),
+        );
+        let ahead = self.next.as_ref().filter(|n| n.d.name == name && n.why.is_none()).map(|n| (n.whole, n.t0.elapsed().as_millis()));
+        if ahead.is_none() {
+            self.leave("another one");
+            self.settle_for(name);
+            mark!("free");
+            self.prepare(name, 0)?;
+        }
+        self.next.as_mut().unwrap().going = true;
+        let mut said = [false; 3];
+        loop {
+            self.progress();
+            let n = self.next.as_ref().unwrap();
+            for (k, (b, w)) in [(n.told, "environment"), (n.ready, "ready"), (n.whole, "whole")].iter().enumerate() {
+                if *b && !said[k] {
+                    said[k] = true;
+                    mark!(*w)
+                }
+            }
+            if n.whole || n.why.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(if n.d.public.is_none() { 2 } else { 8 }))
+        }
+        if self.next.as_ref().unwrap().why.is_none() && lock() {
+            self.next.as_mut().unwrap().why = Some("the screen was locked meanwhile".into())
+        }
+        if let Some(w) = self.next.as_ref().unwrap().why.clone() {
+            self.leave(&w);
+            return Err(format!("{name}: {w}"));
+        }
+        let old = self.cur.take();
+        let Next { mut d, lent, mut curtain, mut camera, keyboards, .. } = self.next.take().unwrap();
+        let shell = d.conf.get("helper").map(|h| h == "shell") == Some(true);
+        if old.is_none() {
+            self.environment(&d, None);
+        }
+        // the desktop before stays on the screen, whole and usable, up to here; from now on this program reads the keys for the app in use
+        let from = Instant::now();
+        let mut keys = None;
+        let mut used = None;
+        if let Some(o) = &old {
+            mark!("asked");
+            used = self.in_use();
+            if let Some(l) = self.places(o) {
+                self.seen.insert(o.name.clone(), l);
+                self.last = o.name.clone();
+            }
+            keys = Some(Keys::start(self.uid, keyboards));
+            mark!("places")
+        }
+        // the last picture goes over everything in the new desktop, and that one takes the screen at once: it wakes up while the apps move in under the picture
+        if old.is_some() {
+            let pic = self.grab(camera.as_mut());
+            if let Some(p) = pic {
+                mark!("picture");
+                self.curtain(&d, curtain.as_mut(), p);
+            }
+            if let Some(mut c) = camera.take() {
+                drop(c.stdin.take());
+                std::thread::spawn(move || {
+                    let _ = c.wait();
+                });
+            }
+            mark!("covered");
+            self.before = pictures();
+            if !d.conf.contains_key("wakes") {
+                vt_to(d.vt)
+            }
+        }
+        let teller: Option<(UnixStream, i32)> = self.asker.take();
+        let asker = teller.as_ref().map(|a| a.1);
+        let moved = hold(
+            self.uid,
+            &format!(
+                "swap {}{}{}{}{} together",
+                d.sock,
+                if self.shares(&d) { " largest" } else { "" },
+                asker.map(|p| format!(" without={p}")).unwrap_or_default(),
+                if keys.is_some() { " keys" } else { "" },
+                if old.as_ref().map(|o| o.conf.contains_key("tiles")).unwrap_or(false) { " tiles" } else { "" }
+            ),
+            None,
+            6000,
+        );
+        let moved = match moved {
+            Ok(x) => x,
+            Err(e) => {
+                // back
+                if let Some(mut c) = curtain {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+                if let Some(o) = &old {
+                    if vt_now() != o.vt {
+                        vt_to(o.vt)
+                    }
+                    if lent {
+                        self.shell(&o.name, "Reclaim", &[]);
+                    }
+                    self.tell_parts(&[o]);
+                    self.environment(o, None);
+                    let _ = hold(self.uid, &format!("swap {}", o.sock), None, 6000);
+                } // the apps had begun to move
+                drop(keys);
+                self.end(d);
+                self.cur = old;
+                return Err(format!("{name}: {e}"));
+            }
+        };
+        if let Some((mut s, _)) = teller {
+            say(&mut s, "moving")
+        } // its window is in no desktop any more: it can close unseen
+        mark!("apps");
+        d.session = self.scope(&d);
+        // a lock that came in the last moment locks the new desktop before it is shown
+        if lock() || self.locked {
+            if !self.lock_of(&d).close() {
+                // it does not lock: nobody may see it. Back, or, when there is nothing to go back to, out
+                eprintln!("{name} does not lock");
+                if let Some(mut c) = curtain {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+                if let Some(o) = &old {
+                    if vt_now() != o.vt {
+                        vt_to(o.vt)
+                    }
+                    if lent {
+                        self.shell(&o.name, "Reclaim", &[]);
+                    }
+                    self.tell_parts(&[o]);
+                    self.environment(o, None);
+                    let _ = hold(self.uid, &format!("swap {}", o.sock), None, 6000);
+                }
+                drop(keys);
+                self.end(d);
+                self.cur = old;
+                return Err(format!("{name}: the screen could not be locked"));
+            }
+            self.locked = false;
+            mark!("locked")
+        }
+        if old.is_some() {
+            self.place(&d, old.as_ref(), used.as_ref());
+            mark!("placed");
+            if vt_now() != d.vt {
+                self.before = pictures();
+                vt_to(d.vt)
+            } // one that took the screen late: the desktop before went on drawing until here
+              // under the picture the windows draw themselves in their new sizes; one that takes too long is seen doing it
+            let t = Instant::now();
+            let most = (from + SETTLE).max(t + Duration::from_millis(120));
+            let mut q = String::new();
+            while Instant::now() < most {
+                q = hold(self.uid, "behind", None, 500).unwrap_or_default();
+                let v: Vec<u128> = q.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() != 2 || v[0] == 0 && v[1].min(t.elapsed().as_millis()) >= 45 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(8))
+            }
+            if Instant::now() >= most {
+                eprintln!("{name}: not in their sizes yet: {}", q.replace('\n', " "))
+            }
+            mark!("settled")
+        }
+        if vt_now() != d.vt {
+            if old.is_some() {
+                self.before = pictures()
+            }
+            vt_to(d.vt);
+            let t = Instant::now();
+            while vt_now() != d.vt && t.elapsed().as_secs() < 3 {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+        }
+        mark!("shown");
+        // KWin looks at keyboard and mouse only once, and hidden it may not open them: they are announced to it again
+        if old.is_some() && d.conf.contains_key("devices") {
+            let _ = run(Command::new("udevadm").args(["trigger", "--action=add", "--subsystem-match=input", "--sysname-match=event*"]));
+            mark!("devices")
+        }
+        if let Some(c) = &mut curtain {
+            if let Some(i) = &mut c.stdin {
+                let _ = i.write_all(b"go\n");
+            }
+        } else {
+            self.shell(name, "Go", &[]);
+        }
+        let over = match d.conf.get("helper").map(|h| h.as_str()) {
+            Some("kwin") => {
+                Some(self.as_user("busctl --user --timeout=2 call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s LUMASTAY"))
+            }
+            Some("shell") => Some(self.as_user(&format!(
+                "busctl --user --timeout=2 call org.simplyluma.Swap.{name} /org/simplyluma/Swap org.simplyluma.Swap Settled"
+            ))),
+            _ => None,
+        };
+        let uid = self.uid;
+        let agreed = move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n")).unwrap_or(true);
+        // Hyprland and COSMIC run no script of ours: they are asked like a taskbar asks, when they have not done it by themselves
+        let ask = used.filter(|_| !d.conf.contains_key("helper")).map(|(a, t)| (self.who.clone(), d.sock.clone(), a, t));
+        if let Some(mut k) = keys {
+            std::thread::spawn(move || {
+                let t0 = Instant::now();
+                if let Some((who, sock, app, title)) = ask {
+                    for _ in 0..12 {
+                        std::thread::sleep(Duration::from_millis(80));
+                        if agreed() {
+                            break;
+                        }
+                        if let Err(e) =
+                            run(Command::new(format!("{LIB}/curtain")).args(["use", &sock, &app, &title]).uid(who.uid).gid(who.uid))
+                        {
+                            eprintln!("{e}")
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1200).saturating_sub(t0.elapsed()));
+                // not before the desktop has given the keyboard to the window in use: until then the keys would go elsewhere
+                let mut why = String::new();
+                let t = Instant::now();
+                while t.elapsed().as_millis() < 2500 && !agreed() {
+                    if why.is_empty() {
+                        why = hold(uid, "focus", None, 500).unwrap_or_default().lines().nth(2).unwrap_or("").to_string()
+                    }
+                    std::thread::sleep(Duration::from_millis(40))
+                }
+                if t.elapsed().as_millis() > 60 {
+                    eprintln!("the keyboard settled {} ms late: {why}", t.elapsed().as_millis())
+                }
+                if let Some(mut c) = over {
+                    let _ = run(&mut c);
+                }
+                k.end()
+            });
+        }
+        if let Some(mut c) = curtain {
+            std::thread::spawn(move || {
+                for _ in 0..400 {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+            });
+        }
+        inh.stop();
+        self.cur = Some(d);
+        let first = old.is_none();
+        self.rest_at = Some((Instant::now() + if first { Duration::ZERO } else { AFTER }, old));
+        if first {
+            self.afterwards(true)
+        }
+        let a = match ahead {
+            None => "no".into(),
+            Some((w, t)) => format!("{} {t} ms before", if w { "whole," } else { "starting," }),
+        };
+        Ok(format!(
+            "{{\"to\": \"{name}\", \"ahead\": \"{a}\", {}, \"hold\": \"{}\"}}",
+            m.iter().map(|(k, v)| format!("\"{k}\": {v}")).collect::<Vec<_>>().join(", "),
+            moved.replace('"', "'")
+        ))
+    }
+    /// What can wait until the picture has changed: the desktop before ends, the new one gets its services. Now: something else is about to start.
+    fn afterwards(&mut self, now: bool) {
+        if self.rest_at.as_ref().map(|r| !now && Instant::now() < r.0).unwrap_or(true) {
+            return;
+        }
+        // the last picture belongs to the desktop before: it must not end while a screen still shows it
+        if let Some((at, Some(_))) = &mut self.rest_at {
+            if !now && at.elapsed().as_secs() < 8 && {
+                let p = pictures();
+                p.len() < self.before.len() || p.iter().any(|p| self.before.contains(p))
+            } {
+                return;
+            }
+        }
+        let (at, old) = self.rest_at.take().unwrap();
+        if Path::new("/run/luma-swap/debug").exists() {
+            eprintln!(
+                "the one before may go after {} ms, on the screen {:?}, before {:?}",
+                at.elapsed().as_millis() + AFTER.as_millis(),
+                pictures(),
+                self.before
+            );
+        }
+        let Some(d) = self.cur.take() else {
+            if let Some(o) = old {
+                self.end(o)
+            }
+            return;
+        };
+        let _ = hold(self.uid, "drop-old", None, 2000);
+        if let Some(o) = old {
+            self.tell_parts(&[&d]);
+            self.environment(&d, None);
+            if d.conf.get("helper").map(|h| h == "shell") == Some(true) && self.gave.as_ref() == Some(&d.unit) {
+                self.shell(&d.name, "Reclaim", &[]);
+            }
+            self.end(o)
+        } // names it gave back while it waited: it gets them as soon as the one before is gone
+        let step = |n: &str| desktops().join(&d.name).join(n);
+        if step("shown").exists() {
+            let mut c = self.as_user(&format!("LUMA_DESK={} exec {}", d.name, step("shown").display()));
+            if let Ok(mut k) = c.stdin(Stdio::null()).spawn() {
+                std::thread::spawn(move || k.wait());
+            }
+        }
+        if step("after").exists() {
+            // two of one kind have the same services: the end of the one before must not take those of the new one with it
+            let mut c = self.as_user(&format!("exec {} >>/run/user/{}/luma-hold/after.log 2>&1", step("after").display(), self.uid));
+            let g = d.conf.get("group").cloned();
+            let l: Vec<_> = self.ending.iter().filter(|e| g.is_some() && e.group == g).map(|e| e.done.clone()).collect();
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                while t.elapsed().as_secs() < 20 && l.iter().any(|d| !d.load(SeqCst)) {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                if let Err(e) = run(&mut c) {
+                    eprintln!("after: {e}")
+                }
+            });
+        }
+        if !self.x11 {
+            self.x11 = true;
+            if let Err(e) = run(&mut self.as_user("systemctl --user start luma-x11.socket")) {
+                eprintln!("x11: {e}")
+            }
+        }
+        if !self.login.is_empty() && !self.lock_of(&d).on() && is_locked(&self.login) == Some(true)
+            || d.conf.contains_key("locker") && !self.lock_of(&d).there()
+        {
+            let _ = system(
+                ("org.freedesktop.login1", &session_path(&self.login), "org.freedesktop.login1.Session", "SetLockedHint"),
+                &[V::B(false)],
+            );
+        }
+        self.cur = Some(d);
+        remember(self);
+    }
+    /// Does this desktop lay the windows out side by side? Always, or as the person has set it: a file in their home that says "true".
+    fn shares(&self, d: &Desk) -> bool {
+        match d.conf.get("shares").map(|s| s.as_str()) {
+            None => false,
+            Some("always") => true,
+            Some(f) => fs::read_to_string(format!("{}/{f}", self.home)).map(|s| s.trim() == "true").unwrap_or(false),
+        }
+    }
+    fn settle_for(&mut self, name: &str) {
+        let g = group(name);
+        let n = name.to_string();
+        self.settle(|e| e.name == n || g.is_some() && e.group == g)
+    }
+    /// No desktop is there: the apps wait in the hold, so giving up would close them. First the one that was there, then any other.
+    fn back(&mut self, name: &str) -> Res<String> {
+        let mut e = String::new();
+        for (k, n) in [name, name, "prairie", "prairie", "gnome", "kde", "prairie"].iter().enumerate() {
+            if k > 0 {
+                std::thread::sleep(Duration::from_millis(500))
+            }
+            match self.swap(n) {
+                Ok(x) => return Ok(x),
+                Err(x) => {
+                    eprintln!("back to {n}: {x}");
+                    e = x
+                }
+            }
+        }
+        Err(e)
+    }
+    /// The program that copies what the screens show; a real graphics card takes a while to get ready, so it is started with the desktop.
+    fn camera() -> Option<Child> {
+        Command::new(format!("{LIB}/curtain"))
+            .arg("grab")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| eprintln!("camera: {e}"))
+            .ok()
+    }
+    /// What the screens show right now: a file and where in it each screen is.
+    fn grab(&self, c: Option<&mut Child>) -> Option<(String, String)> {
+        let pic = format!("{}/last.raw", self.dir());
+        let _ = fs::remove_file(&pic);
+        let c = c?;
+        c.stdin.as_mut()?.write_all(format!("{pic}\n").as_bytes()).ok()?;
+        let o = c.stdout.as_mut()?;
+        let mut b: Vec<u8> = vec![];
+        let t = Instant::now();
+        let l = loop {
+            let s = String::from_utf8_lossy(&b).to_string();
+            if let Some(l) = s.split_inclusive('\n').find(|l| l.ends_with('\n') && *l != "ready\n") {
+                break l.trim().to_string();
+            }
+            let mut p = libc::pollfd { fd: o.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let left = 1200 - t.elapsed().as_millis() as i32;
+            if left <= 0 || unsafe { libc::poll(&mut p, 1, left) } < 1 {
+                eprintln!("no last picture in time");
+                return None;
+            }
+            let mut x = [0u8; 4096];
+            let n = o.read(&mut x).ok()?;
+            if n == 0 {
+                return None;
+            }
+            b.extend_from_slice(&x[..n])
+        };
+        if l == "none" {
+            return None;
+        }
+        fs::set_permissions(&pic, fs::Permissions::from_mode(0o600)).ok()?;
+        std::os::unix::fs::chown(&pic, Some(self.uid), Some(self.uid)).ok()?;
+        Some((pic, l))
+    }
+    /// The program that shows the last picture: it takes its place in the new desktop early and waits for the picture. Ends by itself when nobody holds the other end.
+    fn hang(&self, d: &Desk) -> Option<Child> {
+        if d.conf.get("helper").map(|h| h == "shell").unwrap_or(false) {
+            return None;
+        }
+        Command::new(format!("{LIB}/curtain"))
+            .arg(&d.sock)
+            .uid(self.uid)
+            .gid(self.uid)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| eprintln!("curtain: {e}"))
+            .ok()
+    }
+    /// The last picture of the desktop before, over everything in the new one, in place before anybody sees the new one.
+    fn curtain(&self, d: &Desk, c: Option<&mut Child>, (pic, list): (String, String)) {
+        let Some(c) = c else {
+            self.shell(&d.name, "Cover", &[V::S(pic), V::S(list)]);
+            return;
+        };
+        if let Some(i) = &mut c.stdin {
+            let _ = i.write_all(format!("pic {pic} {list}\n").as_bytes());
+        }
+        let Some(o) = &c.stdout else { return };
+        let mut p = libc::pollfd { fd: o.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&mut p, 1, 700) };
+        if p.revents == 0 {
+            eprintln!("the curtain is late")
+        }
+    }
+    fn bus(&self, q: (&str, &str, &str, &str), a: &[V]) -> Res<Vec<V>> {
+        static B: std::sync::Mutex<Option<(String, Bus)>> = std::sync::Mutex::new(None);
+        ask(&B, &format!("{}/bus", self.rt), self.uid, q, a)
+    }
+    /// Ask the part of ours inside a GNOME Shell.
+    fn shell(&self, desk: &str, what: &str, args: &[V]) -> Option<String> {
+        match self.bus((&format!("org.simplyluma.Swap.{desk}"), "/org/simplyluma/Swap", "org.simplyluma.Swap", what), args) {
+            Ok(v) => Some(v.first().map(|v| v.text().to_string()).unwrap_or_default()),
+            Err(e) => {
+                eprintln!("{desk} {what}: {e}");
+                None
+            }
+        }
+    }
+    /// Where the windows are, one line each: app, title, x, y, width, height, maximized, minimized, full screen, workspace, order, in use.
+    fn places(&self, d: &Desk) -> Option<Vec<Win>> {
+        let s = match d.conf.get("helper").map(|s| s.as_str()) {
+            Some("shell") => self.shell(&d.name, "Places", &[])?,
+            Some("kwin") => self.kwin(d, "for (const [z, w] of workspace.stackingOrder.entries()) if (w.normalWindow && !w.skipTaskbar) { const r = w.frameGeometry; out([w.desktopFileName, w.caption.replace(/ <\\d+>$/, ''), r.x, r.y, r.width, r.height, w.maximizeMode, +w.minimized, +w.fullScreen, w.onAllDesktops ? -1 : workspace.desktops.indexOf(w.desktops[0]), z, +(w === workspace.activeWindow)].map(String).join('\\t')); }")?,
+            _ => return None };
+        Some(
+            s.lines()
+                .filter_map(|l| {
+                    let v: Vec<String> = l.split('\t').map(String::from).collect();
+                    (v.len() == 12).then_some(v)
+                })
+                .collect(),
+        )
+    }
+    /// The window with the keyboard, as the hold knows it: no desktop has to be asked, and it is right in those that tell nothing.
+    fn in_use(&self) -> Option<(String, String)> {
+        hold(self.uid, &format!("focus {}", self.asker.as_ref().map(|a| a.1).unwrap_or(0)), None, 1000)
+            .ok()?
+            .lines()
+            .next()?
+            .split_once('\t')
+            .map(|(a, b)| (a.into(), b.into()))
+    }
+    /// A window returns to its own place in this desktop; one that was never here comes where it was in the desktop before, with the size it has.
+    fn place(&mut self, d: &Desk, old: Option<&Desk>, used: Option<&(String, String)>) {
+        // Hyprland and COSMIC tell no places: then the last ones known count, with their sizes, for a tile says nothing about a window
+        let own = old.and_then(|o| self.seen.get(&o.name));
+        let none = vec![];
+        let now = own.or(self.seen.get(&self.last)).unwrap_or(&none);
+        let mut mine = self.seen.get(&d.name).cloned().unwrap_or_default();
+        let mut l = vec![];
+        for w in now {
+            let k = mine.iter().position(|m| m[..2] == w[..2]).or_else(|| mine.iter().position(|m| m[0] == w[0]));
+            let mut p = match k {
+                Some(k) => mine.swap_remove(k),
+                None => {
+                    let mut p = w.clone();
+                    if own.is_some() {
+                        p[4] = "0".into();
+                        p[5] = "0".into();
+                    }
+                    p
+                }
+            };
+            p[1] = w[1].clone();
+            p[10] = w[10].clone();
+            p[11] = w[11].clone();
+            l.push(p.join("\t"))
+        } // order and the window in use come along
+        if let Some((a, t)) = used {
+            // what the hold says counts; a window nobody has a place for only gets the keyboard
+            let k = l.iter().position(|r| r.starts_with(&format!("{a}\t{t}\t")));
+            for (i, r) in l.iter_mut().enumerate() {
+                r.truncate(r.rfind('\t').unwrap_or(0) + 1);
+                r.push(if Some(i) == k { '1' } else { '0' })
+            }
+            if k.is_none() {
+                l.push(format!("{a}\t{t}\t\t\t\t\t0\t0\t0\t-2\t9999\t1"))
+            }
+        }
+        if l.is_empty() {
+            return;
+        }
+        if Path::new("/run/luma-swap/debug").exists() {
+            eprintln!("places for {}:\n{}", d.name, l.join("\n"));
+        }
+        match d.conf.get("helper").map(|s| s.as_str()) {
+            Some("shell") => {
+                self.shell(&d.name, "Place", &[V::S(l.join("\n"))]);
+            }
+            Some("kwin") => {
+                let rows = l.iter().map(|x| format!("{:?}", x)).collect::<Vec<_>>().join(",");
+                self.kwin(d, &format!("const rows = [{rows}].map(x => x.split('\\t')); {}", include_str!("../place.js")));
+            }
+            _ => {}
+        }
+    }
+    /// Run a script in KWin; what it says comes back through the desktop's own log.
+    fn kwin(&self, d: &Desk, js: &str) -> Option<String> {
+        let f = format!("{}/ask.js", self.dir());
+        let stay = js.contains("windowActivated.connect");
+        let mark = if stay {
+            "LUMASTAY".into()
+        } else {
+            format!("LUMA{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+        };
+        fs::write(&f, format!("const out = s => print('{mark} ' + s); {js}\nout('END');")).ok()?;
+        std::os::unix::fs::chown(&f, Some(self.uid), Some(self.uid)).ok()?;
+        const S: &str = "org.kde.kwin.Scripting";
+        let q = |p: &str, i: &str, m: &str, a: &[V]| self.bus(("org.kde.KWin", p, i, m), a);
+        let n = match q("/Scripting", S, "loadScript", &[V::S(f), V::S(mark.clone())]) {
+            Ok(v) => match v.first() {
+                Some(V::I(n)) => *n,
+                _ => return None,
+            },
+            Err(e) => {
+                eprintln!("kwin: {e}");
+                return None;
+            }
+        };
+        if let Err(e) = q(&format!("/Scripting/Script{n}"), "org.kde.kwin.Script", "run", &[]) {
+            eprintln!("kwin: {e}");
+            return None;
+        }
+        if !stay {
+            let _ = q("/Scripting", S, "unloadScript", &[V::S(mark.clone())]);
+        }
+        for _ in 0..300 {
+            let s = fs::read_to_string(format!("/run/luma-swap/{}.log", d.unit)).unwrap_or_default();
+            let l: Vec<&str> = s.lines().filter_map(|l| l.split_once(&format!("{mark} ")).map(|x| x.1)).collect();
+            if l.last() == Some(&"END") {
+                return Some(l[..l.len() - 1].join("\n"));
+            }
+            std::thread::sleep(Duration::from_millis(1))
+        }
+        eprintln!("kwin says nothing");
+        None
+    }
+}
+type Win = Vec<String>;
+
+/// A key from the kernel's record: time in milliseconds, key, down or up.
+fn key(e: &[u8]) -> Option<(u32, u16, i32)> {
+    let q = |i: usize| i64::from_ne_bytes(e[i..i + 8].try_into().unwrap());
+    let (t, k, x) =
+        (u16::from_ne_bytes([e[16], e[17]]), u16::from_ne_bytes([e[18], e[19]]), i32::from_ne_bytes(e[20..24].try_into().unwrap()));
+    (t == 1 && k < 256 && (x == 0 || x == 1)).then_some(((q(0) * 1000 + q(8) / 1000) as u32, k, x))
+}
+/// Reads the keyboards while the desktops change and hands every key to the hold, with the kernel's own time.
+struct Keys {
+    on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    uid: u32,
+}
+impl Keys {
+    /// Opening them can take a while, so it is done before the click; nothing is read until then.
+    fn open() -> Vec<fs::File> {
+        let mut v = vec![];
+        for e in fs::read_dir("/dev/input").into_iter().flatten().flatten() {
+            if !e.file_name().to_string_lossy().starts_with("event") {
+                continue;
+            }
+            use std::os::unix::fs::OpenOptionsExt;
+            let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(e.path()) else { continue };
+            let mut b = [0u8; 96];
+            let mono: i32 = libc::CLOCK_MONOTONIC;
+            unsafe {
+                libc::ioctl(f.as_raw_fd(), 0x8060_4521, b.as_mut_ptr());
+                if b[30 / 8] >> (30 % 8) & 1 == 0 || b[57 / 8] >> (57 % 8) & 1 == 0 {
+                    continue;
+                }
+                libc::ioctl(f.as_raw_fd(), 0x4004_45a0, &mono);
+            }
+            v.push(f)
+        }
+        v
+    }
+    fn start(uid: u32, mut v: Vec<fs::File>) -> Keys {
+        // from before the click: the desktop had them. Only what came up since then is passed on, for a slow desktop may not have told the app yet, and the key would seem held down
+        let mut up = String::new();
+        for f in &mut v {
+            let mut b = [0u8; 24 * 64];
+            while let Ok(n) = f.read(&mut b) {
+                if n == 0 {
+                    break;
+                }
+                for e in b[..n].chunks_exact(24) {
+                    if let Some((t, k, 0)) = key(e) {
+                        up += &format!("key {t} {k} 0\n")
+                    }
+                }
+            }
+        }
+        let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let o = on.clone();
+        let Ok(mut s) = UnixStream::connect(format!("/run/luma-swap/hold-{uid}.ctl")) else { return Keys { on, uid } };
+        let _ = s.write_all(up.as_bytes());
+        std::thread::spawn(move || {
+            let mut p: Vec<libc::pollfd> = v.iter().map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+            while o.load(std::sync::atomic::Ordering::SeqCst) {
+                unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, 50) };
+                for f in &mut v {
+                    let mut b = [0u8; 24 * 64];
+                    while let Ok(n) = f.read(&mut b) {
+                        if n == 0 {
+                            break;
+                        }
+                        for e in b[..n].chunks_exact(24) {
+                            if let Some((t, k, x)) = key(e) {
+                                let _ = s.write_all(format!("key {t} {k} {x}\n").as_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Keys { on, uid }
+    }
+    /// First the moment from which on the desktop has the keyboard, then a little time for keys from before it, then the end.
+    fn end(&mut self) {
+        if !self.on.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+        let t = (t.tv_sec * 1000 + t.tv_nsec / 1_000_000) as u32;
+        let _ = hold(self.uid, &format!("keys-end {t}"), None, 1000);
+        std::thread::sleep(Duration::from_millis(120));
+        self.on.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = hold(self.uid, &format!("keys-over {t}"), None, 1000);
+    }
+}
+impl Drop for Keys {
+    fn drop(&mut self) {
+        self.end()
+    }
+}
+fn esc(s: &str) -> String {
+    s.bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("_{c:02x}") }).collect()
+}
+
+fn gpu() -> Res<OwnedFd> {
+    fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .find_map(|e| fs::OpenOptions::new().read(true).write(true).open(e.path()).ok())
+        .map(OwnedFd::from)
+        .ok_or("none".into())
+}
+fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
+    let pw = run(Command::new("getent").args(["passwd", &uid.to_string()]))?;
+    let f: Vec<&str> = pw.trim().split(':').collect();
+    let rt = format!("/run/user/{uid}");
+    if fs::metadata(&rt).map(|m| m.uid()).unwrap_or(0) != uid {
+        return Err("no runtime directory".into());
+    }
+    let login = session_of(peer(&leader).0);
+    Ok(Seat {
+        login,
+        who: Who { uid, user: f[0].into(), home: f[5].into(), rt },
+        base: vec![],
+        slots: [8, 9, 10],
+        cur: None,
+        next: None,
+        want: None,
+        ending: vec![],
+        rest_at: None,
+        before: vec![],
+        tx: tx.clone(),
+        leader,
+        names: vec![],
+        ours: vec![],
+        x11: false,
+        locked: false,
+        fresh: true,
+        count: 0,
+        fails: vec![],
+        seen: BTreeMap::new(),
+        last: String::new(),
+        gave: None,
+        asker: None,
+    })
+}
+fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
+    let mut s = person(uid, leader, tx)?;
+    let _ = fs::remove_file(SEAT);
+    let _ = fs::create_dir(s.dir());
+    fs::set_permissions(s.dir(), fs::Permissions::from_mode(0o700)).ok();
+    std::os::unix::fs::chown(s.dir(), Some(uid), Some(uid)).ok();
+    let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
+    run(Command::new("systemctl").args(["start", &format!("luma-hold@{uid}.socket")]))?;
+    match gpu() {
+        Ok(f) => {
+            if let Err(e) = hold(uid, "gpu", Some(f), 1000) {
+                eprintln!("gpu: {e}")
+            }
+        }
+        Err(e) => eprintln!("gpu: {e}"),
+    }
+    own_units(&s.who, true);
+    s.no_x11();
+    s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter(|l| !l.contains("=$'")).map(String::from).collect();
+    watch(uid, tx);
+    s.offer("wayland-0", "")?;
+    run(&mut s.as_user("systemctl --user start luma-session.target luma-channel.service"))?;
+    Ok(s)
+}
+const SEAT: &str = "/run/luma-swap/seat";
+/// What this program has to know to go on when it is started anew (an update, a fault): the desktop, the hold and the apps don't depend on it.
+fn remember(s: &Seat) {
+    let Some(d) = &s.cur else { return };
+    let mut l = vec![
+        format!("uid\t{}", s.uid),
+        format!("desk\t{}\t{}\t{}\t{}\t{}\t{}", d.name, d.vt, d.unit, d.session, d.sock, d.public.as_deref().unwrap_or("")),
+        format!("count\t{}", s.count),
+        format!("last\t{}", s.last),
+        format!("x11\t{}", s.x11 as u8),
+    ];
+    l.extend(s.base.iter().map(|b| format!("env\t{b}")));
+    l.extend(s.names.iter().map(|n| format!("name\t{}\t{}", n.0, n.1)));
+    l.extend(s.seen.iter().flat_map(|(d, w)| w.iter().map(move |w| format!("win\t{d}\t{}", w.join("\t")))));
+    let t = format!("{SEAT}.new");
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = fs::remove_file(&t);
+    let r = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&t)
+        .and_then(|mut f| f.write_all((l.join("\n") + "\n").as_bytes()))
+        .and_then(|_| fs::rename(&t, SEAT));
+    if let Err(e) = r {
+        eprintln!("not written down: {e}")
+    }
+}
+/// Go on with a sign-in that an earlier run of this program looked after.
+fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
+    let t = fs::read_to_string(SEAT).map_err(|_| "nothing to go on with")?;
+    let mut s = person(uid, leader, tx)?;
+    let mut d = None;
+    for l in t.lines() {
+        let v: Vec<&str> = l.split('\t').collect();
+        match v[..] {
+            ["uid", u] => {
+                if u != uid.to_string() {
+                    return Err("someone else".into());
+                }
+            }
+            ["desk", name, vt, unit, session, sock, public] => {
+                d = Some(Desk {
+                    name: name.into(),
+                    vt: vt.parse().unwrap_or(0),
+                    unit: unit.into(),
+                    session: session.into(),
+                    sock: sock.into(),
+                    conf: conf(name)?,
+                    public: Some(public.to_string()).filter(|p| !p.is_empty()),
+                })
+            }
+            ["count", n] => s.count = n.parse().unwrap_or(1000),
+            ["last", n] => s.last = n.into(),
+            ["x11", n] => s.x11 = n == "1",
+            ["env", ..] => s.base.push(l[4..].into()),
+            ["name", n, d] => s.names.push((n.into(), d.into())),
+            ["win", d, ..] if v.len() == 14 => s.seen.entry(d.into()).or_default().push(v[2..].iter().map(|x| x.to_string()).collect()),
+            _ => {}
+        }
+    }
+    let d = d.ok_or("no desktop")?;
+    hold(uid, "drop-old", None, 2000)?;
+    let pid: i32 = run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"]))?.trim().parse().unwrap_or(0);
+    if pid <= 0 {
+        return Err("the desktop is gone".into());
+    }
+    // what was on its way when the program ended: a desktop nobody sees, or one that was closing
+    for u in run(Command::new("systemctl").args(["list-units", "--plain", "--no-legend", &format!("luma-desktop-{uid}-*")]))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+    {
+        if u.trim_end_matches(".service") != d.unit {
+            let _ = run(Command::new("systemctl").args(["stop", u]));
+        }
+    }
+    s.fresh = false;
+    s.ours = s.names.iter().filter_map(|n| fs::metadata(format!("{}/{}", s.rt, n.0)).ok()).map(|m| m.ino()).collect();
+    s.tend(d.unit.clone(), pid);
+    s.tend_compositor(&d);
+    watch(uid, tx);
+    s.tell_parts(&[&d]);
+    s.environment(&d, None);
+    if hold(uid, "where", None, 2000)?.lines().next() != Some(d.sock.as_str()) {
+        hold(uid, &format!("swap {}", d.sock), None, 6000)?;
+    }
+    if vt_now() != d.vt && s.slots.contains(&vt_now()) {
+        vt_to(d.vt)
+    }
+    s.cur = Some(d);
+    s.mend();
+    Ok(s)
+}
+/// Tells when the hold ends: to go on as a new program (the apps stay), or by a fault (they are gone).
+fn watch(uid: u32, tx: &Sender<Msg>) {
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        if let Ok(mut s) = UnixStream::connect(format!("/run/luma-swap/hold-{uid}.ctl")) {
+            let mut b = [0u8; 64];
+            while matches!(s.read(&mut b), Ok(n) if n > 0) {}
+        }
+        let _ = tx.send(Msg::HoldGone(uid));
+    });
+}
+/// Changes to the person's own units count for one session: they live in the runtime directory and are gone with it.
+fn own_units(w: &Who, on: bool) {
+    let (from, to) = ("/usr/share/luma/hold/user", format!("{}/systemd/user", w.rt));
+    if !Path::new(from).exists() {
+        return;
+    }
+    let c = if on {
+        format!("mkdir -p {to} && cp -r --no-preserve=mode,ownership {from}/. {to}/")
+    } else {
+        format!("cd {from} && find . -type f -exec rm -f {to}/{{}} \\;")
+    };
+    if let Err(e) = run(&mut w.as_user(&format!("{c}; systemctl --user daemon-reload"))) {
+        eprintln!("units: {e}")
+    }
+}
+fn close_seat(mut s: Seat) {
+    s.afterwards(true);
+    s.leave("signed out");
+    if let Some(d) = s.cur.take() {
+        s.finish(&d)
+    }
+    s.settle(|_| true);
+    let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service"));
+    let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{}.socket", s.uid), &format!("luma-hold@{}.service", s.uid)]));
+    for (n, _) in &s.names {
+        let _ = fs::remove_file(format!("{}/{n}", s.rt));
+    }
+    own_units(&s.who, false)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    if !a.is_empty() {
+        // the person's side: login NAME (the session program), to NAME, status
+        let mut s = UnixStream::connect("/run/luma-swap/ask").expect("luma-swapd");
+        say(&mut s, &a.join(" "));
+        let mut o = String::new();
+        if a[0] == "login" {
+            let mut r = BufReader::new(s);
+            let _ = r.read_line(&mut o);
+            print!("{o}");
+            let _ = std::io::stdout().flush();
+            // the controller may be started anew under a session that goes on: only its word ends this one
+            while o.starts_with("ok") {
+                o.clear();
+                let _ = r.read_line(&mut o);
+                if o.starts_with("over") {
+                    return;
+                }
+                o.clear();
+                for _ in 0..200 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let Ok(mut s) = UnixStream::connect("/run/luma-swap/ask") else { continue };
+                    say(&mut s, &format!("{} resume", a.join(" ")));
+                    r = BufReader::new(s);
+                    let _ = r.read_line(&mut o);
+                    if !o.is_empty() {
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+        if a[0] == "look" {
+            // as the gallery does: interested as long as this runs; more lines from the input
+            let mut t = s.try_clone().unwrap();
+            std::thread::spawn(move || {
+                for l in std::io::stdin().lock().lines().map_while(|l| l.ok()) {
+                    say(&mut t, &l)
+                }
+            });
+            for l in BufReader::new(s).lines().map_while(|l| l.ok()) {
+                println!("{l}")
+            }
+            return;
+        }
+        let _ = s.shutdown(std::net::Shutdown::Write);
+        let _ = s.read_to_string(&mut o);
+        print!("{o}");
+        std::process::exit(o.starts_with("error") as i32)
+    }
+    fs::create_dir_all("/run/luma-swap").unwrap();
+    let p = "/run/luma-swap/ask";
+    let _ = fs::remove_file(p);
+    let l = UnixListener::bind(p).unwrap();
+    fs::set_permissions(p, fs::Permissions::from_mode(0o666)).unwrap();
+    let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
+    let t2 = tx.clone();
+    std::thread::spawn(move || {
+        for (id, s) in l.incoming().flatten().enumerate() {
+            let (tx, id) = (t2.clone(), id as u64 + 1);
+            std::thread::spawn(move || {
+                let uid = peer(&s).1;
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut leader = false;
+                loop {
+                    let mut line = String::new();
+                    if (&mut r).take(4096).read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let Ok(c) = s.try_clone() else { break };
+                    leader |= line.starts_with("login ");
+                    let _ = tx.send(Msg::Ask(line.trim().into(), c, id, uid));
+                }
+                let _ = tx.send(if leader { Msg::LeaderGone } else { Msg::Left(id) });
+            });
+        }
+    });
+    let mut seat: Option<Seat> = None;
+    loop {
+        let busy = seat
+            .as_ref()
+            .map(|s| s.want.is_some() || s.rest_at.is_some() || s.next.as_ref().map(|n| !n.whole).unwrap_or(false))
+            .unwrap_or(false);
+        let msg = match rx.recv_timeout(Duration::from_millis(if busy {
+            10
+        } else if seat.as_ref().map(|s| s.next.is_some()).unwrap_or(false) {
+            1000
+        } else {
+            60_000
+        })) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(_) => return,
+        };
+        if let Some(s) = &mut seat {
+            s.tick();
+            if !busy {
+                s.mend()
+            }
+        }
+        match msg {
+            None => {}
+            Some(Msg::HoldGone(uid)) => {
+                if let Some(n) = seat.as_mut().filter(|n| n.uid == uid) {
+                    let kept = hold(uid, "kept", None, 4000).map(|s| s.starts_with("kept")).unwrap_or(false);
+                    watch(uid, &tx);
+                    if !kept {
+                        // its apps are gone with it; the desktop starts again so that everything works from here on
+                        eprintln!("the hold ended by a fault: the apps are lost");
+                        n.leave("the hold ended");
+                        n.no_x11();
+                        n.fresh = true;
+                        if let Ok(f) = gpu() {
+                            let _ = hold(uid, "gpu", Some(f), 1000);
+                        }
+                        for (a, d) in n.names.clone() {
+                            if let Err(e) = n.offer(&a, &d) {
+                                eprintln!("{a}: {e}")
+                            }
+                        }
+                        if let Some(d) = n.cur.take() {
+                            n.finish(&d);
+                            let r = n.back(&d.name);
+                            eprintln!("again: {r:?}");
+                            if r.is_err() {
+                                let mut n = seat.take().unwrap();
+                                n.over();
+                                close_seat(n)
+                            }
+                        }
+                    }
+                }
+            }
+            Some(Msg::Ended) => {
+                if let Some(s) = &mut seat {
+                    s.mend()
+                }
+            }
+            Some(Msg::Left(id)) => {
+                if let Some(s) = &mut seat {
+                    if s.next.as_ref().map(|n| n.by == id).unwrap_or(false) || s.want.as_ref().map(|w| w.1 == id).unwrap_or(false) {
+                        s.leave("the gallery was closed")
+                    }
+                }
+            }
+            Some(Msg::Ask(q, mut s, id, uid)) => {
+                let (a, b) = q.split_once(' ').unwrap_or((&q, ""));
+                match (a, &mut seat) {
+                    ("login", None) if b.ends_with(" resume") => {
+                        match s.try_clone().map_err(|e| e.to_string()).and_then(|c| again(uid, c, &tx)) {
+                            Ok(n) => {
+                                eprintln!("goes on with {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or(""));
+                                say(&mut s, "ok");
+                                seat = Some(n)
+                            }
+                            Err(e) => {
+                                eprintln!("can't go on: {e}");
+                                say(&mut s, &format!("error {e}"));
+                                let _ = fs::remove_file(SEAT);
+                                if let Ok(n) = person(uid, s, &tx) {
+                                    close_seat(n)
+                                }
+                            }
+                        }
+                    }
+                    ("login", None) => match s.try_clone().map_err(|e| e.to_string()).and_then(|c| open_seat(uid, c, &tx)) {
+                        Ok(mut n) => {
+                            let r = n.swap(b);
+                            eprintln!("login {b}: {r:?}");
+                            match r {
+                                Ok(_) => {
+                                    say(&mut s, "ok");
+                                    seat = Some(n)
+                                }
+                                Err(e) => {
+                                    say(&mut s, &format!("error {e}"));
+                                    close_seat(n)
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("login: {e}");
+                            say(&mut s, &format!("error {e}"))
+                        }
+                    },
+                    ("login", Some(_)) => say(&mut s, "error someone is signed in"),
+                    ("to", Some(n)) if uid == n.uid || uid == 0 => {
+                        // "to NAME closing": a gallery that is told when the last picture is taken, and closes then; the keyboard is for the window before it
+                        let (b, closing) = b.split_once(' ').map(|(b, c)| (b, c == "closing")).unwrap_or((b, false));
+                        n.asker = if closing {
+                            let pid = peer(&s).0;
+                            s.try_clone().ok().map(|s| (s, pid))
+                        } else {
+                            None
+                        };
+                        let r = n.swap(b);
+                        n.asker = None;
+                        eprintln!("to {b}: {r:?}");
+                        say(
+                            &mut s,
+                            &match r {
+                                Ok(x) => x,
+                                Err(e) => format!("error {e}"),
+                            },
+                        )
+                    }
+                    ("look", Some(n)) if uid == n.uid || uid == 0 => {
+                        let r = n.look(b, id);
+                        say(
+                            &mut s,
+                            &match r {
+                                Ok(x) => x,
+                                Err(e) => format!("error {e}"),
+                            },
+                        )
+                    }
+                    ("leave", Some(n)) if uid == n.uid || uid == 0 => {
+                        n.leave("changed their mind");
+                        say(&mut s, "ok")
+                    }
+                    // a desktop that asks the windows to close and says nothing when it is done: it is done when there are none
+                    ("signout", Some(n))
+                        if b == "empty"
+                            && (uid == n.uid || uid == 0)
+                            && hold(n.uid, "status", None, 1000)
+                                .map(|h| h.lines().any(|l| l.starts_with("win ") && l.contains(" shown ")))
+                                .unwrap_or(false) =>
+                    {
+                        say(&mut s, "error windows are open")
+                    }
+                    ("signout", Some(n)) if uid == n.uid || uid == 0 => {
+                        say(&mut s, "ok");
+                        let mut n = seat.take().unwrap();
+                        eprintln!("the person signs out");
+                        n.over();
+                        close_seat(n)
+                    }
+                    ("renew", Some(n)) if uid == 0 => {
+                        // only if the program installed now can read what this one writes; otherwise it counts from the next sign-in
+                        let new = run(Command::new(format!("{LIB}/luma-hold")).arg("--format")).unwrap_or_default();
+                        let now = hold(n.uid, "format", None, 1000).unwrap_or_default();
+                        let r = if new.trim().is_empty() || now.lines().next() != Some(new.trim()) {
+                            Err("the new program writes in another way: it counts from the next sign-in".into())
+                        } else {
+                            hold(n.uid, "renew", None, 1000)
+                        };
+                        say(&mut s, &r.unwrap_or_else(|e| format!("error {e}")))
+                    } // after an update of the hold
+                    ("status", Some(n)) if uid == n.uid || uid == 0 => {
+                        let h = if uid == 0 { hold(n.uid, "status", None, 1000).unwrap_or_else(|e| e) } else { String::new() };
+                        say(
+                            &mut s,
+                            &format!(
+                                "{} vt{} {}\n{}{h}",
+                                n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or("none"),
+                                n.cur.as_ref().map(|c| c.vt).unwrap_or(0),
+                                n.names.iter().map(|n| n.0.as_str()).collect::<Vec<_>>().join(","),
+                                n.next
+                                    .as_ref()
+                                    .map(|x| format!("next {} {}\n", x.d.name, if x.whole { "whole" } else { "starting" }))
+                                    .unwrap_or_default()
+                            ),
+                        )
+                    }
+                    (_, None) => say(&mut s, "error nobody is signed in"),
+                    _ => say(&mut s, "error not allowed"),
+                }
+            }
+            Some(Msg::LeaderGone) => {
+                if let Some(n) = seat.take() {
+                    eprintln!("signed out");
+                    close_seat(n)
+                }
+            }
+            Some(Msg::DesktopGone(u, how)) => {
+                if let Some(n) = &mut seat {
+                    if let Some(x) = n.next.as_mut().filter(|x| x.d.unit == u) {
+                        x.why = Some("ended by itself".into())
+                    } else if n.cur.as_ref().map(|c| c.unit == u).unwrap_or(false) {
+                        // the desktop ended by itself. In good order: the person signed out, a desktop has no other reason. By a fault: the apps wait in the hold
+                        let d = n.cur.take().unwrap();
+                        let out = how == Some(0);
+                        n.locked = n.lock_of(&d).maybe(); // not known to be open: comes back locked
+                        n.afterwards(true);
+                        n.leave("the desktop in use ended");
+                        n.rest_x11();
+                        // what is left of a fallen desktop gets no word that it could answer: start-hyprland, told to end while its Hyprland is gone, ends every program of the person (it signals process -1)
+                        if how.map(|c| c & 0x7f != 0).unwrap_or(true) {
+                            let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &d.unit]));
+                        }
+                        n.finish(&d);
+                        n.mend();
+                        n.fails.retain(|t| t.elapsed().as_secs() < 60);
+                        n.fails.push(Instant::now());
+                        eprintln!("{} ended ({how:?}), sign-out {out}, locked {}", d.name, n.locked);
+                        let r = if out || n.fails.len() > 3 { Err("over".into()) } else { n.back(&d.name) };
+                        eprintln!("again: {r:?}");
+                        if r.is_err() {
+                            let mut n = seat.take().unwrap();
+                            n.over();
+                            close_seat(n)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

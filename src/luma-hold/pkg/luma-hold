@@ -1,0 +1,26 @@
+#!/bin/bash
+# luma-hold on|off|status: keep apps open when the desktop crashes (and, later, when it is changed). Off unless somebody turns it on.
+# "on" and "off" count from the next sign-in; nothing that is open now is touched.
+set -eu
+D=${LUMA_HOLD_ROOT:-}; U=${SUDO_USER:-${PKEXEC_UID:+$(id -nu "$PKEXEC_UID")}}; U=${2:-${U:-$(id -nu)}}
+S=$D/usr/local/share/wayland-sessions/luma-hold.desktop; K=$D/var/lib/luma-hold; A=$D/var/lib/AccountsService/users/$U
+get() { sed -n 's/^Session=//p' "$A" 2>/dev/null | head -1; }
+set_session() { # NAME or nothing
+  mkdir -p "$(dirname "$A")"; [ -f "$A" ] || printf '[User]\nSystemAccount=false\n' > "$A"
+  sed -i '/^Session=/d;/^XSession=/d' "$A"; [ -z "$1" ] || sed -i "s/^\[User\]$/[User]\nSession=$1/" "$A"; chmod 600 "$A"
+}
+need_root() { [ -n "$D" ] || [ "$(id -u)" = 0 ] || exec pkexec "$0" "$@"; }
+case ${1:-status} in
+ on) need_root "$@"; id "$U" >/dev/null; mkdir -p "$K" "$(dirname "$S")"
+   [ "$(get)" = luma-hold ] || get > "$K/$U.before" # what this person used until now
+   install -m644 "$D/usr/share/luma/hold/luma-hold.desktop" "$S"; rm -f "$K/$U.failed"
+   [ -n "$D" ] || systemctl enable --now luma-swapd.service
+   set_session luma-hold; [ -n "$D" ] || systemctl try-restart accounts-daemon.service; echo "on from the next sign-in ($U)" ;;
+ off) need_root "$@"; b=$(cat "$K/$U.before" 2>/dev/null || true); [ "$(get)" != luma-hold ] || set_session "$b"; rm -f "$K/$U.before" "$K/$U.failed"
+   # others may still use it; a session that runs keeps its controller until it ends
+   ls "$K"/*.before >/dev/null 2>&1 || { rm -f "$S"; [ -n "$D" ] || systemctl disable luma-swapd.service; }
+   [ -n "$D" ] || systemctl try-restart accounts-daemon.service; echo "off from the next sign-in ($U)" ;;
+ status) [ -f "$S" ] && [ -f "$K/$U.before" ] && echo on || echo off
+   [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR/luma-hold" ] || echo "in use now"; [ ! -f "${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed" ] || echo "did not start last time: the usual session ran instead" ;;
+ *) echo "luma-hold on|off|status"; exit 2 ;;
+esac

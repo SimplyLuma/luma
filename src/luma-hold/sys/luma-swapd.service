@@ -1,0 +1,13 @@
+[Unit]
+Description=Changes the desktop without closing apps
+After=systemd-logind.service dbus.socket
+Before=display-manager.service
+[Service]
+Environment=LUMA_SWAP_LIMIT=25
+RuntimeDirectory=luma-swap
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/libexec/luma-swap/swapd
+Restart=always
+KillMode=process
+[Install]
+WantedBy=multi-user.target

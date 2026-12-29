@@ -1,0 +1,8 @@
+#!/bin/bash
+# The session program: Prairie on the hold. If that does not come up, the usual Prairie starts in its place, in the same sign-in.
+f=${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed; usual=${LUMA_USUAL_SESSION:-/usr/bin/gnome-session}
+l=${LUMA_SWAP_LIB:-/usr/libexec/luma-swap}
+if [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || [ "$(cat "$f" 2>/dev/null | wc -l)" -ge 2 ]; then exec "$usual"; fi # twice in a row is enough
+"$l/swapd" login prairie | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; esac; exit 1; }
+[ "${PIPESTATUS[1]}" = 0 ] && exit 0
+mkdir -p "$(dirname "$f")"; date >> "$f"; echo "luma-hold did not start: the usual session" >&2; exec "$usual"
