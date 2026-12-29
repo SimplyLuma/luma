@@ -7135,6 +7135,10 @@ msgid "Disk image"
 msgstr ""
 
 #: shell/cc-luma-view-my-devices.c
+msgid "On your other devices once you’ve opened it here"
+msgstr ""
+
+#: shell/cc-luma-view-my-devices.c
 msgid "Not plugged in"
 msgstr ""
 

@@ -6451,6 +6451,10 @@ msgid "Disk image"
 msgstr "Obraz dysku"
 
 #: shell/cc-luma-view-my-devices.c
+msgid "On your other devices once you’ve opened it here"
+msgstr "Na innych urządzeniach, gdy otworzysz go tutaj"
+
+#: shell/cc-luma-view-my-devices.c
 msgid "Not plugged in"
 msgstr "Niepodłączony"
 

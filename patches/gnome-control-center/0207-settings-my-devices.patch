@@ -273,7 +273,7 @@ new file mode 100644
 index 0000000..1d9beb7
 --- /dev/null
 +++ b/shell/cc-luma-view-my-devices.c
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,152 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync › My devices (cc-luma-live-my-devices.c): the switch, every
 + * drive of this computer with its own, and the devices that were let in. */
@@ -327,6 +327,7 @@ index 0000000..1d9beb7
 +  if (json_object_get_boolean_member_with_default (d, "locked", FALSE)) return g_strdup (_("Locked: on your other devices while it’s unlocked here"));
 +  for (guint i = 0; i < G_N_ELEMENTS (whys); i++)
 +    if (g_str_equal (text (d, "why"), whys[i].why)) return g_strdup (_(whys[i].words));
++  if (!*text (d, "path") && !*text (d, "why")) return g_strdup (_("On your other devices once you’ve opened it here"));
 +  gint64 size = json_object_get_int_member_with_default (d, "size", 0), free_room = json_object_get_int_member_with_default (d, "free", 0);
 +  g_autofree char *all = short_size (size), *room = short_size (free_room);
 +  return free_room ? g_strdup_printf (_("%s of %s free"), room, all) : g_steal_pointer (&all);
