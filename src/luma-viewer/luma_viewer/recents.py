@@ -191,13 +191,23 @@ class Recents:
                     except OSError:         # its device is off: that says nothing about the file
                         new[path] = self.known.get(path, (True, 0.0))
             finally:
-                different = any(self.known.get(path, (True, 0.0)) != state for path, state in new.items())
+                different = any(self._shows_another(path, state) for path, state in new.items())
                 self.known.update(new)
                 self._looking = False
             if different:
                 changed()
 
         threading.Thread(target=look, daemon=True).start()
+
+    def _shows_another(self, path: str, state: tuple[bool, float]) -> bool:
+        """Whether the row of this file is drawn otherwise now. The first look finds nothing new in most of them."""
+        was = self.known.get(path)
+        if was is not None:
+            return was != state
+        try:
+            return not state[0] or self.thumbnail_path(path).stat().st_mtime < state[1]
+        except OSError:
+            return False            # no small picture yet
 
     def _save(self, current: dict, clear: bool) -> None:
         """Merge edited fields into the latest file and back it up before writing.
