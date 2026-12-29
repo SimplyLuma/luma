@@ -55,6 +55,9 @@ def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
             (r"Software\Wine\Fonts\Replacements",
              {name: f'"{font}"' for name, font in fonts.SUBSTITUTES.items() if not name.startswith("MS Shell Dlg")}),
             (r"Software\Microsoft\Windows\CurrentVersion\ThemeManager", {"ThemeActive": '"1"'}),
+            # Squirrel, the installer of Discord and Slack, takes it for granted and fails without.
+            (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify",
+             {}),
             (r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
              {"AppsUseLightTheme": light, "SystemUsesLightTheme": light}),
         ])

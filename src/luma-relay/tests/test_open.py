@@ -495,6 +495,8 @@ class Fonts(Files):
         replaced = (prefix_ / "user.reg").read_text(encoding="utf-8").split(r"[Software\\Wine\\Fonts\\Replacements]")[1]
         for name in ("Tahoma", "Arial", "Segoe UI"):
             self.assertIn(f'"{name}"="{fonts.SUBSTITUTES[name]}"', replaced)
+        # Squirrel, which installs Discord and Slack, reads a value of this key without asking whether it is there.
+        self.assertIn(r"\\CurrentVersion\\TrayNotify]", (prefix_ / "user.reg").read_text(encoding="utf-8"))
 
     def test_a_program_sees_the_copies_and_nothing_else_changes(self):
         wine, liberation = self.folder / "wine", self.folder / "fonts"
