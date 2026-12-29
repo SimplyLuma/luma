@@ -33,6 +33,9 @@
     <method name="SetDock"><arg name="on" type="b" direction="in"/><arg name="keep" type="s" direction="in"/></method>
     <method name="SyncNow"/>
     <!-- Settings at "sync", "join" (the sheet that lets this device in) or "system"; token: an activation token, or "". -->
+    <!-- For an app whose things stay here while its service is off: {signed_in, on, sync, joining}, and Luma Connect's page. -->
+    <method name="GetHere"><arg name="service" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <method name="OpenConnect"><arg name="token" type="s" direction="in"/></method>
     <method name="OpenSettings"><arg name="page" type="s" direction="in"/><arg name="token" type="s" direction="in"/></method>
     <signal name="StateChanged"/>
 
@@ -68,6 +71,10 @@
     <method name="SetSettingDeviceOnly"><arg name="name" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
 
     <!-- Turning Sync on: the 24 words and the three positions to check (1-based). -->
+    <!-- One button: turns Sync on as far as this device can. {next: done | key (words: the recovery key made just now, shown
+         once) | join (Settings: users sync join)}. RecoveryKeySaved takes the words back as proof and ends the reminder. -->
+    <method name="TurnOn"><arg name="answer" type="s" direction="out"/></method>
+    <method name="RecoveryKeySaved"><arg name="words" type="as" direction="in"/></method>
     <method name="BeginSetup">
       <arg name="words" type="as" direction="out"/>
       <arg name="check" type="ai" direction="out"/>

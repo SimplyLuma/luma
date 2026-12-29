@@ -170,6 +170,33 @@ class ServiceTests(unittest.TestCase):
             time.sleep(0.3)
         self.assertEqual((state.get("attention") or {}).get("reason"), "not_enabled", state)
 
+    def test_one_button_turns_sync_on(self) -> None:
+        """A new account: Sync works after one call, and the key is owed until its words come back. Asked again: nothing to
+        do, and no words. The account's second device: another one is asked."""
+        a, _a_id = self.device("Desktop")
+        self.fake.admitted = {"someone-else"}
+        with self.assertRaises(GLib.Error) as refused:
+            self.call(a, "TurnOn")
+        self.assertIn("NotEnabled", refused.exception.message)
+        self.fake.admitted = None
+        first = json.loads(self.call(a, "TurnOn", None, "(s)")[0])
+        self.assertEqual((first["next"], len(first["words"])), ("key", 24))
+        state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertTrue(state["member"] and state["enabled"], state)
+        self.assertEqual((state["recovery"]["saved_at"], state["recovery"]["owed"]), (None, True))
+        self.assertEqual(json.loads(self.call(a, "TurnOn", None, "(s)")[0]), {"next": "done"})
+        with self.assertRaises(GLib.Error) as wrong:
+            self.call(a, "RecoveryKeySaved", GLib.Variant("(as)", (first["words"][:23] + ["zoo zoo"],)))
+        self.assertIn("CheckFailed", wrong.exception.message)
+        self.call(a, "RecoveryKeySaved", GLib.Variant("(as)", (first["words"],)))
+        state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertTrue(state["recovery"]["saved_at"])
+        self.assertFalse(state["recovery"]["owed"])
+        b, _b_id = self.device("Laptop")
+        second = json.loads(self.call(b, "TurnOn", None, "(s)")[0])
+        self.assertEqual((second["next"], "words" in second), ("join", False))
+        self.assertEqual(json.loads(self.call(b, "GetState", None, "(s)")[0])["state"], "joining")
+
     def test_a_device_that_joins_sees_the_others_online_during_its_first_cycle(self) -> None:
         """The A16, 6 Dec: Sync and Hop turned on, and Devices showed every device offline, with no Hop, until a
         restart. The others' offers were sealed before it joined (renewed every five minutes, and not kept at all
