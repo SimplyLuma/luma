@@ -48,7 +48,9 @@ struct Drives { book: Book, watch: Watch, now: Vec<Drive>, /// Those that were t
                 mended: HashMap<String, std::time::Instant>, /// Notifications on the screen, and the drive each is about.
                 asked: HashMap<u32, String> }
 
-struct Service { id: Mutex<Option<Identity>>, node: tokio::sync::Mutex<Option<Node>>, members: Peers, session: Option<Session>, place: PathBuf, patience: Duration, start: u64, open: Mutex<HashMap<String, Device>>, bus: std::sync::OnceLock<zbus::Connection> }
+struct Service { id: Mutex<Option<Identity>>, node: tokio::sync::Mutex<Option<Node>>, members: Peers, session: Option<Session>, place: PathBuf, patience: Duration, start: u64, open: Mutex<HashMap<String, Device>>, bus: std::sync::OnceLock<zbus::Connection>,
+                 /// Who has which folder in front of them: (device, path).
+                 looks: Mutex<HashMap<String, Vec<(String, crate::proto::Path)>>> }
 #[derive(Clone)]
 struct Files1(Arc<Service>);
 
@@ -85,6 +87,7 @@ impl Service {
             *node = Some(Node::bind(own, Arc::new(move |k: &PeerKey| m.lock().unwrap().iter().any(|p| p.key == Some(*k))), Config { port_mapping: false, relay: false, alpn: crate::proto::ALPN.to_vec(), transport: crate::proto::transport, ..Default::default() }).await?);
         }
         let link = Link::new(node.clone().unwrap(), key, p.addrs, self.patience, self.start);
+        self.mind(id, &p.name, &link);
         // Two devices of one name are two folders.
         let mut name = folder(&p.name);
         let mut open = self.open.lock().unwrap();
@@ -120,6 +123,12 @@ impl Service {
         self.changed().await;
         match r { Ok(_) => Ok(Door::Open), Err(_) if there => Ok(needs), Err(e) => Err(io::Error::from_raw_os_error(e)) }
     }
+    fn looked(&self) {
+        let looks = self.looks.lock().unwrap();
+        for (id, d) in self.open.lock().unwrap().iter() {
+            *d.link.looks.lock().unwrap() = looks.values().flatten().filter(|(i, _)| i == id).map(|(_, p)| p.clone()).collect();
+        }
+    }
     fn near(&self, id: &str) -> bool { self.devices().iter().any(|d| d.device == id && d.near) }
     fn show(&self, id: &str, link: &Arc<Link>) -> io::Result<()> {
         let mut open = self.open.lock().unwrap();
@@ -130,7 +139,7 @@ impl Service {
         let shared = f.shared();
         use fuser::MountOption::*;
         let s = fuser::spawn_mount2(f, &at, &[FSName("luma-device".into()), Subtype("luma-device".into()), NoSuid, NoDev, DefaultPermissions])?;
-        tokio::spawn(crate::fs::watch(shared, s.notifier()));
+        tokio::spawn(crate::fs::watch(shared, s.notifier(), at.clone()));
         d.mount = Some(s);
         Ok(())
     }
@@ -144,12 +153,25 @@ impl Service {
             let why = c.conn.closed().await;
             s.set(&id, |d| d.watched = false);
             if matches!(why, luma_hop_net::quinn::ConnectionError::LocallyClosed) { return; } // nobody used it
-            // Who saves goes on by itself; the person hears of it when it isn't back in a moment.
-            let (quick, name) = (tokio::time::timeout(Duration::from_secs(4), link.drives()).await, s.open.lock().unwrap().get(&id).map(|d| d.name.clone()).unwrap_or_default());
-            if !matches!(quick, Ok(Ok(_))) { if let Some(file) = link.saving() { s.trouble(&name, "away-saving", &file).await; } }
             let _ = Box::pin(s.open(&id)).await;
-            // A save that waits brings it back; then its page is there again.
-            if link.saving().is_some() { let _ = tokio::time::timeout(s.patience, link.up.notified()).await; let _ = Box::pin(s.open(&id)).await; }
+        });
+    }
+    /// A save that waits for the device: the person is told where they are, in the app that saves, until it is over.
+    fn mind(self: &Arc<Self>, id: &str, name: &str, link: &Arc<Link>) {
+        let (s, id, name, news, w) = (self.clone(), id.to_string(), name.to_string(), link.waits.clone(), Arc::downgrade(link));
+        tokio::spawn(async move {
+            loop {
+                news.notified().await;
+                let waits = || w.upgrade().is_some_and(|l| l.saving().is_some() && !l.connected());
+                if w.strong_count() == 0 { return; }
+                if !waits() { continue; }
+                tokio::time::sleep(Duration::from_secs(3)).await; // back in a moment: nobody needs to know
+                let Some(file) = w.upgrade().filter(|_| waits()).and_then(|l| l.saving()) else { continue };
+                let told = match s.bus.get() { Some(b) if s.session.is_some() => waiting(b, &name, &file).await, _ => None };
+                while w.upgrade().is_some_and(|l| l.saving().is_some()) { news.notified().await; }
+                if let (Some(b), Some(n)) = (s.bus.get(), told) { let _ = b.call_method(Some(NOTES), "/org/freedesktop/Notifications", Some(NOTES), "CloseNotification", &n).await; }
+                if w.upgrade().is_some_and(|l| l.connected()) { let _ = Box::pin(s.open(&id)).await; } // its page is there again
+            }
         });
     }
 }
@@ -222,6 +244,44 @@ impl Files1 {
             }
             _ => Err(zbus::fdo::Error::NotSupported(what.into())),
         }
+    }
+    /// Somebody has this folder in front of them, or no longer: what changes there is told at once, and nothing is asked
+    /// again and again for it.
+    async fn look(&self, path: &str, on: bool, #[zbus(header)] h: zbus::message::Header<'_>, #[zbus(connection)] bus: &zbus::Connection) -> zbus::fdo::Result<()> {
+        let s = &self.0;
+        s.asked();
+        let who = h.sender().ok_or_else(|| failed("no caller"))?.to_owned();
+        let (id, rest, away) = {
+            let open = s.open.lock().unwrap();
+            let at = std::path::Path::new(path);
+            let Some((id, d, rest)) = open.iter().find_map(|(id, d)| Some((id, d, at.strip_prefix(s.place.join(&d.name)).ok()?))) else { return Ok(()) };
+            (id.clone(), std::os::unix::ffi::OsStrExt::as_bytes(rest.as_os_str()).to_vec(), !d.link.connected() && d.state == State::Here)
+        };
+        let first = {
+            let mut l = s.looks.lock().unwrap();
+            let first = on && !l.contains_key(who.as_str());
+            let mine = l.entry(who.to_string()).or_default();
+            if on { if mine.len() < 64 { mine.push((id.clone(), rest)); } } else if let Some(i) = mine.iter().position(|m| *m == (id.clone(), rest.clone())) { mine.swap_remove(i); }
+            first
+        };
+        s.looked();
+        if first {
+            let (s, bus) = (s.clone(), bus.clone());
+            tokio::spawn(async move {
+                use futures_util::StreamExt;
+                let end = async {
+                    let dbus = zbus::fdo::DBusProxy::new(&bus).await.ok()?;
+                    let mut heard = dbus.receive_name_owner_changed_with_args(&[(0, who.as_str())]).await.ok()?;
+                    if dbus.name_has_owner(who.as_ref().into()).await.ok()? { heard.next().await; }
+                    Some(())
+                };
+                end.await;
+                s.looks.lock().unwrap().remove(who.as_str());
+                s.looked();
+            });
+        }
+        if on && away { let s = s.clone(); tokio::spawn(async move { let _ = s.open(&id).await; }); } // nobody used it for a while
+        Ok(())
     }
     /// The other device's password, from a pipe.
     async fn authenticate(&self, id: &str, password: OwnedFd) -> zbus::fdo::Result<String> {
@@ -487,7 +547,15 @@ impl Session {
 fn say(en: &str) -> String {
     let l = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty())).unwrap_or_default();
     if !l.starts_with("pl") { return en.into(); }
-    match en { "%s is on your other devices too." => "%s jest też na innych Twoich urządzeniach.", "Don't Share" => "Nie udostępniaj", _ => en }.into()
+    match en { "%s is on your other devices too." => "%s jest też na innych Twoich urządzeniach.", "Don't Share" => "Nie udostępniaj",
+        "“%f” isn't saved yet" => "„%f” nie jest jeszcze zapisany", "%s can't be reached. It's saved as soon as %s is back." => "%s jest nieosiągalne. Zapis nastąpi, gdy tylko wróci.", _ => en }.into()
+}
+const NOTES: &str = "org.freedesktop.Notifications";
+async fn waiting(bus: &zbus::Connection, device: &str, file: &str) -> Option<u32> {
+    let hints = HashMap::from([("desktop-entry", Value::from("org.gnome.Nautilus"))]);
+    bus.call_method(Some(NOTES), "/org/freedesktop/Notifications", Some(NOTES), "Notify",
+        &("Filer", 0u32, "network-offline", say("“%f” isn't saved yet").replace("%f", file), say("%s can't be reached. It's saved as soon as %s is back.").replace("%s", device), Vec::<String>::new(), hints, 0i32)).await
+        .inspect_err(|e| log::info!("a notification: {e}")).ok()?.body().deserialize().ok()
 }
 /// Once for each drive: that it is there on the other devices, and the way out.
 async fn notify(bus: &zbus::Connection, d: &Drive) -> Option<u32> {
@@ -517,7 +585,7 @@ pub fn session() -> io::Result<()> {
         let shared = std::fs::read(state.join("shared.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let book: Book = std::fs::read(state.join("drives.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared) };
-        let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default() });
+        let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default(), looks: Default::default() });
         let _ = s.bus.set(bus.clone());
         s.refresh(&bus).await; // before the name: the first list is a true one
         bus.object_server().at("/org/projectluma/Files1", Files1(s.clone())).await.map_err(io::Error::other)?;
@@ -532,7 +600,7 @@ pub fn session() -> io::Result<()> {
 }
 
 pub async fn run(id: Identity, members: Peers, place: PathBuf, patience: u64, start: u64) -> io::Result<()> {
-    let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members, session: None, place, patience: Duration::from_secs(patience), start, open: Default::default(), bus: Default::default() });
+    let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members, session: None, place, patience: Duration::from_secs(patience), start, open: Default::default(), bus: Default::default(), looks: Default::default() });
     let bus = zbus::connection::Builder::session().and_then(|b| b.serve_at("/org/projectluma/Files1", Files1(s.clone()))).map_err(io::Error::other)?.build().await.map_err(io::Error::other)?;
     let _ = s.bus.set(bus.clone());
     bus.request_name("org.projectluma.Files1").await.map_err(io::Error::other)?;

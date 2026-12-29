@@ -236,7 +236,9 @@ def one(name, how, at, keep=False):
             for _ in range(300):
                 if subprocess.run(["umount", Disk.dir], stderr=subprocess.DEVNULL).returncode == 0: break
                 time.sleep(0.02)
-            else: return f"{where}: the drive is still held", where, g
+            else:
+                fds = [f"{f}={os.readlink(f'/proc/{g.server.pid}/fd/{f}')}" for f in os.listdir(f"/proc/{g.server.pid}/fd")]
+                return f"{where}: the drive is still held: {[f for f in fds if Disk.dir in f]}", where, g
             Disk.again(); g.plugged(True)
         elif how == "pulled": Disk.pull(g.server)
         else: os.unlink(here)

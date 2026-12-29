@@ -11,6 +11,7 @@ mod fs;
 mod grants;
 mod jail;
 mod keep;
+mod poke;
 mod proto;
 mod save;
 mod server;
@@ -150,6 +151,7 @@ fn main() -> std::io::Result<()> {
     let id = || Identity::load_or_create(&PathBuf::from(need("--key")));
     let cfg = |port: u16| Config { port, reflector: opt("--reflector"), port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
     match args.get(1).map(String::as_str) {
+        Some("poke") => return poke::hand(),
         Some("key") => { use std::io::Write; writeln!(std::io::stdout(), "{}", id()?.public().to_hex()) }
         Some("undo") => {
             let since = opt("--minutes").and_then(|m| m.parse::<u64>().ok()).map_or(0, |m| keep::now() - m * 60_000);
@@ -238,7 +240,7 @@ fn main() -> std::io::Result<()> {
             let shared = f.shared();
             use fuser::MountOption::*;
             let mut s = fuser::Session::new(f, need("--at"), &[FSName("luma-device".into()), Subtype("luma-device".into()), NoSuid, NoDev, DefaultPermissions])?;
-            rt.spawn(fs::watch(shared, s.notifier()));
+            rt.spawn(fs::watch(shared, s.notifier(), PathBuf::from(need("--at"))));
             s.run()
         }
         _ => { eprintln!("luma-device-files key|serve|service|mount|knock|revoke|undo"); std::process::exit(2) }

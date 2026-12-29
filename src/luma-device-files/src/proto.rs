@@ -111,7 +111,8 @@ pub enum Rsp {
     Space { size: u64, free: u64, files: u64, files_free: u64 },
     /// Operations up to `seq` are in, those up to `safe` survive a power cut. `kept_as`: the file had been changed there meanwhile, so this save got its own name.
     Done { seq: u64, safe: u64, attr: Option<Attr>, kept_as: Option<Vec<u8>> },
-    Changed { dir: Path, name: Vec<u8> },
+    /// `now`: as it is, or None when nothing has that name any more.
+    Changed { dir: Path, name: Vec<u8>, now: Option<Attr> },
     /// `attr.size` bytes follow: the whole file, as it was at one moment.
     Small(Attr),
     /// Instead of `Hello`: what is needed first.

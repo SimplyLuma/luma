@@ -271,7 +271,7 @@ impl Server {
             Req::Smalls { dir, names } => self.smalls(tx, dir, names).await,
             Req::Write { .. } => self.write(peer, tx, rx, req).await,
             Req::List { path } => self.list(tx, path, watch).await,
-            Req::Events => events(tx, watch).await,
+            Req::Events => self.events(tx, watch).await,
             Req::Drives => { let s = self.clone(); let d = block(move || s.disks()).await; send(&mut tx, &Rsp::Drives(d)).await }
             other => {
                 let s = self.clone();
@@ -617,11 +617,14 @@ async fn checkpoints(save: Arc<tokio::sync::Mutex<Save>>, busy: Arc<tokio::sync:
         }
         drop(one);
         // Something may have arrived while the others saw us busy.
-        if save.lock().await.unsynced < due { return; }
+        // A save that has failed has nothing left to bring there: it, and with it the disk, is let go of.
+        let s = save.lock().await;
+        if s.unsynced < due || s.err.is_some() { return; }
     }
 }
 
-async fn events(mut tx: SendStream, watch: Watch) -> io::Result<()> {
+impl Server {
+async fn events(self: Arc<Self>, mut tx: SendStream, watch: Watch) -> io::Result<()> {
     use rfs::inotify;
     let fd = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
     // SAFETY: the descriptor is owned by `poll` and stays open for as long as it does.
@@ -630,7 +633,7 @@ async fn events(mut tx: SendStream, watch: Watch) -> io::Result<()> {
     send(&mut tx, &Rsp::Ok).await?;
     loop {
         let mut ready = tokio::select! { r = poll.readable() => r?, _ = tx.stopped() => break };
-        let mut out = vec![];
+        let mut out: Vec<(Path, Vec<u8>)> = vec![];
         {
             let mut buf = [std::mem::MaybeUninit::uninit(); 16384];
             let mut r = inotify::Reader::new(poll.get_ref(), &mut buf);
@@ -638,15 +641,26 @@ async fn events(mut tx: SendStream, watch: Watch) -> io::Result<()> {
             let map = &w.as_ref().unwrap().1;
             while let Ok(e) = r.next() {
                 if let (Some(dir), Some(n)) = (map.get(&e.wd()), e.file_name()) {
-                    if jail::good_name(n.to_bytes()) { out.push(Rsp::Changed { dir: dir.clone(), name: n.to_bytes().to_vec() }); }
+                    if jail::good_name(n.to_bytes()) { out.push((dir.clone(), n.to_bytes().to_vec())); }
                 }
                 if out.len() > 4096 { break; }
             }
         }
         ready.clear_ready();
-        out.dedup_by(|a, b| matches!((a, b), (Rsp::Changed { dir: d, name: n }, Rsp::Changed { dir: e, name: m }) if d == e && n == m));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|e| seen.insert(e.clone()));
+        let s = self.clone();
+        let out = block(move || out.into_iter().filter_map(|(dir, name)| {
+            let path = if dir.is_empty() { name.clone() } else { [&dir[..], b"/", &name].concat() };
+            // What this device may not see it doesn't hear of either.
+            let now = match s.at(&path).and_then(|(v, p)| v.jail.stat(p)) { Ok(a) => Some(a), Err(Errno::NOENT) => None, Err(_) => return None };
+            Some(Rsp::Changed { dir, name, now })
+        }).collect::<Vec<_>>()).await;
         for e in &out { send(&mut tx, e).await?; }
+        // A file that is written all the time is told of a few times a second, not each time.
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     *watch.lock().unwrap() = None;
     Ok(())
+}
 }

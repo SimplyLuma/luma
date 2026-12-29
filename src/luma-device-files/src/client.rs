@@ -51,7 +51,11 @@ pub struct Link {
     litter: Mutex<Vec<(Path, (u64, u64))>>,
     /// Files made here, by (dev, ino).
     made: Mutex<std::collections::HashSet<(u64, u64)>>,
+    /// Folders that somebody has in front of them: they want to hear of changes, so the connection stays.
+    pub looks: Mutex<Vec<Path>>,
     pub up: Notify,
+    /// Somebody saves while the device is away, or a save is over.
+    pub waits: Arc<Notify>,
     fresh: Arc<Notify>,
     pub times: AtomicU64,
 }
@@ -63,10 +67,10 @@ fn refused(c: &Conn) -> bool {
 }
 fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 
-impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); } }
+impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), fresh: Default::default(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -78,7 +82,7 @@ impl Link {
                     up.notified().await;
                     continue;
                 }
-                let left = IDLE.saturating_sub(l.used.lock().unwrap().elapsed());
+                let left = if l.looks.lock().unwrap().is_empty() { IDLE.saturating_sub(l.used.lock().unwrap().elapsed()) } else { IDLE };
                 if left.is_zero() { if let Some(c) = l.conn.lock().await.take() { c.conn.close(0u32.into(), b"idle"); } continue; }
                 drop(l);
                 tokio::time::sleep(left + Duration::from_millis(100)).await;
@@ -87,8 +91,9 @@ impl Link {
         l
     }
 
-    async fn conn_until(&self, mut end: Instant) -> Res<Conn> {
-        if self.away.load(Ordering::Relaxed) { end = end.min(Instant::now() + Duration::from_secs(3)); }
+    /// For looking at something: once the device was waited for in vain, nobody waits long again until it's back.
+    async fn look_until(&self, end: Instant) -> Res<Conn> { self.conn_until(if self.away.load(Ordering::Relaxed) { end.min(Instant::now() + Duration::from_secs(1)) } else { end }).await }
+    async fn conn_until(&self, end: Instant) -> Res<Conn> {
         *self.used.lock().unwrap() = Instant::now();
         let mut c = self.conn.lock().await;
         loop {
@@ -129,7 +134,7 @@ impl Link {
     }
     pub fn made(&self, a: &Attr) { let mut m = self.made.lock().unwrap(); if m.len() > 4096 { m.clear(); } m.insert(a.id()); }
     pub fn made_here(&self, a: &Attr) -> bool { self.made.lock().unwrap().contains(&a.id()) }
-    pub fn let_go(&self, save: u64) { self.live.lock().unwrap().remove(&save); }
+    pub fn let_go(&self, save: u64) { self.live.lock().unwrap().remove(&save); self.waits.notify_one(); }
     fn lost<T>(&self) -> Res<T> { self.away.store(true, Ordering::Relaxed); Err(libc::EHOSTUNREACH) }
     /// First thing on a connection: what the other side may forget.
     async fn hello(&self, c: &Conn) -> io::Result<()> {
@@ -157,10 +162,11 @@ impl Link {
     }
 
     /// Asks until there is an answer or patience ends. Every request can be asked twice (`Req::Change` has its id).
-    pub async fn ask(&self, mut req: Req) -> Res<Rsp> {
-        let end = Instant::now() + self.wait(&req);
+    pub async fn ask(&self, req: Req) -> Res<Rsp> { let (long, patient) = (self.wait(&req), matches!(req, Req::Change { .. })); self.ask_for(req, long, patient).await }
+    async fn ask_for(&self, mut req: Req, long: Duration, patient: bool) -> Res<Rsp> {
+        let end = Instant::now() + long;
         loop {
-            let c = self.conn_until(end).await?;
+            let c = if patient { self.conn_until(end).await? } else { self.look_until(end).await? };
             match self.once(&c, &req).await {
                 Ok(Rsp::Err(libc::ENODEV)) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(500)).await, // its drive isn't plugged in
                 Ok(Rsp::Err(e)) => return Err(e),
@@ -191,10 +197,22 @@ impl Link {
     pub async fn stat(&self, path: Path) -> Res<Attr> {
         match self.ask(Req::Stat { path }).await? { Rsp::Attr(a) => Ok(a), _ => Err(libc::EIO) }
     }
+    /// The same for something that is known here: whoever only wants to see it gets the old answer soon.
+    pub async fn stat_known(&self, path: Path) -> Res<Attr> {
+        match self.ask_for(Req::Stat { path }, Duration::from_secs(2), false).await? { Rsp::Attr(a) => Ok(a), _ => Err(libc::EIO) }
+    }
+    /// Somebody opens a file to save into it: that waits for the device as long as the save itself would.
+    pub async fn stat_to_save(&self, path: Path) -> Res<Attr> {
+        let id = rand::random();
+        self.live.lock().unwrap().insert(id, path.clone());
+        let _done = Waiting(self, id);
+        if !self.connected() { self.waits.notify_one(); }
+        match self.ask_for(Req::Stat { path }, self.patience, true).await? { Rsp::Attr(a) => Ok(a), _ => Err(libc::EIO) }
+    }
     pub async fn list(&self, path: Path) -> Res<Vec<Entry>> {
         let end = Instant::now() + self.patience.min(LOOK);
         loop {
-            let c = self.conn_until(end).await?;
+            let c = self.look_until(end).await?;
             let all = async {
                 let (mut tx, mut rx) = c.conn.open_bi().await.map_err(io::Error::other)?;
                 send(&mut tx, &Req::List { path: path.clone() }).await?;
@@ -214,7 +232,7 @@ impl Link {
     }
     /// Small files of `dir`, whole, given to `f` as they arrive. Best effort: what doesn't come is read the usual way.
     pub async fn smalls(&self, dir: Path, names: Vec<Vec<u8>>, f: impl Fn(&[u8], Attr, Bytes)) {
-        let Ok(c) = self.conn_until(Instant::now() + LOOK).await else { return };
+        let Ok(c) = self.look_until(Instant::now() + LOOK).await else { return };
         let _ = async {
             let (mut tx, mut rx) = c.conn.open_bi().await.map_err(io::Error::other)?;
             send(&mut tx, &Req::Smalls { dir, names: names.clone() }).await?;
@@ -241,6 +259,10 @@ impl Link {
     }
     pub fn connected(&self) -> bool { self.conn.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.conn.close_reason().is_none())) }
 }
+
+/// A save that hasn't begun: over also when its app is ended.
+struct Waiting<'a>(&'a Link, u64);
+impl Drop for Waiting<'_> { fn drop(&mut self) { self.0.let_go(self.1); } }
 
 /// The file somebody opened.
 #[derive(Clone)]
@@ -508,6 +530,7 @@ async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Qu
         match once.await {
             Ok(r) => return r,
             Err::<_, io::Error>(e) => { let q = st.0.lock().unwrap(); if let Some(e) = q.err { return Err(e); }
+                link.waits.notify_one();
                 log::info!("a save was cut ({e}), {} bytes not safe there yet: going on when the device is back", q.bytes);
                 // Counted from the last sign of progress.
                 if q.acked > was { end = Instant::now() + if q.done > FAR { FAR_WAITS.max(link.patience) } else { link.patience }; } }
