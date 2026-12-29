@@ -7105,3 +7105,15 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "Change your Luma password too: it may be saved on the lost device."
 msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Show windows on my other computers"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Choose Show on in a window’s menu. The app keeps running here"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Off: windows of this computer stay here"
+msgstr ""

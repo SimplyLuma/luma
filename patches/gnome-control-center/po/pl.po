@@ -6421,3 +6421,15 @@ msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
 #: shell/cc-luma-view-sync.c
 msgid "Change your Luma password too: it may be saved on the lost device."
 msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."
+
+#: shell/cc-luma-view-sync.c
+msgid "Show windows on my other computers"
+msgstr "Pokazuj okna na moich innych komputerach"
+
+#: shell/cc-luma-view-sync.c
+msgid "Choose Show on in a window’s menu. The app keeps running here"
+msgstr "Wybierz „Pokaż na” w menu okna. Aplikacja działa dalej tutaj"
+
+#: shell/cc-luma-view-sync.c
+msgid "Off: windows of this computer stay here"
+msgstr "Wyłączone: okna tego komputera zostają tutaj"

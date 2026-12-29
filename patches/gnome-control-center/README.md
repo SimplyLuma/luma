@@ -542,6 +542,12 @@ one row per device viewing now with its route and Stop. Without luma-hop-auth
 the switch shows off. Fixtures: `CFSYNC.hop {enabled, ask, paused, sessions:
 [{id, name, route}]}`.
 
+`0207-settings-say-no-to-windows-elsewhere.patch`: the Hop group says that
+windows can go to the account's other computers (docs/borrow/README.md) and
+takes a no. It reads `~/.config/luma-borrow/off`, so the page never starts
+`luma-borrowd`, and changes it with `org.projectluma.Borrow1.SetAllowed`. No row
+without the luma-borrow package; fixtures: `CFSYNC.hop.windows`.
+
 `0121-lumaui-displays-beam-page.patch`: Settings › Displays › Beam (ADR-060),
 the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
 (`cc-luma-live-beam.c`: keys `beamOwned`, `beamOn`, `beamReach`, `beamRoom`,
