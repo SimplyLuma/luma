@@ -53,7 +53,7 @@ BROUGHT_ALONG = re.compile(
 SYSTEM_PLACES = tuple(Path(place) for place in (
     "/usr", "/etc", "/sys", "/proc", "/dev", "/run/user", "/relay", "/source"))
 SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
-#: An environment that came with the system: with luma-wine on ARM, made for the image on x86 (ready_made.py).
+#: An environment that came with the system: luma-wine brings one on ARM.
 SHIPPED = Path("/usr/share/luma-relay/windows-template")
 MADE_FOR = ".luma-wine-version"
 

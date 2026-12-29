@@ -100,13 +100,7 @@ update-mime-database %{_datadir}/mime >/dev/null 2>&1 || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
-# An image gets its Windows environment for exactly the Wine it carries. Without
-# one the first program waits while it is made, so a failure stops nothing.
-%transfiletriggerin -- %{_datadir}/wine/wine.inf
-timeout -k 5 120 %{_bindir}/luma-relay ready-made >/dev/null 2>&1 || :
-
 %postun
-if [ "$1" = 0 ]; then rm -rf %{_datadir}/luma-relay/windows-template; fi
 update-mime-database %{_datadir}/mime >/dev/null 2>&1 || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
@@ -118,7 +112,6 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/luma-relay/fonts/
 %{_datadir}/luma-relay/windows/
 %{_datadir}/luma-relay/known.db
-%ghost %dir %{_datadir}/luma-relay/windows-template
 %config(noreplace) %{_sysconfdir}/luma/relay.conf
 %{_bindir}/luma-relay
 %{_bindir}/luma-relay-installer
