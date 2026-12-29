@@ -5021,7 +5021,11 @@ msgid "The sound when something needs you"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:17
@@ -5251,12 +5255,12 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1128
 #, c-format
-msgid "One of your devices chose Not me, so this %s wasn’t added."
+msgid "One of your devices chose Not me, so %s wasn’t added."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1129
 #, c-format
-msgid "None of your devices answered, so this %s wasn’t added."
+msgid "None of your devices answered, so %s wasn’t added."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1130
@@ -5274,7 +5278,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1139
 #, c-format
-msgid "Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
+msgid "Someone may be trying to join your devices. %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1141
@@ -5291,7 +5295,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1151
 #, c-format
-msgid "This %s joins as soon as you approve it there. Keep this open."
+msgid "%s joins as soon as you approve it there. Keep this open."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1152
@@ -5300,11 +5304,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1162
 #, c-format
-msgid "Approve this %s"
-msgstr ""
-
-#: shell/cc-luma-view-sync.c:1163
-msgid "Open Luma Connect on one of your other devices. It shows a code there too."
+msgid "Approve %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1181
@@ -5348,7 +5348,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1611
 #, c-format
-msgid "Stop syncing this %s?"
+msgid "Stop syncing %s?"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1613
@@ -5613,7 +5613,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2363
 #, c-format
-msgid "Let my other devices continue from this %s"
+msgid "Let my other devices continue from %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2365
@@ -5691,7 +5691,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2546
 #, c-format
-msgid "Your other devices can view and control this %s"
+msgid "Your other devices can view and control %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2547
@@ -5704,7 +5704,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2556
 #, c-format
-msgid "When someone is using this %s, they allow or deny each one"
+msgid "When someone is using %s, they allow or deny each one"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2558
@@ -5824,7 +5824,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2863
 #, c-format
-msgid "This %s’s copy stays here for 30 days."
+msgid "%s’s copy stays here for 30 days."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2864
@@ -5851,7 +5851,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2901
 #, c-format
-msgid "Earlier on this %s"
+msgid "Earlier on %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2901
@@ -7028,4 +7028,88 @@ msgstr ""
 
 #: shell/cc-panel-list.c:433
 msgid "Applications & Services"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Wi-Fi networks"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Networks and their passwords, on all your devices"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "App passwords"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Passwords Luma’s apps save, on your computers and phones"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "I’ve saved my new recovery key"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your devices keep syncing. The old words stop working once you’ve saved the new ones."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "The same apps in the same order on your computers"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Still works · a device that is gone knew it too"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved it. If it showed this code, Sync starts now."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other devices show a code now. Compare it with this one."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Did your other device show the same code?"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "One step left"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved this one. Turn on Sync here and compare the code."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "One of your devices chose Not me. Turn on Sync to ask again."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "None of your devices answered. Turn on Sync to ask again."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign In…"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "It’s lost or stolen: your recovery key changes now"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Change your Luma password too: it may be saved on the lost device."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your Luma password changed"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign in again with the new one. Everything on this device stays."
 msgstr ""

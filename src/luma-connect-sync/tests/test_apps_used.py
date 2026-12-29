@@ -284,7 +284,10 @@ class DepotCallerTests(unittest.TestCase):
         allowed = service.SANDBOXED_CALLERS["org.projectluma.Depot"]
         self.assertIn("InstallOffer", allowed)
         self.assertFalse(allowed & (service.TRUSTED_ONLY | {"SetEnabled", "SetCategory", "DeleteAppData", "SetAppsFollow"}))
-        self.assertEqual(set(service.SANDBOXED_CALLERS), {"org.projectluma.Depot"})
+        self.assertEqual(set(service.SANDBOXED_CALLERS), {"org.projectluma.Depot", "org.projectluma.Connect"})
+        connect = service.SANDBOXED_CALLERS["org.projectluma.Connect"]
+        self.assertFalse(connect & (service.TRUSTED_ONLY | {"SetEnabled", "DeleteAppData", "SetAppsFollow", "ClaimDeviceData",
+                                                            "RemoveDevice", "ListDevices"}))
 
 
 if __name__ == "__main__":

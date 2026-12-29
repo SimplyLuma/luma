@@ -4280,12 +4280,12 @@ msgstr "Włącz synchronizację"
 
 #: shell/cc-luma-view-sync.c:1065
 #, c-format
-msgid "One of your devices chose Not me, so this %s wasn’t added."
+msgid "One of your devices chose Not me, so %s wasn’t added."
 msgstr "Prośbę odrzucono na innym Twoim urządzeniu, dlatego nie dodano urządzenia %s."
 
 #: shell/cc-luma-view-sync.c:1066
 #, c-format
-msgid "None of your devices answered, so this %s wasn’t added."
+msgid "None of your devices answered, so %s wasn’t added."
 msgstr "Żadne z Twoich urządzeń nie odpowiedziało, dlatego nie dodano urządzenia %s."
 
 #: shell/cc-luma-view-sync.c:1067
@@ -4303,7 +4303,7 @@ msgstr "Poproś ponownie"
 
 #: shell/cc-luma-view-sync.c:1076
 #, c-format
-msgid "Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
+msgid "Someone may be trying to join your devices. %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
 msgstr "Ktoś może próbować dołączyć do Twoich urządzeń. Nie dodano urządzenia %s i niczego nie udostępniono. Jeśli nie była to Twoja prośba, zmień hasło do konta Luma."
 
 #: shell/cc-luma-view-sync.c:1078
@@ -4320,7 +4320,7 @@ msgstr "Zacznij od nowa"
 
 #: shell/cc-luma-view-sync.c:1088
 #, c-format
-msgid "This %s joins as soon as you approve it there. Keep this open."
+msgid "%s joins as soon as you approve it there. Keep this open."
 msgstr "Urządzenie %s dołączy, gdy tylko je tam zatwierdzisz. Nie zamykaj tego okna."
 
 #: shell/cc-luma-view-sync.c:1089
@@ -4329,12 +4329,8 @@ msgstr "Zatwierdź na drugim urządzeniu"
 
 #: shell/cc-luma-view-sync.c:1099
 #, c-format
-msgid "Approve this %s"
+msgid "Approve %s"
 msgstr "Zatwierdź urządzenie %s"
-
-#: shell/cc-luma-view-sync.c:1100
-msgid "Open Luma Connect on one of your other devices. It shows a code there too."
-msgstr "Otwórz Luma Connect na innym swoim urządzeniu. Tam też pojawi się kod."
 
 #: shell/cc-luma-view-sync.c:1118
 msgid "Does your other device show the same code?"
@@ -4376,7 +4372,7 @@ msgstr "Dołącz"
 
 #: shell/cc-luma-view-sync.c:1546
 #, c-format
-msgid "Stop syncing this %s?"
+msgid "Stop syncing %s?"
 msgstr "Wyłączyć synchronizację urządzenia %s?"
 
 #: shell/cc-luma-view-sync.c:1548
@@ -4409,8 +4405,12 @@ msgid "%s: not a Sync change"
 msgstr "Nieprawidłowa zmiana: %s"
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
-msgstr "Tylko Twoje urządzenia mogą odczytać synchronizowane dane. Luma nie może."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr "Tylko Twoje urządzenia mogą odczytać to, co się tu synchronizuje. Luma nie może."
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
+msgstr "Zdjęcia, notatki, kontakty, kalendarze i inne listy aplikacji Lumy też się synchronizują, ale na razie bez szyfrowania end-to-end: są na serwerze Lumy i Luma mogłaby je odczytać."
 
 #: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
 msgid "Synced just now"
@@ -4714,7 +4714,7 @@ msgstr "Po odblokowaniu pyta, zanim cokolwiek otworzy"
 
 #: shell/cc-luma-view-sync.c:2283
 #, c-format
-msgid "Let my other devices continue from this %s"
+msgid "Let my other devices continue from %s"
 msgstr "Pozwól innym moim urządzeniom kontynuować pracę z urządzenia %s"
 
 #: shell/cc-luma-view-sync.c:2285
@@ -4797,7 +4797,7 @@ msgstr "Pozwól moim urządzeniom łączyć się przez Hop"
 
 #: shell/cc-luma-view-sync.c:2466
 #, c-format
-msgid "Your other devices can view and control this %s"
+msgid "Your other devices can view and control %s"
 msgstr "Inne Twoje urządzenia mogą oglądać ekran urządzenia %s i nim sterować"
 
 #: shell/cc-luma-view-sync.c:2467
@@ -4810,7 +4810,7 @@ msgstr "Pytaj, zanim połączą się moje urządzenia"
 
 #: shell/cc-luma-view-sync.c:2476
 #, c-format
-msgid "When someone is using this %s, they allow or deny each one"
+msgid "When someone is using %s, they allow or deny each one"
 msgstr "Osoba korzystająca z urządzenia %s zgadza się na każde połączenie lub je odrzuca"
 
 #: shell/cc-luma-view-sync.c:2478
@@ -4928,7 +4928,7 @@ msgstr "Użyć wcześniejszej kopii?"
 
 #: shell/cc-luma-view-sync.c:2782
 #, c-format
-msgid "This %s’s copy stays here for 30 days."
+msgid "%s’s copy stays here for 30 days."
 msgstr "Obecna kopia z urządzenia %s zostanie tu przez 30 dni."
 
 #: shell/cc-luma-view-sync.c:2783
@@ -4955,7 +4955,7 @@ msgstr "o nieznanej nazwie"
 
 #: shell/cc-luma-view-sync.c:2820
 #, c-format
-msgid "Earlier on this %s"
+msgid "Earlier on %s"
 msgstr "Wcześniejsza z urządzenia %s"
 
 #: shell/cc-luma-view-sync.c:2820
@@ -6345,3 +6345,87 @@ msgstr "Przywraca automatyczne rozmiary i nazwy aplikacji. Aplikacje, widżety i
 #: shell/cc-luma-view-shelf.c:458
 msgid "Reset Home preferences"
 msgstr "Przywróć ustawienia domyślne"
+
+#: shell/cc-luma-view-sync.c
+msgid "Wi-Fi networks"
+msgstr "Sieci Wi-Fi"
+
+#: shell/cc-luma-view-sync.c
+msgid "Networks and their passwords, on all your devices"
+msgstr "Sieci i hasła do nich na wszystkich Twoich urządzeniach"
+
+#: shell/cc-luma-view-sync.c
+msgid "App passwords"
+msgstr "Hasła aplikacji"
+
+#: shell/cc-luma-view-sync.c
+msgid "Passwords Luma’s apps save, on your computers and phones"
+msgstr "Hasła zapisane przez aplikacje Luma na Twoich komputerach i telefonach"
+
+#: shell/cc-luma-view-sync.c
+msgid "I’ve saved my new recovery key"
+msgstr "Mam już zapisany nowy klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c
+msgid "Your devices keep syncing. The old words stop working once you’ve saved the new ones."
+msgstr "Synchronizacja działa dalej. Stare słowa przestaną działać, gdy zapiszesz nowe."
+
+#: shell/cc-luma-view-sync.c
+msgid "The same apps in the same order on your computers"
+msgstr "Te same aplikacje w tej samej kolejności na Twoich komputerach"
+
+#: shell/cc-luma-view-sync.c
+msgid "Still works · a device that is gone knew it too"
+msgstr "Nadal działa · znało go też urządzenie, którego już nie ma"
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved it. If it showed this code, Sync starts now."
+msgstr "Drugie urządzenie już wyraziło zgodę. Jeśli był na nim ten kod, synchronizacja zaraz się zacznie."
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other devices show a code now. Compare it with this one."
+msgstr "Na innych Twoich urządzeniach widać teraz kod. Porównaj go z tym."
+
+#: shell/cc-luma-view-sync.c
+msgid "Did your other device show the same code?"
+msgstr "Czy na drugim urządzeniu był ten sam kod?"
+
+#: shell/cc-luma-view-sync.c
+msgid "One step left"
+msgstr "Jeszcze jeden krok"
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved this one. Turn on Sync here and compare the code."
+msgstr "Drugie urządzenie wyraziło zgodę. Włącz tu synchronizację i porównaj kod."
+
+#: shell/cc-luma-view-sync.c
+msgid "One of your devices chose Not me. Turn on Sync to ask again."
+msgstr "Prośbę odrzucono na innym Twoim urządzeniu. Włącz synchronizację, aby poprosić ponownie."
+
+#: shell/cc-luma-view-sync.c
+msgid "None of your devices answered. Turn on Sync to ask again."
+msgstr "Żadne z Twoich urządzeń nie odpowiedziało. Włącz synchronizację, aby poprosić ponownie."
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign In…"
+msgstr "Zaloguj się…"
+
+#: shell/cc-luma-view-sync.c
+msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
+msgstr "Jeśli to urządzenie jest na liście na drugim urządzeniu, usuń je tam, a potem włącz synchronizację."
+
+#: shell/cc-luma-view-sync.c
+msgid "It’s lost or stolen: your recovery key changes now"
+msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
+
+#: shell/cc-luma-view-sync.c
+msgid "Change your Luma password too: it may be saved on the lost device."
+msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."
+
+#: shell/cc-luma-view-sync.c
+msgid "Your Luma password changed"
+msgstr "Zmieniono hasło do konta Luma"
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign in again with the new one. Everything on this device stays."
+msgstr "Zaloguj się ponownie nowym hasłem. Wszystko na tym urządzeniu zostaje."

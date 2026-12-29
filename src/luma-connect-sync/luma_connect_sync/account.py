@@ -80,6 +80,7 @@ class JoinView:
     join: str = ""
     approvers: list[dict[str, str]] = field(default_factory=list)
     fingerprint: str = ""
+    approved: bool = False             # "code": the other device already approved; only the answer here is missing
 
 
 class Account:
@@ -285,8 +286,11 @@ class Account:
             else:
                 continue
             if crypto.verify(key, unb64(row["signature"]), crypto.statement_bytes(statement)):
+                # A computer that came back (``was``: its sign-in before) knows what it knew then.
+                back = statement.get("via") == "return"
+                words = signer == "recovery" or back and (signer in bundle.holds_recovery or members[signer].get("via") == "recovery")
                 members[str(statement["device"])] = {"sign": str(statement["sign_pub"]), "box": str(statement["box_pub"]),
-                                                     **({"via": "recovery"} if signer == "recovery" else {})}
+                                                     **({"via": "recovery"} if words else {}), **({"was": str(signer)} if back else {})}
         if keep_removed:
             return members
         members = {d: k for d, k in members.items() if not crypto.is_removed(removed, d, k["sign"])}
@@ -352,7 +356,8 @@ class Account:
         self._settle_recovery()
         raw = self.keystore.get(self.device, "recovery")
         if not raw:
-            raise SyncStateError("no_recovery", "This device doesn't hold the recovery key. Show it on the device that turned Sync on.")
+            raise SyncStateError("no_recovery", "This device doesn't hold the recovery key. Show it on the device that turned Sync on, "
+                                                "or make a new one with Replace.")
         bundle = self.bundle()
         if bundle is not None and not self._opens(raw.decode(), bundle):
             raise SyncStateError("no_recovery", "The recovery key was replaced on another device. Show it there.")
@@ -366,6 +371,8 @@ class Account:
         if not state["epoch"]:
             return "new"
         if mine is None or mine["state"] == "pending":
+            if self.waiting_join() in {"waiting", "code", "confirmed"}:
+                self._finish_join()             # with Settings closed: a refusal or an end without an answer is heard here
             return "pending"
         if mine["state"] == "revoked":
             return "revoked"
@@ -381,8 +388,12 @@ class Account:
             self._take_envelope(bundle)
         if crypto.is_removed(self.local.get("removed", []), self.device, b64(self.keys().sign_pub)):
             return "revoked"
-        if state.get("rekey"):
-            self.rekey()
+        lost = self.local.get("recovery_lost")
+        if lost:                                # the person said so, and the new words didn't get through then
+            self.lost(lost["device"])
+        elif state.get("rekey"):
+            # "lost": said on the account's page, which can't make a key. A computer asks for it (recovery_due).
+            self.rekey(why="removed" if any(d.get("lost") and d["state"] == "revoked" for d in state["devices"]) else "left")
         self._settle_recovery()
         self._leave_step(self.bundle())  # type: ignore[arg-type]
         self._publish_class(mine)
@@ -553,8 +564,10 @@ class Account:
               why: str = "removed") -> tuple[int, list[str] | None]:
         """Remove devices: a new account key for the members that remain, new zone key generations for new writes.
 
-        Members come from the signed bundle and statements, never from the Hub's list (review H2). If a removed
-        device held the recovery words, the recovery key is replaced too (review M6); the new words are returned.
+        Members come from the signed bundle and statements, never from the Hub's list (review H2). The recovery key
+        stays, also when a removed device held the words: the person may have no other way back than those they wrote
+        down. That device is noted instead (_key_was_on), and the person makes a new key when they want one. Only
+        ``new_recovery`` replaces it; the new words are returned.
         """
         bundle = self.bundle()
         if bundle is None:
@@ -582,22 +595,28 @@ class Account:
         if self.device not in members:
             raise SyncStateError("join_again", "This device isn't a member any more.")
         entries = {crypto.removal(d, members[d]["sign"]) for d in removed}
-        holders = [d for d in bundle.holds_recovery if d not in removed]  # type: ignore[union-attr]
+        held = set(bundle.holds_recovery) | {d for d, k in members.items() if k.get("via") == "recovery"}  # type: ignore[union-attr]
+        if new_recovery is None and self.holds_recovery():
+            held.add(self.device)
+        holders = sorted(held - removed)
         words = None
-        if new_recovery is None and set(bundle.holds_recovery) & removed:  # type: ignore[union-attr]
-            new_recovery = crypto.new_recovery_entropy()
         recovery = crypto.recovery_keys(new_recovery, bundle.account) if new_recovery is not None else None  # type: ignore[union-attr]
         if recovery is not None:
             holders = [self.device]
             words = crypto.recovery_words(new_recovery)  # type: ignore[arg-type]
-            # The old words are being retired: no device added during this epoch that this device hadn't counted
-            # before the removal goes into the new one, whoever let it in: one that came in with the old words, and
-            # any it then approved (review S2 and its chain).
+        # The earlier sign-in of a computer that came back and stays: nothing left the account with it.
+        back = {k["was"] for d, k in members.items() if k.get("was") and d not in removed}
+        if recovery is not None or held & removed - back - set(self.local.get("earlier_here", [])):
+            # The words are being retired, or were on a device that goes: no device added during this epoch that this
+            # device hadn't counted before the removal goes into the new one, whoever let it in: one that came in with
+            # those words, and any it then approved (review S2 and its chain).
             seen = self.local.get("known_members", {})
             known = set(seen.get("members", [])) if seen.get("epoch") == bundle.epoch else set()  # type: ignore[union-attr]
             late = {d for d in members if d not in bundle.members and d not in known and d != self.device}  # type: ignore[union-attr]
             removed |= late
             entries |= {crypto.removal(d, members[d]["sign"]) for d in late}
+        if recovery is None:
+            self._key_was_on(held & removed - back, why, bundle)       # type: ignore[arg-type]
         remaining = {d: {"sign": k["sign"], "box": k["box"]} for d, k in members.items() if d not in removed}
         # Remembered before anything is sent, so a key the removed device makes in the meantime is refused below.
         self.local.put("removed", sorted(set(self.local.get("removed", [])) | entries))
@@ -650,11 +669,53 @@ class Account:
         self._leave_step(new)
         return new.epoch, words
 
+    # ------------------------------------------------------------ whose computer knows the recovery key
+    def holds_recovery(self) -> bool:
+        """This device keeps the words that open the account now."""
+        raw, bundle = self.keystore.get(self.device, "recovery"), self.bundle()
+        return bool(raw and bundle is not None and self._opens(raw.decode(), bundle))
+
+    def _key_was_on(self, devices: set[str], why: str, bundle: Bundle) -> None:
+        """Devices that left knew the recovery key. The words still work; ``recovery_due`` lets the person decide.
+        ``why``: "removed" by the person on this device, or "left": signed out, or removed elsewhere. A sign-in this
+        same computer had before is neither."""
+        due = self.recovery_due(bundle) or {}
+        if devices - set(self.local.get("earlier_here", [])) and (not due or why == "removed"):
+            self.local.put("recovery_due", {"at": int(time.time()), "why": why, "key": b64(bundle.recovery_auth_pub),
+                                            "counted": sorted(set(self.members(bundle)) - devices)})
+
+    def recovery_due(self, bundle: Bundle | None = None) -> dict | None:
+        """A device that left knew the recovery key that still counts, or None. A new key ends it, whoever made it."""
+        due = self.local.get("recovery_due")
+        if not due:
+            return None
+        try:
+            bundle = bundle or self.bundle_to_show()
+        except KeystoreError:
+            return None
+        return due if bundle is not None and due["key"] == b64(bundle.recovery_auth_pub) else None
+
     def _left_out(self, bundle, members: dict) -> set[str]:
         """Devices a new recovery key leaves out (review S2): joined during this epoch, never counted by this one."""
         seen = self.local.get("known_members", {})
         known = set(seen.get("members", [])) if seen.get("epoch") == bundle.epoch else set()
         return {d for d in members if d not in bundle.members and d not in known and d != self.device}
+
+    def _by_the_words(self) -> set[str]:
+        """Devices that came in with the words, or through one that did, in the hour since the person removed a device
+        that knew them: the removed device may be how. Later ones were announced on every device, and stay."""
+        due = self.recovery_due()
+        if not due or due["why"] != "removed" or not 0 <= time.time() - due["at"] < 3600:
+            return set()
+        came: set[str] = set()
+        for row in self.membership_log():
+            try:
+                said = json.loads(unb64(row["statement"]))
+            except (ValueError, KeyError):
+                continue
+            if said.get("device") not in {*due.get("counted", []), self.device} and ("recovery" == said.get("signer") or said.get("signer") in came):
+                came.add(str(said["device"]))
+        return came
 
     def replace_recovery_preview(self) -> tuple[list[str], list[str]]:
         """(kept, left out) if the recovery key were replaced now; nothing changes."""
@@ -662,16 +723,16 @@ class Account:
         if bundle is None:
             raise SyncStateError("join_again", "This device has no account key.")
         current = self.members(bundle)          # first, as replace_recovery: this records who this device counts
-        late = self._left_out(bundle, self.members(bundle, keep_removed=True))
+        late = self._left_out(bundle, self.members(bundle, keep_removed=True)) | self._by_the_words() & set(current)
         return sorted(d for d in current if d not in late), sorted(late)
 
-    def replace_recovery(self) -> tuple[int, list[str], list[str]]:
+    def replace_recovery(self, entropy: bytes | None = None, why: str = "asked") -> tuple[int, list[str], list[str]]:
         """A new recovery key, every device kept: a new account key epoch made with new recovery entropy, so the old
         words open nothing from then on (a key that was seen, photographed or written somewhere unsafe).
 
         Devices that joined during this epoch and that this device never counted are left out, as whenever the
-        words are retired (review S2): the old words may be how they got in. Returns (epoch, the new words, the
-        devices left out)."""
+        words are retired (review S2): the old words may be how they got in. ``entropy``: of words the person has
+        already seen. Returns (epoch, the new words, the devices left out)."""
         bundle = self.bundle()
         if bundle is None:
             raise SyncStateError("join_again", "This device has no account key.")
@@ -679,30 +740,59 @@ class Account:
         # The Hub takes a replacement only when every member gets the new key: those to leave out (S2) are removed
         # first, through the same route as any removal.
         members = self.members(bundle, keep_removed=True)
-        late = self._left_out(bundle, members)
+        late = self._left_out(bundle, members) | self._by_the_words() & before
         for device in sorted(late):
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, members[device]["sign"])}))
             self.hub.revoke(device)
-        epoch, words = self.rekey(late, crypto.new_recovery_entropy(), why="asked")
+        epoch, words = self.rekey(late, entropy or crypto.new_recovery_entropy(), why=why)
         if not words:
             raise SyncStateError("busy", "Another device changed the keys at the same moment. Try again.")
         return epoch, words, sorted(before - set(self.members(self.bundle())))
 
     def revoke(self, device: str, new_recovery: bool = False) -> tuple[int, list[str] | None]:
-        """Remove a device. Returns (epoch, new recovery words or None); new words come whenever the device held them."""
+        """Remove a device. Returns (epoch, new recovery words when asked for). The recovery key stays otherwise; when
+        the device knew it, recovery_due() says so."""
         if device == self.device:
             raise SyncStateError("self", "Remove this device from another one, or turn Sync off here.")
         # Kept here first: from now on no key made by or for it is taken, whatever the Hub serves (review H2).
         bundle = self.bundle()
         keys = self.members(bundle).get(device) if bundle else None
         if keys:
+            if device in bundle.holds_recovery or keys.get("via") == "recovery":        # type: ignore[union-attr]
+                self._key_was_on({device}, "removed", bundle)       # type: ignore[arg-type]
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, keys["sign"])}))
         self.hub.revoke(device)
         return self.rekey({device}, crypto.new_recovery_entropy() if new_recovery else None)
 
+    def lost(self, device: str) -> list[str]:
+        """A lost or stolen device: removed, and whatever it or a paper beside it says of the recovery key ends now. The
+        new words are returned, and shown until the person has them (recovery_replaced). Noted first, so a stop or a
+        failure in between is made up for by the next refresh()."""
+        if device == self.device:
+            raise SyncStateError("self", "Remove this device from another one, or turn Sync off here.")
+        self.local.put("recovery_lost", {"device": device})
+        try:
+            _epoch, words = self.revoke(device, new_recovery=True)
+        except HubError as error:
+            if error.status != 404 or isinstance(error, Offline):
+                raise
+            _epoch, words = self.rekey({device}, crypto.new_recovery_entropy())       # gone from the Hub already
+        if not words:                           # another device made a key at the same moment, with the old words
+            _epoch, words, _late = self.replace_recovery(why="removed")
+        self.local.delete("recovery_lost")
+        return words
+
     # ------------------------------------------------------------ joining (the new device)
     def request_join(self) -> JoinView:
         self.activate()
+        if self.waiting_join():
+            view = self.join_view()        # asked again (Settings was closed in between): the same request and code go on
+            if view.state in {"waiting", "code", "confirmed", "approved"}:
+                return view
+        mine = self.me(self.state())
+        if mine and mine["state"] == "member" and self.bundle() is None:
+            raise SyncStateError("already_member", "This device was approved with a code that didn’t match. Remove it on your other device, "
+                                 "then turn on Sync here again.")
         self.register()
         nonce = secrets.token_bytes(32)
         commitment = crypto.join_commitment(nonce)
@@ -711,7 +801,20 @@ class Account:
                                 "approver_nonce": None, "revealed": False, "code": ""})
         return self.join_view()
 
+    def waiting_join(self) -> str:
+        """How far this device's own request to join is, "" without one: waiting | code | compare (approved there, the
+        code isn't compared here yet) | confirmed | denied | expired | tampered."""
+        pending = self.local.get("join") or {}
+        return "tampered" if pending.get("tampered") else pending.get("seen", "waiting") if pending else ""
+
     def join_view(self) -> JoinView:
+        view = self._join_view()
+        pending, seen = self.local.get("join"), "compare" if view.approved else view.state
+        if pending and pending.get("seen") != seen:
+            self.local.put("join", {**pending, "seen": seen})
+        return view
+
+    def _join_view(self) -> JoinView:
         pending = self.local.get("join")
         if not pending:
             return JoinView("none")
@@ -720,13 +823,13 @@ class Account:
         state = self.state()
         keys = self.keys()
         approvers = [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer")}
-                     for d in state["devices"] if d["state"] == "member"]
+                     for d in state["devices"] if d["state"] == "member" and d["device"] != self.device]
         mine = self.me(state)
         if mine and mine["state"] == "member" and pending.get("revealed"):
             if not pending.get("confirmed"):
                 # Only after the person said on this device that the codes matched (review B3): the Hub chose the
                 # approvers' half this device fixed, so nothing else here can tell a real approval from a Hub-made account.
-                return JoinView("code", code=pending["code"], join=pending["id"], approvers=approvers,
+                return JoinView("code", code=pending["code"], join=pending["id"], approvers=approvers, approved=True,
                                 fingerprint=crypto.fingerprint(keys.sign_pub, keys.box_pub))
             self._accept_approval(pending)
             return JoinView("approved", join=pending["id"], approvers=approvers)
@@ -796,6 +899,10 @@ class Account:
             raise refused
         self._keep(bundle)
         self.local.delete("join")
+        try:
+            self.members()          # counted now: the device that let this one in may be the next to go
+        except HubError as error:
+            log.info("The members are read with the next cycle: %s", error)
 
     def cancel_join(self) -> None:
         pending = self.local.get("join")
@@ -804,10 +911,13 @@ class Account:
                 self.hub.delete(f"joins/{pending['id']}")
             except HubError:
                 pass
+            if (self.me(self.state()) or {}).get("state") == "member" and self.bundle() is None:
+                return                          # approved in the meantime: the code is still to be compared here
             self.local.delete("join")
 
-    def join_with_recovery(self, words: list[str]) -> None:
-        self.activate()
+    def join_with_recovery(self, words: list[str], activate: bool = True) -> None:
+        if activate:
+            self.activate()
         try:
             entropy = crypto.recovery_entropy(words)
         except CryptoError as error:
@@ -821,25 +931,97 @@ class Account:
             raise SyncStateError("wrong_key", "That key doesn't match this account") from None
         if bundle.recovery_pub != recovery.box_pub or bundle.recovery_auth_pub != recovery.auth_pub:
             raise SyncStateError("wrong_key", "That key doesn't match this account")
+        self._let_in(bundle, "recovery", "recovery", recovery.auth)
+        self.keystore.put(self.device, "recovery", " ".join(crypto.recovery_words(entropy)).encode())
+
+    def _let_in(self, bundle: Bundle, via: str, signer: str, sign) -> None:
+        """This device joins with the account key it opened by itself, on a statement signed by ``signer``."""
         keys = self.keys()
         if crypto.is_removed(bundle.removed, self.device, b64(keys.sign_pub)):
             raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.")
         mine = crypto.wrap(bundle, self.device, keys.box_pub)
         cert = bundle.cert(self.device, keys.sign_pub, keys.box_pub)
-        statement = crypto.add_statement(bundle.account, bundle.epoch, self.device, keys.sign_pub, keys.box_pub, "recovery", "recovery", mine, cert)
+        statement = crypto.add_statement(bundle.account, bundle.epoch, self.device, keys.sign_pub, keys.box_pub, via, signer, mine, cert)
         try:
             self.hub.post("keys/envelope", {
                 "device": self.device, "epoch": bundle.epoch, "ciphertext": b64(mine), "cert": b64(cert),
                 "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, self.device, bundle.epoch, mine))),
                 "statement": b64(crypto.canonical(statement)),
-                "statement_signature": b64(recovery.auth.sign(crypto.statement_bytes(statement)))})
+                "statement_signature": b64(sign.sign(crypto.statement_bytes(statement)))})
             self._members_moved()
         except HubError as error:
             if error.code == "approval_required":
                 raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.") from None
             raise
         self._keep(bundle)
-        self.local.delete("join")     # the words are not kept here (review H3, M6)
+        self.local.delete("join")
+
+    def come_back(self, before) -> bool:
+        """The same account signed in again on this computer: Sync goes on without asking for anything.
+
+        Only when this computer's last sign-in to the account ended with a sign-out here, or because the account's password
+        changed, by the Hub's word (``signed_out``): a computer that somebody removed, or that was removed on the web, asks
+        to join. Its sealed keys stayed here. While nobody made a new
+        account key since, no other device is left (one that is makes it within minutes), and the old sign-in's own
+        signature lets the new one in. Otherwise the words do, when this computer kept them. Without either this
+        device asks to join like any new one. ``before``: the local state of an earlier device id, or None. False: it
+        doesn't come back; asked once for a sign-in."""
+        earlier = [device for device in self.keystore.devices() if device != self.device]
+        if not earlier or self.local.get("looked_back"):
+            return False
+        state = self.state()
+        mine = self.me(state)
+        if state["epoch"] and (mine is None or mine["state"] != "revoked"):
+            left = {str(d.get("device")) for d in state["devices"] if d.get("signed_out") is True}
+            for device in earlier:
+                try:
+                    bundle = Bundle.from_bytes(self.keystore.get(device, "bundle") or b"")
+                except (CryptoError, KeystoreError) as error:
+                    log.info("An earlier sign-in's keys can't be read: %s", error)
+                    continue
+                if bundle.account != state["account"]:
+                    continue
+                local = before(device)          # the last sign-in here to this account decides, no older one
+                last = (local or {}).get("last", {})
+                if device not in left or local is None or last.get("state") == "revoked" and last.get("why") != "password":
+                    break
+                if self._come_back_as(device, bundle, state):
+                    self.local.put("earlier_here", sorted({device, *local.get("earlier_here", [])}))
+                    if "settings" in local:                 # what syncs on this computer is the person's choice here
+                        self.local.put("settings", local["settings"])
+                    self.local.put("looked_back", True)
+                    self.activate()
+                    return True
+                break
+        self.local.put("looked_back", True)
+        return False
+
+    def _come_back_as(self, device: str, bundle: Bundle, state: dict) -> bool:
+        words = self.keystore.get(device, "recovery")
+        raw = self.keystore.get(device, "device-keys")
+        self.register()
+        if raw and bundle.epoch == state["epoch"]:
+            try:
+                self._let_in(bundle, "return", device, DeviceKeys.from_bytes(raw).sign)
+            except (HubError, SyncStateError) as error:
+                if isinstance(error, Offline) or getattr(error, "status", 0) in (401, 429) or getattr(error, "status", 0) >= 500:
+                    raise
+                log.info("Coming back with the last sign-in's keys: %s", error)
+            else:
+                if words and self._opens(words.decode(), bundle):
+                    self.keystore.put(self.device, "recovery", words)
+                self.members()          # counted before the old id is noted as removed: its word is the one that let this one in
+                return True
+        if words:
+            try:
+                self.join_with_recovery(words.decode().split(), activate=False)
+                return True
+            except SyncStateError as error:
+                log.info("Coming back with the recovery key kept here: %s", error)
+            except HubError as error:
+                if error.code != "approval_required":
+                    raise                   # not reached, or a new account key is on its way: the next cycle asks again
+        return False
 
     # ------------------------------------------------------------ approving (an existing device)
     JOIN_ANSWERS_PER_DAY = 3

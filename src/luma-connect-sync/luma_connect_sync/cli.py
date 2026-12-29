@@ -127,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     earlier = commands.add_parser("earlier", help="earlier states of an app that the account still has; fetch one as a version on this device")
     earlier.add_argument("app")
     earlier.add_argument("state", nargs="?", help="as the list names it; the app's data stays as it is until that version is used in Settings")
+    commands.add_parser("forget", help="delete the Sync keys of earlier sign-ins from this computer (they are kept for the same account to come back)")
     wipe = commands.add_parser("delete-account", help="delete everything synced, from the Hub (needs the recovery key)")
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
@@ -159,6 +160,14 @@ def main(argv: list[str] | None = None) -> int:
         from .service import main as service_main
         return service_main()
 
+    if arguments.command == "forget":           # also, and mostly, when signed out
+        from .hub import load_registration
+        from .keystore import forget_earlier, open_keystore
+        now = load_registration()
+        gone = forget_earlier(open_keystore(), now.device if now is not None else "")
+        print(f"Deleted the Sync keys of {gone} earlier sign-in{'' if gone == 1 else 's'}." if gone else "There are none.")
+        return 0
+
     from .sync import Sync
     try:
         sync = Sync(apps=(None, None))      # apps' stores have one owner, the service: it moves them when an account comes to be known
@@ -173,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
                 if error.status != 401:
                     raise
                 # This device's Connect credential was revoked: it no longer syncs; everything on it stays.
-                _print({"state": "attention", "attention": {"reason": "revoked", "detail": "This device no longer syncs. Everything on it stays."},
+                changed = error.code == "password_changed"
+                detail = "Your Luma password changed. Sign in again with the new one." if changed else "This device no longer syncs."
+                _print({"state": "attention", "attention": {"reason": "revoked", "detail": f"{detail} Everything on it stays.", **({"why": "password"} if changed else {})},
                         "account": {"standing": "revoked"}})
                 return 0
             mine = sync.account.me(hub) or {}
@@ -324,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
                     words_file.stream.close()
                     words_file.path.unlink(missing_ok=True)     # no new key was made: no empty file left behind
                     words_file.stream = None
+                if not words and (sync.account.recovery_due() or {}).get("why") == "removed":
+                    print("That device knew your recovery key. The key still works; luma-sync recovery-key --replace makes a new one.")
         elif arguments.command == "app":
             if arguments.action == "delete":
                 target = appdata.targets(sync.hub.device).get(arguments.app)
