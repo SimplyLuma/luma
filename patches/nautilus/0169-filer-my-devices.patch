@@ -23,7 +23,7 @@ index d5f1c56..1b8786d 100644
        <default>[]</default>
        <summary>Order of cloud entries</summary>
 diff --git a/po/pl.po b/po/pl.po
-index 767c84a..ac9832f 100644
+index 767c84a..9d428be 100644
 --- a/po/pl.po
 +++ b/po/pl.po
 @@ -5950,3 +5950,341 @@ msgstr "Wyświetlenie pomocy"
@@ -442,7 +442,7 @@ index 3b2b25d..171a9ea 100644
    NAUTILUS_SIDEBAR_N_SECTION_TYPES
  } NautilusSidebarSectionType;
 diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
-index cb51989..cbc00bd 100644
+index cb51989..b91aacc 100644
 --- a/src/nautilus-file-operations.c
 +++ b/src/nautilus-file-operations.c
 @@ -48,6 +48,7 @@
@@ -461,7 +461,24 @@ index cb51989..cbc00bd 100644
  } CopyMoveJob;
  
  typedef struct
-@@ -4557,6 +4559,19 @@ get_target_file_from_source_display_name (CopyMoveJob *copy_job,
+@@ -1677,11 +1679,14 @@ trash_file (CommonJob     *job,
+                                  "to delete it immediately?"),
+                                basename);
+ 
+-    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
++    /* Another device: what is deleted there has no place in this one's trash. */
++    gboolean on_device = filer_devices_at (filer_devices_get (), file, TRUE) != NULL;
++
++    if (!on_device && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
+     {
+         details = error->message;
+     }
+-    else if (!g_file_is_native (file))
++    else if (on_device || !g_file_is_native (file))
+     {
+         secondary = _("This remote location does not support sending items to the trash.");
+     }
+@@ -4557,6 +4562,19 @@ get_target_file_from_source_display_name (CopyMoveJob *copy_job,
      return dest;
  }
  
@@ -481,7 +498,7 @@ index cb51989..cbc00bd 100644
  /**
   * @debuting_files: only non-NULL for toplevel items
   * Returns: Whether file was copied/moved.
-@@ -4697,6 +4712,9 @@ copy_move_file (CopyMoveJob   *copy_job,
+@@ -4697,6 +4715,9 @@ copy_move_file (CopyMoveJob   *copy_job,
          pdata.source_info = source_info;
          pdata.transfer_info = transfer_info;
  
@@ -491,7 +508,7 @@ index cb51989..cbc00bd 100644
          if (copy_job->is_move)
          {
              res = g_file_move (src, dest,
-@@ -4716,6 +4734,20 @@ copy_move_file (CopyMoveJob   *copy_job,
+@@ -4716,6 +4737,20 @@ copy_move_file (CopyMoveJob   *copy_job,
                                 &error);
          }
  
@@ -512,7 +529,7 @@ index cb51989..cbc00bd 100644
          if (res)
          {
              GFile *real;
-@@ -4981,6 +5013,21 @@ copy_move_file (CopyMoveJob   *copy_job,
+@@ -4981,6 +5016,21 @@ copy_move_file (CopyMoveJob   *copy_job,
                                                            filename);
              const char *details = error->message;
  
@@ -534,7 +551,7 @@ index cb51989..cbc00bd 100644
              show_skip_dialog (job,
                                primary,
                                secondary,
-@@ -5097,6 +5144,7 @@ copy_task_done (GObject      *source_object,
+@@ -5097,6 +5147,7 @@ copy_task_done (GObject      *source_object,
          g_object_unref (job->destination);
      }
      g_hash_table_unref (job->debuting_files);
@@ -542,7 +559,7 @@ index cb51989..cbc00bd 100644
      g_free (job->target_name);
  
      g_clear_object (&job->fake_display_source);
-@@ -5120,6 +5168,7 @@ copy_job_setup (GList                          *files,
+@@ -5120,6 +5171,7 @@ copy_job_setup (GList                          *files,
      job->done_callback = done_callback;
      job->done_callback_data = done_callback_data;
      job->files = g_list_copy_deep (files, (GCopyFunc) g_object_ref, NULL);
@@ -550,7 +567,7 @@ index cb51989..cbc00bd 100644
      job->destination = g_object_ref (target_dir);
      /* Need to indicate the destination for the operation notification open
       * button. */
-@@ -5174,6 +5223,19 @@ nautilus_file_operations_copy (GTask        *task,
+@@ -5174,6 +5226,19 @@ nautilus_file_operations_copy (GTask        *task,
          return;
      }
  
@@ -648,7 +665,7 @@ index 787f42f..830fa5a 100644
      return mount != NULL ? g_mount_get_name (mount) : NULL;
 diff --git a/src/nautilus-filer-devices-ui.c b/src/nautilus-filer-devices-ui.c
 new file mode 100644
-index 0000000..caf0be3
+index 0000000..cd99b71
 --- /dev/null
 +++ b/src/nautilus-filer-devices-ui.c
 @@ -0,0 +1,462 @@
@@ -1757,7 +1774,7 @@ index 0000000..69ee804
 +}
 diff --git a/src/nautilus-filer-devices.h b/src/nautilus-filer-devices.h
 new file mode 100644
-index 0000000..3faea36
+index 0000000..0780118
 --- /dev/null
 +++ b/src/nautilus-filer-devices.h
 @@ -0,0 +1,87 @@
