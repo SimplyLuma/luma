@@ -5,7 +5,7 @@
  Version:        1.5.34
  # https://github.com/fedora-infra/rpmautospec/issues/101
 -Release:        4%{?dist}
-+Release:        4.luma.2%{?dist}
++Release:        4.luma.3%{?dist}
  Summary:        Intelligent Input Bus for Linux OS
  License:        LGPL-2.1-or-later
  URL:            https://github.com/ibus/%name/wiki
