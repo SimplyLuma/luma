@@ -190,7 +190,7 @@ def look(path: Path) -> Program:
             kind="installer" if maker else "program", maker=maker,
             console=image.subsystem == CONSOLE, dotnet=dotnet,
             name=_name(version, path), version=version.get("ProductVersion") or version.get("FileVersion", ""),
-            publisher=version.get("CompanyName", ""), administrator=b"requireAdministrator" in manifest,
+            publisher=re.sub(r"\s*[(<]?\S+@\S+[)>]?", "", version.get("CompanyName", "")).strip(), administrator=b"requireAdministrator" in manifest,
             blocked_by=_protection(path, said), details=version)
 
 
