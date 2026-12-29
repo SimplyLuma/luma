@@ -15,6 +15,11 @@
   <url type="homepage">https://github.com/nmcmil/Viola</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.10.45" date="2026-12-29">
+      <description>
+        <p>Links open with their page instead of an empty window, and pages show in virtual machines without 3D graphics. If something goes wrong, your windows stay open. A page that doesn't change no longer keeps the computer busy.</p>
+      </description>
+    </release>
     <release version="0.2.10.44" date="2026-12-28">
       <description>
         <p>Synced tabs stay with their Luma account. After another account signs in on the computer, Viola pauses tab sync, says so, and lets you start again with the new account.</p>
