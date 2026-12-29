@@ -27,7 +27,7 @@ other = subprocess.Popen([sys.executable, f"{v.HERE}/qmp.py", f"{v.VM}/pc/qmp", 
 F = ["film", f"{D}/surface"]; out = (h["x"] + h["w"] + 200, 210)
 hands("surface", *F, "wait", 1, "glide", x, y, 1.4, "wait", .5, "down", "left", "wait", .2, "glide", x + 25, y + 12, .5, "glide", *out, 2.6, "wait", .7, "up", "left", "wait", 2.2)
 b = until("it is here", there, 20); tx, ty = b["x"] + b["w"] * .55, b["y"] + b["h"] * .45
-hands("surface", *F, "glide", tx, ty, 1.2, "wait", .3, "click", tx, ty, "wait", .6)
+hands("surface", *F, "glide", tx, ty, 1.2, "wait", .3, "click", tx, ty, "wait", .3, "key", "ctrl+end", "wait", .5)
 for c in text: hands("surface", *F, "type", c, "wait", .1)
 tab = next(e for e in __import__("json").loads(do("surface", "cat", "/run/user/1000/rig.json"))["borrow"]["edges"] if e["tab"])["tab"].split()
 hands("surface", *F, "wait", 1, "glide", int(tab[1]) + int(tab[3]) - 34, int(tab[2]) + int(tab[4]) / 2, 1.4, "wait", .4, "click", int(tab[1]) + int(tab[3]) - 34, int(tab[2]) + int(tab[4]) / 2, "wait", 2.4, "glide", x + 60, y + 190, 1.4, "wait", .6)

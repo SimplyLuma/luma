@@ -19,7 +19,8 @@ def do(cmd, **args):
 
 
 def send(*events): do("input-send-event", events=[{"type": t, "data": d} for t, d in events])
-def at(x, y): last[:] = x, y; send(("abs", {"axis": "x", "value": int(x * 32767 / W)}), ("abs", {"axis": "y", "value": int(y * 32767 / H)}))
+def at(x, y):
+    last[:] = x, y; open(sys.argv[1] + ".at", "w").write(f"{x} {y}"); send(("abs", {"axis": "x", "value": int(x * 32767 / W)}), ("abs", {"axis": "y", "value": int(y * 32767 / H)}))
 def button(b, down): send(("btn", {"button": b, "down": down}))
 def key(q, down): send(("key", {"key": {"type": "qcode", "data": q}, "down": down}))
 def press(combo):
@@ -29,6 +30,8 @@ def press(combo):
 
 
 FILM, last = {"dir": None, "n": 0, "log": None}, [640., 400.]
+try: last = [float(n) for n in open(sys.argv[1] + ".at").read().split()]
+except OSError: pass
 def picture():
     """One frame of the film, with its time."""
     if not FILM["dir"]: return
