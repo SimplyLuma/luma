@@ -362,6 +362,26 @@ class PhotoFiles(unittest.TestCase):
         self.a.sync()
         return len(self.a.here())
 
+    def test_a_long_pass_says_what_it_does_meanwhile(self):
+        """A computer just added to Sync: its first pass takes minutes, and "add this computer" is over from its start."""
+        self.begin(range(8))
+        self.rounds(2)
+        words = cpl.catalog_path(self.b.env).parent / "sync.json"
+        words.parent.mkdir(parents=True, exist_ok=True)
+        cpf.write_words(words, cpf.notice({"waits": "not-member"}, "computer"))
+        self.b.state[f"{self.b.scope}|photos-shown"] = {"waits": "not-member"}
+        for seed in range(20, 24):
+            (self.a.pictures / f"later-{seed}.png").write_bytes(png(seed))
+        self.a.sync()
+        said, saved, load = [], [], self.b.files.load
+        self.b.files.load = lambda *args: (said.append(json.loads(words.read_text())["text"]), load(*args))[1]
+        with mock.patch.object(cpf, "SAY_EVERY", 0):
+            self.b.sync(save=lambda: saved.append(dict(self.b.state.get(f"{self.b.scope}|photos-shown", {}))))
+        self.assertEqual(said[:4], ["Getting 4 photos from your other devices.", "Getting 3 photos from your other devices.",
+                                    "Getting 2 photos from your other devices.", "Getting 1 photo from your other devices."])
+        self.assertEqual(saved[-1]["to_get"], 4)
+        self.assertNotIn("to_get", self.b.shown())
+
     def test_many_at_once_kept(self):
         self.assertEqual(self.many("keep"), 40)
 

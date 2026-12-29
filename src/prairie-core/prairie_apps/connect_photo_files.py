@@ -42,6 +42,7 @@ KEEP_FREE_EARLIER = 5 * KEEP_FREE       # nor come near it with what only Luma's
 EARLIER_ALBUM = str(uuid.uuid5(uuid.NAMESPACE_URL, "https://simplyluma.com/photos/from-your-account"))
 EARLIER_NAME = "From your Luma account"
 SAID_DAYS = 3
+SAY_FROM, SAY_EVERY = 20, 5             # photos; seconds
 OTHERS_WAIT_MS = 3_600_000      # the device that deleted deletes in the account; another only when it doesn't
 
 
@@ -127,6 +128,7 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
         answer = str(state.get(key(scope, "answer"), ""))
         merging = adopting(state, scope, "photos")
         round_ = _Round(files, state, scope, environment, shown, move, bool(status.get("clock")), answer, merging)
+        round_.save = save
         lines = []
         if closed:
             round_.look()
@@ -283,6 +285,7 @@ class _Round:
         self.broken: set[str] = set()
         self.token = -1
         self.no_room_for_earlier = 0
+        self.save, self.said_at = None, 0.0
 
     @property
     def record(self) -> dict:
@@ -300,6 +303,21 @@ class _Round:
         complete = answer.get("complete", {})
         if not complete.get("ok", True):
             self.shown["incomplete"] = complete.get("why", "waiting")
+
+    def going(self, name: str, left: int) -> None:
+        """Said while it goes on, not only after the pass: a new computer's first one takes minutes, and what the last pass
+        said ("add this computer to Sync") isn't true any more. A few photos are through before anybody has read it."""
+        from .connect_device import device_word
+        from .connect_photo_library import catalog_path
+        first = not self.said_at
+        if first and left < SAY_FROM and not self.state.get(key(self.scope, "shown"), {}).get("waits") or time.monotonic() - self.said_at < SAY_EVERY and not first:
+            return
+        self.said_at = time.monotonic()
+        shown = {name: left}
+        if first and self.save is not None:
+            self.state[key(self.scope, "shown")] = {"at": int(time.time()), **shown}        # for Luma Connect
+            self.save()
+        write_words(catalog_path(self.environment).parent / "sync.json", notice(shown, device_word(self.environment)))
 
     def looked(self) -> None:
         """How far this pass has seen both zones, for ``wakes``."""
@@ -405,7 +423,8 @@ class _Round:
 
     def _send(self, items: list[dict], paths: dict[str, str], until: float) -> int:
         sent, room = 0, int(self.moving.get("quota", 0)) - int(self.moving.get("bytes", 0)) if self.moving.get("quota") else LARGEST * 1000
-        for item in items:
+        for number, item in enumerate(items):
+            self.going("to_send", len(items) - number)
             sha = item["sha256"]
             if item["size"] > room:
                 self.shown["full"] = self.shown.get("full", 0) + 1
@@ -440,7 +459,8 @@ class _Round:
         got = 0
         if items:
             folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-        for item in items:
+        for number, item in enumerate(items):
+            self.going("to_get", len(items) - number)
             sha = item["sha256"]
             if shutil.disk_usage(folder).free - int(item["size"]) < (KEEP_FREE_EARLIER if item.get("kept") else KEEP_FREE):
                 if item.get("kept"):
