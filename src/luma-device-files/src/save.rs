@@ -412,6 +412,8 @@ impl Save {
                 if u.keep { v.keep.edited(self.peer, &v.saves, &u.name, u.whole, &self.name(), &self.path)?; } else { v.rm(&u.name); }
                 point("edit: kept");
             }
+            // On FAT the time isn't on the disk yet, and after a replug it would look as if somebody else had changed it.
+            if v.jail.loose { rfs::fsync(&*self.file)?; }
             self.last = jail::stat_fd(&*self.file)?;
             v.keep.made(self.peer, self.last.id());
             v.keep.left(self.peer, "is", &self.path, None, &self.last);

@@ -78,7 +78,7 @@ fn this_start(given: Option<String>) -> u64 {
 }
 
 fn main() -> std::io::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error,zbus=warn,tracing=warn")).init();
     let args: Vec<String> = std::env::args().collect();
     let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     let need = |n: &str| opt(n).unwrap_or_else(|| { eprintln!("needs {n}"); std::process::exit(2) });
@@ -107,14 +107,14 @@ fn main() -> std::io::Result<()> {
             let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
             if let Some(f) = opt("--drives") {
                 // Until the daemon that feeds `drives::Book` is there: the list from a file, looked at twice a second.
-                let read = move || -> Option<Vec<(String, PathBuf)>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().filter_map(|v| Some((v["name"].as_str()?.to_string(), v["path"].as_str()?.into()))).collect()) };
+                let read = move || -> Option<Vec<(String, PathBuf)>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().filter_map(|v| Some((v["name"].as_str()?.to_string(), v["path"].as_str().filter(|p| !p.is_empty())?.into()))).collect()) };
                 // `--home`: `root` is the person's folder and the disks stand beside what is in it.
                 if args.iter().any(|a| a == "--home") { s.add(save::Volume::new(&root, String::new(), brake)?); }
                 s.drives(&read().unwrap_or_default(), brake);
                 let s = s.clone();
                 let about = { let f = opt("--drives").unwrap(); move || -> Option<Vec<proto::DriveInfo>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().map(|v| { let t = |k: &str| v[k].as_str().unwrap_or("").to_string(); proto::DriveInfo { name: t("name"), kind: t("kind"), note: t("note"), ..Default::default() } }).collect()) } };
                 if let Some(a) = about() { s.about(a); }
-                std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); if let Some(l) = read() { let l: Vec<_> = l.into_iter().filter(|(_, p)| !p.as_os_str().is_empty()).collect(); s.drives(&l, brake); } if let Some(a) = about() { s.about(a); } });
+                std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); if let Some(l) = read() { s.drives(&l, brake); } if let Some(a) = about() { s.about(a); } });
             } else { s.add(save::Volume::new(&root, String::new(), brake)?); }
             // With `--drives`, `root` is the folder in which disks are mounted: one plugged in later is a new mount, which a
             // rule for the old one doesn't cover.

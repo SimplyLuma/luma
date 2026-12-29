@@ -117,6 +117,7 @@ impl Files1 {
             let d = open.get(&id);
             let name = d.map_or_else(|| folder(v["name"].as_str().unwrap_or("Device")), |d| d.name.clone());
             let at = s.place.join(&name);
+            let _ = std::fs::create_dir(&at); // empty until it is opened; Filer goes there first
             let drives: Vec<HashMap<&str, Value>> = d.map_or(&[][..], |d| &d.drives).iter().map(|r| HashMap::from([
                 ("id", Value::from(r.name.as_str())), ("name", r.name.as_str().into()), ("kind", r.kind.as_str().into()), ("note", r.note.as_str().into()),
                 ("size", r.size.into()), ("free", r.free.into()), ("here", r.here.into()), ("path", at.join(&r.name).to_string_lossy().into_owned().into())])).collect();
