@@ -23,7 +23,7 @@ index d5f1c56..1b8786d 100644
        <default>[]</default>
        <summary>Order of cloud entries</summary>
 diff --git a/src/meson.build b/src/meson.build
-index 19da9e9..e9f7f44 100644
+index 4844676..5dd1d08 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -93,6 +93,10 @@ libnautilus_sources = [
@@ -1718,10 +1718,10 @@ index 4f76d9f..e0e2a7a 100644
                  /* Verify also the current location to prevent jumps to parent
                   * in case of autofs.
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index bb862a7..6341d13 100644
+index a436680..db367b9 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
-@@ -57,6 +57,8 @@
+@@ -58,6 +58,8 @@
  #include "nautilus-file-undo-operations.h"
  #include "nautilus-file-utilities.h"
  #include "nautilus-filer-fixture.h"
@@ -1730,7 +1730,7 @@ index bb862a7..6341d13 100644
  #include "nautilus-filer-nearby.h"
  #include "nautilus-files-view.h"
  #include "nautilus-global-preferences.h"
-@@ -157,6 +159,11 @@ struct _NautilusWindow
+@@ -158,6 +160,11 @@ struct _NautilusWindow
      GtkWidget *nearby_panel; /* weak */
      LumaTitleIsland *title_island;
      GtkWidget *location_box;
@@ -1742,7 +1742,7 @@ index bb862a7..6341d13 100644
      NautilusFile *count_file;
  
      GtkWidget *network_address_bar;
-@@ -561,6 +568,81 @@ on_location_count_ready (NautilusFile *file,
+@@ -562,6 +569,81 @@ on_location_count_ready (NautilusFile *file,
          update_location_header (window);
  }
  
@@ -1824,7 +1824,7 @@ index bb862a7..6341d13 100644
  static void
  update_location_header (NautilusWindow *window)
  {
-@@ -627,7 +709,25 @@ update_location_header (NautilusWindow *window)
+@@ -628,7 +710,25 @@ update_location_header (NautilusWindow *window)
      {
          gtk_box_remove (GTK_BOX (window->location_meta), child);
      }
@@ -1851,51 +1851,7 @@ index bb862a7..6341d13 100644
      {
          append_location_crumb (window, _("Home"), home);
          if (relative != NULL && *relative != '\0')
-@@ -1660,6 +1760,15 @@ filer_sync_search_item (NautilusWindow *window,
-     window->search_placeholder = g_steal_pointer (&placeholder);
- }
- 
-+static void
-+filer_chip_face (NautilusFile *file,
-+                 LumaBarItem  *chip)
-+{
-+    g_autoptr (GdkPaintable) face = nautilus_file_get_icon_paintable (file, 42, 1, NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
-+    if (face != NULL)
-+        luma_bar_item_chip_set_paintable (chip, face);
-+}
-+
- static void
- update_action_center (NautilusWindow *window)
- {
-@@ -1714,23 +1823,10 @@ update_action_center (NautilusWindow *window)
-                                       size != NULL ? size : ""))
-                 : g_strdup_printf (ngettext ("%u item", "%u items", n), n);
-             LumaBarItem *chip = luma_bar_item_new_chip (description, filer_file_glyph (file), TRUE);
--            /* The chip wears the file's own face (v71 .who .th). */
--            g_autoptr (GdkPaintable) preview = nautilus_file_get_icon_paintable (
--                file, 42, gtk_widget_get_scale_factor (GTK_WIDGET (window)),
--                NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
--            const char *mime = nautilus_file_get_mime_type (file);
--            g_autoptr (GFile) image = nautilus_file_get_location (file);
--            g_autofree char *path = image != NULL && mime != NULL && g_str_has_prefix (mime, "image/")
--                                    ? g_file_get_path (image) : NULL;
--            g_autoptr (GdkPixbuf) scaled = path != NULL
--                                           ? gdk_pixbuf_new_from_file_at_scale (path, 42, 28, TRUE, NULL) : NULL;
--            if (scaled != NULL)
--            {
--                g_clear_object (&preview);
--                preview = GDK_PAINTABLE (gdk_texture_new_for_pixbuf (scaled));
--            }
--            if (preview != NULL)
--                luma_bar_item_chip_set_paintable (chip, preview);
-+            /* The chip wears the file's own face (v71 .who .th). The picture itself is never read here: it can be
-+             * big, or on another device. Its thumbnail comes by itself. */
-+            filer_chip_face (file, chip);
-+            g_signal_connect_object (file, "changed", G_CALLBACK (filer_chip_face), chip, 0);
-             g_signal_connect (chip, "dismissed", G_CALLBACK (on_bar_selection_dismissed), window);
-             LumaBarItem *open = nautilus_file_is_directory (file)
-                                 ? luma_bar_item_new_action ("folder-open", _("Open"), "view.open-with-default-application")
-@@ -1832,6 +1928,11 @@ filer_is_place_root (GFile *location,
+@@ -1820,6 +1920,11 @@ filer_is_place_root (GFile *location,
          if (g_file_equal (parent, root))
              return TRUE;
      }
@@ -1907,7 +1863,7 @@ index bb862a7..6341d13 100644
      g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
      if (mount != NULL)
      {
-@@ -1915,9 +2016,29 @@ on_window_tier_changed (LumaWidthWatch *watch,
+@@ -1903,9 +2008,29 @@ on_window_tier_changed (LumaWidthWatch *watch,
      update_action_center (window);
  }
  
@@ -1937,7 +1893,7 @@ index bb862a7..6341d13 100644
      nautilus_window_sync_location_widgets (window);
      update_location_header (window);
      update_information (window);
-@@ -3083,6 +3204,11 @@ nautilus_window_finalize (GObject *object)
+@@ -3071,6 +3196,11 @@ nautilus_window_finalize (GObject *object)
      g_clear_object (&window->action_more_item);
      g_clear_pointer (&window->search_placeholder, g_free);
      g_clear_pointer (&window->nearby, filer_nearby_free);
@@ -1949,7 +1905,7 @@ index bb862a7..6341d13 100644
      filer_drop_hold (window);
      filer_cancel_count (window);
  
-@@ -3677,6 +3803,13 @@ nautilus_window_init (NautilusWindow *window)
+@@ -3665,6 +3795,13 @@ nautilus_window_init (NautilusWindow *window)
                              g_object_ref (window), g_object_unref);
      }
  

@@ -1,0 +1,394 @@
+From: Project Luma <builds@project-luma.local>
+Date: Mon, 28 Dec 2026 17:20:00 -0500
+Subject: [PATCH] wayland: Find the window under a finger's compositor drag
+
+A drag the compositor starts (0031) asked the Wayland touch and tablet code
+which client surface is under the finger or pen. That code only follows
+contacts that went down on a client, and this one went down on something the
+compositor draws, so the drag never had a target: nothing the Shell shows could
+be dragged into a window by finger. The drag now asks the stage what is under
+it, with every movement and once when it begins: a hand that rested when the
+drag began and let go without moving dropped nothing either, by mouse as well.
+---
+ src/tests/meson.build                  |  11 ++
+ src/tests/touch-data-drag-tests.c      | 208 +++++++++++++++++++++++++++++++++
+ src/wayland/meta-wayland-data-device.c |  97 ++++++++++++++-
+ 3 files changed, 314 insertions(+), 2 deletions(-)
+
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index 3cde059..a5a234a 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1227,6 +1227,17 @@ wayland_test_cases = [
+       test_client_executables.get('hidden-pointer-client'),
+     ],
+   },
++  {
++    'name': 'touch-data-drag',
++    'suite': 'wayland',
++    'sources': [
++      'touch-data-drag-tests.c',
++      wayland_test_utils,
++    ],
++    'depends': [
++      test_client_executables.get('hidden-pointer-client'),
++    ],
++  },
+ ]
+ 
+ test_cases += wayland_test_cases
+diff --git a/src/tests/touch-data-drag-tests.c b/src/tests/touch-data-drag-tests.c
+new file mode 100644
+index 0000000..cc1d27e
+--- /dev/null
++++ b/src/tests/touch-data-drag-tests.c
+@@ -0,0 +1,208 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* A finger drags data from something the compositor draws to a client: the
++ * drag has to find the window under the finger, both when the finger comes
++ * from beside the window and when what it took hold of lies over it. */
++
++#include "config.h"
++
++#include "backends/meta-backend-private.h"
++#include "clutter/clutter-mutter.h"
++#include "core/window-private.h"
++#include "meta/meta-data-drag.h"
++#include "tests/meta-test-utils.h"
++#include "tests/meta-wayland-test-driver.h"
++#include "tests/meta-wayland-test-runner.h"
++#include "tests/meta-wayland-test-utils.h"
++
++#define SIZE 60
++
++typedef struct
++{
++  MetaDataDrag *drag;
++  gboolean begun;
++  gboolean ended;
++} Dragging;
++
++static gboolean
++on_touch (ClutterActor *actor,
++          ClutterEvent *event,
++          Dragging     *dragging)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (clutter_event_type (event) != CLUTTER_TOUCH_UPDATE || dragging->begun)
++    return CLUTTER_EVENT_STOP;
++
++  /* As the Shell does: what is dragged is not what the drag is over. */
++  clutter_actor_set_reactive (actor, FALSE);
++  dragging->begun = meta_data_drag_begin (dragging->drag, event, &error);
++  g_assert_no_error (error);
++  return CLUTTER_EVENT_STOP;
++}
++
++static void
++on_ended (MetaDataDrag       *drag,
++          MetaDataDragResult  result,
++          Dragging           *dragging)
++{
++  dragging->ended = TRUE;
++}
++
++static gboolean
++on_timeout (gpointer user_data)
++{
++  guint *timeout_id = user_data;
++
++  *timeout_id = 0;
++  return G_SOURCE_REMOVE;
++}
++
++static void
++touch_to (ClutterVirtualInputDevice *virtual_touch,
++          float                      x,
++          float                      y)
++{
++  clutter_virtual_input_device_notify_touch_motion (virtual_touch,
++                                                    g_get_monotonic_time (),
++                                                    0, x, y);
++  meta_flush_input (test_context);
++}
++
++static void
++drag_from (gboolean over_window)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  ClutterActor *stage = meta_backend_get_stage (backend);
++  ClutterSeat *seat = meta_backend_get_default_seat (backend);
++  g_autoptr (ClutterVirtualInputDevice) virtual_pointer = NULL;
++  g_autoptr (ClutterVirtualInputDevice) virtual_touch = NULL;
++  g_autoptr (GBytes) content = g_bytes_new_static ("luma", 4);
++  MetaWaylandTestClient *wayland_test_client;
++  MetaWindow *window;
++  MtkRectangle rect;
++  ClutterActor *actor;
++  Dragging dragging = { 0 };
++  float x, y;
++  guint timeout_id;
++
++  /* The client waits for a seat with a pointer. */
++  virtual_pointer = clutter_seat_create_virtual_device (seat,
++                                                        CLUTTER_POINTER_DEVICE);
++  virtual_touch = clutter_seat_create_virtual_device (seat,
++                                                      CLUTTER_TOUCHSCREEN_DEVICE);
++  wayland_test_client = meta_wayland_test_client_new (test_context,
++                                                      "hidden-pointer-client");
++  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
++  window = meta_wait_for_client_window (test_context, "hidden-pointer-client");
++  while (meta_window_is_hidden (window))
++    g_main_context_iteration (NULL, TRUE);
++  meta_wait_for_effects (window);
++  meta_window_move_frame (window, FALSE, 0, 0);
++  meta_window_get_frame_rect (window, &rect);
++
++  x = over_window ? rect.width / 2.0f : rect.width + SIZE;
++  y = rect.height / 2.0f;
++  actor = clutter_actor_new ();
++  clutter_actor_set_position (actor, x - SIZE / 2, y - SIZE / 2);
++  clutter_actor_set_size (actor, SIZE, SIZE);
++  clutter_actor_set_reactive (actor, TRUE);
++  clutter_actor_add_child (stage, actor);
++  g_signal_connect (actor, "touch-event", G_CALLBACK (on_touch), &dragging);
++
++  dragging.drag = meta_data_drag_new (test_context);
++  meta_data_drag_set_content (dragging.drag, "text/plain", content);
++  meta_data_drag_set_actions (dragging.drag,
++                              META_DATA_DRAG_ACTION_COPY,
++                              META_DATA_DRAG_ACTION_COPY);
++  g_signal_connect (dragging.drag, "ended", G_CALLBACK (on_ended), &dragging);
++  meta_wait_for_update (test_context);
++
++  clutter_virtual_input_device_notify_touch_down (virtual_touch,
++                                                  g_get_monotonic_time (),
++                                                  0, x, y);
++  meta_flush_input (test_context);
++  touch_to (virtual_touch, x - 2, y);
++
++  timeout_id = g_timeout_add_seconds (3, on_timeout, &timeout_id);
++  while (!dragging.begun && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_true (dragging.begun);
++
++  /* A finger that rests is over the window as well. */
++  while (over_window &&
++         !meta_data_drag_is_over_client (dragging.drag) && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++  if (over_window)
++    g_assert_true (meta_data_drag_is_over_client (dragging.drag));
++
++  /* Two movements inside the window: the first may be what enters it. */
++  touch_to (virtual_touch, rect.width / 2.0f - 6, y);
++  touch_to (virtual_touch, rect.width / 2.0f - 9, y);
++  while (!meta_data_drag_is_over_client (dragging.drag) && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_true (meta_data_drag_is_over_client (dragging.drag));
++
++  /* And away from it again. */
++  touch_to (virtual_touch, rect.width + 2 * SIZE, y);
++  while (meta_data_drag_is_over_client (dragging.drag) && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (meta_data_drag_is_over_client (dragging.drag));
++
++  clutter_virtual_input_device_notify_touch_up (virtual_touch,
++                                                g_get_monotonic_time (),
++                                                0);
++  meta_flush_input (test_context);
++  while (!dragging.ended && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_true (dragging.ended);
++
++  g_clear_handle_id (&timeout_id, g_source_remove);
++  g_clear_object (&dragging.drag);
++  clutter_actor_destroy (actor);
++  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
++  meta_wayland_test_client_finish (wayland_test_client);
++}
++
++static void
++from_beside_the_window (void)
++{
++  drag_from (FALSE);
++}
++
++static void
++from_over_the_window (void)
++{
++  drag_from (TRUE);
++}
++
++static void
++init_tests (void)
++{
++  g_test_add_func ("/wayland/touch-data-drag/from-beside-the-window",
++                   from_beside_the_window);
++  g_test_add_func ("/wayland/touch-data-drag/from-over-the-window",
++                   from_over_the_window);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  return meta_run_wayland_tests (argc, argv, init_tests);
++}
+diff --git a/src/wayland/meta-wayland-data-device.c b/src/wayland/meta-wayland-data-device.c
+index bcaecce..02d8dc5 100644
+--- a/src/wayland/meta-wayland-data-device.c
++++ b/src/wayland/meta-wayland-data-device.c
+@@ -37,6 +37,7 @@
+ #include "backends/meta-cursor-xcursor.h"
+ #include "compositor/meta-dnd-actor-private.h"
+ #include "compositor/meta-surface-actor.h"
++#include "compositor/meta-surface-actor-wayland.h"
+ #include "compositor/meta-window-drag.h"
+ #include "core/meta-selection-private.h"
+ #include "meta/meta-debug.h"
+@@ -170,6 +171,7 @@ struct _MetaWaylandDragGrab {
+   ClutterModifierType     buttons;
+ 
+   MetaDataDragResult      compositor_result;
++  guint                   first_motion_id;
+ 
+   guint                   need_initial_focus : 1;
+ };
+@@ -451,6 +453,7 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
+   MetaDisplay *display = display_from_data_device (data_device);
+   MetaCompositor *compositor = meta_display_get_compositor (display);
+ 
++  g_clear_handle_id (&drag_grab->first_motion_id, g_source_remove);
+   meta_wayland_drag_grab_set_cursor (drag_grab, CLUTTER_CURSOR_DEFAULT);
+ 
+   if (META_IS_WAYLAND_DATA_SOURCE_COMPOSITOR (drag_grab->drag_data_source))
+@@ -791,10 +794,96 @@ compositor_drag_grab_other (MetaWaylandEventHandler *handler,
+   return CLUTTER_EVENT_STOP;
+ }
+ 
++/* What is under a compositor drag is what the stage picks there. The Wayland
++ * touch and tablet code only follows what went down on a client, and this went
++ * down on something the compositor draws. */
++static MetaWaylandSurface *
++compositor_drag_grab_get_focus_surface (MetaWaylandEventHandler *handler,
++                                        ClutterFocus            *focus,
++                                        gpointer                 user_data)
++{
++  MetaWaylandDragGrab *drag_grab = user_data;
++  MetaWaylandCompositor *compositor =
++    meta_wayland_seat_get_compositor (drag_grab->seat);
++  MetaContext *context = meta_wayland_compositor_get_context (compositor);
++  MetaBackend *backend = meta_context_get_backend (context);
++  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
++  ClutterActor *actor;
++  graphene_point_t point;
++
++  if (!CLUTTER_IS_SPRITE (focus) || drag_grab->sprite != CLUTTER_SPRITE (focus))
++    return NULL;
++
++  clutter_sprite_get_coords (drag_grab->sprite, &point);
++  actor = clutter_stage_get_actor_at_pos (stage, CLUTTER_PICK_REACTIVE,
++                                          point.x, point.y);
++  if (!actor || !META_IS_SURFACE_ACTOR_WAYLAND (actor))
++    return NULL;
++
++  return meta_surface_actor_wayland_get_surface (META_SURFACE_ACTOR_WAYLAND (actor));
++}
++
++static void
++compositor_drag_grab_sync_focus (MetaWaylandDragGrab *drag_grab)
++{
++  MetaWaylandSurface *surface;
++
++  surface =
++    compositor_drag_grab_get_focus_surface (drag_grab->handler,
++                                            CLUTTER_FOCUS (drag_grab->sprite),
++                                            drag_grab);
++  meta_wayland_drag_grab_set_focus (drag_grab, surface);
++}
++
++static gboolean
++compositor_drag_grab_motion (MetaWaylandEventHandler *handler,
++                             const ClutterEvent      *event,
++                             gpointer                 user_data)
++{
++  MetaWaylandDragGrab *drag_grab = user_data;
++  MetaWaylandCompositor *compositor =
++    meta_wayland_seat_get_compositor (drag_grab->seat);
++  MetaContext *context = meta_wayland_compositor_get_context (compositor);
++  MetaBackend *backend = meta_context_get_backend (context);
++  ClutterBackend *clutter_backend = meta_backend_get_clutter_backend (backend);
++  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
++
++  if (clutter_backend_get_sprite (clutter_backend, stage, event) == drag_grab->sprite)
++    compositor_drag_grab_sync_focus (drag_grab);
++
++  return drag_grab_motion (handler, event, user_data);
++}
++
++/* A drag may begin with the hand at rest and end without another movement:
++ * what is under it hears of it all the same. */
++static gboolean
++compositor_drag_grab_first_motion (gpointer user_data)
++{
++  MetaWaylandDragGrab *drag_grab = user_data;
++  graphene_point_t point;
++
++  drag_grab->first_motion_id = 0;
++  compositor_drag_grab_sync_focus (drag_grab);
++  clutter_sprite_get_coords (drag_grab->sprite, &point);
++
++  if (drag_grab->drag_focus)
++    {
++      meta_wayland_surface_drag_dest_motion (drag_grab->drag_focus,
++                                             point.x, point.y,
++                                             g_get_monotonic_time () / 1000);
++    }
++
++  meta_wayland_data_source_compositor_motion (
++    META_WAYLAND_DATA_SOURCE_COMPOSITOR (drag_grab->drag_data_source),
++    point.x, point.y, drag_grab->drag_focus != NULL);
++
++  return G_SOURCE_REMOVE;
++}
++
+ static const MetaWaylandEventInterface compositor_dnd_event_interface = {
+-  drag_grab_get_focus_surface,
++  compositor_drag_grab_get_focus_surface,
+   drag_grab_focus,
+-  drag_grab_motion,
++  compositor_drag_grab_motion,
+   drag_grab_discard_event, /* press */
+   drag_grab_release,
+   drag_grab_key,
+@@ -970,6 +1059,10 @@ meta_wayland_data_device_start_compositor_drag (MetaWaylandDataDevice *data_devi
+                                        &compositor_dnd_event_interface,
+                                        NULL, source, NULL,
+                                        sprite, drag_start);
++
++  data_device->current_grab->first_motion_id =
++    g_idle_add_full (G_PRIORITY_HIGH, compositor_drag_grab_first_motion,
++                     data_device->current_grab, NULL);
+ }
+ 
+ void
+-- 
+2.52.0
+
