@@ -219,7 +219,7 @@
 +Patch1196:      0197-settings-search-leaves-the-apps-list-whole.patch
 +Patch1197:      0198-lumaui-dash-home-translatable.patch
 +Patch1199:      0200-settings-sync-says-what-luma-can-read.patch
-+Patch1202:      0203-settings-sync-line-follows-locked-photos.patch
++Patch1203:      0204-settings-sync-line-follows-locked-photos.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
