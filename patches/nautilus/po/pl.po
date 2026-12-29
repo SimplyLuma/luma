@@ -1108,3 +1108,19 @@ msgid_plural "%u drives"
 msgstr[0] "%u dysk"
 msgstr[1] "%u dyski"
 msgstr[2] "%u dysków"
+
+#: src/nautilus-filer-devices.c
+msgid "Locked. Unlock it on that device."
+msgstr "Zablokowany. Odblokuj go na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Open it once on that device."
+msgstr "Otwórz go raz na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Damaged. Repair it on that device."
+msgstr "Uszkodzony. Napraw go na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Can only be read"
+msgstr "Tylko do odczytu"

@@ -541,10 +541,10 @@ index 0000000..97aebb3
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..fdadc51
+index 0000000..68897f7
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,512 @@
 +/* My devices: a client of org.projectluma.Files1.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -958,12 +958,20 @@ index 0000000..fdadc51
 +char *
 +filer_drive_line (FilerDrive *drive)
 +{
++    if (g_str_equal (drive->note, "locked"))
++        return g_strdup (_("Locked. Unlock it on that device."));
++    if (g_str_equal (drive->note, "closed"))
++        return g_strdup (_("Open it once on that device."));
++    if (g_str_equal (drive->note, "damaged"))
++        return g_strdup (_("Damaged. Repair it on that device."));
 +    if (!drive->here)
 +        return g_strdup (_("Not plugged in"));
 +    if (g_str_equal (drive->note, "failing"))
 +        return g_strdup (_("Wearing out. Copy what matters off it soon."));
 +    if (g_str_equal (drive->note, "full"))
 +        return g_strdup (_("Full"));
++    if (g_str_equal (drive->note, "read-only"))
++        return g_strdup (_("Can only be read"));
 +    if (drive->size == 0)
 +        return g_strdup ("");
 +    char *unit, *free_unit;

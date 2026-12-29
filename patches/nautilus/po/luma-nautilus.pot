@@ -1099,3 +1099,19 @@ msgid "%u drive"
 msgid_plural "%u drives"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/nautilus-filer-devices.c
+msgid "Locked. Unlock it on that device."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Open it once on that device."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Damaged. Repair it on that device."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Can only be read"
+msgstr ""
