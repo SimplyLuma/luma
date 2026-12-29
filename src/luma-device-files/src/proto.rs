@@ -53,7 +53,12 @@ pub enum Change {
 pub enum Req {
     /// First on every connection. `run`: this start of the asking program; saves of an earlier one have nobody left
     /// and are dropped, as those of this one that aren't in `open`.
-    Hello { v: u32, run: u64, open: Vec<u64> },
+    /// `start`: this start of the asking computer; another number after it was locked out. See grants.rs.
+    Hello { v: u32, run: u64, open: Vec<u64>, start: u64 },
+    /// The password of the device that has the files, typed on the other. Answered with `Door`.
+    Password { password: Vec<u8> },
+    /// The person confirmed with a finger, face or PIN on the asking device. Answered with `Door`.
+    Confirmed,
     Stat { path: Path },
     /// Answered with `Entries` frames, the last one empty.
     List { path: Path },
@@ -107,6 +112,8 @@ pub enum Rsp {
     Changed { dir: Path, name: Vec<u8> },
     /// `attr.size` bytes follow: the whole file, as it was at one moment.
     Small(Attr),
+    /// Instead of `Hello`: what is needed first.
+    Door(crate::grants::Door),
 }
 
 pub fn bad(s: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, s) }

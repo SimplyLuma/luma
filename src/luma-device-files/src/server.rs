@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The device that has the files.
+use crate::grants::{Door, Grants};
 use crate::jail;
 use crate::fault::point;
 use crate::save::*;
@@ -27,7 +28,12 @@ const CHECKPOINT: u64 = 16 << 20;
 /// Who may use the files right now; asked for every request, so taking a device back ends it at once.
 pub type Allowed = Arc<dyn Fn(&PeerKey) -> bool + Send + Sync>;
 
+/// This computer's password: right or not. luma-hop-auth in the service (op=check), a fixed one in tests.
+pub type Check = Arc<dyn Fn(&[u8]) -> io::Result<bool> + Send + Sync>;
+
 pub struct Server {
+    /// The first time a device needs the password. None: whoever is in the account gets in (tests).
+    grants: Option<(Arc<Grants>, Check)>,
     /// The disks. With one that has no name its folder is the device's folder; otherwise each is a folder there.
     vols: std::sync::RwLock<Vec<Arc<Volume>>>,
     name: String,
@@ -47,8 +53,21 @@ fn eno(e: Errno) -> i32 { e.raw_os_error() }
 async fn block<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T { tokio::task::spawn_blocking(f).await.expect("no panics") }
 
 impl Server {
-    pub fn new(name: String, allowed: Allowed) -> Arc<Server> {
-        Arc::new(Server { vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default() })
+    pub fn new(name: String, allowed: Allowed, grants: Option<(Arc<Grants>, Check)>) -> Arc<Server> {
+        Arc::new(Server { grants, vols: Default::default(), name, allowed, files: Default::default(), answers: Default::default(), saves: Default::default(), runs: Default::default(), known: Default::default() })
+    }
+    fn door(&self, peer: &PeerKey) -> Door { self.grants.as_ref().map_or(Door::Open, |(g, _)| g.door(&peer.to_hex())) }
+    /// In the account, and let in. Asked at every request.
+    fn open_for(&self, peer: &PeerKey) -> bool { (self.allowed)(peer) && self.door(peer) == Door::Open }
+    fn password(&self, peer: &PeerKey, password: &[u8]) -> io::Result<Door> {
+        let Some((g, check)) = &self.grants else { return Ok(Door::Open) };
+        let id = peer.to_hex();
+        // Only when it is needed: nobody gets to guess behind an open door.
+        if password.len() > 1024 || g.door(&id) != Door::Password { return Ok(g.door(&id)); }
+        let round = g.round(&id);
+        let right = check(password)?;
+        if !right { log::warn!("{peer}: a wrong password"); }
+        g.password(&id, round, right)
     }
     /// A disk is there. What was under way on it goes on.
     pub fn add(&self, v: Volume) {
@@ -102,7 +121,7 @@ impl Server {
         use std::sync::atomic::Ordering::Relaxed;
         let all: Vec<_> = self.saves.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
         for (k, s) in all {
-            let ok = (self.allowed)(&k.0);
+            let ok = self.open_for(&k.0);
             let Ok(mut s) = s.try_lock_owned() else { continue };
             if ok && s.streams.load(Relaxed) > 0 { continue; }
             let t = s.seen.elapsed();
@@ -124,8 +143,12 @@ impl Server {
         let guard = { // taken back while it is connected
             let (s, c) = (self.clone(), conn.clone());
             tokio::spawn(async move {
-                let mut n = 0;
+                let (mut n, mut was) = (0, false);
                 while (s.allowed)(&c.peer) {
+                    // Taken back or stopped while it's in use: everything under way ends. It may come back and ask.
+                    let open = s.door(&c.peer) == Door::Open;
+                    if was && !open { log::info!("{} was let out", c.peer); c.conn.close(2u32.into(), b"taken back"); return; }
+                    was = open;
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     n += 1;
                     if n % 8 == 0 && log::log_enabled!(log::Level::Trace) { let p = c.conn.stats().path; log::trace!("rtt {:?} window {} sent {} lost {} setbacks {} mtu {}", p.rtt, p.cwnd, p.sent_packets, p.lost_packets, p.congestion_events, p.current_mtu); }
@@ -145,6 +168,20 @@ impl Server {
     async fn stream(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, mut rx: RecvStream, watch: Watch) -> io::Result<()> {
         let Some(req) = recv::<Req>(&mut rx).await? else { return Ok(()) };
         if !(self.allowed)(&peer) { return send(&mut tx, &Rsp::Err(libc::EACCES)).await; }
+        let req = match req {
+            Req::Password { mut password } => {
+                let s = self.clone();
+                let d = block(move || { let d = s.password(&peer, &password); for b in &mut password { unsafe { std::ptr::write_volatile(b, 0) } } d }).await; // SAFETY: a byte of ours
+                return send(&mut tx, &d.map_or_else(|e| { log::error!("the password can't be checked: {e}"); Rsp::Err(libc::EIO) }, Rsp::Door)).await;
+            }
+            Req::Confirmed => { let d = match &self.grants { Some((g, _)) => g.confirmed(&peer.to_hex())?, None => Door::Open }; return send(&mut tx, &Rsp::Door(d)).await; }
+            Req::Hello { v, run, open, start } => {
+                if let Some((g, _)) = &self.grants { let d = g.hello(&peer.to_hex(), start); if d != Door::Open { return send(&mut tx, &Rsp::Door(d)).await; } }
+                Req::Hello { v, run, open, start }
+            }
+            r => r,
+        };
+        if !self.open_for(&peer) { return send(&mut tx, &Rsp::Err(libc::EACCES)).await; }
         match req {
             Req::Read { path, dev, ino, save, off, len } => self.read(peer, tx, path, (dev, ino), save, off, len).await,
             Req::Hello { run, open, .. } => {
@@ -240,7 +277,9 @@ impl Server {
                 }
                 rfs::fsync(&td)?; // how most apps save: "done" is said once it survives a power cut
                 v.dirty.store(true, Relaxed);
-                Rsp::Attr(jail::stat_at(&td, t)?)
+                let a = jail::stat_at(&td, t)?;
+                v.keep.left(peer, "rename", to, Some(from), &a);
+                Rsp::Attr(a)
             }
             Change::Remove { path, dir } => {
                 let (v, path) = self.at(&path)?;
@@ -286,7 +325,9 @@ impl Server {
                     rfs::utimensat(&d, n, &Timestamps { last_access: Timespec { tv_sec: 0, tv_nsec: rfs::UTIME_OMIT as _ }, last_modification: t }, AtFlags::SYMLINK_NOFOLLOW)?;
                 }
                 v.dirty.store(true, Relaxed);
-                Rsp::Attr(jail::stat_at(&d, n)?)
+                let a = jail::stat_at(&d, n)?;
+                if mtime.is_some() && a.kind == Kind::File { v.keep.left(peer, "is", path, None, &a); }
+                Rsp::Attr(a)
             }
         })
     }
@@ -448,7 +489,7 @@ impl Server {
                 What::Data { len, .. } => { let mut b = vec![0u8; len as usize]; rx.read_exact(&mut b).await.map_err(io::Error::other)?; b }
                 _ => vec![],
             };
-            if !(self.allowed)(&peer) { return Err(bad("not allowed any more")); }
+            if !self.open_for(&peer) { return Err(bad("not allowed any more")); }
             let mut s = save.clone().lock_owned().await;
             let (r, due) = block(move || { let r = s.apply(op, &data); (r, s.unsynced >= CHECKPOINT) }).await;
             if due { tokio::spawn(checkpoints(save.clone(), busy.clone(), out.clone(), CHECKPOINT)); }

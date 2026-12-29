@@ -15,7 +15,7 @@ g = Rig(patience=5); os.makedirs(g.home + "/fam")
 for i in range(1000): open(f"{g.home}/fam/{i}.jpg", "wb").write(b"photo %d " % i * 50)
 open(g.home + "/big.db", "wb").write(blob(3 * MB)); was = tree(g.home)
 g.serve(); g.server.kill(); g.server.wait()
-env = {**os.environ}; g.server = subprocess.Popen([BIN, "serve", "--key", g.d + "/a.key", "--root", g.home, "--name", "a", "--port", str(g.port), "--members", g.d + "/sm/m.json", "--brake", "300", "--reflector", "127.0.0.1:9"], stderr=g.log, env=env)
+env = {**os.environ}; g.server = subprocess.Popen([BIN, "serve", "--key", g.d + "/a.key", "--root", g.home, "--name", "a", "--port", str(g.port), "--members", g.d + "/sm/m.json", "--brake", "300", "--members-suffice", "--reflector", "127.0.0.1:9"], stderr=g.log, env=env)
 g.mount(); changed = refused = 0; t0 = time.time()
 for n, f in enumerate(sorted(os.listdir(g.at + "/fam"))):
     p = g.at + "/fam/" + f
@@ -29,10 +29,15 @@ for n, f in enumerate(sorted(os.listdir(g.at + "/fam"))):
     if n % 200 == 199: print(f"   {n + 1} files after {time.time() - t0:.1f} s, refused {refused}", flush=True)
 is_("a virus is stopped", changed <= 302 and refused >= 690, f"changed {changed}, refused {refused}")
 is_("the kept versions can't be seen or reached from there", not [x for x in os.listdir(g.at) if "luma" in x] and not os.path.exists(g.at + "/.luma-files-kept/log.jsonl"))
+# Meanwhile somebody here worked on one of the changed files, and on nothing else.
+time.sleep(1.1); mine = sorted(os.listdir(g.home + "/fam"))[0]; open(g.home + "/fam/" + mine, "wb").write(b"my own work"); was["fam/" + mine] = b"my own work"
+look = subprocess.run([BIN, "undo", "--look", "--root", g.home], capture_output=True, text=True).stdout
 t = time.time(); out = subprocess.run([BIN, "undo", "--root", g.home], capture_output=True, text=True); t = time.time() - t
 now = {k: v for k, v in tree(g.home).items() if not k.endswith((".locked", ".x"))}
 wrong = [k for k in was if now.get(k) != was[k]]
-is_("everything put back", not wrong, f"{out.stdout.strip()} in {1000 * t:.0f} ms, wrong {wrong[:3]} {out.stderr[-200:]}")
+is_("the list before says the same as what is done then", look == out.stdout and json.loads(look)["left"] == ["fam/" + mine], look.strip()[:200])
+is_("what the virus made is gone from there", not [k for k in tree(g.home) if k.endswith((".locked", ".x"))])
+is_("everything put back,"+" also to the one here who worked on", not wrong, f"{out.stdout.strip()} in {1000 * t:.0f} ms, wrong {wrong[:3]} {out.stderr[-200:]}")
 g.end()
 
 # Two devices, one file: nobody's work is overwritten.

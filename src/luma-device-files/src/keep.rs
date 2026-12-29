@@ -24,8 +24,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// What a device made itself in the last hour is its own: an app's temporary files don't fill the folder.
 const FRESH: Duration = Duration::from_secs(3600);
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Line { pub at: u64, pub device: String, pub what: String, pub path: Vec<u8>, pub id: String }
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Line { pub at: u64, pub device: String, pub what: String, pub path: Vec<u8>, pub id: String,
+                  /// The name before.
+                  #[serde(default, skip_serializing_if = "Option::is_none")] pub from: Option<Vec<u8>>,
+                  /// Size and time of the file as the device left it: another one means somebody changed it since.
+                  #[serde(default, skip_serializing_if = "Option::is_none")] pub is: Option<(u64, (i64, u32))> }
 
 pub struct Keep {
     dir: OwnedFd,
@@ -121,8 +125,14 @@ impl Keep {
     }
 
     fn line(&self, device: &str, what: &str, path: &[u8], id: &str) {
-        let l = Line { at: now(), device: device.into(), what: what.into(), path: path.to_vec(), id: id.into() };
-        let mut l = serde_json::to_string(&l).expect("plain data");
+        self.write(&Line { at: now(), device: device.into(), what: what.into(), path: path.to_vec(), id: id.into(), ..Default::default() });
+    }
+    /// How a device left a file: "new", "is" for one that was there, "rename".
+    pub fn left(&self, peer: PeerKey, what: &str, path: &[u8], from: Option<&[u8]>, a: &Attr) {
+        self.write(&Line { at: now(), device: peer.to_hex(), what: what.into(), path: path.to_vec(), id: String::new(), from: from.map(<[u8]>::to_vec), is: (a.kind == Kind::File).then_some((a.size, a.mtime)) });
+    }
+    fn write(&self, l: &Line) {
+        let mut l = serde_json::to_string(l).expect("plain data");
         l.push('\n');
         let _ = self.log.lock().unwrap().write_all(l.as_bytes());
     }
@@ -164,7 +174,7 @@ impl Keep {
             // the disk, so that a power cut in between leaves nobody without the file.
             Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS) => {
                 let t = rfs::openat(&self.dir, moved(path), OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?;
-                let l = Line { at: now(), device: String::new(), what: "replace".into(), path: path.to_vec(), id: id.clone() };
+                let l = Line { at: now(), device: String::new(), what: "replace".into(), path: path.to_vec(), id: id.clone(), ..Default::default() };
                 std::fs::File::from(t.try_clone().map_err(|_| Errno::IO)?).write_all(&serde_json::to_vec(&l).expect("plain data")).map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
                 rfs::fsync(&t)?;
                 rfs::fsync(&self.dir)?;
@@ -225,22 +235,60 @@ fn lines(kept: &Path) -> std::io::Result<Vec<Line>> {
     Ok(std::io::BufReader::new(f).split(b'\n').map_while(|l| l.ok()).filter_map(|l| serde_json::from_slice(&l).ok()).collect())
 }
 
-/// Puts back everything `device` (or anyone) changed since `since` (ms), the newest first. How many.
-pub fn undo(root: &Path, since: u64, device: Option<&str>) -> std::io::Result<usize> {
+/// What `undo` did: files back, new ones put away, and those left alone because somebody changed them afterwards.
+#[derive(Default, Debug, Serialize)]
+pub struct Undone { pub back: usize, pub away: usize, pub left: Vec<String> }
+
+/// Everything `device` (or any) changed since `since` (ms) goes back, the newest first: earlier versions to their place,
+/// new names to the old ones, files it made into the kept folder. What somebody else changed after it stays as it is. What
+/// is taken away here is kept as well, so this can be undone too. `look`: only say what would happen.
+pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::io::Result<Undone> {
     let kept = root.join(KEPT);
-    let mut n = 0;
-    for l in lines(&kept)?.iter().rev().filter(|l| l.at >= since && device.is_none_or(|d| l.device == d)) {
-        if l.path.split(|b| *b == b'/').any(|p| !jail::good_name(p)) || !good_id(&l.id) { continue; }
-        let to = root.join(OsString::from_vec(l.path.clone()));
-        if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; }
-        let from = kept.join(&l.id);
-        if !from.exists() { continue; }
-        if l.id.ends_with(".undo") {
-            let f = std::fs::OpenOptions::new().read(true).write(true).open(&to)?;
-            crate::save::apply_undo(&std::fs::File::open(&from)?, &f)?;
-            std::fs::remove_file(from)?;
-        } else { std::fs::rename(from, to)?; }
-        n += 1;
+    let jail = jail::Jail::new(root)?;
+    let all = lines(&kept)?;
+    let mine = |l: &Line| l.at >= since && !l.device.is_empty() && device.is_none_or(|d| l.device == d);
+    // How the device left each file; and those that have been through here already.
+    let mut is: HashMap<&[u8], (u64, (i64, u32))> = HashMap::new();
+    for l in all.iter().filter(|l| mine(l)) { if let Some(s) = l.is { is.insert(&l.path, s); } }
+    let (mut out, mut ours, mut log) = (Undone::default(), std::collections::HashSet::<&[u8]>::new(), std::fs::OpenOptions::new().append(true).open(kept.join("log.jsonl"))?);
+    let full = |p: &[u8]| root.join(OsString::from_vec(p.to_vec()));
+    let keep_too = |p: &[u8], log: &mut std::fs::File| -> std::io::Result<()> {
+        let id = new_id(p.rsplit(|b| *b == b'/').next().unwrap_or(b""));
+        let mut l = serde_json::to_vec(&Line { at: now(), device: String::new(), what: "undone".into(), path: p.to_vec(), id: id.clone(), ..Default::default() })?;
+        l.push(b'\n');
+        log.write_all(&l)?;
+        std::fs::rename(full(p), kept.join(id))
+    };
+    for l in all.iter().rev().filter(|l| mine(l)) {
+        if l.path.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }
+        let now = jail.stat(&l.path).ok();
+        // Unknown (an older log) counts as untouched only for a file that isn't there.
+        let touched = !ours.contains(&l.path[..]) && now.is_some_and(|a| a.kind == Kind::File && is.get(&l.path[..]).is_none_or(|s| *s != (a.size, a.mtime)));
+        let mut leave = |out: &mut Undone| { let p = String::from_utf8_lossy(&l.path).into_owned(); if !out.left.contains(&p) { out.left.push(p); } };
+        match (l.what.as_str(), &l.from) {
+            ("rename", Some(from)) => {
+                if now.is_none() || jail.stat(from).is_ok() || from.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }
+                if touched { leave(&mut out); continue; }
+                if !look { if let Some(p) = full(from).parent() { std::fs::create_dir_all(p)?; } std::fs::rename(full(&l.path), full(from))?; }
+                if let Some(s) = is.get(&l.path[..]).copied() { is.insert(from, s); }
+                ours.insert(from); ours.remove(&l.path[..]);
+            }
+            ("new", _) if now.is_some() => { if touched { leave(&mut out); } else { if !look { keep_too(&l.path, &mut log)?; } out.away += 1; } }
+            ("replace" | "edit" | "remove", _) if good_id(&l.id) && kept.join(&l.id).exists() => {
+                if touched { leave(&mut out); continue; }
+                let (from, to) = (kept.join(&l.id), full(&l.path));
+                if !look {
+                    if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; }
+                    if l.id.ends_with(".undo") {
+                        let f = std::fs::OpenOptions::new().read(true).write(true).open(&to)?;
+                        crate::save::apply_undo(&std::fs::File::open(&from)?, &f)?;
+                        std::fs::remove_file(from)?;
+                    } else { if now.is_some() { keep_too(&l.path, &mut log)?; } std::fs::rename(from, &to)?; }
+                }
+                if ours.insert(&l.path) { out.back += 1; }
+            }
+            _ => {}
+        }
     }
-    Ok(n)
+    Ok(out)
 }

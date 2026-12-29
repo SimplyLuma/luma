@@ -60,7 +60,7 @@ class Rig:
         os.makedirs(self.d + "/sm", exist_ok=True); shutil.copy(self.d + "/b.json", self.d + "/sm/m.json")
         env = {**os.environ, "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"}
         if fault is not None: env["LUMA_FAULT"] = f"{fault}:{self.d}/f"
-        self.server = subprocess.Popen([BIN, "serve", "--key", self.d + "/a.key", "--root", "/tmp" if self.drive else self.home, "--name", "a", "--port", str(self.port), "--members", self.d + "/sm/m.json", "--brake", "0", "--reflector", "127.0.0.1:9", *(["--drives", self.d + "/sm/drives.json"] if self.drive else [])], stderr=self.log, env=env)
+        self.server = subprocess.Popen([BIN, "serve", "--key", self.d + "/a.key", "--root", "/tmp" if self.drive else self.home, "--name", "a", "--port", str(self.port), "--members", self.d + "/sm/m.json", "--brake", "0", "--members-suffice", "--reflector", "127.0.0.1:9", *(["--drives", self.d + "/sm/drives.json"] if self.drive else [])], stderr=self.log, env=env)
     def mount(self):
         self.client = subprocess.Popen([BIN, "mount", "--key", self.d + "/b.key", "--members", self.d + "/a.json", "--device", "a", "--at", self.at, "--patience", str(self.patience), "--reflector", "127.0.0.1:9"], stderr=self.log, env={**os.environ, "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"})
         end = time.time() + 5

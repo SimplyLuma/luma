@@ -64,7 +64,9 @@ const SMALLS_AHEAD: usize = 4 << 20;
 
 /// The last lists, and for watched folders every name in them: one that isn't there needn't be asked for.
 #[derive(Default)]
-struct Lists { last: std::collections::VecDeque<(u64, Arc<Vec<Entry>>)>, names: HashMap<u64, std::collections::HashSet<Vec<u8>>> }
+struct Lists { last: std::collections::VecDeque<(u64, Arc<Vec<Entry>>)>, names: HashMap<u64, std::collections::HashSet<Vec<u8>>>,
+               /// For each folder, new files in a row and when the last was made.
+               made: HashMap<u64, (u32, Instant)> }
 
 struct Open { small: Option<Bytes>, src: Source, readers: Vec<Arc<Reader>>, expect: u64, write: bool, append: bool }
 
@@ -148,6 +150,19 @@ impl Shared {
                 i.and_then(|i| { let n = t.nodes.get_mut(&i)?; let a = n.was?; if !self.link.made_here(&a) { return None; } n.looked += 1; Some((i, a)) }).ok_or(libc::EHOSTUNREACH) }
             Err(e) => { if e == libc::ENOENT { self.tree.lock().unwrap().drop_name(p, name.as_bytes()); } Err(e) }
         }
+    }
+    /// A copy of many files into a folder whose names are all known here. The kernel lets one name be made at a time in a
+    /// folder, so waiting for the other device each time would be the slowest part: the save begins without asking, and
+    /// the name appears there with the whole file. Was one made there at the same moment, this save gets its own name, as
+    /// always. Lock files, and the first few of any program, are asked for.
+    fn bulk(&self, p: u64, name: &[u8]) -> bool {
+        let mut l = self.lists.lock().unwrap();
+        if l.made.len() > 64 { l.made.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(5)); }
+        let m = l.made.entry(p).or_insert((0, Instant::now()));
+        if m.1.elapsed() > Duration::from_secs(5) { m.0 = 0; }
+        *m = (m.0 + 1, Instant::now());
+        let many = m.0 > 3 || cfg!(feature = "faults") && std::env::var_os("LUMA_BULK").is_some();
+        many && name[0] != b'.' && !name.to_ascii_lowercase().windows(4).any(|w| w == b"lock") && self.watched.load(std::sync::atomic::Ordering::Relaxed) && l.names.get(&p).is_some_and(|n| !n.contains(name))
     }
     /// A name that is there now, or may be.
     fn named(&self, p: u64, name: &[u8]) { if let Some(l) = self.lists.lock().unwrap().names.get_mut(&p) { l.insert(name.to_vec()); } }
@@ -369,7 +384,19 @@ impl Filesystem for Fs {
             let r = async {
                 let path = s.tree.lock().unwrap().child(p, &name);
                 let save = rand::random();
+                let bulk = s.bulk(p, name.as_bytes());
                 s.named(p, name.as_bytes());
+                if bulk {
+                    let mode = mode as u16 & 0o777;
+                    let a = Attr { kind: Kind::File, mode, size: 0, blocks: 0, mtime: mt(TimeOrNow::Now), dev: 0, ino: rand::random() };
+                    s.link.made(&a);
+                    let i = { let mut t = s.tree.lock().unwrap(); let i = t.put(p, name.as_bytes(), a, true); let n = t.nodes.get_mut(&i).unwrap(); n.writers += 1; n.cached = None; n.attr = None; i };
+                    let w = s.writer_as(i, true, save)?; // without an earlier file (`attr` is empty)
+                    w.begun();
+                    if let Some(n) = s.tree.lock().unwrap().nodes.get_mut(&i) { n.attr = Some((a, Instant::now())); }
+                    w.add(What::Mode(mode), Bytes::new()).await?;
+                    return Ok((i, a, s.new_open(Source { path, dev: a.dev, ino: a.ino, save: None }, flags)));
+                }
                 let a = s.link.change(Change::Create { path: path.clone(), mode: mode as u16 & 0o777, excl: flags & libc::O_EXCL != 0, save }, None).await?.ok_or(libc::EIO)?;
                 let i = { let mut t = s.tree.lock().unwrap(); let i = t.put(p, name.as_bytes(), a, true); let n = t.nodes.get_mut(&i).unwrap(); n.writers += 1; n.cached = None; i };
                 if a.size == 0 || flags & libc::O_TRUNC != 0 { s.writer_as(i, true, save)?; } else { s.link.let_go(save); }

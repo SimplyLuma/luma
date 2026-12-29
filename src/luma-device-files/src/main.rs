@@ -6,6 +6,7 @@ mod client;
 mod drives;
 mod fault;
 mod fs;
+mod grants;
 mod jail;
 mod keep;
 mod proto;
@@ -47,15 +48,31 @@ fn members(file: PathBuf) -> Members {
 }
 
 /// Whatever goes wrong in this process, it can touch only the served folder.
-fn confine(root: &std::path::Path, also: &[&std::path::Path]) -> Result<bool, landlock::RulesetError> {
+fn confine(root: &std::path::Path, own: Option<&std::path::Path>, also: &[&std::path::Path]) -> Result<bool, landlock::RulesetError> {
     use landlock::*;
     let abi = ABI::V5;
     let mut r = Ruleset::default().handle_access(AccessFs::from_all(abi))?.create()?;
     if let Ok(fd) = PathFd::new(root) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; }
+    if let Some(fd) = own.and_then(|p| PathFd::new(p).ok()) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi) & !AccessFs::Execute))?; }
     for p in also { if let Ok(fd) = PathFd::new(p) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_read(abi)))?; } }
     #[cfg(feature = "faults")]
     if let Some(fd) = std::env::var("LUMA_FAULT").ok().and_then(|v| PathFd::new(v.split_once(':')?.1).ok()) { r = r.add_rule(PathBeneath::new(fd, AccessFs::from_all(abi)))?; }
     Ok(r.restrict_self()?.ruleset != RulesetStatus::NotEnforced)
+}
+
+/// luma-hop-auth's check comes with the service that has its group. Until then nobody's password is right, except the
+/// one a test names, in a build for tests.
+fn checker(test: Option<String>) -> server::Check {
+    Arc::new(move |p: &[u8]| {
+        if let (true, Some(t)) = (cfg!(feature = "faults"), &test) { return Ok(t.as_bytes() == p); }
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "luma-hop-auth isn't connected yet"))
+    })
+}
+
+/// This start of the computer. `--start` for tests.
+fn this_start(given: Option<String>) -> u64 {
+    let s = given.or_else(|| std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()).unwrap_or_default();
+    save::sum(s.trim().as_bytes())
 }
 
 fn main() -> std::io::Result<()> {
@@ -70,14 +87,21 @@ fn main() -> std::io::Result<()> {
         Some("key") => { use std::io::Write; writeln!(std::io::stdout(), "{}", id()?.public().to_hex()) }
         Some("undo") => {
             let since = opt("--minutes").and_then(|m| m.parse::<u64>().ok()).map_or(0, |m| keep::now() - m * 60_000);
-            println!("{} files put back", keep::undo(&PathBuf::from(need("--root")), since, opt("--device").as_deref())?);
+            println!("{}", serde_json::to_string(&keep::undo(&PathBuf::from(need("--root")), since, opt("--device").as_deref(), args.iter().any(|a| a == "--look"))?)?);
             Ok(())
         }
         Some("serve") => {
             let (id, root, file) = (id()?, PathBuf::from(need("--root")), PathBuf::from(need("--members")));
             let m = members(file.clone());
             let ok: server::Allowed = Arc::new(move |k| m.lock().unwrap().contains_key(k));
-            let s = server::Server::new(need("--name"), ok.clone());
+            // Never open by an oversight: without grants it has to be said.
+            let grants = match opt("--grants") {
+                None if args.iter().any(|a| a == "--members-suffice") => None,
+                None => { eprintln!("needs --grants FILE"); std::process::exit(2) }
+                Some(g) => { std::fs::create_dir_all(PathBuf::from(&g).parent().unwrap())?; Some((Arc::new(grants::Grants::open(g.into())), checker(opt("--test-password")))) }
+            };
+            let also = grants.as_ref().map(|_| PathBuf::from(need("--grants")).parent().unwrap().to_path_buf());
+            let s = server::Server::new(need("--name"), ok.clone(), grants);
             let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
             if let Some(f) = opt("--drives") {
                 // Until the daemon that feeds `drives::Book` is there: the list from a file, looked at twice a second.
@@ -89,7 +113,7 @@ fn main() -> std::io::Result<()> {
             // With `--drives`, `root` is the folder in which disks are mounted: one plugged in later is a new mount, which a
             // rule for the old one doesn't cover.
             // The threads of the runtime are made after this and inherit it.
-            match confine(&root, &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
+            match confine(&root, also.as_deref(), &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
                 Ok(true) => log::info!("confined to {}", root.display()), r => log::warn!("NOT confined: {r:?}") }
             let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
             rt.block_on(async move {
@@ -99,7 +123,9 @@ fn main() -> std::io::Result<()> {
                 Ok(())
             })
         }
-        Some("mount") => {
+        // Taken back, from Settings here or by Stop: in force at the next request of a program that is serving.
+        Some("revoke") => grants::Grants::open(need("--grants").into()).revoke(&need("--key-of")),
+        Some(what @ ("mount" | "knock")) => {
             let m = members(PathBuf::from(need("--members")));
             let want = need("--device");
             let (peer, addr) = { let m = m.lock().unwrap();
@@ -108,7 +134,12 @@ fn main() -> std::io::Result<()> {
             let ok: luma_hop_net::Trust = Arc::new(move |k: &PeerKey| m.lock().unwrap().contains_key(k));
             let node = rt.block_on(Node::bind(id()?, ok, cfg(0)))?;
             let patience = Duration::from_secs(opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120));
-            let link = { let _g = rt.enter(); client::Link::new(node, peer, addr, patience) };
+            let link = { let _g = rt.enter(); client::Link::new(node, peer, addr, patience, this_start(opt("--start"))) };
+            if what == "knock" { // the other device's password on standard input, or `--confirmed`
+                let p = if args.iter().any(|a| a == "--confirmed") { None } else { let mut l = String::new(); std::io::stdin().read_line(&mut l)?; Some(l.trim_end_matches('\n').as_bytes().to_vec()) };
+                println!("{:?}", rt.block_on(link.knock(p))?);
+                return Ok(());
+            }
             if let Some(path) = opt("--read") { // how fast without the mount, for measuring
                 let r: client::Res<(u64, f64)> = rt.block_on(async {
                     let a = link.stat(path.clone().into_bytes()).await?;
@@ -126,6 +157,6 @@ fn main() -> std::io::Result<()> {
             rt.spawn(fs::watch(shared, s.notifier()));
             s.run()
         }
-        _ => { eprintln!("luma-device-files key|serve|mount|undo"); std::process::exit(2) }
+        _ => { eprintln!("luma-device-files key|serve|mount|knock|revoke|undo"); std::process::exit(2) }
     }
 }

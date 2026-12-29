@@ -40,6 +40,10 @@ pub struct Link {
     /// The other device was waited for in vain: until it's back nobody waits long again.
     away: std::sync::atomic::AtomicBool,
     run: u64,
+    /// This start of the computer; another number after a lock-out here.
+    start: u64,
+    /// What the other device wants first.
+    pub door: Mutex<crate::grants::Door>,
     /// Saves under way: told at every connection, the other side forgets all others.
     live: Mutex<std::collections::HashSet<u64>>,
     /// Files that their app couldn't delete.
@@ -58,8 +62,8 @@ fn refused(c: &Conn) -> bool {
 fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 
 impl Link {
-    pub fn new(node: Node, peer: PeerKey, addr: Option<SocketAddr>, patience: Duration) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addr, conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), times: 0.into() });
+    pub fn new(node: Node, peer: PeerKey, addr: Option<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
+        let l = Arc::new(Link { node, peer, addr, conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), times: 0.into() });
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
             loop {
@@ -84,7 +88,7 @@ impl Link {
             match tokio::time::timeout(Duration::from_secs(8).min(end.saturating_duration_since(Instant::now()) + Duration::from_millis(500)), dial).await {
                 Ok(Ok(new)) => {
                     log::info!("connected in {:?}, {:?}", new.setup, new.route().map(|r| r.label));
-                    if let Err(e) = self.hello(&new).await { log::debug!("hello: {e}"); if refused(&new) { return Err(libc::EACCES); } new.conn.close(0u32.into(), b"hello"); if Instant::now() >= end { return self.lost(); } continue; }
+                    if let Err(e) = self.hello(&new).await { log::debug!("hello: {e}"); if refused(&new) || e.kind() == io::ErrorKind::PermissionDenied { return Err(libc::EACCES); } new.conn.close(0u32.into(), b"hello"); if Instant::now() >= end { return self.lost(); } continue; }
                     self.away.store(false, Ordering::Relaxed);
                     *c = Some(new.clone());
                     self.times.fetch_add(1, Ordering::Relaxed);
@@ -105,7 +109,9 @@ impl Link {
     /// First thing on a connection: what the other side may forget.
     async fn hello(&self, c: &Conn) -> io::Result<()> {
         let open = self.live.lock().unwrap().iter().copied().collect();
-        let r = tokio::time::timeout(Duration::from_secs(5), self.once(c, &Req::Hello { v: VERSION, run: self.run, open })).await.map_err(io::Error::other)??;
+        let r = tokio::time::timeout(Duration::from_secs(5), self.once(c, &Req::Hello { v: VERSION, run: self.run, open, start: self.start })).await.map_err(io::Error::other)??;
+        *self.door.lock().unwrap() = if let Rsp::Door(d) = r { d } else { crate::grants::Door::Open };
+        if let Rsp::Door(d) = r { return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{d:?}"))); }
         if !matches!(r, Rsp::Hello { .. }) { return Err(io::Error::other("refused")); }
         let l = std::mem::take(&mut *self.litter.lock().unwrap());
         for (path, id) in l {
@@ -194,6 +200,16 @@ impl Link {
             }
             Ok::<_, io::Error>(())
         }.await;
+    }
+    /// Answers the door: with the other device's password, or None after a finger, face or PIN here.
+    pub async fn knock(&self, password: Option<Vec<u8>>) -> io::Result<crate::grants::Door> {
+        let dial = async { match self.addr { Some(a) => self.node.connect_direct(self.peer, a).await, None => self.node.connect(self.peer).await } };
+        let c = tokio::time::timeout(LOOK, dial).await.map_err(io::Error::other)??;
+        let hello = Req::Hello { v: VERSION, run: self.run, open: self.live.lock().unwrap().iter().copied().collect(), start: self.start };
+        let mut r = self.once(&c, &hello).await?;
+        if matches!(r, Rsp::Door(_)) { r = self.once(&c, &match password { Some(password) => Req::Password { password }, None => Req::Confirmed }).await?; }
+        c.conn.close(0u32.into(), b"done");
+        match r { Rsp::Door(d) => Ok(d), Rsp::Hello { .. } => Ok(crate::grants::Door::Open), Rsp::Err(e) => Err(io::Error::from_raw_os_error(e)), _ => Err(bad("answer")) }
     }
     pub fn connected(&self) -> bool { self.conn.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.conn.close_reason().is_none())) }
 }
@@ -353,6 +369,8 @@ impl Writer {
         });
         Writer { id, whole, q }
     }
+    /// The file is meant to be there even if nothing is written: a close ends the save.
+    pub fn begun(&self) { self.q.0.lock().unwrap().wrote = true; }
     async fn until<T>(&self, mut f: impl FnMut(&mut Queue) -> Option<Res<T>>) -> Res<T> {
         loop {
             let news = self.q.2.notified();
@@ -405,6 +423,14 @@ fn answer(q: &mut Queue, r: Rsp) {
 async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Queue>, Notify, Notify)>) -> Res<()> {
     let mut end = Instant::now() + link.patience;
     let mut anew = true;
+    { // a small file is complete a moment after it was begun: then all of it goes in one trip
+        let until = tokio::time::Instant::now() + Duration::from_millis(15);
+        loop {
+            let more = st.1.notified();
+            { let q = st.0.lock().unwrap(); if q.closed || q.bytes > 64 << 10 || q.ops.iter().any(|(o, _)| matches!(o.what, What::Finish { .. })) { break; } }
+            if tokio::time::timeout_at(until, more).await.is_err() { break; }
+        }
+    }
     loop {
         let mut early = 0;
         // An app that has gone away with nothing left to answer: the other side needs to know, but nobody waits.

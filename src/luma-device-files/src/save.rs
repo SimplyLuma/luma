@@ -414,6 +414,7 @@ impl Save {
             }
             self.last = jail::stat_fd(&*self.file)?;
             v.keep.made(self.peer, self.last.id());
+            v.keep.left(self.peer, "is", &self.path, None, &self.last);
             if self.fin.is_none() { self.fin = Some((self.last, None)); }
             return Ok(());
         }
@@ -458,6 +459,7 @@ impl Save {
         v.dirty.store(true, Ordering::Relaxed);
         self.last = jail::stat_fd(&*self.file)?;
         v.keep.made(self.peer, self.last.id());
+        v.keep.left(self.peer, if hold.is_some() || kept_as.is_some() || self.base.is_none() { "new" } else { "is" }, &self.path, None, &self.last);
         if let Some(h) = hold { v.keep.became(h, self.last.id()); }
         self.fin = Some((self.last, kept_as));
         Ok(())
