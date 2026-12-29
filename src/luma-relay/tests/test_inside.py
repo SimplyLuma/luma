@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent))
 from test_open import program, shortcut
 
-from luma_relay import base, engine, fonts, icons, identify, look, package, prefix, registry, sandbox, session, shortcuts
+from luma_relay import base, engine, fonts, icons, identify, inside, look, package, prefix, registry, sandbox, session, shortcuts
 from luma_relay.config import RelayConfig
 from luma_relay.errors import RelayError
 
@@ -89,6 +89,16 @@ class Home(unittest.TestCase):
             except RelayError:
                 return None
         return run.call_args.args[0]
+
+
+class Listing(Home):
+    def test_it_shows_what_came_since_the_last_time(self):
+        """Failed only on Btrfs, which is what people have."""
+        with inside.enter(self.root, "cache") as folder:
+            folder.write("a", b"")
+            self.assertEqual(folder.names(), ["a"])
+            folder.link("a", "/usr"); folder.link("b", "/usr")
+            self.assertEqual(sorted(folder.names()), ["a", "b"])
 
 
 class Start(Home):
