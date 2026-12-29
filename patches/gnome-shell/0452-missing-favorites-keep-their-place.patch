@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 27 Dec 2026 12:50:00 -0600
+Subject: [PATCH] appFavorites: a pinned app that is missing keeps its place
+
+Pinning, unpinning and moving wrote back only the apps on show. An app that
+was missing just then (the first start of a new computer still installs it, or
+it was removed for now) lost its pin for good. The stored list now keeps it
+after the app it followed, so it is back in its place when the app is.
+---
+ js/ui/appFavorites.js | 25 +++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/js/ui/appFavorites.js b/js/ui/appFavorites.js
+--- a/js/ui/appFavorites.js
++++ b/js/ui/appFavorites.js
+@@ -2,6 +2,21 @@
+ import * as ParentalControlsManager from '../misc/parentalControlsManager.js';
+ import * as Signals from '../misc/signals.js';
+ 
++// The list to store when `ids` is what the Dock shows: an app that is pinned
++// but not shown (its app isn't installed yet, was removed, or is not allowed
++// for this person) keeps its place, after the app it followed. Connect Sync
++// keeps such pins in the same way.
++export function keepHidden(ids, stored, isShown) {
++    const all = [...ids];
++    stored.forEach((id, index) => {
++        if (all.includes(id) || isShown(id))
++            return;
++        const before = stored.slice(0, index).findLast(other => all.includes(other));
++        all.splice(before === undefined ? 0 : all.indexOf(before) + 1, 0, id);
++    });
++    return all;
++}
++
+ class AppFavorites extends Signals.EventEmitter {
+     constructor() {
+         super();
+@@ -73,6 +88,12 @@
+         return appId in this._favorites;
+     }
+ 
++    _store(ids) {
++        const stored = global.settings.get_strv(this.FAVORITE_APPS_KEY);
++        global.settings.set_strv(this.FAVORITE_APPS_KEY,
++            keepHidden(ids, stored, id => this.isFavorite(id)));
++    }
++
+     _addFavorite(appId, pos) {
+         if (appId in this._favorites)
+             return false;
+@@ -90,7 +111,7 @@
+             ids.push(appId);
+         else
+             ids.splice(pos, 0, appId);
+-        global.settings.set_strv(this.FAVORITE_APPS_KEY, ids);
++        this._store(ids);
+         return true;
+     }
+ 
+@@ -112,7 +133,7 @@
+             return false;
+ 
+         const ids = this._getIds().filter(id => id !== appId);
+-        global.settings.set_strv(this.FAVORITE_APPS_KEY, ids);
++        this._store(ids);
+         return true;
+     }
+ 

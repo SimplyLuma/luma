@@ -3,6 +3,7 @@ src/atlas/DateTimeField.jsx
 src/atlas/components.jsx
 src/model/account.js
 src/model/apps.js
+src/model/bootloader.js
 src/model/clock.js
 src/model/delivery.js
 src/model/drives.js

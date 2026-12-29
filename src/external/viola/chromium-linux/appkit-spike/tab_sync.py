@@ -35,6 +35,7 @@ COMMIT_QUIET_S = 5             # durable copy after this much quiet
 COMMIT_MAX_S = 30              # and at least this often while changes keep coming
 FRAME_BYTES = 30 * 1024        # under luma-coeditd's 48 KiB sealed frame
 RETRY_S = (5, 30, 120, 600)    # joining again after the channel was unavailable
+TELL_S = 6                     # a browser that starts has all its windows then: the question belongs on the one in front
 STATE_FILE = 'luma-tab-sync-v1.json'
 
 
@@ -73,6 +74,14 @@ class TabSync:
         saved = self._load()
         self.model = Model(saved.get('device') or secrets.token_hex(6), state=saved.get('state'),
                            shadow=saved.get('shadow'))
+        # The account these tabs are synced with, by its name for the tabs' room: the same on all its devices, another
+        # account's is another one. While another account is signed in nothing of them goes to it and nothing of its
+        # own comes here; edits are kept for the first account.
+        self.account = saved.get('account') if isinstance(saved.get('account'), str) else ''
+        self.held = False
+        self.other = None         # (the other account's room, this sign-in's device) while held
+        self.told = saved.get('told') or ''     # the sign-in the person was told about
+        self.dialog = None
         self.durable_dirty = bool(saved.get('durable_dirty', True))
         self.unsent = set()
         # Entries changed here since the last durable copy (all of them when that is unknown).
@@ -117,7 +126,7 @@ class TabSync:
             temporary = self.path.with_suffix('.tmp')
             with open(temporary, 'w') as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                json.dump({'v': 1, 'device': self.model.device, 'state': self.model.state,
+                json.dump({'v': 1, 'account': self.account, 'told': self.told, 'device': self.model.device, 'state': self.model.state,
                            'shadow': self.model.shadow, 'durable_dirty': self.durable_dirty,
                            'uncommitted': sorted(self.uncommitted)}, stream,
                           separators=(',', ':'))
@@ -335,6 +344,8 @@ class TabSync:
             self._schedule()
 
     def _message(self, _connection, _sender, _path, _interface, signal, parameters):
+        if signal != 'Channel' and not self.joined:
+            return              # of a room this browser isn't in: another account's
         if signal == 'Message':
             document, data, _device = parameters.unpack()
             if document == DOCUMENT:
@@ -380,6 +391,10 @@ class TabSync:
             if answer is None:
                 self._retry()
                 return
+            if self._others(answer):
+                self._call('Leave', GLib.Variant('(s)', (DOCUMENT,)), None)
+                self._retry()
+                return
             self.joined, self.attempt = True, 0
             self.channel = answer.get('channel', 'offline')
             if answer.get('state'):
@@ -392,6 +407,81 @@ class TabSync:
         self._call('Join', GLib.Variant('(s)', (DOCUMENT,)), answered, failed=lambda: (
             setattr(self, 'joining', False), self._retry()))
         return GLib.SOURCE_REMOVE
+
+    def _others(self, answer):
+        """The signed-in account isn't the one these tabs belong to, or that can't be told yet."""
+        room = answer.get('room')
+        if not isinstance(room, str) or not room:
+            return False
+        if self.account:
+            other = room != self.account
+        else:
+            # A state from before accounts were kept: what it already gave its account is in that account's copy.
+            given = {key for key in self.model.state['t'] if ('t', key) not in self.uncommitted}
+            if given and answer.get('fetched') is False:
+                return True
+            try:
+                there = unpack(_b64(answer['state']))['t'] if answer.get('state') else {}
+            except (ValueError, KeyError, TypeError, zlib.error):
+                there = {}
+            other = bool(given) and not given & set(there)
+        if other:
+            if not self.held:
+                log('another Luma account is signed in; these tabs stay with the one they were synced with')
+            self.held, self.attempt = True, len(RETRY_S)
+            self.other = (room, str(answer.get('device') or room))
+            GLib.timeout_add_seconds(TELL_S, self._tell)
+            return True
+        self.held, self.other = False, None
+        if self.dialog is not None:
+            self.dialog.close()
+        if not self.account:
+            self.account = room
+            self._save_soon()
+        return False
+
+    def _tell(self):
+        """Say once for each sign-in that tabs don't sync, and let the person give them to this account."""
+        if not self.held or self.dialog is not None or self.told == self.other[1]:
+            return GLib.SOURCE_REMOVE
+        window = self.windows.active_window() if self.windows is not None else None
+        if window is None:
+            return GLib.SOURCE_REMOVE       # at the next look at the account
+        from gi.repository import Adw
+        room, device = self.other
+        dialog = self.dialog = Adw.AlertDialog(
+            heading='Tab Sync Is Paused',
+            body='The tabs in this browser were synced with another Luma account. They stay here, and the account '
+                 'signed in now does not get them.\n\nIf you sync with this account instead, your open tabs '
+                 'are added to it.')
+        dialog.add_response('keep', 'Keep Paused')
+        dialog.add_response('take', 'Sync with This Account')
+        dialog.set_default_response('keep')
+        dialog.set_close_response('keep')
+
+        def responded(_dialog, response):
+            self.dialog = None
+            if not self.held:
+                return          # the first account is back
+            self.told = device
+            if response == 'take':
+                self._take(room)
+            self._save()
+        dialog.connect('response', responded)
+        dialog.present(window)
+        return GLib.SOURCE_REMOVE
+
+    def _take(self, room):
+        """Begin again with the signed-in account, as a browser that never synced: open tabs are added to its own.
+        The first account's copy stays as it was."""
+        log('tabs sync with the account signed in now')
+        self.model = Model(secrets.token_hex(6))
+        self.unsent, self.uncommitted, self.durable_dirty = set(), set(), True
+        self.account, self.held, self.other, self.attempt = room, False, None, 0
+        if self.retry_source:
+            GLib.source_remove(self.retry_source)
+        self._join()
+        self._schedule()
 
     def _retry(self):
         wait = RETRY_S[min(self.attempt, len(RETRY_S) - 1)]

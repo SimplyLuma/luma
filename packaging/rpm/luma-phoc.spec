@@ -4,7 +4,7 @@
 
 Name: phoc
 Version: 0.55.1
-Release: 2.luma.9%{?dist}
+Release: 2.luma.10%{?dist}
 Summary: Display compositor designed for phones
 License: GPL-3.0-or-later
 URL: https://gitlab.gnome.org/World/Phosh/phoc
@@ -18,6 +18,7 @@ Patch4: 0005-luma-trace-presence-handoff.patch
 Patch5: 0006-luma-render-presence-after-shield-callback.patch
 Patch6: 0007-luma-physical-drawer-settling.patch
 Patch7: 0008-luma-scale-to-fit-from-minimum-size.patch
+Patch8: 0009-luma-scale-to-fit-without-keyboard.patch
 
 BuildRequires: gcc
 BuildRequires: meson
@@ -63,6 +64,7 @@ grep -Fq '#define DRAG_ACCEPT_THRESHOLD_DISTANCE 8' src/layer-shell-effects.c
 grep -Fq '#define DRAG_SETTLE_V_MIN 650' src/layer-shell-effects.c
 grep -Fq 'parallel swipe recognizer' src/cursor.c
 grep -Fq 'phoc_xdg_toplevel_get_min_size (PHOC_XDG_TOPLEVEL (self)' src/view.c
+grep -Fq 'phoc_layer_shell_get_osk_height (output)' src/view.c
 
 %files -f %{name}.lang
 %doc README.md

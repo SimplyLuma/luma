@@ -2,7 +2,9 @@
 """LumaUI: Nearby in the share sheet (ADR-059; the service is org.projectluma.Nearby1.Hand).
 
 Choosing the Nearby target shows what is sent, then the devices around you in
-trust order (My devices, Contacts, Everyone), then Use a code. One row per
+trust order (My devices, Contacts, Everyone: what was saved, not who is in the
+address book). Who can send to this device isn't said or chosen here: Quick
+Options and Settings do that, at the same service. One row per
 device, whatever reaches it; the row never names a protocol. A tap sends and
 the row's trailing slot shows the transfer (a ring, then a check); a second tap
 cancels. Contacts and everyone must accept first ("Waiting for them to
@@ -38,7 +40,6 @@ INTERFACE = "org.projectluma.Nearby1.Hand"
 #: (trust, heading) in the order the list shows them.
 GROUPS = (("my-device", "My devices"), ("contact", "Contacts"), ("everyone", "Everyone"))
 GLYPHS = {"phone": "smartphone", "tablet": "tablet", "computer": "laptop", "tv": "tv"}
-CODE_SECONDS = 120
 
 
 def nearby_items(items: Sequence[dict]) -> GLib.Variant:
@@ -255,9 +256,6 @@ class NearbyService:
     def cancel(self, transfer: str) -> None:
         self._call("Cancel", GLib.Variant("(s)", (transfer,)))
 
-    def show_code(self, done: Callable[[str, GLib.Error | None], None]) -> None:
-        self._call("ShowCode", None, lambda v, e: done(v[0] if v else "", e))
-
     def close(self) -> None:
         if self._holding:
             self._holding = 1
@@ -314,8 +312,6 @@ class NearbyView(Gtk.Box):
         self.peer_list: list[NearbyPeer] = []
         self.sends = NearbySends()
         self.rows: dict[str, tuple[Gtk.Button, Gtk.Label, Gtk.Box]] = {}
-        self.code = ""
-        self._code_timer = 0
         self._open = True
 
         top = Gtk.Box()
@@ -366,10 +362,6 @@ class NearbyView(Gtk.Box):
         self.groups.add_css_class("lumaui-nearby-groups")
         self.groups.set_visible(False)
         self.append(self.groups)
-        self.code_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.code_box.add_css_class("lumaui-nearby-list")
-        self.append(self.code_box)
-        self._draw_code()
 
         service.listen(self)
         service.hold_discovery()
@@ -497,76 +489,10 @@ class NearbyView(Gtk.Box):
 
         self.service.send(peer.id, self.items, sent)
 
-    def _draw_code(self) -> None:
-        child = self.code_box.get_first_child()
-        while child is not None:
-            following = child.get_next_sibling()
-            self.code_box.remove(child)
-            child = following
-        if not self.code:
-            button = Gtk.Button()
-            button.add_css_class("lumaui-nearby-row")
-            line = Gtk.Box()
-            lead = Gtk.Box(valign=Gtk.Align.CENTER, hexpand=False)
-            lead.add_css_class("lumaui-nearby-glyph")
-            glyph = icons.image("hash")
-            glyph.set_hexpand(True)
-            lead.append(glyph)
-            line.append(lead)
-            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
-            title = Gtk.Label(label="Use a code", xalign=0)
-            title.add_css_class("lumaui-nearby-row-title")
-            small = Gtk.Label(label="For a device that can't see this one", xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            small.add_css_class("lumaui-nearby-row-line")
-            words.append(title)
-            words.append(small)
-            line.append(words)
-            button.set_child(line)
-            button.update_property([Gtk.AccessibleProperty.LABEL], ["Use a code"])
-            button.connect("clicked", weakly(self, lambda self, _b: self.service.show_code(self._code_ready)))
-            self.code_box.append(button)
-            return
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        card.add_css_class("lumaui-nearby-code")
-        hint = Gtk.Label(label="On the other device, open Nearby and type this code.", xalign=0, wrap=True)
-        hint.add_css_class("lumaui-nearby-code-hint")
-        card.append(hint)
-        wells = Gtk.Box(accessible_role=Gtk.AccessibleRole.LABEL)
-        wells.add_css_class("lumaui-nearby-wells")
-        wells.update_property([Gtk.AccessibleProperty.LABEL], [f"Code {' '.join(self.code)}"])
-        for digit in self.code:
-            well = Gtk.Label(label=digit)
-            well.add_css_class("lumaui-nearby-well")
-            wells.append(well)
-        card.append(wells)
-        note = Gtk.Label(label="It works once, for the next 2 minutes.", xalign=0)
-        note.add_css_class("lumaui-nearby-code-note")
-        card.append(note)
-        self.code_box.append(card)
-
-    def _code_ready(self, code: str, error: GLib.Error | None) -> None:
-        if error is not None or not code or not self._open:
-            return
-        self.code = code
-        self._draw_code()
-        if self._code_timer:
-            GLib.source_remove(self._code_timer)
-        self._code_timer = GLib.timeout_add_seconds(CODE_SECONDS, self._code_expired)
-
-    def _code_expired(self) -> bool:
-        self._code_timer = 0
-        self.code = ""
-        if self._open:
-            self._draw_code()
-        return GLib.SOURCE_REMOVE
-
     def close(self) -> None:
         """Let go of discovery and the service's signals (the sheet calls this when it leaves the list)."""
         if not self._open:
             return
         self._open = False
-        if self._code_timer:
-            GLib.source_remove(self._code_timer)
-            self._code_timer = 0
         self.service.forget(self)
         self.service.release_discovery()

@@ -81,6 +81,16 @@ class TvApps(unittest.TestCase):
         self.manifest.write_text(json.dumps(["org.example.Music"]))
         self.assertEqual(prewarm.tv_apps(self.manifest, self.dirs), [])
 
+    def test_an_app_that_is_not_installed_is_not_prepared(self):
+        # The image's launcher stays in /usr; its TryExec is the app's Flatpak.
+        exported = Path(self.temp.name) / "org.example.Music"
+        launcher(self.system, "org.example.Music", "X-Luma-TV=true", f"TryExec={exported}")
+        self.manifest.write_text(json.dumps(["org.example.Music"]))
+        self.assertEqual(prewarm.tv_apps(self.manifest, self.dirs), [])
+        exported.write_text("#!/bin/sh\n")
+        exported.chmod(0o755)
+        self.assertEqual(prewarm.tv_apps(self.manifest, self.dirs), ["org.example.Music"])
+
     def test_a_broken_manifest_prepares_nothing(self):
         self.manifest.write_text("{")
         self.assertEqual(prewarm.tv_apps(self.manifest, self.dirs), [])

@@ -679,6 +679,16 @@
       "note": "The modified wpa_supplicant/*.c and *.h files are distributed under the hostap BSD license (README, Fedora License: BSD-3-Clause) with Jouni Malinen's copyright notices. Preserve those upstream notices."
     },
     {
+      "family": "sqlite",
+      "path": "patches/sqlite/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "blessing"
+      ],
+      "note": "SQLite is in the public domain; the modified src/wal.c and test/walrestart.test carry its blessing (Fedora License: blessing). compile-options.py is Luma's (Apache-2.0)."
+    },
+    {
       "family": "ostree",
       "path": "patches/ostree/",
       "status": "documented",

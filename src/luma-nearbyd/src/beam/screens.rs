@@ -210,9 +210,11 @@ impl Table {
     pub fn upsert(&mut self, entry: Entry) -> (Vec<String>, Vec<String>) {
         let mut changed = vec![];
         let mut removed = vec![];
-        // Take the entry out of wherever it was.
+        // Take the entry out of wherever it was. What was probed stays: a route tells of its screens again and again.
+        let mut probed = None;
         if let Some(old) = self.locate(&entry.route, &entry.endpoint_id) {
             let s = self.screens.get_mut(&old).unwrap();
+            probed = s.caps.get(&entry.route).cloned();
             s.entries.retain(|e| !(e.route == entry.route && e.endpoint_id == entry.endpoint_id));
             if s.entries.is_empty() {
                 self.screens.remove(&old);
@@ -252,6 +254,9 @@ impl Table {
         };
         let now = crate::core::now();
         let s = self.screens.get_mut(&target).unwrap();
+        if let Some(caps) = probed {
+            s.caps.entry(entry.route.clone()).or_insert(caps);
+        }
         s.entries.push(entry);
         s.last_seen = now;
         ids = Self::ids_of(&s.entries);
@@ -478,6 +483,19 @@ mod tests {
         assert_eq!(removed, vec![id.clone()]);
         assert!(t.forget(&id));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_screen_told_of_again_keeps_what_was_probed() {
+        let mut t = Table::load(None);
+        t.upsert(e("googlecast", "g1", "Living Room", &["uuid:abc"], "192.0.2.5", &["mirror"]));
+        let id = t.locate("googlecast", "g1").unwrap();
+        t.set_caps(&id, "googlecast", Caps { modes: vec!["mirror".into()], audio: true, ready: true, at: crate::core::now(), ..Default::default() });
+        t.upsert(e("googlecast", "g1", "Living Room", &["uuid:abc"], "192.0.2.6", &["mirror"]));
+        assert!(t.view(&id, &meta()).unwrap().audio);
+        t.remove("googlecast", "g1");
+        t.upsert(e("googlecast", "g1", "Living Room", &["uuid:abc"], "192.0.2.6", &["mirror"]));
+        assert!(!t.view(&id, &meta()).unwrap().audio, "gone in between: probed anew");
     }
 
     #[test]

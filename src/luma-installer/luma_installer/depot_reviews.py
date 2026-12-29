@@ -19,6 +19,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit, urlencode
 from urllib.request import Request, urlopen
 
+from .package_signature import safe_name
+
 HUB_URL = os.environ.get('LUMA_DEPOT_HUB_URL', 'https://hub.simplyluma.com').rstrip('/')
 TIMEOUT = 15
 USER_AGENT = 'Luma-Depot/4'
@@ -128,12 +130,12 @@ def _review(value) -> Review | None:
     if isinstance(reply, dict) and isinstance(reply.get('body'), str):
         replier = reply.get('developer') or reply.get('author') or {}
         parsed_reply = Reply(_text(reply['body'], BODY_MAX * 2),
-                             _text(replier.get('name') if isinstance(replier, dict) else replier, 128),
+                             safe_name(_text(replier.get('name') if isinstance(replier, dict) else replier, 128)),
                              _text(reply.get('created_at'), 40))
     return Review(
         id=str(identifier)[:64], rating=rating,
         title=_text(value.get('title'), TITLE_MAX * 2), body=_text(value.get('body'), BODY_MAX * 2),
-        author=_text(author.get('name') if isinstance(author, dict) else author, 128) or 'A Luma user',
+        author=safe_name(_text(author.get('name') if isinstance(author, dict) else author, 128)) or 'A Luma user',
         version=_text(value.get('version'), 64),
         installed_on_luma=value.get('installed_on_luma') is True,
         created_at=_text(value.get('created_at'), 40), updated_at=_text(value.get('updated_at'), 40),
