@@ -1,0 +1,391 @@
+Load the Vulkan drivers this machine can use, not every installed one
+
+See gdk/gdkgpudrivers.c. Without a GPU, llvmpipe before lavapipe.
+---
+--- a/gdk/gdkgpudrivers.c
++++ b/gdk/gdkgpudrivers.c
+@@ -0,0 +1,212 @@
++/* GDK - The GIMP Drawing Kit
++ *
++ * gdkgpudrivers.c: The Vulkan drivers this machine can use
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library. If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "gdkgpudriversprivate.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <string.h>
++#include <unistd.h>
++#ifdef __linux__
++#include <sys/ioctl.h>
++#endif
++
++/* The Vulkan loader loads every installed driver to ask it for devices: a
++ * dozen for Mesa, of which a machine can use one or two, and two of them bring
++ * LLVM. The kernel already knows which GPUs are there. Its driver's name says
++ * which Vulkan drivers can use it. Read at each start, so that a GPU that is
++ * plugged in or a second one is never missed; it is a few reads in sysfs, which
++ * wake no sleeping GPU.
++ *
++ * Anything that is not in this table loads all drivers, as without it.
++ */
++static const struct {
++  const char *kernel;
++  const char *manifests;
++} known_gpus[] = {
++  { "i915",     "intel_*" },
++  { "xe",       "intel_*" },
++  { "amdgpu",   "radeon_*,amd_*" },
++  { "radeon",   "radeon_*" },
++  { "nouveau",  "nouveau_*" },
++  { "nvidia",   "nvidia_*,nouveau_*" },
++  { "msm_dpu",  "freedreno_*" },
++  { "msm-mdss", "freedreno_*" },
++  { "adreno",   "freedreno_*" },
++  { "panfrost", "panfrost_*" },
++  { "panthor",  "panfrost_*" },
++  { "v3d",      "broadcom_*" },
++  { "asahi",    "asahi_*" },
++  { "powervr",  "powervr_*" },
++};
++
++/* Drivers of GPUs that have no DRM render node, in the folder of devices. */
++static const char * const other_gpus[] = { "dxg", "mali0", "kgsl-3d0", "pvrsrvkm" };
++
++static gboolean
++file_exists (const char *folder,
++             const char *name)
++{
++  char *path = g_build_filename (folder, name, NULL);
++  gboolean result = g_file_test (path, G_FILE_TEST_EXISTS);
++
++  g_free (path);
++  return result;
++}
++
++static char *
++kernel_driver (const char *sysfs,
++               const char *node)
++{
++  char *path = g_build_filename (sysfs, "class/drm", node, "device/driver", NULL);
++  char *target = g_file_read_link (path, NULL);
++  char *name = target ? g_path_get_basename (target) : NULL;
++
++  g_free (target);
++  g_free (path);
++  return name;
++}
++
++/* A virtual machine's display has a render node without a GPU behind it, too. */
++static gboolean
++virtio_renders (const char *dri,
++                const char *node)
++{
++  gboolean result = TRUE;
++#ifdef __linux__
++  struct { uint64_t param, value; } request;
++  int32_t value = 1;
++  char *path = g_build_filename (dri, node, NULL);
++  int fd = open (path, O_RDWR | O_CLOEXEC);
++
++  request.param = 1; /* VIRTGPU_PARAM_3D_FEATURES */
++  request.value = (uintptr_t) &value;
++  /* DRM_IOCTL_VIRTGPU_GETPARAM */
++  if (fd >= 0 && ioctl (fd, _IOWR ('d', 0x40 + 0x03, request), &request) == 0)
++    result = value != 0;
++  if (fd >= 0)
++    close (fd);
++  g_free (path);
++#endif
++  return result;
++}
++
++/*< private >
++ * gdk_gpu_drivers_find:
++ * @sysfs: where sysfs is mounted
++ * @dev: the folder of devices
++ * @manifests: (out): for %GDK_GPUS_KNOWN, a list for VK_LOADER_DRIVERS_SELECT
++ *
++ * Returns: what is known about the GPUs this process can open
++ */
++GdkGpus
++gdk_gpu_drivers_find (const char  *sysfs,
++                      const char  *dev,
++                      char       **manifests)
++{
++  GdkGpus result = GDK_GPUS_NONE;
++  GPtrArray *found = g_ptr_array_new ();
++  char *dri = g_build_filename (dev, "dri", NULL);
++  GDir *dir = g_dir_open (dri, 0, NULL);
++  gboolean nvidia = FALSE;
++  const char *node;
++  guint i;
++
++  *manifests = NULL;
++
++  while (result != GDK_GPUS_UNKNOWN && dir != NULL && (node = g_dir_read_name (dir)) != NULL)
++    {
++      char *driver;
++
++      if (!g_str_has_prefix (node, "renderD"))
++        continue;
++
++      driver = kernel_driver (sysfs, node);
++      if (driver != NULL && g_str_has_prefix (driver, "virtio"))
++        {
++          if (virtio_renders (dri, node))
++            result = GDK_GPUS_UNKNOWN;
++          g_free (driver);
++          continue;
++        }
++
++      for (i = 0; driver != NULL && i < G_N_ELEMENTS (known_gpus); i++)
++        if (g_str_equal (driver, known_gpus[i].kernel))
++          break;
++
++      if (driver == NULL || i == G_N_ELEMENTS (known_gpus))
++        result = GDK_GPUS_UNKNOWN;
++      else
++        {
++          result = GDK_GPUS_KNOWN;
++          nvidia |= g_str_equal (driver, "nvidia");
++          if (!g_ptr_array_find (found, known_gpus[i].manifests, NULL))
++            g_ptr_array_add (found, (gpointer) known_gpus[i].manifests);
++        }
++      g_free (driver);
++    }
++
++  /* NVIDIA's driver without its display part has no render node. */
++  if (!nvidia && file_exists (dev, "nvidiactl"))
++    result = GDK_GPUS_UNKNOWN;
++  for (i = 0; i < G_N_ELEMENTS (other_gpus); i++)
++    if (file_exists (dev, other_gpus[i]))
++      result = GDK_GPUS_UNKNOWN;
++
++  if (result == GDK_GPUS_KNOWN)
++    {
++      g_ptr_array_add (found, NULL);
++      *manifests = g_strjoinv (",", (char **) found->pdata);
++    }
++
++  g_ptr_array_unref (found);
++  g_clear_pointer (&dir, g_dir_close);
++  g_free (dri);
++
++  return result;
++}
++
++/*< private >
++ * gdk_gpu_drivers_get:
++ * @manifests: (out) (optional) (transfer none): see gdk_gpu_drivers_find()
++ *
++ * Returns: what is known about the GPUs, found out once per process
++ */
++GdkGpus
++gdk_gpu_drivers_get (const char **manifests)
++{
++  static GdkGpus gpus = GDK_GPUS_UNKNOWN;
++  static char *list = NULL;
++#ifdef __linux__
++  static gsize once = 0;
++
++  if (g_once_init_enter (&once))
++    {
++      gpus = gdk_gpu_drivers_find ("/sys", "/dev", &list);
++      g_once_init_leave (&once, 1);
++    }
++#endif
++
++  if (manifests)
++    *manifests = list;
++
++  return gpus;
++}
+--- a/gdk/gdkgpudriversprivate.h	1969-12-31 18:00:00
++++ b/gdk/gdkgpudriversprivate.h	2026-12-27 15:13:37
+@@ -0,0 +1,28 @@
++/* GDK - The GIMP Drawing Kit
++ *
++ * gdkgpudriversprivate.h: The Vulkan drivers this machine can use
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ */
++
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++typedef enum {
++  GDK_GPUS_UNKNOWN, /* load every driver */
++  GDK_GPUS_NONE,    /* drawing is done by the processor */
++  GDK_GPUS_KNOWN    /* load the drivers in the list */
++} GdkGpus;
++
++GdkGpus gdk_gpu_drivers_find (const char  *sysfs,
++                              const char  *dev,
++                              char       **manifests);
++GdkGpus gdk_gpu_drivers_get  (const char **manifests);
++
++G_END_DECLS
+--- a/gdk/gdkvulkancontext.c	2026-12-27 15:13:37
++++ b/gdk/gdkvulkancontext.c	2026-12-27 15:13:38
+@@ -33,6 +33,7 @@
+ #include "gdkdmabuffourccprivate.h"
+ #include "gdkdmabuftextureprivate.h"
+ #include "gdkdisplayprivate.h"
++#include "gdkgpudriversprivate.h"
+ #include "gdkprofilerprivate.h"
+ #include "gdkmemorytexture.h"
+ #include <glib/gi18n-lib.h>
+@@ -1947,9 +1948,9 @@
+   return VK_FALSE;
+ }
+ 
+-gboolean
+-gdk_display_create_vulkan_instance (GdkDisplay  *display,
+-                                    GError     **error)
++static gboolean
++gdk_display_create_vulkan_instance_from_drivers (GdkDisplay  *display,
++                                                 GError     **error)
+ {
+   G_GNUC_UNUSED gint64 start_time = GDK_PROFILER_CURRENT_TIME;
+   uint32_t i;
+@@ -2091,6 +2092,57 @@
+   gdk_profiler_end_mark (start_time, "Create Vulkan instance", NULL);
+ 
+   return TRUE;
++}
++
++gboolean
++gdk_display_create_vulkan_instance (GdkDisplay  *display,
++                                    GError     **error)
++{
++  /* Somebody already chose. */
++  static const char * const choices[] = {
++    "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES",
++    "VK_ADD_DRIVER_FILES", "VK_ICD_FILENAMES"
++  };
++  const char *manifests = NULL;
++  GError *failure = NULL;
++  gboolean created;
++  guint i;
++
++  for (i = 0; i < G_N_ELEMENTS (choices); i++)
++    if (g_getenv (choices[i]) != NULL)
++      return gdk_display_create_vulkan_instance_from_drivers (display, error);
++
++  switch (gdk_gpu_drivers_get (&manifests))
++    {
++    case GDK_GPUS_NONE:
++      manifests = "lvp_*";
++      break;
++    case GDK_GPUS_KNOWN:
++      break;
++    case GDK_GPUS_UNKNOWN:
++    default:
++      return gdk_display_create_vulkan_instance_from_drivers (display, error);
++    }
++
++  GDK_DISPLAY_DEBUG (display, VULKAN, "Loading Vulkan drivers: %s", manifests);
++
++  /* Only the loader reads it, and only now. Programs this one starts choose
++   * for themselves. */
++  g_setenv ("VK_LOADER_DRIVERS_SELECT", manifests, TRUE);
++  created = gdk_display_create_vulkan_instance_from_drivers (display, &failure);
++  g_unsetenv ("VK_LOADER_DRIVERS_SELECT");
++
++  /* No such driver is installed, or it can not be loaded. */
++  if (!created && g_error_matches (failure, GDK_VULKAN_ERROR, GDK_VULKAN_ERROR_UNSUPPORTED))
++    {
++      g_clear_error (&failure);
++      created = gdk_display_create_vulkan_instance_from_drivers (display, &failure);
++    }
++
++  if (failure)
++    g_propagate_error (error, failure);
++
++  return created;
+ }
+ 
+ void
+--- a/gdk/meson.build
++++ b/gdk/meson.build
+@@ -41,6 +41,7 @@
+   'gdkgl.c',
+   'gdkglcontext.c',
+   'gdkglobals.c',
++  'gdkgpudrivers.c',
+   'gdkgltexture.c',
+   'gdkgltexturebuilder.c',
+   'gdkhsla.c',
+--- a/gsk/gskrenderer.c
++++ b/gsk/gskrenderer.c
+@@ -45,6 +45,7 @@
+ #include "gpu/gskvulkanrenderer.h"
+ #include "gdk/gdkvulkancontextprivate.h"
+ #include "gdk/gdkdisplayprivate.h"
++#include "gdk/gdkgpudriversprivate.h"
+ 
+ #include <graphene-gobject.h>
+ #include <cairo-gobject.h>
+@@ -626,6 +627,18 @@
+   return GSK_TYPE_GL_RENDERER;
+ }
+ 
++/* Without a GPU both would draw with the processor. llvmpipe starts sooner
++ * and in less memory than lavapipe, which would be loaded besides it. */
++static GType
++get_renderer_for_gl_without_gpu (GdkSurface *surface)
++{
++  if (gdk_gpu_drivers_get (NULL) != GDK_GPUS_NONE ||
++      !gl_supported_platform (surface, TRUE))
++    return G_TYPE_INVALID;
++
++  return GSK_TYPE_GL_RENDERER;
++}
++
+ #ifdef GDK_RENDERING_VULKAN
+ static gboolean
+ vulkan_supported_platform (GdkSurface *surface,
+@@ -684,6 +697,12 @@
+ static GType
+ get_renderer_for_vulkan (GdkSurface *surface)
+ {
++  if (gdk_gpu_drivers_get (NULL) == GDK_GPUS_NONE)
++    {
++      GSK_DEBUG (RENDERER, "Not using Vulkan: no GPU");
++      return G_TYPE_INVALID;
++    }
++
+   if (!vulkan_supported_platform (surface, FALSE))
+     return G_TYPE_INVALID;
+ 
+@@ -717,6 +736,7 @@
+   { FALSE, get_renderer_for_vulkan },
+ #endif
+   { FALSE, get_renderer_for_gl },
++  { FALSE, get_renderer_for_gl_without_gpu },
+ #ifdef GDK_RENDERING_VULKAN
+   { FALSE, get_renderer_for_vulkan_fallback },
+ #endif

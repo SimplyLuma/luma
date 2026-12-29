@@ -85,3 +85,14 @@ own distro-wide window material at its canonical toolkit source.
   at the tile without the geometry offset (Hyprland) then fills the tile.
   X11 and the other backends are unchanged. `tests/toolkit-native/edge-window-states.py`
   maximizes a window under a headless weston, which has no such global.
+- `0019-luma-vulkan-drivers-of-this-machine.patch` loads only the Vulkan
+  drivers the machine's GPUs can use. The loader opens every installed one (12
+  in Mesa's x86_64 package, two of them with LLVM) at each start of each
+  application. The kernel driver behind each `/dev/dri/renderD*` says which
+  ones to keep (`VK_LOADER_DRIVERS_SELECT`, set around the two calls that read
+  it); every GPU present counts, and it is read at each start, so second and
+  plugged-in GPUs are found. An unknown driver, a virtual GPU, NVIDIA without a
+  render node, WSL or a choice already in the environment loads all, as does
+  a driver that is missing. Without a GPU, GTK's order initialized lavapipe,
+  then llvmpipe, and drew with lavapipe; it now draws with llvmpipe alone.
+  `tests/toolkit-native/gpu-drivers.c` checks made-up machines.
