@@ -67,6 +67,8 @@ install -D -m 0644 data/org.projectluma.Relay.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.Relay.desktop
 install -D -m 0644 data/org.projectluma.RelayInstaller.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.RelayInstaller.desktop
+install -D -m 0644 data/org.projectluma.Relay.Commands.desktop \
+  %{buildroot}%{_datadir}/applications/org.projectluma.Relay.Commands.desktop
 install -D -m 0644 data/luma-relay.xml \
   %{buildroot}%{_datadir}/mime/packages/luma-relay.xml
 install -D -m 0644 data/org.projectluma.Relay.metainfo.xml \
@@ -119,6 +121,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_prefix}/lib/systemd/user-generators/luma-windows-ready-downloads
 %{_datadir}/applications/org.projectluma.Relay.desktop
 %{_datadir}/applications/org.projectluma.RelayInstaller.desktop
+%{_datadir}/applications/org.projectluma.Relay.Commands.desktop
 %{_datadir}/mime/packages/luma-relay.xml
 %{_datadir}/metainfo/org.projectluma.Relay.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Relay.svg

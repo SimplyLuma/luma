@@ -117,10 +117,12 @@ def _console_script(root: Path, executable: str, name: str) -> bool:
     if any(ord(character) < 32 or character in '"\\' for character in executable):
         return False
     path = _in_windows(executable).replace("%", "%%")
+    # Without "call" one list of commands ends the other, and nobody could read what it said.
+    call = "call " if executable.lower().endswith((".bat", ".cmd")) else ""
     title = "".join(character for character in name if character.isalnum() or character in " .-_()+")
     (root / "run").mkdir(mode=0o700, exist_ok=True)
     (root / "run/console.cmd").write_text(
-        f'@chcp 65001 >nul\r\n@title {title}\r\n@"{path}"\r\n@pause\r\n', encoding="utf-8", newline="")
+        f'@chcp 65001 >nul\r\n@title {title}\r\n@{call}"{path}"\r\n@pause\r\n', encoding="utf-8", newline="")
     return True
 
 

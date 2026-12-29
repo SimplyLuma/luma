@@ -70,7 +70,7 @@ class _Notes:
             pass  # it went by itself
 
 
-def _stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) -> None:
+def stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) -> None:
     """Offer to keep the program once it is open; say so when it never opened."""
     try:
         notes = _Notes()
@@ -195,5 +195,5 @@ def main_for_open(values: list[str]) -> int | None:
     except (RelayError, OSError, subprocess.SubprocessError) as error:
         print(f"luma-install: {error}", file=sys.stderr)
         return None
-    _stay(engine, manifest, process, waiting)
+    stay(engine, manifest, process, waiting)
     return 0

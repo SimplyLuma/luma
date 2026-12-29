@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, engine, fonts, icons, identify, msi, open as opening, package, prefix, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -110,7 +110,7 @@ class DoubleClick(Files):
         relay.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
         path = self.make(name, content)
         with mock.patch("luma_relay.engine.WineEngine", return_value=relay), \
-                mock.patch.object(opening, "_stay"), mock.patch.object(opening.subprocess, "Popen"):
+                mock.patch.object(opening, "stay"), mock.patch.object(opening.subprocess, "Popen"):
             return opening.main_for_open([str(path)]), relay
 
     def test_a_program_opens_without_a_window_of_ours(self):
@@ -295,6 +295,19 @@ class Reach(Files):
         arguments, _environment = sandbox.sandbox_command(self.folder / "capsule", ["x"], source=self.home / "s.exe")
         self.assertEqual([word for word in arguments if str(self.home) in word], [str(self.home / "s.exe")])
         self.assertEqual(arguments[arguments.index(str(self.home / "s.exe")) - 1], "--ro-bind")
+
+
+class Commands(Files):
+    def test_a_list_of_commands_runs_in_a_window_that_waits(self):
+        path = self.folder / "start here.BAT"; path.write_bytes(b"@echo hi\r\n")
+        found = commands.read_commands(path)
+        self.assertEqual((found.name, found.console, found.suggested_action), ("start here.BAT", True, "open"))
+        self.assertTrue(session._console_script(self.folder, str(path), found.name))
+        self.assertIn(b'@call "Z:', (self.folder / "run/console.cmd").read_bytes())
+        session._console_script(self.folder, "/relay/payload/tool.exe", "tool")
+        self.assertNotIn(b"call", (self.folder / "run/console.cmd").read_bytes())
+        other = self.folder / "a.txt"; other.write_text("x")
+        self.assertRaises(RelayError, commands.read_commands, other)
 
 
 class Install(Files):
