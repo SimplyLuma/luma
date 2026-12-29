@@ -127,13 +127,18 @@ class PageInput:
         target = metadata['target_id']
         if target == self.target:
             return
-        self.target = target
+        left, self.target = self.session, target
         self.session = None
         getattr(self, 'on_session_changed', lambda: None)()
         self.viewport = None
         self.viewport_revision += 1
         self.viewport_refresh_session = None
         self.page_requests.clear()
+        if left:
+            # A page behind the others keeps its size through this session. Its
+            # console and frames are no longer the host's business: each message
+            # of every page visited so far came through the pipe to be dropped.
+            self.page_requests.call('Runtime.disable', {}, left, lambda _: None)
         self.resize_inflight = False
         def attached(result):
             if result is None:

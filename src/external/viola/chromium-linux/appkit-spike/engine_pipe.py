@@ -5,6 +5,7 @@ Reuses the existing Viola Chromium executable over its anonymous DevTools pipe.
 No TCP listener, production profile, downloaded engine, or sandbox bypass.
 """
 from __future__ import annotations
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,58 @@ def render_node_drivers(root=Path('/dev/dri'), sysfs=Path('/sys/class/drm')):
         except OSError:
             drivers.append('')
     return drivers
+
+
+# Display drivers of virtual machines. They have a render node with or without
+# 3D, so for them only an allocation tells whether a frame can live there.
+VIRTUAL_GPUS = {'virtio-pci', 'virtio-mmio', 'virtio_gpu', 'vmwgfx', 'vboxvideo', 'qxl', 'bochs-drm',
+                'cirrus-qemu', 'hyperv_drm'}
+
+
+def can_allocate(node, library='libgbm.so.1'):
+    """Allocate one small buffer on this render node as Chromium does, and export it."""
+    descriptor = -1
+    try:
+        gbm = ctypes.CDLL(library)
+        for name, result, arguments in (
+                ('gbm_create_device', ctypes.c_void_p, [ctypes.c_int]),
+                ('gbm_bo_create', ctypes.c_void_p, [ctypes.c_void_p] + [ctypes.c_uint32] * 4),
+                ('gbm_bo_get_fd', ctypes.c_int, [ctypes.c_void_p]),
+                ('gbm_bo_destroy', None, [ctypes.c_void_p]),
+                ('gbm_device_destroy', None, [ctypes.c_void_p])):
+            function = getattr(gbm, name)
+            function.restype, function.argtypes = result, arguments
+        descriptor = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+        device = gbm.gbm_create_device(descriptor)
+        if not device:
+            return False
+        argb, rendering = int.from_bytes(b'AR24', 'little'), 1 << 2
+        buffer = gbm.gbm_bo_create(device, 64, 64, argb, rendering)
+        exported = gbm.gbm_bo_get_fd(buffer) if buffer else -1
+        if exported >= 0:
+            os.close(exported)
+        if buffer:
+            gbm.gbm_bo_destroy(buffer)
+        gbm.gbm_device_destroy(device)
+        return exported >= 0
+    except (OSError, AttributeError):
+        return False
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def gpu_can_hold_frames(root=Path('/dev/dri'), sysfs=Path('/sys/class/drm'), allocates=can_allocate):
+    """Whether some render node can hold the engine's capture buffers.
+
+    Without one (a virtual machine without 3D, a computer whose graphics
+    driver has no render node) Chromium cannot capture a single DMA-BUF frame
+    and every page would stay blank.
+    """
+    for node, driver in zip(sorted(root.glob('renderD*')), render_node_drivers(root, sysfs)):
+        if driver not in VIRTUAL_GPUS or allocates(node):
+            return True
+    return False
 
 
 def dmabuf_frames_available(display=None, drivers=None):
@@ -60,11 +113,12 @@ def dmabuf_frames_available(display=None, drivers=None):
         return False
 
 
-def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmabuf_frames_available):
+def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmabuf_frames_available,
+                               gpu_available=gpu_can_hold_frames):
     """Read the desktop producer's transport selection, outside user profiles.
 
     An installation without this optional packaged profile keeps its existing
-    DMA transport. Mobile producers do not install the desktop preview profile.
+    DMA transport wherever a GPU can hold the frames. Mobile producers do not install the desktop preview profile.
     The ARM desktop profile asks for shared memory, which costs a GPU readback,
     a full-frame copy and a full texture upload for every damaged frame; it is
     kept only where DMA-BUF frames cannot work (see dmabuf_frames_available).
@@ -73,7 +127,7 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmab
     if path.is_symlink():
         raise ValueError('Invalid native engine profile file')
     if not path.exists():
-        return []
+        return [] if gpu_available() else ['--viola-native-shm-frame-probe']
     if not path.is_file():
         raise ValueError('Invalid native engine profile file')
     with path.open('rb') as stream:
@@ -141,6 +195,9 @@ class EnginePipe:
             # the user never sees. Until the host owns that dialog, do not
             # advertise WebAuthn; sites then offer their other sign-in methods.
             probe_flags.append('--disable-blink-features=AutomationControlled,WebAuth')
+            # Pages' console messages are INFO: a busy page would write what it
+            # says to the profile's log, on the disk, for as long as it is open.
+            probe_flags.append('--log-level=1')
         if native_media_probe:
             probe_flags.append('--viola-native-media-probe')
         if native_menu_probe:
