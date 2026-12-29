@@ -61,7 +61,7 @@ class ViewerUI:
     def __init__(self, application, opening=''):
         fixture=os.environ.get('LUMA_VIEWER_FIXTURE')
         self.fixture=bool(fixture)
-        self.recents=FixtureRecents(fixture) if fixture else Recents()
+        self.recents=FixtureRecents(fixture) if fixture else Recents(background=True)
         self.facts=None;self.history=History();self.sessions={}
         self.source_bytes=None;self.zoom=1.;self.zoom_fitted=True;self.pan=(0,0);self.stroke_width=6.
         self.pending=self.selected=self.drag_origin=self.drag_viewport=None
@@ -142,10 +142,10 @@ class ViewerUI:
         panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         for _heading,entries in self.recents.grouped():
             for entry in entries:
-                kind='missing' if not entry.exists else 'document' if 'PDF' in entry.kind else 'image'
-                panel.append(PanelRow(entry.name,subtitle='Moved or deleted' if not entry.exists else entry.size_text,
+                kind='missing' if not self.recents.there(entry) else 'document' if 'PDF' in entry.kind else 'image'
+                panel.append(PanelRow(entry.name,subtitle='Moved or deleted' if not self.recents.there(entry) else entry.size_text,
                     lead=RowLead.thumbnail(self.thumbnail_cache.get(entry.path),kind=kind),
-                    current=entry.path==str(self.facts.path),sensitive=entry.exists,
+                    current=entry.path==str(self.facts.path),sensitive=self.recents.there(entry),
                     on_activate=lambda p=entry.path:self.open_path(p)))
         panel.append(PanelRow('Open a file',icon='folder-open',on_activate=self._choose_file))
         self.action_center.grow('files',panel,anchor=self.file_head,
@@ -227,7 +227,7 @@ class ViewerUI:
         order=getattr(self,'_navigation_order',None)
         if not order or current not in order:
             order=[str(entry.path) for _heading,entries in self.recents.grouped()
-                for entry in entries if entry.exists]
+                for entry in entries if self.recents.there(entry)]
             self._navigation_order=order
         if current not in order:return False
         index=max(0,min(len(order)-1,order.index(current)+direction))
@@ -256,18 +256,26 @@ class ViewerUI:
                 child=ListEmptyState('No matching files' if self.search.get_text() else 'No recent files')))
         self.files_count.set_text('')
 
+    def _refresh_files_soon(self):
+        # One small picture after the other arrives: the list is drawn once for all that came in the meantime.
+        if getattr(self,'_files_soon',False):return
+        self._files_soon=True
+        def draw():
+            self._files_soon=False;self._refresh_files();return False
+        GLib.timeout_add(80,draw)
+
     def _file_row(self,entry):
         cached=self.recents.cached_thumbnail(entry.path)
-        kind='missing' if not entry.exists else 'document' if 'PDF' in entry.kind else 'image'
+        kind='missing' if not self.recents.there(entry) else 'document' if 'PDF' in entry.kind else 'image'
         image=RowLead.thumbnail(self.thumbnail_cache.get(entry.path),kind=kind)
         has_thumbnail=kind=='image' and (cached or (self.fixture and self.recents.sample(entry.path).get('generated')))
         if has_thumbnail and entry.path not in self.thumbnail_cache and entry.path not in self.thumbnail_pending:
             self.thumbnail_pending.add(entry.path);self._load_thumbnail(entry.path,cached)
         count=len(self.sessions.get(entry.path,(History(),{}))[0].marks)
         if self.facts and str(self.facts.path)==entry.path:count=len(self.marks)
-        sub='Moved or deleted' if not entry.exists else entry.size_text
+        sub='Moved or deleted' if not self.recents.there(entry) else entry.size_text
         if count:sub+=f' · {count} mark'+('s' if count!=1 else '')
-        row=SidebarRow(entry.name,lead=image,subtitle=sub,missing=not entry.exists)
+        row=SidebarRow(entry.name,lead=image,subtitle=sub,missing=not self.recents.there(entry))
         row.set_name('vw-file-'+getattr(entry,'uid',str(len(self.file_rows))))
         row.viewer_path=entry.path
         row.set_tooltip_text(entry.name)
@@ -276,7 +284,7 @@ class ViewerUI:
         compare_click=Gtk.GestureClick(button=1)
         compare_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         def compare_pressed(gesture,_n,_x,_y):
-            if gesture.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK and self.facts and self.pixbuf is not None and entry.exists and (entry.kind=='Image' or 'image' in entry.kind.lower()):
+            if gesture.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK and self.facts and self.pixbuf is not None and self.recents.there(entry) and (entry.kind=='Image' or 'image' in entry.kind.lower()):
                 gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 selection=set(self.comparison_selection or {str(self.facts.path)})
                 if entry.path in selection:selection.remove(entry.path)
@@ -1104,7 +1112,7 @@ class ViewerUI:
                 self.thumbnail_pending.discard(path)
                 if cropped:
                     texture=Gdk.Texture.new_for_pixbuf(cropped);self.thumbnail_cache[path]=texture
-                    self._refresh_files()
+                    self._refresh_files_soon()
                 return False
             GLib.idle_add(ready)
         threading.Thread(target=work,daemon=True).start()
