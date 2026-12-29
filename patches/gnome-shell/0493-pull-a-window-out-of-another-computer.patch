@@ -1223,7 +1223,7 @@ index 0000000000..631c05a23d
 +    return {x, y, width, height};
 +};
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
-index 09af80e1e1..429b56a6f0 100644
+index 09af80e1e1..df22822195 100644
 --- a/js/ui/lumaBorrowEdge.js
 +++ b/js/ui/lumaBorrowEdge.js
 @@ -29,7 +29,7 @@ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
@@ -1239,7 +1239,7 @@ index 09af80e1e1..429b56a6f0 100644
  const SHOW_MS = 260;
  const FOLD_MS = 220;
  const COVER_MS = 320;
-+const TOUCHED_MS = 4000;
++const TOUCHED_MS = 5000;
  
  export const GLYPHS = {
      computer: 'lumaui-monitor-symbolic', laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
