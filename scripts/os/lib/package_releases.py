@@ -28,7 +28,12 @@ EXTRA = {'luma-developer-platform': (['src/luma-platform/', 'assets/icon-theme/P
                                      'packaging/rpm/luma-developer-platform.spec'),
          # Built from a folder inside the toolkit's, which would otherwise own it.
          'luma-portal': (['packaging/rpm/luma-portal.spec', 'scripts/packages/build-luma-portal.sh',
-                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec')}
+                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec'),
+         # Their scripts archive or change into the folder instead of copying it by its full path.
+         'luma-mods': (['packaging/rpm/luma-mods.spec', 'scripts/packages/build-luma-mods.sh', 'src/luma-mods/'],
+                       'packaging/rpm/luma-mods.spec'),
+         'luma-continuity': (['packaging/rpm/luma-continuity.spec', 'scripts/packages/build-luma-continuity.sh',
+                              'src/luma-continuity/'], 'packaging/rpm/luma-continuity.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
 # A release commit carries these trailers; Release-through names the last
@@ -157,11 +162,14 @@ def bump(release: str) -> str | None:
     1.luma.30 -> 1.luma.31; 1.luma.4.creator20261004.1 -> 1.luma.5 (the
     suffix goes; 5 sorts above 4.anything); 2.luma1 -> 2.luma2;
     %autorelease -e luma.4 -> %autorelease -e luma.5; 34 -> 35 (a Luma spec
-    with a plain integer release)."""
+    with a plain integer release); 0.74.experiment -> 0.75.experiment."""
     dist = '%{?dist}' if release.endswith('%{?dist}') else ''
     value = plain(release)
     if re.fullmatch(r'\d+', value):
         return f'{int(value) + 1}{dist}'
+    experiment = re.fullmatch(r'0\.(\d+)\.experiment', value)
+    if experiment:
+        return f'0.{int(experiment.group(1)) + 1}.experiment{dist}'
     auto = re.fullmatch(r'(%autorelease -e luma\.)(\d+)', value)
     if auto:
         return f'{auto.group(1)}{int(auto.group(2)) + 1}'

@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.269%{?dist}
++Release:        1.luma.270%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,504 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,508 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -419,7 +419,9 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1453:      0453-valet-asks-open-apps-to-close.patch
 +Patch1460:      0460-dock-battery-percentage-in-full.patch
 +Patch1480:      0480-only-the-allowed-over-the-lock-screen.patch
++Patch1482:      0482-the-calendar-icon-shows-today.patch
 +Patch1481:      0481-a-replaced-password-check-stays-out.patch
++Patch1483:      0483-connect-sync-approval-card-steps-aside.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -512,6 +514,8 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9107:     nearbyModel.js
 +Source9108:     missing-favorites.js
 +Source9130:     locked-screen.js
++Source9132:     calendar-icon.js
++Source9133:     calendar-icon.svg
 +Source9131:     unlock-check.js
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source9103:     luma-po-pt_BR.po
@@ -519,7 +523,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,9 +569,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,9 +573,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -536,7 +540,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  # for barriers
  BuildRequires:  libXfixes-devel >= 5.0
  # used in unused BigThemeImage
-@@ -90,6 +595,20 @@ Conflicts: %{name} < 48~rc-5
+@@ -90,6 +599,20 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -557,7 +561,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +708,79 @@ BuildArch: noarch
+@@ -189,8 +712,79 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -637,7 +641,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +798,59 @@ BuildArch: noarch
+@@ -208,9 +802,60 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -674,6 +678,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9062} js/ui/lumaFileDragModel.js js/ui/lumaFileDrag.js js/ui/lumaDockFolders.js js/ui/lumaPresentation/launcherFolders.js js/ui/xdndHandler.js
 +gjs -m %{SOURCE9108} js/ui/appFavorites.js
 +gjs -m %{SOURCE9130} js/ui
++gjs -m %{SOURCE9132} js/ui/lumaCalendarIcon.js %{SOURCE9133}
 +gjs -m %{SOURCE9131} js/gdm/util.js js/gdm/batch.js
 +gjs -m %{SOURCE9063} js/ui/lumaWellModel.js js/ui/lumaWell.js js/ui/notificationDaemon.js
 +gjs -m %{SOURCE9064} js/ui/status/volume.js js/ui/quickSettings.js js/ui/panel.js js/ui/lumaPresentation/fillSlider.js
@@ -697,7 +702,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +858,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +863,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -706,7 +711,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +890,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +895,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -718,7 +723,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +917,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +922,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog

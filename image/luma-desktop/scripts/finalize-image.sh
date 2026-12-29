@@ -149,9 +149,9 @@ cp -a "$rpmdb"/rpmdb.sqlite* "$base_db/"
   fail 'the rpm-ostree base database does not list the image packages'
 rm -f "$rpmdb/.rpm.lock"
 
-# OSTree normalizes /usr timestamps. Fedora's timestamp-based Python caches
-# otherwise become invalid and every application recompiles the standard
-# library on every launch from the immutable filesystem.
+# OSTree normalizes /usr timestamps. The packages' timestamp-based Python caches
+# otherwise become invalid and every program compiles its modules again at
+# every start from the immutable filesystem.
 python3 "$src/scripts/os/lib/prepare_python_bytecode.py"
 
 # A bootable container carries no state in /var beyond what tmpfiles creates:

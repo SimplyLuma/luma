@@ -9,6 +9,8 @@ Before=graphical-session-pre.target
 # units use the same condition.
 ConditionUser=!@system
 ConditionEnvironment=XDG_SESSION_CLASS=user
+# No record of a Mod: nothing to recover, and no Python before the desktop.
+ConditionPathExists=%S/luma/mods/state.json
 
 [Service]
 Type=oneshot

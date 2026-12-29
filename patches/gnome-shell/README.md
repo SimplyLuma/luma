@@ -1539,3 +1539,18 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0482-the-calendar-icon-shows-today.patch`: the icon of the calendar had its
+date painted in and said "SUN 27" every day. `js/ui/lumaCalendarIcon.js` writes
+today's weekday and day into the icon theme's drawing, which names their places
+(`class="calendar-weekday"`, `class="calendar-day"`, from
+`assets/icon-theme/tools/size-icon-family.py`), and gives it to the application
+with `shell_app_set_live_icon()`; everything that shows a `ShellApp` follows. The
+top bar's `GnomeDesktop.WallClock` renews it. The result is a file in
+`$XDG_RUNTIME_DIR/gnome-shell`. The drawing itself shows a month without a date,
+which is what applications such as Filer show. Test:
+`tests/gnome-shell/calendar-icon.js` in %check, with the theme's own drawing.
+
+`0483-connect-sync-approval-card-steps-aside.patch`: Approve on Connect Sync's
+card asks for the password in a dialog that a 1280x800 desktop showed under the
+card. The card is hidden while it is open and is back when it was cancelled.

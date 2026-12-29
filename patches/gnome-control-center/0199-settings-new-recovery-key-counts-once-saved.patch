@@ -1,0 +1,158 @@
+From 5a9c20391775b4220574dca4585fe4842d8590d7 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 16:30:10 -0600
+Subject: [PATCH 1/2] Settings: a new recovery key counts once the person has
+ it
+
+Words of a new key are shown first; Done makes them the key, Later leaves the
+old one as it is. Removing a device that knew the key offers new words the same
+way. The row says when a device that is gone knew the key that still works.
+---
+ shell/cc-luma-view-sync.c      | 27 +++++++++++++++++++--------
+ shell/test-luma-connect-sync.c | 11 ++++++-----
+ 2 files changed, 25 insertions(+), 13 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 109c1ab..f14aff6 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -17,6 +17,9 @@
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
++/* Words that don't count yet: they do from Done on (AcknowledgeRecoveryKey). */
++#define KEY_WORDS_COMING N_("Save these words, then choose Done. Until then your old words still work. Luma never sees them and can’t reset them.")
++#define KEY_WORDS_KNOWN N_("The device you removed knew your old words. Save these, then choose Done. Until then the old ones still work. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them.")
+ 
+ /* ── Small readers ─────────────────────────────────────────────────── */
+@@ -532,6 +535,7 @@ typedef struct {
+   int check[3];             /* 1-based positions to type back */
+   gboolean ticked, setup, finished, capture;
+   gboolean asked;           /* the new key: the person replaced it, no device was removed */
++  gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
+   char *typed[3];
+   char *name;               /* this device's name */
+   /* join */
+@@ -873,7 +877,8 @@ draw_key (Sheet *s, gboolean phone)
+ {
+   gboolean show = s->step == SHEET_SHOW, fresh = s->step == SHEET_NEWKEY;
+   if (fresh)
+-    heading (s, NULL, "key-round", _("Your new recovery key"), s->asked ? _(KEY_WORDS_ASKED) : _(KEY_WORDS_NEW));
++    heading (s, NULL, "key-round", _("Your new recovery key"),
++             s->coming ? (s->asked ? _(KEY_WORDS_COMING) : _(KEY_WORDS_KNOWN)) : s->asked ? _(KEY_WORDS_ASKED) : _(KEY_WORDS_NEW));
+   else
+     heading (s, show ? NULL : _("STEP 1 OF 2"), "key-round", show ? _("Your recovery key") : _("Save your recovery key"), show ? _(KEY_WORDS_SHOW) : _(KEY_WORDS));
+   gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone, gtk_widget_has_css_class (s->card, "tight")));
+@@ -907,7 +912,7 @@ draw_key (Sheet *s, gboolean phone)
+   gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
+   gtk_box_append (GTK_BOX (box), glyph ("check", NULL));
+   gtk_box_append (GTK_BOX (line), box);
+-  const char *tick = fresh ? _("I’ve saved my new recovery key and thrown away the old one") : _("I’ve saved my recovery key somewhere safe");
++  const char *tick = fresh && s->coming ? _("I’ve saved my new recovery key") : fresh ? _("I’ve saved my new recovery key and thrown away the old one") : _("I’ve saved my recovery key somewhere safe");
+   /* the new key's longer words wrap inside a phone's sheet (sheet.html ?posture=phone: two lines) */
+   GtkWidget *tick_label = label (tick, NULL);
+   gtk_label_set_wrap (GTK_LABEL (tick_label), TRUE);
+@@ -2036,12 +2041,13 @@ remove_done (GObject *source, GAsyncResult *result, gpointer data)
+   if (!reply && v) cc_luma_view_report_error (v, error);
+   if (reply)
+     {
+-      /* The removed device held the key: a new one replaces it, and the sheet says that the old words are dead. */
++      /* The removed device knew the key: words of a new one, which replaces it when the person has them. */
+       g_autofree char **words = NULL;
+       g_variant_get (reply, "(^a&s)", &words);
+       if (words && words[0])
+         {
+           Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
++          s->coming = TRUE;
+           s->words = g_strdupv ((char **) words);
+           sheet_present (s);
+         }
+@@ -2139,8 +2145,8 @@ show_new_key_clicked (GtkButton *button, View *v)
+   sync_call ("RevealRecoveryKey", NULL, "(as)", NULL, revealed_new, g_object_ref (v->root));
+ }
+ 
+-/* Replace…: ReplaceRecoveryKey (the password, polkit, as for Show…) answers with the new words once; they open in
+- * the new-key sheet, whose Done (AcknowledgeRecoveryKey) clears the notice. Every device keeps syncing. */
++/* Replace…: ReplaceRecoveryKey (the password, polkit, as for Show…) answers with new words; they open in the new-key
++ * sheet, whose Done (AcknowledgeRecoveryKey) makes them the key. Later changes nothing. Every device keeps syncing. */
+ static void
+ replaced (GObject *source, GAsyncResult *result, gpointer data)
+ {
+@@ -2155,7 +2161,7 @@ replaced (GObject *source, GAsyncResult *result, gpointer data)
+       return;
+     }
+   Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
+-  s->asked = TRUE;
++  s->asked = s->coming = TRUE;
+   g_variant_get (reply, "(^as&s)", &s->words, NULL);
+   sheet_present (s);
+   if (v) cc_luma_view_queue_refresh (v);
+@@ -2171,7 +2177,7 @@ replace_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *r
+     {
+       Sheet *s = fixture_sheet (sync_of (v), v->root, SHEET_NEWKEY);
+       s->capture = FALSE;
+-      s->asked = TRUE;
++      s->asked = s->coming = TRUE;
+       sheet_present (s);
+       return;
+     }
+@@ -2183,7 +2189,7 @@ static void
+ replace_key_clicked (GtkButton *button, View *v)
+ {
+   const char *title = _("Replace your recovery key?");
+-  const char *body = _("Your devices keep syncing. The old words stop working, so write down the new ones.");
++  const char *body = _("Your devices keep syncing. The old words stop working once you’ve saved the new ones.");
+   LumaActionCenter *center = luma_action_center_find (v->root);
+   LumaDestructiveDialog *dialog = center ? luma_destructive_dialog_in_bar (center, title, body, _("Replace"), "key-round", NULL) : NULL;
+   if (!dialog) dialog = luma_destructive_dialog_ask (v->root, title, body, _("Replace"), "key-round", NULL);
+@@ -2727,6 +2733,11 @@ cc_luma_view_sync_render (View *v)
+           g_autofree char *day = g_date_time_format (t, "%-d %b");
+           line = g_strdup_printf (_("Saved %s · the only way back if you lose every device"), day);
+         }
++      if (str (obj (st, "recovery"), "due"))
++        {
++          g_free (line);
++          line = g_strdup (_("Still works · a device that is gone knew it too"));
++        }
+       if (new_key (st))
+         {
+           gint64 at = num (obj (st, "attention"), "at", 0);
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index 92ec892..8838f8f 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -456,19 +456,20 @@ test_live (void)
+   wait_call (&s, "ReplaceRecoveryKey");
+   card = sheet (window);
+   g_assert_nonnull (card);
+-  g_assert_true (says (card, "You made a new recovery key"));
+-  g_assert_false (says (card, "A device was removed"));
++  g_assert_true (says (card, "Until then your old words still work"));
++  g_assert_false (says (card, "The device you removed"));
+   GtkWidget *done = button (card, "Done");
+   g_assert_nonnull (done);
+   g_assert_false (gtk_widget_get_sensitive (done));
+-  click (button (card, "I’ve saved my new recovery key and thrown away the old one"));
++  click (button (card, "I’ve saved my new recovery key"));
++  g_assert_false (called (&s, "AcknowledgeRecoveryKey"));
+   click (done);
+   wait_call (&s, "AcknowledgeRecoveryKey");
+   spin (400);
+   WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));
+ 
+-  /* Removing the device that held the key makes a new one: the sheet says that the old words are dead, and why. */
++  /* Removing a device that knew the key offers a new one: the sheet says why, and that the old words work until Done. */
+   g_ptr_array_set_size (s.calls, 0);
+   WAIT_FOR (named (view, "cs-device-d2"));
+   CLICK_UNTIL (button (named (view, "cs-device-d2"), "Remove…"), button_anywhere ("Remove"));
+@@ -478,7 +479,7 @@ test_live (void)
+   card = sheet (window);
+   g_assert_nonnull (card);
+   g_assert_true (says (card, "Your new recovery key"));
+-  g_assert_true (says (card, "A device was removed from Sync, so your old words no longer work."));
++  g_assert_true (says (card, "The device you removed knew your old words."));
+   click (button (card, "Later"));
+   WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));

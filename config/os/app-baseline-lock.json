@@ -2,20 +2,20 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "fe6c1dd423084b1d6e2001fe9c5ae4aee2719d71a6f8623970b1da55d1fa01b0"
+      "manifest_sha256": "486599c00007ff38610c001dc14920f48695bf481c24605bd89b747929a07dd2"
     },
     "x86_64": {
-      "manifest_sha256": "9790ed03ec1e476e9bdab0f1b95d32e6b41cb75e6bc3532973b17c5961d45ae3"
+      "manifest_sha256": "d6633011dd4b01243354d29b959f6c1d8ae0bad6be8228a54d44e81b76d86685"
     }
   },
   "applications": {
     "com.rhyme.viola": {
       "commits": {
-        "aarch64": "43ac64ef82bac8e3303c81f8128182dd74677310faf353703a094da2c32d7e56",
-        "x86_64": "9450a2d38a5ff98e185023dd480f5de81bf8823fd513d14e395e6d444fde1ea5"
+        "aarch64": "9198c5e7a6111e752e0eb5e4fbb69af47264adb6a5b030f666e2768b9acd89e1",
+        "x86_64": "029bf8e0788b16bed30922dc6b203b553b365d2b287e1329e89a2f52298516ce"
       },
-      "source_sha256": "a512800ecfd049d3e959fdcc72a92ddc27bdd302a7defc72d07914799400e45e",
-      "version": "0.2.10.44"
+      "source_sha256": "faefebc2aeadec2879db85cde62cd56b6a3e02005499d3e5acd890027149c3d1",
+      "version": "0.2.10.45"
     },
     "io.luma.Monitor": {
       "commits": {
@@ -54,9 +54,9 @@
       "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
       "version": "0.1.13",
       "pending": {
-        "reason": "Wording for one event; the installed app works unchanged; rebuild with its next release",
+        "reason": "Wording for one event, and an icon without a painted date; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "ccf98a1b4ab90b05b0ce2369d17b032c46278a8d8c8952a949fa3ac5b835dcf5"
+        "source_sha256": "99e58ff85aefff3d23cec0a21d4951af038a478fbdb5f0654b9d4fcb6d267ef4"
       }
     },
     "org.projectluma.Camera": {
@@ -101,9 +101,9 @@
       "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
       "version": "0.68.0",
       "pending": {
-        "reason": "Connect asks for the account when its relay page opens (application.py); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
+        "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "28692b579bab4619ee18e3d377fb47e60b77ef3dde222ff0594c82a7773987bc"
+        "source_sha256": "69f311cd3bbdd7cdbe88f2caffa78edff1c03795b40288e3829a8110eea95a3f"
       }
     },
     "org.projectluma.Contacts": {
@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "71ff1ad703691ca64b7842eae225fd0457fb3a3ff0eefd44c17ddc903d017cc1"
+        "source_sha256": "262ed78fc0bb2be5ab4aeb3855802b8aff43d01e62df7376197c7fca4ffde295"
       }
     },
     "org.projectluma.Imager": {
@@ -170,7 +170,7 @@
       "pending": {
         "reason": "The work at each start is done by the system's own package; the app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "95b5b4d60c61343884edcf3cf3d0fc27583eb7fcee59d87f9446be34c99a25ce"
+        "source_sha256": "1f3a1f8f3af34a6ba5394f49bd58b71b39b9c888c6ee0bb7db2c50e9f3575800"
       }
     },
     "org.projectluma.Notes": {
@@ -231,7 +231,12 @@
         "x86_64": "da0ac27c1806238a0fc331cfff6c27eec9695d18d49b9c16c3d0d84e18bb419d"
       },
       "source_sha256": "af013f2d4e5244227467c07a713e86033b58fcf7503c0508816392ac943a041a",
-      "version": "0.1.4"
+      "version": "0.1.4",
+      "pending": {
+        "reason": "The system's own package retires an old development override only where there is one; the app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "5835444dc127ff7982e106132154ce485357448ae8a712eaec4e23229ea411ed"
+      }
     },
     "org.projectluma.Viewer": {
       "commits": {

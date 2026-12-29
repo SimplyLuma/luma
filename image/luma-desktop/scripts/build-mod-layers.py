@@ -431,11 +431,10 @@ def pack(directory, image):
         pseudo.unlink()
 
 
-def layer_guard():
-    """The Mods engine's layer guard, from this source tree."""
+def source_module(name, path):
+    """A module of this source tree."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        'luma_mods_layer_guard', SRC / 'src/luma-mods/luma_mods/layer_guard.py')
+    spec = importlib.util.spec_from_file_location(name, SRC / path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses look their module up
     spec.loader.exec_module(module)
@@ -448,12 +447,15 @@ def refresh():
     directory into its image and point the manifest and enable link at it.
     Each image must pass the layer guard against this image's own tree, the
     check the engine repeats before every merge."""
-    guard = layer_guard()
+    guard = source_module('luma_mods_layer_guard', 'src/luma-mods/luma_mods/layer_guard.py')
+    bytecode = source_module('prepare_python_bytecode', 'scripts/os/lib/prepare_python_bytecode.py')
     for path in sorted(at(BUILTIN).glob('*.json')):
         manifest = json.loads(path.read_text())
         for layer in manifest['layers'].values():
             if not at(layer['path']).is_dir():
                 continue
+            # The packages' Python caches name times that pack() takes away: valid for a source of time 0.
+            bytecode.prepare([at(layer['path'])], top=at(layer['path']))
             layer['files'] = file_list(layer['path'])
             image = f'{layer["path"]}.raw'
             pack(layer['path'], image)

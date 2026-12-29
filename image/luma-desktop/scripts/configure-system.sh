@@ -32,6 +32,10 @@ install -D -m 0755 "$src/config/desktop/luma-selinux-homedirs" /usr/libexec/luma
 install -D -m 0644 "$src/config/desktop/luma-selinux-homedirs.service" \
   /usr/lib/systemd/system/luma-selinux-homedirs.service
 install -D -m 0644 "$src/config/desktop/luma-selinux-run.conf" /usr/lib/tmpfiles.d/luma-selinux-run.conf
+# An enrolled finger signs in: authselect's with-fingerprint, from the first finger on.
+install -D -m 0755 "$src/config/desktop/luma-fingerprint-sign-in" /usr/libexec/luma-fingerprint-sign-in
+install -D -m 0644 -t /usr/lib/systemd/system "$src/config/desktop/luma-fingerprint-sign-in.service" \
+  "$src/config/desktop/luma-fingerprint-sign-in.path"
 install -D -m 0644 "$src/config/desktop/gtk-3.0/settings.ini" /etc/gtk-3.0/settings.ini
 install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/settings.ini
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
@@ -129,6 +133,7 @@ systemctl enable luma-app-baseline.service
 usage=$(/usr/libexec/luma-app-baseline-bundles --help 2>&1 || true)
 grep -Fq 'prepare|fetch|cleanup' <<<"$usage" || fail "luma-app-baseline-bundles does not run: $usage"
 systemctl enable luma-selinux-homedirs.service
+systemctl enable luma-fingerprint-sign-in.service luma-fingerprint-sign-in.path
 
 # The Luma OS Release public key (the only key the luma remote trusts) and the
 # update-graph public key luma-update verifies the graph with.

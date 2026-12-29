@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 21:30:00 +0000
+Subject: [PATCH] Settings: the list of languages waits for its page
+
+gnome_get_all_locales() tries every locale the computer has. Settings called
+it on the main thread at each start, before the window, for two pickers on one
+page. It runs when the window has settled now, or when Region & Language is
+opened before that; an adapter can say so with wanted().
+
+The tables behind it are still filled on the main thread: GNOME's own panels
+read them there and they have no lock.
+---
+diff --git a/shell/cc-luma-live-region.c b/shell/cc-luma-live-region.c
+--- a/shell/cc-luma-live-region.c
++++ b/shell/cc-luma-live-region.c
+@@ -26,7 +26,8 @@
+   ActUserManager *manager;
+   GSettings *locale;
+   GDBusProxy *localed;
+-  gboolean formats, ready;
++  gboolean formats, ready, listing;
++  guint later;
+ } Region;
+ 
+ static void
+@@ -225,6 +226,42 @@
+   publish (r);
+ }
+ 
++/* Checking every locale the computer has takes longer than anything else at
++ * Settings' start, and only this page needs it: it waits until the window has
++ * settled, or until the page is opened. */
++#define LISTS_AFTER_MS 3000
++
++static void
++region_wanted (gpointer state)
++{
++  Region *r = state;
++  if (r->listing) return;
++  r->listing = TRUE;
++  g_clear_handle_id (&r->later, g_source_remove);
++  /* gnome-languages fills its tables on first use, unlocked: fill them here
++   * on the main thread before the worker reads them. */
++  {
++    g_auto (GStrv) warm = gnome_get_all_locales ();
++    if (warm && warm[0])
++      {
++        g_free (gnome_get_language_from_locale (warm[0], NULL));
++        g_free (gnome_get_country_from_locale (warm[0], NULL));
++      }
++  }
++  g_autofree char *region = r->locale ? g_settings_get_string (r->locale, "region") : NULL;
++  g_autoptr (GTask) task = g_task_new (NULL, r->cancel, lists_done, r);
++  g_task_set_task_data (task, g_steal_pointer (&region), g_free);
++  g_task_run_in_thread (task, lists_thread);
++}
++
++static gboolean
++region_later (gpointer data)
++{
++  ((Region *) data)->later = 0;
++  region_wanted (data);
++  return G_SOURCE_REMOVE;
++}
++
+ static gpointer
+ region_start (CcLumaFixture *model)
+ {
+@@ -244,20 +281,7 @@
+   if (loaded) user_ready (r);
+   g_dbus_proxy_new_for_bus (G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_NONE, NULL, "org.freedesktop.locale1",
+                             "/org/freedesktop/locale1", "org.freedesktop.locale1", r->cancel, localed_ready, r);
+-  /* gnome-languages fills its tables on first use, unlocked: fill them here
+-   * on the main thread before the worker reads them. */
+-  {
+-    g_auto (GStrv) warm = gnome_get_all_locales ();
+-    if (warm && warm[0])
+-      {
+-        g_free (gnome_get_language_from_locale (warm[0], NULL));
+-        g_free (gnome_get_country_from_locale (warm[0], NULL));
+-      }
+-  }
+-  g_autofree char *region = r->locale ? g_settings_get_string (r->locale, "region") : NULL;
+-  g_autoptr (GTask) task = g_task_new (NULL, r->cancel, lists_done, r);
+-  g_task_set_task_data (task, g_steal_pointer (&region), g_free);
+-  g_task_run_in_thread (task, lists_thread);
++  r->later = g_timeout_add_full (G_PRIORITY_LOW, LISTS_AFTER_MS, region_later, r, NULL);
+   return r;
+ }
+ 
+@@ -267,6 +291,7 @@
+   Region *r = state;
+   g_cancellable_cancel (r->cancel);
+   g_clear_object (&r->cancel);
++  g_clear_handle_id (&r->later, g_source_remove);
+   ActUser *me = act_user_manager_get_user_by_id (r->manager, getuid ());
+   if (me) g_signal_handlers_disconnect_by_data (me, r);
+   g_signal_handlers_disconnect_by_data (r->manager, r);
+@@ -317,4 +342,4 @@
+   return TRUE;
+ }
+ 
+-const CcLumaAdapter cc_luma_adapter_region = { ADAPTER, pages, region_start, region_write, region_stop };
++const CcLumaAdapter cc_luma_adapter_region = { ADAPTER, pages, region_start, region_write, region_stop, region_wanted };
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -301,6 +301,7 @@
+         if (g_str_equal (r->adapter->pages[j], page) ||
+             (g_str_has_prefix (page, "app:") && g_str_equal (r->adapter->pages[j], "app:")))
+           {
++            if (!r->ready && r->adapter->wanted) r->adapter->wanted (r->state);
+             if (!r->ready) return FALSE;
+             covered = TRUE;
+           }
+diff --git a/shell/cc-luma-live.h b/shell/cc-luma-live.h
+--- a/shell/cc-luma-live.h
++++ b/shell/cc-luma-live.h
+@@ -17,6 +17,9 @@
+    * adapter can write are declared with cc_luma_fixture_own_key. */
+   gboolean (*write) (gpointer state, const char *key, JsonNode *value, GError **error);
+   void (*stop) (gpointer state);
++  /* One of its pages is asked for and it is not ready yet (NULL: it is on its
++   * way since start). For work only its own pages need. */
++  void (*wanted) (gpointer state);
+ } CcLumaAdapter;
+ 
+ CcLumaFixture *cc_luma_live_model_new (GError **error);

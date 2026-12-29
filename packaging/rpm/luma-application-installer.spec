@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.129%{?dist}
+Release:        1.luma.130%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -173,9 +173,11 @@ ln -s ../luma-retired-apps.service %{buildroot}%{_userunitdir}/default.target.wa
 # autostart and user services from every Flatpak, at sign-in and whenever the
 # overrides change (luma_installer.flatpak_guard).
 install -D -m 0755 bin/luma-flatpak-guard %{buildroot}%{_libexecdir}/luma-flatpak-guard
+install -D -m 0755 bin/luma-flatpak-guard-signin %{buildroot}%{_libexecdir}/luma-flatpak-guard-signin
+install -D -m 0644 data/luma-flatpak-guard-signin.service %{buildroot}%{_userunitdir}/luma-flatpak-guard-signin.service
 install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/luma-flatpak-guard.service
 install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
-ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+ln -s ../luma-flatpak-guard-signin.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard-signin.service
 ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
 install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
 install -d %{buildroot}%{_userunitdir}/timers.target.wants
@@ -417,9 +419,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_libexecdir}/luma-app-permissions
 %{_libexecdir}/luma-refusal-watch
 %{_libexecdir}/luma-flatpak-guard
+%{_libexecdir}/luma-flatpak-guard-signin
+%{_userunitdir}/luma-flatpak-guard-signin.service
 %{_userunitdir}/luma-flatpak-guard.service
 %{_userunitdir}/luma-flatpak-guard.path
-%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+%{_userunitdir}/default.target.wants/luma-flatpak-guard-signin.service
 %{_userunitdir}/default.target.wants/luma-flatpak-guard.path
 %{_userunitdir}/luma-flatpak-guard.timer
 %{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
