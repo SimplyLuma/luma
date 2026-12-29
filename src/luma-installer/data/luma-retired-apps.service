@@ -6,6 +6,9 @@ StartLimitIntervalSec=0
 # Signed-in users only: root's and system users' managers have no user apps,
 # and user retirement refuses to run as root.
 ConditionUser=!@system
+# One line for each of retired_apps.RETIRED (test_retired_apps.py): without the
+# app's folder there is nothing to remove, and nothing to start Python for.
+ConditionPathIsDirectory=|%h/.local/share/flatpak/app/org.projectluma.Displays
 
 [Service]
 Type=exec
