@@ -60,10 +60,6 @@ cp %{SOURCE1} LICENSE.md
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_relay
 install -m 0644 luma_relay/*.py %{buildroot}%{python3_sitelib}/luma_relay/
-%{_userunitdir}/luma-windows-ready.service
-%{_userunitdir}/luma-windows-ready.path
-%{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path
-%{_prefix}/lib/systemd/user-generators/luma-windows-ready-downloads
 install -D -m 0755 bin/luma-relay %{buildroot}%{_bindir}/luma-relay
 install -D -m 0755 bin/luma-relay-installer %{buildroot}%{_bindir}/luma-relay-installer
 install -D -m 0755 bin/luma-relay-settings %{buildroot}%{_bindir}/luma-relay-settings
@@ -114,6 +110,10 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_bindir}/luma-relay-settings
 %{_bindir}/luma-relay-session
 %{python3_sitelib}/luma_relay/
+%{_userunitdir}/luma-windows-ready.service
+%{_userunitdir}/luma-windows-ready.path
+%{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path
+%{_prefix}/lib/systemd/user-generators/luma-windows-ready-downloads
 %{_datadir}/applications/org.projectluma.Relay.desktop
 %{_datadir}/applications/org.projectluma.RelayInstaller.desktop
 %{_datadir}/mime/packages/luma-relay.xml
