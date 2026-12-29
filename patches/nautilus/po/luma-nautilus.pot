@@ -1072,7 +1072,7 @@ msgstr ""
 
 #: src/nautilus-filer-devices.c
 #, c-format
-msgid "“%s” wasn’t saved there. The old version is still there."
+msgid "“%s” wasn’t saved there. What was there before hasn’t changed."
 msgstr ""
 
 #: src/nautilus-filer-devices.c
@@ -1114,4 +1114,16 @@ msgstr ""
 
 #: src/nautilus-filer-devices.c
 msgid "Can only be read"
+msgstr ""
+
+#: src/nautilus-file-operations.c
+msgid "There isn’t enough room. What was there before hasn’t changed."
+msgstr ""
+
+#: src/nautilus-file-operations.c
+msgid "The other device can’t be reached right now."
+msgstr ""
+
+#: src/nautilus-file-operations.c
+msgid "This place can only be read from here."
 msgstr ""
