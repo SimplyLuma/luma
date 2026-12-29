@@ -168,6 +168,8 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
             }
             Some(s) = said.recv() => match s {
                 view::Said::Sessions(d, v) => { if v.is_empty() { m.borrowed.remove(&d); } else { m.borrowed.insert(d, v); } }
+                // Asked by the other computer: nobody here waits for an answer.
+                view::Said::Failed(0, _) | view::Said::Unreachable(0) => {}
                 view::Said::Failed(r, p) => emit(&session, r, bus::reason(p)).await,
                 view::Said::Unreachable(r) => emit(&session, r, "unreachable").await,
             },
@@ -328,6 +330,24 @@ impl Main {
 
     fn whose(&self, id: &SessionId) -> Option<String> { self.borrowed.iter().find(|(_, v)| v.iter().any(|i| i.id == *id)).map(|(d, _)| d.clone()) }
 
+    /// "Show on": the other computer is asked to borrow the window. It comes and takes it over a connection of its own.
+    fn inviter(&self, request: u32, device: String, window: u64, bus: &zbus::Connection) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let (around, lent, bus) = (self.around.clone(), self.lent.clone(), bus.clone());
+        let to = self.offers.get(&device).map(place);
+        async move {
+            let me = around.me.borrow().clone();
+            let r = match &to { Some(to) => view::invite(&around.node, &me, to, window).await, None => Err(Problem::HostFailed) };
+            if let Err(p) = r { return emit(&bus, request, if p == Problem::HostFailed { "unreachable" } else { bus::reason(p) }).await; }
+            // What goes wrong over there nobody sees here.
+            for _ in 0..75 {
+                if lent.borrow().iter().any(|i| i.device == device && i.windows.contains(&window)) { return; }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            emit(&bus, request, "failed").await;
+        }
+    }
+    fn invite(&self, request: u32, device: String, window: u64, bus: &zbus::Connection) { tokio::spawn(self.inviter(request, device, window, bus)); }
+
     async fn ask(&mut self, a: bus::Ask, bus: &zbus::Connection) {
         use bus::Ask;
         match a {
@@ -335,13 +355,32 @@ impl Main {
             Ask::ShowOn { request, device, window } => {
                 let Some(o) = self.offers.get(&device).filter(|_| self.mutter) else { return emit(bus, request, "unreachable").await };
                 if !self.allowed { return emit(bus, request, "off").await; }
+                let peer = grants::Peer { key: o.key.0, lock: grants::Lock::Unsaid };
                 self.sent.push_back((request, device.clone(), window));
                 if self.sent.len() > 64 { self.sent.pop_front(); }
-                let (around, to, bus) = (self.around.clone(), place(o), bus.clone());
-                tokio::spawn(async move { let me = around.me.borrow().clone(); if let Err(p) = view::invite(&around.node, &me, &to, window).await { emit(&bus, request, if p == Problem::HostFailed { "unreachable" } else { bus::reason(p) }).await; } });
+                // It is this computer's password, and the person who knows it is here, not at the other one.
+                match self.grants.allowed(&peer, grants::For::Connect, boottime()) {
+                    grants::Decision::Allowed => self.invite(request, device, window, bus),
+                    grants::Decision::No(p) => emit(bus, request, bus::reason(p)).await,
+                }
             }
             Ask::GiveBack(id) => match self.whose(&id) { Some(d) => { let _ = self.remotes[&d].1.try_send(view::Do::GiveBack(id)); } None => { let _ = self.host.send(host::ToHost::Return { session: Some(id) }).await; } },
             Ask::PutAway(id) => if let Some(d) = self.whose(&id) { let _ = self.remotes[&d].1.try_send(view::Do::PutAway(id)); },
+            Ask::Password { request, password } if self.sent.iter().any(|s| s.0 == request) => {
+                let (_, device, window) = self.sent.iter().find(|s| s.0 == request).cloned().unwrap();
+                let Some(o) = self.offers.get(&device) else { return emit(bus, request, "unreachable").await };
+                let proof = match self.grants.begin_proof(&grants::Peer { key: o.key.0, lock: grants::Lock::Unsaid }, boottime()) { Ok(p) => p, Err(p) => return emit(bus, request, bus::reason(p)).await };
+                let (grants, name, bus, invite) = (self.grants.clone(), o.name.clone(), bus.clone(), self.inviter(request, device, window, bus));
+                tokio::spawn(async move {
+                    let p = match auth::check(proof.device(), &name, password.reveal()).await {
+                        auth::Answer::Right => match grants.finish_proof(proof, boottime()) { Ok(()) => return invite.await, Err(p) => p },
+                        auth::Answer::Wrong => Problem::WrongPassword,
+                        auth::Answer::LockedOut => Problem::LockedOut,
+                        auth::Answer::Broken => Problem::HostFailed,
+                    };
+                    emit(&bus, request, bus::reason(p)).await;
+                });
+            }
             Ask::Password { request, password } => {
                 let to = self.requests.iter().find(|r| r.0 == request).and_then(|r| self.remotes.get(&r.1));
                 match to { Some(r) => { let _ = r.1.try_send(view::Do::Password { request, password }); } None => emit(bus, request, "not-found").await }

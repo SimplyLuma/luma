@@ -606,7 +606,11 @@ impl Remote {
     async fn picture(&mut self, head: wire::PixelStream, data: Vec<u8>) {
         match self.surfaces.get(&head.surface).and_then(|id| self.views.get(id)) {
             Some(v) => { v.picture(&head, &data).await; }
-            None => { if self.early.len() >= wire::MAX_STREAMS { self.early.remove(0); } self.early.push((head, data)); }
+            None => {
+                // Of a window that isn't known yet: a moment's worth, not all that somebody sends.
+                self.early.push((head, data));
+                while self.early.len() > wire::MAX_STREAMS || self.early.iter().map(|e| e.1.len()).sum::<usize>() > wire::MAX_PIXELS as usize { self.early.remove(0); }
+            }
         }
     }
 
