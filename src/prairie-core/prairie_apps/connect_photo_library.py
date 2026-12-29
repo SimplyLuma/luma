@@ -65,7 +65,7 @@ import sqlite3
 import time
 from urllib.parse import quote, unquote, urlparse
 
-from .connect_guard import file_identity, mass_drop
+from .connect_guard import file_identity, mass_drop, same_file
 
 ZONE = "photos-library"
 FIELDS = ("f", "c", "pl", "e")
@@ -1052,12 +1052,12 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, answer: str, s
         record = {**record, "catalog": "another account's", "known": {}, "tried": []}
     kept = json.dumps(record, sort_keys=True)
     catalog_identity = file_identity(catalog_path(environment))
-    same_catalog = bool(record.get("catalog")) and catalog_identity == record.get("catalog")
+    same_catalog = bool(record.get("catalog")) and same_file(record.get("catalog"), catalog_identity)
     library = Library(environment, root, photos.get("cache", {}), record.get("known", {}), same_catalog, record.get("told", []))
     out = {"applied": 0, "sent": 0, "catalogued": 0, "conflicts": 0, "failed": [], "note": ""}
     base_photos: dict[str, dict] = record.get("photos", {})
     base_albums: dict[str, dict] = record.get("albums", {})
-    if record.get("catalog") and catalog_identity != record.get("catalog"):
+    if record.get("catalog") and not same_file(record.get("catalog"), catalog_identity):
         # A new catalog agrees nothing (its albums and states are not deletions): it takes the account's.
         base_photos = {sha: {key: value for key, value in st.items() if key in ("t", "x")}
                        for sha, st in base_photos.items()}

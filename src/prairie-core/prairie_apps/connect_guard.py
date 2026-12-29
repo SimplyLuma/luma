@@ -49,12 +49,21 @@ def recreated(before: set[str], now: set[str], minimum: int = 2) -> bool:
 
 # ── Store identity ──────────────────────────────────────────────────────────
 
-def file_identity(path: Path) -> list[int] | None:
+def file_identity(path: Path) -> list | None:
+    """The file system's own id and the inode. Not st_dev: btrfs hands that number out anew at every start of the
+    computer, and each restart looked like another library."""
     try:
-        stat = Path(path).stat()
+        return [os.statvfs(path).f_fsid, Path(path).stat().st_ino, "fs"]
     except OSError:
         return None
-    return [stat.st_dev, stat.st_ino]
+
+
+def same_file(recorded, current) -> bool:
+    """Whether two file_identity answers name one file. One kept by an earlier version (st_dev, inode) is compared by its inode."""
+    if not recorded or not current:
+        return recorded == current
+    recorded, current = list(recorded), list(current)
+    return recorded == current if len(recorded) == len(current) else recorded[1:2] == current[1:2]
 
 
 def _read_only(path: Path) -> sqlite3.Connection:
@@ -91,7 +100,7 @@ def same_store(recorded: dict | None, current: dict) -> bool:
     if recorded.get("id") and current.get("id"):
         return recorded["id"] == current["id"]
     if recorded.get("file") and current.get("file"):
-        return list(recorded["file"]) == list(current["file"])
+        return same_file(recorded["file"], current["file"])
     return True
 
 

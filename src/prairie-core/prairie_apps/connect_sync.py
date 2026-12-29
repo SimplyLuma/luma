@@ -652,7 +652,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     scope = f"{address}|{identity.device_id}"
     notes_store = notes_path or notes_store_path(environment)
     waiting = float(state.get(f"{scope}|backoff-until", 0) or 0) - time.time()
-    if waiting > 0 and not dry_run and not force:
+    if 0 < waiting < 7200 and not dry_run and not force:         # longer than a Hub asks for: this clock was wrong then
         # The hub asked for quiet (429 or 503 with Retry-After). Nothing is
         # sent until then; the edits wait on disk and go in the next sync.
         raise ConnectError(f"The hub asked this device to wait; syncing again in {int(waiting) + 1}s.")

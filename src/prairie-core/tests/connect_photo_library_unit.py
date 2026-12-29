@@ -138,6 +138,29 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         self.b.sync()
         self.assertEqual(self.a.zone.names().get(f"a:{album.id}"), None, "the album's record is a tombstone")
 
+    def test_a_restart_isnt_a_new_library(self):
+        """btrfs numbers its devices anew at every start; what was changed before it still counts, also with what an
+        earlier version kept."""
+        from prairie_apps.connect_guard import file_identity, same_file
+        now = file_identity(self.a.catalog.database)
+        self.assertTrue(same_file([64, now[1]], now))
+        self.assertFalse(same_file([64, now[1] + 1], now))
+        self.assertFalse(same_file([now[0] + 1, now[1], "fs"], now))
+        self.both()
+        self.a.catalog.set_favorite(self.a.asset(2), True)
+        self.both()
+        real = os.stat
+
+        def stat(path, *more, **how):
+            found = list(real(path, *more, **how))
+            found[2] += 7
+            return os.stat_result(found)
+        self.b.catalog.set_favorite(self.b.asset(2), False)
+        with mock.patch.object(os, "stat", stat):
+            self.assertNotIn("new Photos catalog", str(self.b.sync()))
+        self.a.sync()
+        self.assertFalse(self.a.record(2).favorite)
+
     def test_deletes_go_to_the_trash_restore_and_empty(self):
         self.both()
         self.a.catalog.trash_copy(self.a.copy_of(2), Path(self.a.env["XDG_DATA_HOME"]))
