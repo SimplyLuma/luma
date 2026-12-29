@@ -23,5 +23,5 @@ CODES = {
     "start-failed": "the program ended at once with an error",
     "installer-stopped": "the installer ended with an error, or the person closed it",
     "installer-nothing": "the installer finished and left no program to open",
-    "dotnet-offline": "the program needs .NET, which is not here yet, and there is no connection",
+    "dotnet-missing": "the program needs .NET, and Wine Mono is not on this computer",
 }

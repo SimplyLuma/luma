@@ -1,13 +1,14 @@
 """What a Windows file is and what a double click does with it. Nothing is run."""
 import os
 import struct
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, commands, engine, fonts, icons, identify, msi, open as opening, package, prefix, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, inside, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -200,11 +201,23 @@ class Reach(Files):
 
     def shared(self, manifest):
         """What the sandbox really shows of the computer, besides the system."""
+        held = []
         arguments, _environment = sandbox.sandbox_command(
-            self.folder / "capsule", ["x"], grants=manifest["grants"])
-        return arguments, [Path(arguments[at + 1]) for at, word in enumerate(arguments)
-                           if word == "--bind" and arguments[at + 1] == arguments[at + 2]
-                           and arguments[at + 1].startswith(str(self.home.parent.parent))]
+            self.folder / "capsule", ["x"], grants=manifest["grants"], held=held)
+        places = [self.really(int(arguments[at + 1])) for at, word in enumerate(arguments) if word == "--bind-fd"]
+        self.assertEqual([str(path) for path in places],
+                         [arguments[at + 2] for at, word in enumerate(arguments) if word == "--bind-fd"])
+        for descriptor in held:
+            os.close(descriptor)
+        return arguments, places
+
+    @staticmethod
+    def really(descriptor):
+        """Where an open folder is."""
+        if sys.platform == "linux":
+            return Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        import fcntl
+        return Path(fcntl.fcntl(descriptor, 50, bytes(1024)).split(b"\0", 1)[0].decode())  # F_GETPATH
 
     def safe(self, manifest):
         arguments, folders = self.shared(manifest)
@@ -303,9 +316,9 @@ class Commands(Files):
         found = commands.read_commands(path)
         self.assertEqual((found.name, found.console, found.suggested_action), ("start here.BAT", True, "open"))
         self.assertTrue(session._console_script(self.folder, str(path), found.name))
-        self.assertIn(b'@call "Z:', (self.folder / "run/console.cmd").read_bytes())
+        self.assertIn(b'@call "Z:', (self.folder / "console.cmd").read_bytes())
         session._console_script(self.folder, "/relay/payload/tool.exe", "tool")
-        self.assertNotIn(b"call", (self.folder / "run/console.cmd").read_bytes())
+        self.assertNotIn(b"call", (self.folder / "console.cmd").read_bytes())
         other = self.folder / "a.txt"; other.write_text("x")
         self.assertRaises(RelayError, commands.read_commands, other)
 
@@ -437,12 +450,14 @@ class Installed(Files):
             self.found()
 
     def test_a_second_start_goes_to_the_first(self):
-        lock = session._claim(self.folder)
-        reader = os.open(self.folder / "run/again", os.O_RDONLY | os.O_NONBLOCK)
-        self.assertIsNone(session._claim(self.folder))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.folder)}))
+        name = "tool-123456789abc"
+        lock = session._claim(name)
+        reader = os.open(registry.state_root(name) / "run/again", os.O_RDONLY | os.O_NONBLOCK)
+        self.assertIsNone(session._claim(name))
         self.assertEqual(os.read(reader, 9), b"\n")
         os.close(reader); lock.close()
-        session._claim(self.folder).close()
+        session._claim(name).close()
 
 
 class Fonts(Files):
@@ -503,8 +518,9 @@ class Base(Files):
         (own / "a.dll").write_bytes(builtin + b"old"); (own / "msvcp140.dll").write_bytes(b"brought along")
         with mock.patch.object(base, "wine_runtime_root", return_value=self.folder / "wine"), \
                 mock.patch.object(base, "WINE_DATA", self.folder / "none"):
-            base._link_unchanged(own, "system32", builtin=True)
-            base._link_all(own, "system32")
+            with inside.enter(self.folder, "system32") as folder:
+                base._link_unchanged(folder, "system32", builtin=True)
+                base._link_all(folder, "system32")
         self.assertEqual(os.readlink(own / "a.dll"), str(tree / "a.dll"))
         self.assertEqual((own / "msvcp140.dll").read_bytes(), b"brought along")
 

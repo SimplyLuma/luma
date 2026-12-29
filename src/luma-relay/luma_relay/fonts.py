@@ -20,6 +20,7 @@ import struct
 import tempfile
 from pathlib import Path
 
+from . import inside
 from .config import relay_root
 
 WINE_FONTS = Path("/usr/share/wine/fonts")
@@ -84,14 +85,12 @@ def renamed(font: bytes, old: str, new: str) -> bytes:
 
 def link_faces(prefix: Path) -> None:
     """The four faces are in the program's own font folder, as links."""
-    folder = prefix / "drive_c/windows/Fonts"
     if not FACES.is_dir():
         return
-    folder.mkdir(parents=True, exist_ok=True)
-    for face in FACES.glob("*.ttf"):
-        if not (folder / face.name).is_symlink():
-            (folder / face.name).unlink(missing_ok=True)
-            (folder / face.name).symlink_to(face)
+    with inside.enter(prefix, "drive_c/windows/Fonts", make=True) as folder:
+        for face in FACES.glob("*.ttf"):
+            if folder.link_target(face.name) != str(face):
+                folder.link(face.name, face)
 
 
 #: Where to look for a letter or sign that a typeface doesn't have, in this order.

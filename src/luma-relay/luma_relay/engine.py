@@ -1,36 +1,38 @@
 from __future__ import annotations
 
+import contextlib
 import errno
-import fcntl
 import hashlib
 import os
 import platform
 import re
+import select
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import base, fex, icons, identify, known
+from . import base, fex, icons, identify, inside, known
 from .look import set_up
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
     applications_directory,
     capsule_root,
+    forget,
     list_manifests,
+    lock as lock_program,
     read_manifest,
+    state_root,
     windows_apps_root,
     write_manifest,
 )
 from .sandbox import sandbox_command
 from .prefix import link_drives
-from .shortcuts import start_menu_programs
+from .shortcuts import people, start_menu_programs
 from .wine_integration import (
     WINE_RUNTIME_ROOTS,
     native_notification_files_available,
@@ -80,7 +82,8 @@ def program_place(manifest: dict[str, Any]) -> str:
 
 
 def _desktop_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("\n", " ").replace(";", "\\;")
+    """One value, on one line: a line of its own would be another setting."""
+    return "".join(character for character in value if inside.one_line(character)).replace("\\", "\\\\")
 
 
 class WineEngine:
@@ -133,7 +136,10 @@ class WineEngine:
         kept = windows_apps_root().parent / "retained" / app_id
         if not root.exists() and kept.is_dir() and not kept.is_symlink():
             kept.rename(root)  # removed earlier with "Keep settings and data"
-        for name in ("prefix", "payload", "cache", "run", "logs"):
+            with inside.enter(root) as folder:
+                folder.remove("manifest.json")  # from before the record had a place of its own
+        inside.check(root)
+        for name in inside.WRITABLE:
             (root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         return root
 
@@ -144,13 +150,12 @@ class WineEngine:
         *,
         source: Path | None = None,
         network: bool = True,
-        grants: list[dict[str, Any]] | None = None,
         wait: bool,
     ) -> subprocess.CompletedProcess[str] | subprocess.Popen[str]:
         if not self.available:
             raise RelayError("Windows programs can't run on this computer yet.", "runtime-missing")
         argv, environment = sandbox_command(
-            root, command, source=source, network=network, grants=grants
+            root, command, source=source, network=network
         )
         if wait:
             return subprocess.run(
@@ -168,16 +173,6 @@ class WineEngine:
             close_fds=True,
         )
 
-    def _refresh(self, root: Path) -> None:
-        """Follow the installed Wine, unless a program is running here: then it is the next start's work."""
-        with (root / "run/lock").open("w") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
-            base.refresh(root)
-            base.update(root)
-
     def _supported(self, package: WindowsPackage) -> None:
         host = platform.machine().lower()
         supported, explanation = host_supports(package, host, fex_available=fex.available())
@@ -189,14 +184,20 @@ class WineEngine:
 
     def prepare_all(self) -> None:
         """Ahead of time: what the first program needs, and after an update of Wine every environment."""
+        programs = list_manifests()
+        for manifest in programs:
+            self._write_launcher(manifest)  # as this version writes it
         if base.ensure() is None:
             return
-        for manifest in list_manifests():
+        for manifest in programs:
             root = capsule_root(str(manifest["app_id"]))
             if manifest.get("engine") == "wine" and base.outdated(root):
-                (root / "run").mkdir(mode=0o700, exist_ok=True)
                 try:
-                    self._refresh(root)
+                    with lock_program(str(manifest["app_id"])) or contextlib.nullcontext() as held:
+                        if held:
+                            inside.check(root)
+                            base.refresh(root)
+                            base.update(root)
                 except (OSError, RelayError, subprocess.SubprocessError) as error:
                     print(f"luma-relay: {manifest['app_id']}: {error}", file=sys.stderr)
 
@@ -205,109 +206,100 @@ class WineEngine:
         root = windows_apps_root() / _app_id(package)
         return base.takes_longer(root)
 
-    def _run_installer(self, root: Path, command: list[str], source: Path, network: bool) -> int:
+    def _run_installer(self, app_id: str, command: list[str], source: Path, network: bool) -> int:
         """Run an installer; its answer once it is done and what it wrote is on disk.
 
         Some start the program at their end, or leave a helper behind. That
         goes on by itself; it holds the environment like any open program.
         """
-        ended = root / "run/installer-ended"
-        ended.unlink(missing_ok=True)
-        argv, environment = sandbox_command(
-            root, ["/bin/sh", "-c", '"$@"; echo $? >/relay/run/ended.new; mv /relay/run/ended.new '
-                   "/relay/run/installer-ended; exec /usr/bin/wineserver -w", "installer", *command],
-            source=source, network=network)
-        argv.remove("--die-with-parent")
-        with (root / "run/lock").open("w") as lock, (root / "logs/last-install.log").open("w") as log:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                       start_new_session=True, pass_fds=(lock.fileno(),))
-        while process.poll() is None and not ended.exists():
-            time.sleep(0.2)
+        lock = lock_program(app_id, wait=True)
+        reader, writer = os.pipe()
+        try:
+            argv, environment = sandbox_command(
+                capsule_root(app_id), [
+                    "/bin/sh", "-c", f'"$@" {writer}>&-; echo $? >&{writer}; exec {writer}>&-; exec /usr/bin/wineserver -w',
+                    "installer", *command], source=source, network=network)
+            argv.remove("--die-with-parent")
+            # This shell stays outside and holds the lock for as long as the sandbox is there.
+            argv = ["/bin/sh", "-c", f'"$@" {lock.fileno()}>&-; exit $?', "installer", *argv]
+            with (state_root(app_id) / "last-install.log").open("w") as log:
+                process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                           start_new_session=True, pass_fds=(lock.fileno(), writer))
+            os.close(writer)
+            writer = -1
+            while process.poll() is None and not select.select([reader], [], [], 0.2)[0]:
+                pass
+            answer = os.read(reader, 16) if select.select([reader], [], [], 0)[0] else b""
+        finally:
+            lock.close()
+            os.close(reader)
+            if writer >= 0:
+                os.close(writer)
         try:
             process.wait(timeout=REGISTRY_SECONDS)  # Wine writes its registry when it ends, or in that time
         except subprocess.TimeoutExpired:
             pass
         try:
-            return int(ended.read_text(encoding="ascii"))
-        except (OSError, ValueError):
+            return int(answer)
+        except ValueError:
             return process.returncode or 1
 
-    def prepare(self, root: Path, *, held: bool = False) -> None:
+    def prepare(self, app_id: str, *, held: bool = False) -> None:
         """Make the environment of one program, or bring it up to date with this Wine.
 
-        ``held``: the caller has the environment's lock.
+        ``held``: the caller has the environment's lock. While a program runs
+        in it, this is the next start's work.
         """
+        lock = None if held else lock_program(app_id)
+        if lock is None and not held:
+            return
         try:
-            self._prepare(root, held)
+            self._fill(capsule_root(app_id))
         except OSError as error:
             if error.errno == errno.ENOSPC:
                 raise RelayError("There is not enough free space for this program.", "no-space") from error
             raise RelayError("This program's own space could not be prepared.", "prepare-failed") from error
+        finally:
+            if lock is not None:
+                lock.close()
 
-    def _prepare(self, root: Path, held: bool) -> None:
-        marker = root / "prefix" / ".luma-initialized"
-        if not marker.exists() and base.create(root):
-            marker.write_text("schema=1\n", encoding="utf-8")
-            marker.chmod(0o600)
-        if marker.exists():
-            if held:
-                base.refresh(root)
-                base.update(root)
-            else:
-                self._refresh(root)
-            sync_relay_bridge(root)
-            return
-        result = self._run(
-            root, ["/usr/bin/wineboot", "--init"], network=False, wait=True
-        )
-        assert isinstance(result, subprocess.CompletedProcess)
-        if result.returncode != 0:
-            raise RelayError("This program's own space could not be prepared.", "prepare-failed")
-        marker.write_text("schema=1\n", encoding="utf-8")
-        marker.chmod(0o600)
+    def _fill(self, root: Path) -> None:
+        inside.check(root)
+        made = inside.is_file(root, "prefix/.luma-initialized")
+        if made:
+            base.refresh(root)
+            base.update(root)
+        elif not base.create(root):
+            result = self._run(
+                root, ["/usr/bin/wineboot", "--init"], network=False, wait=True
+            )
+            assert isinstance(result, subprocess.CompletedProcess)
+            if result.returncode != 0:
+                raise RelayError("This program's own space could not be prepared.", "prepare-failed")
+        if not made:
+            inside.write(root, "prefix/.luma-initialized", b"schema=1\n")
         sync_relay_bridge(root)
 
     def _stage(self, package: WindowsPackage, root: Path) -> Path:
-        source = Path(package.path)
-        destination = root / "payload" / package.filename
+        temporary = f".{hashlib.sha256(package.filename.encode()).hexdigest()[:16]}.partial"
         digest = hashlib.sha256()
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            input_fd = os.open(source, flags)
+            with inside.plain(Path(package.path)) as source, inside.enter(root, "payload") as payload:
+                try:
+                    with payload.create(temporary) as output:
+                        while block := source.read(1024 * 1024):
+                            digest.update(block)
+                            output.write(block)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    if digest.hexdigest() != package.sha256:
+                        raise RelayError("This file changed while it was being opened.", "file-changed")
+                    payload.rename(temporary, package.filename)
+                finally:
+                    payload.remove(temporary)
         except OSError as error:
             raise RelayError("This file changed while it was being opened.", "file-changed") from error
-        try:
-            temporary_fd, temporary_name = tempfile.mkstemp(
-                prefix=f".{destination.name}.", suffix=".partial", dir=destination.parent
-            )
-            temporary = Path(temporary_name)
-            os.fchmod(temporary_fd, 0o600)
-            with os.fdopen(temporary_fd, "wb") as output:
-                while True:
-                    block = os.read(input_fd, 1024 * 1024)
-                    if not block:
-                        break
-                    digest.update(block)
-                    output.write(block)
-                output.flush()
-                os.fsync(output.fileno())
-        except Exception:
-            if "temporary" in locals():
-                temporary.unlink(missing_ok=True)
-            raise
-        finally:
-            os.close(input_fd)
-        if digest.hexdigest() != package.sha256:
-            temporary.unlink(missing_ok=True)
-            raise RelayError("This file changed while it was being opened.", "file-changed")
-        os.replace(temporary, destination)
-        return destination
-
-    @staticmethod
-    def _windows_path(root: Path, executable: Path) -> str:
-        relative = executable.relative_to(root / "prefix" / "drive_c")
-        return "C:\\" + "\\".join(relative.parts)
+        return root / "payload" / package.filename
 
     def _find_program(self, root: Path, package: WindowsPackage) -> dict[str, str]:
         """What the installer put in: from the Start menu it filled, else from its program folder."""
@@ -322,15 +314,13 @@ class WineEngine:
                     _slug(item["executable"].rsplit("\\", 1)[-1].rsplit(".", 1)[0]).split("-"))
                 return len(words & wanted), -menu.index(item)
             return max(menu, key=rank)
-        candidates: list[tuple[int, Path]] = []
-        drive = root / "prefix" / "drive_c"
-        for folder in (drive / "Program Files", drive / "Program Files (x86)",
-                       *sorted(drive.glob("users/*/AppData/Local/Programs"))):
-            if not folder.is_dir():
-                continue
-            for executable in folder.rglob("*.exe"):
-                relative = executable.relative_to(folder)
-                lower = executable.name.lower()
+        candidates: list[tuple[int, int, str, str]] = []
+        prefix = root / "prefix"
+        for folder in ("Program Files", "Program Files (x86)",
+                       *(f"users/{name}/AppData/Local/Programs" for name in people(prefix))):
+            for place in inside.files(prefix, f"drive_c/{folder}", ".exe"):
+                relative = place.relative_to(f"drive_c/{folder}")
+                lower = place.name.lower()
                 # Wine's own programs, in every environment.
                 if relative.parts[0].lower() in WINE_FOLDERS:
                     continue
@@ -338,18 +328,22 @@ class WineEngine:
                     word in lower for word in ("unins", "uninstall", "updater", "crash")
                 ):
                     continue
-                words = set(_slug(executable.stem).split("-"))
+                try:
+                    found = identify.look(inside.File(prefix, place))
+                except OSError:
+                    continue
+                words = set(_slug(place.stem).split("-"))
                 score = 20 * len(words & wanted) - len(relative.parts)
                 if lower.endswith("launcher.exe"):
                     score += 3
-                if identify.look(executable).console:
+                if found.console:
                     score -= 100  # for the command line; the one with a window is meant
-                candidates.append((score, executable))
+                candidates.append((score, -len(str(place)), "C:\\" + "\\".join(place.parts[1:]),
+                                   found.name or _display_name(place.name)))
         if not candidates:
             raise RelayError("The installer finished, but it left no program to open.", "installer-nothing")
-        executable = max(candidates, key=lambda item: (item[0], -len(str(item[1]))))[1]
-        return {"name": identify.look(executable).name or _display_name(executable.name),
-                "executable": self._windows_path(root, executable)}
+        _score, _length, executable, name = max(candidates, key=lambda item: item[:2])
+        return {"name": name, "executable": executable}
 
     def _write_launcher(self, manifest: dict[str, Any]) -> Path:
         app_id = manifest["app_id"]
@@ -363,10 +357,10 @@ class WineEngine:
                 f"Name={_desktop_escape(manifest['name'])}",
                 "Comment=Windows program",
                 f"Exec=/usr/bin/luma-relay launch {app_id}",
-                f"Icon={manifest.get('icon', 'application-x-executable')}",
+                f"Icon={_desktop_escape(manifest.get('icon', 'application-x-executable'))}",
                 "Terminal=false",
                 "StartupNotify=true",
-                f"StartupWMClass={icons.window_class(manifest['executable'])}",
+                f"StartupWMClass={_desktop_escape(icons.window_class(manifest['executable']))}",
                 *(() if manifest.get("kept", True) else ("NoDisplay=true",)),
                 "Categories=Utility;",
                 f"X-Luma-Relay-AppID={app_id}",
@@ -374,6 +368,8 @@ class WineEngine:
                 "",
             )
         )
+        if path.is_file() and path.read_text(encoding="utf-8", errors="replace") == content:
+            return path
         temporary = path.with_name(f".{path.name}.partial")
         temporary.write_text(content, encoding="utf-8")
         temporary.chmod(0o644)
@@ -392,7 +388,7 @@ class WineEngine:
         root = self._prepare_capsule(app_id)
         staged = self._stage(package, root)
         network = self.config.network_default
-        self.prepare(root)
+        self.prepare(app_id)
         grants = base.person_grants()
         if package.suggested_action == "open":
             program = self._find_program(root, package)
@@ -407,17 +403,18 @@ class WineEngine:
                 program = None
                 if quiet:
                     try:
-                        if self._run_installer(root, [*command, *quiet], staged, network) in INSTALLED:
+                        if self._run_installer(app_id, [*command, *quiet], staged, network) in INSTALLED:
                             program = self._find_program(root, package)
                     except RelayError:
                         pass  # its own window says more than we could
                 if program is None:
-                    if self._run_installer(root, command, staged, network) not in INSTALLED:
+                    if self._run_installer(app_id, command, staged, network) not in INSTALLED:
                         raise RelayError("The installer stopped before it was finished.", "installer-stopped")
                     program = self._find_program(root, package)
             finally:
                 base.close_after_installer(root)
-            staged.unlink(missing_ok=True)  # the installer itself is not needed again
+            with inside.enter(root, "payload") as payload:
+                payload.remove(package.filename)  # the installer itself is not needed again
         executable = program["executable"]
         self._sync_grant_drives(app_id, grants)
         manifest = {
@@ -462,7 +459,7 @@ class WineEngine:
         if manifest.get("kept") and str(manifest.get("executable", "")).startswith("/relay/"):
             return manifest, self.launch(app_id)
         root = self._prepare_capsule(app_id)
-        self.prepare(root)
+        self.prepare(app_id)
         if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
             if base.may_share_program_folder(path.parent):
                 grants, executable = base.person_grants(path.parent), str(path.parent.resolve() / path.name)
@@ -505,7 +502,11 @@ class WineEngine:
                 raise RelayError(f"{source.name} is no longer where it was.")
             # A program that lies among its own files keeps using them there.
             if base.stands_alone(source):
-                shutil.copy2(source, capsule_root(app_id) / "payload" / source.name)
+                try:
+                    with inside.plain(source) as content, inside.enter(capsule_root(app_id), "payload") as payload:
+                        payload.write(source.name, content)
+                except OSError as error:
+                    raise RelayError(f"{source.name} is no longer where it was.") from error
                 manifest["executable"] = f"/relay/payload/{source.name}"
                 manifest["grants"] = base.person_grants()
                 self._sync_grant_drives(app_id, manifest["grants"])
@@ -574,7 +575,10 @@ class WineEngine:
 
     @staticmethod
     def _sync_grant_drives(app_id: str, grants: list[dict[str, Any]]) -> None:
-        link_drives(capsule_root(app_id) / "prefix", grants)
+        try:
+            link_drives(capsule_root(app_id) / "prefix", grants)
+        except OSError as error:
+            raise RelayError("This program's own space can't be used. Close the program and try again.") from error
 
     def install_component(self, app_id: str, component: str) -> None:
         if component not in COMPONENTS:
@@ -583,16 +587,17 @@ class WineEngine:
         if not winetricks:
             raise RelayError("Relay's optional Windows component service is not installed.")
         manifest = read_manifest(app_id)
-        root = capsule_root(app_id)
-        cache = shared_cache_root()
-        command, environment = sandbox_command(
-            root,
-            ["/usr/bin/winetricks", "-q", component],
-            network=True,
-            grants=[{"path": str(cache), "mode": "read-write"}],
-        )
-        environment["WINETRICKS_CACHE"] = "/shared/1"
-        result = subprocess.run(command, env=environment, check=False)
+        lock = lock_program(app_id)
+        if lock is None:
+            raise RelayError("Close the program first, then try again.")
+        with lock:
+            command, environment = sandbox_command(
+                capsule_root(app_id), ["/usr/bin/winetricks", "-q", component], network=True)
+            # Checked by winetricks each time it is used, so the programs can have it together.
+            at = command.index("--chdir")
+            command[at:at] = ["--bind", str(shared_cache_root()), "/components"]
+            environment["WINETRICKS_CACHE"] = "/components"
+            result = subprocess.run(command, env=environment, check=False)
         if result.returncode != 0:
             raise RelayError(f"{COMPONENTS[component]} could not be installed.")
         components = list(manifest.get("components", []))
@@ -618,7 +623,6 @@ class WineEngine:
                 root,
                 ["/usr/bin/wineserver", "-k"],
                 network=False,
-                grants=list(manifest.get("grants", [])),
                 wait=True,
             )
             assert isinstance(result, subprocess.CompletedProcess)
@@ -635,4 +639,5 @@ class WineEngine:
             shutil.rmtree(root)
         launcher.unlink(missing_ok=True)
         icons.remove(app_id)
+        forget(app_id)
         return str(manifest.get("name", "Windows Application"))
