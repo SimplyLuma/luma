@@ -23,7 +23,7 @@ Wine for ARM computers. Fedora builds none for aarch64 (rhbz#2339001).
 Wine's libraries into links. luma-relay copies that environment for each program.
 
 `luma-wine-mono` is the Wine project's own release of Wine Mono (.NET Framework),
-unpacked, 226 MB. `luma-start-arm64.exe` starts a program as an ordinary user;
+unpacked, 191 MB. `luma-start-arm64.exe` starts a program as an ordinary user;
 luma-relay has its source.
 
 Left out: Gecko (web parts), fetched when a program needs it; scanners, cameras
