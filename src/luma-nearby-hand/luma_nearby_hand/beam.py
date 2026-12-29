@@ -26,6 +26,7 @@ class Beam:
         self.now = ""        # its reach; "" while it isn't running
         self.running = False
         self.telling = False
+        self.heard = False   # its own word since we began telling it
         self.failed = 0
         conn.signal_subscribe(NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged", PATH, INTERFACE,
                               Gio.DBusSignalFlags.NONE, self._props)
@@ -61,6 +62,7 @@ class Beam:
     def _props(self, _conn, _sender, _path, _iface, _signal, params):
         reach = params.unpack()[1].get("Reach")
         if isinstance(reach, str):
+            self.heard = True
             self._is(reach)
 
     def _is(self, reach: str):
@@ -73,7 +75,7 @@ class Beam:
         if self.now == self.wanted:
             self._done(self.wanted, 0, "")
             return False
-        self.telling = True
+        self.telling, self.heard = True, False
         threading.Thread(target=self._run, args=(self.wanted,), daemon=True).start()
         return False
 
@@ -94,7 +96,8 @@ class Beam:
             self.log(f"Beam couldn't be set to {reach}: {said}")
             GLib.timeout_add_seconds(wait, self._tell)
         elif reach == self.wanted:
-            self.now, self.wanted, self.failed = reach, "", 0
+            # Somebody may have changed it since, before the command's end got here.
+            self.now, self.wanted, self.failed = self.now if self.heard else reach, "", 0
             self.keep("")
         else:
             self._tell()  # chosen anew meanwhile
