@@ -68,6 +68,9 @@ fn doors(p: &Paths) -> (Stream, Stream) {
     (wayland, bus)
 }
 
+/// Exit status 69, which luma-borrowd.service knows.
+const NO_COMPOSITOR: &str = "no compositor";
+
 fn main() {
     let paths = paths();
     let doors = doors(&paths);
@@ -79,7 +82,7 @@ fn main() {
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn,quinn=warn,tracing=warn")).format_timestamp(None).init();
     let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, doors));
-    if let Err(e) = r { log::error!("{e}"); std::process::exit(1); }
+    if let Err(e) = r { log::error!("{e}"); std::process::exit(if e.starts_with(NO_COMPOSITOR) { 69 } else { 1 }); }
 }
 
 struct Main {
@@ -113,7 +116,7 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let (table, lent) = watch::channel(vec![]);
     let compositor = match stream { Ok(s) => host::Mutter::new(s, table)?, 
         // Not there yet: only a new start has the group to try again, and systemd makes one.
-        Err(e) => return Err(format!("Wayland: {e}")) };
+        Err(e) => return Err(format!("{NO_COMPOSITOR}: {e}")) };
     let (to_host, host_rx) = mpsc::channel(1024);
     let has_mutter = compositor.is_some();
     if !has_mutter { log::warn!("this compositor doesn't lend windows; borrowing works"); }
@@ -366,6 +369,11 @@ impl Main {
             }
             Ask::GiveBack(id) => match self.whose(&id) { Some(d) => { let _ = self.remotes[&d].1.try_send(view::Do::GiveBack(id)); } None => { let _ = self.host.send(host::ToHost::Return { session: Some(id) }).await; } },
             Ask::PutAway(id) => if let Some(d) = self.whose(&id) { let _ = self.remotes[&d].1.try_send(view::Do::PutAway(id)); },
+            // Nobody waits for it any more, and nobody hears of it again.
+            Ask::Cancel(request) => {
+                self.sent.retain(|s| s.0 != request);
+                if let Some(r) = self.requests.iter().find(|r| r.0 == request).and_then(|r| self.remotes.get(&r.1)) { let _ = r.1.try_send(view::Do::Cancel(request)); }
+            }
             Ask::Password { request, password } if self.sent.iter().any(|s| s.0 == request) => {
                 let (_, device, window) = self.sent.iter().find(|s| s.0 == request).cloned().unwrap();
                 let Some(o) = self.offers.get(&device) else { return emit(bus, request, "unreachable").await };

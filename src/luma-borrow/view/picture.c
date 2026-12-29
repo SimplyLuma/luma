@@ -13,6 +13,11 @@
 /* Damage is remembered longer than pixels, to know what changed between two frames that were never shown. */
 #define REMEMBERED 64
 #define SPARE 2
+/* Of all pictures together. A window of 8K has at most four of 133 MB in use; a few bytes from the other computer can
+ * ask for as much as they like. */
+#define MOST ((size_t) 1 << 30)
+
+static size_t held;
 
 Surface *
 surface_get (uint32_t id, bool create)
@@ -46,9 +51,30 @@ frame_free (Frame *f)
   if (f->buffer)
     wl_buffer_destroy (f->buffer);
   if (f->pixels)
-    munmap (f->pixels, f->size);
+    {
+      munmap (f->pixels, f->size);
+      held -= f->size;
+    }
   wl_list_remove (&f->link);
   free (f);
+}
+
+static void
+make_room (size_t size)
+{
+  Surface *s;
+  Frame *f, *next;
+
+  if (size <= MOST && held <= MOST - size)
+    return;
+  wl_list_for_each (s, &view.surfaces, link)
+    {
+      wl_list_for_each_safe (f, next, &s->spare, link)
+        frame_free (f);
+      s->n_spare = 0;
+    }
+  if (size > MOST || held > MOST - size)
+    stop (EXIT_PROTOCOL, "too large pictures");
 }
 
 void
@@ -144,6 +170,7 @@ frame_new (Surface *s, int width, int height)
   f->height = height;
   f->stride = width * 4;
   f->size = (size_t) f->stride * (size_t) height;
+  make_room (f->size);
   fd = memfd_create ("borrow", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (fd < 0 || ftruncate (fd, (off_t) f->size))
     stop (1, "buffer");
@@ -152,6 +179,7 @@ frame_new (Surface *s, int width, int height)
   f->pixels = mmap (NULL, f->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if (f->pixels == MAP_FAILED)
     stop (1, "buffer");
+  held += f->size;
   pool = wl_shm_create_pool (view.shm, fd, (int32_t) f->size);
   f->buffer = wl_shm_pool_create_buffer (pool, 0, width, height, f->stride, WL_SHM_FORMAT_ARGB8888);
   wl_shm_pool_destroy (pool);

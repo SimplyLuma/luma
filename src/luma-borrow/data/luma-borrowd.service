@@ -17,5 +17,9 @@ BusName=org.projectluma.Borrow1
 ExecStart=/usr/libexec/luma-borrowd
 Restart=on-failure
 RestartSec=2
+RestartSteps=6
+RestartMaxDelaySec=300
+# There is no compositor to connect to: whoever needs it next starts it again.
+RestartPreventExitStatus=69
 LimitCORE=0
 LimitMEMLOCK=1M

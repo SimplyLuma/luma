@@ -29,6 +29,8 @@ pub enum Do {
     GiveBack(SessionId),
     PutAway(SessionId),
     Password { request: u32, password: wire::Secret<1024> },
+    /// The person closed the box.
+    Cancel(u32),
     /// Something is pulled out of Hop. No answer: nothing.
     DragOut(oneshot::Sender<wire::DragWindow>),
     Held(oneshot::Sender<bool>),
@@ -217,6 +219,10 @@ fn sealed(data: &[u8]) -> io::Result<OwnedFd> {
     Ok(f.into())
 }
 
+/// Why the requests end that waited when a connection did. The other computer waits two minutes for a password: asking
+/// for it once more would put the box over whatever the person does by then, and it could not work.
+fn over(p: Problem) -> Problem { if p == Problem::NeedPassword { Problem::HostFailed } else { p } }
+
 struct Want { session: Option<SessionId>, window: u64, force: bool, size: (u32, u32), sent: bool }
 
 /// A connection stays this long after a drag or a list: the next thing is likely to be the borrowing.
@@ -310,7 +316,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
                 log::info!("connection to {} ended: {end:?}", r.device);
                 if t.elapsed() > Duration::from_secs(30) { pause = Duration::from_millis(500); }
                 // Said no: trying again changes nothing. The windows wait on the host.
-                if let Err(p) = end { if p != Problem::HostFailed { r.fail_all(p); r.views.clear(); } }
+                if let Err(p) = end { if p != Problem::HostFailed { r.fail_all(over(p)); r.views.clear(); } }
             }
             Err(e) => {
                 log::info!("{}: {e}", r.device);
@@ -362,6 +368,7 @@ impl Remote {
             // What was in the hand went back when the line ended. Dropped: no answer.
             Do::DragPicture { .. } | Do::DragBack { .. } | Do::Placed { .. } | Do::Wake => {}
             Do::Borrow { request, session, window, force, size } => { self.wants.insert(request, Want { session, window, force, size, sent: false }); }
+            Do::Cancel(request) => { self.wants.remove(&request); }
             Do::GiveBack(id) | Do::PutAway(id) => self.close(&id),
             Do::Password { request, .. } => self.failed(request, Problem::HostFailed),
         }
@@ -438,6 +445,8 @@ impl Remote {
                     }
                     Some(Do::Password { password, .. }) if !self.granted => lane.say(&Control::Prove(wire::Prove { password })).await?,
                     Some(Do::Password { .. }) => {}
+                    // Before the password there is nothing else to stay for.
+                    Some(Do::Cancel(request)) => { self.wants.remove(&request); if !self.granted && self.idle() && self.held.answer.is_none() { return Ok(()); } }
                     Some(Do::GiveBack(id)) => { if self.granted { lane.say(&Control::GiveBack(wire::GiveBack { session: id })).await?; } else { self.close(&id); } }
                     Some(Do::PutAway(id)) => { if self.granted { lane.say(&Control::PutAway(wire::PutAway { session: id })).await?; } self.close(&id); }
                 },
@@ -710,6 +719,11 @@ async fn decoded(png: Vec<u8>) -> Option<Rgba> {
 mod tests {
     use super::*;
     use wire::InputEvent as E;
+    #[test]
+    fn the_password_is_asked_for_once() {
+        assert!(over(Problem::NeedPassword) == Problem::HostFailed, "two minutes later the box would come back");
+        assert!(over(Problem::LockedOut) == Problem::LockedOut);
+    }
     #[test]
     fn a_late_goodbye_takes_nothing_away() {
         let (one, two, mut h) = ([1; 16], [2; 16], In::default());
