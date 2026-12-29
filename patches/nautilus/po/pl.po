@@ -1136,3 +1136,41 @@ msgstr "Drugie urządzenie jest teraz nieosiągalne."
 #: src/nautilus-file-operations.c
 msgid "This place can only be read from here."
 msgstr "To miejsce można stąd tylko odczytać."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Enter the password you use on %s. You only need it once."
+msgstr "Wpisz hasło, którego używasz na urządzeniu %s. Wystarczy raz."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s can only be read from here"
+msgstr "%s można stąd tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Its files can be opened and copied. To change them, use %s itself."
+msgstr "Pliki można otwierać i kopiować. Aby je zmienić, użyj urządzenia %s."
+
+#: src/nautilus-filer-devices.c
+msgid "A drive with the older FAT format can only be read from another device"
+msgstr "Dysk w starszym formacie FAT można z innego urządzenia tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+msgid "This drive can only be read"
+msgstr "Ten dysk można tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Copy %s Now?"
+msgstr "Skopiować teraz %s?"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Your connection has limited data, and %s is reached over the internet."
+msgstr "Twoje połączenie ma limit danych, a %s jest dostępne przez internet."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Open %s Now?"
+msgstr "Otworzyć teraz %s?"

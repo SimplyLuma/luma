@@ -1127,3 +1127,41 @@ msgstr ""
 #: src/nautilus-file-operations.c
 msgid "This place can only be read from here."
 msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Enter the password you use on %s. You only need it once."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s can only be read from here"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Its files can be opened and copied. To change them, use %s itself."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "A drive with the older FAT format can only be read from another device"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "This drive can only be read"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Copy %s Now?"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Your connection has limited data, and %s is reached over the internet."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Open %s Now?"
+msgstr ""
