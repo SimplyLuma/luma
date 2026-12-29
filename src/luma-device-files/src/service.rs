@@ -238,10 +238,12 @@ impl Files1 {
                 ("id", Value::from(r.name.as_str())), ("name", r.name.as_str().into()), ("kind", r.kind.as_str().into()), ("note", r.note.as_str().into()),
                 ("size", r.size.into()), ("free", r.free.into()), ("here", r.here.into()), ("path", at.join(&r.name).to_string_lossy().into_owned().into())])).collect();
             let state = match d.map_or(State::Idle, |d| d.state) { State::Idle => "idle", State::Connecting => "connecting", State::Here => "here", State::Away => "away" };
-            let state = if !p.here && state != "here" { "off" } else { state };
+            let state = if !p.here && state != "here" { "off" } else if state == "away" && d.is_some_and(|d| d.link.no_way.load(Relaxed)) { "no-route" } else { state };
+            // Slower than 1 MB/s: a film doesn't play, and a big file takes minutes.
+            let way = d.map_or("", |d| if state == "here" && (1..1_000_000).contains(&d.link.pace.load(Relaxed)) { "slow" } else { d.way });
             HashMap::from([
                 ("id".into(), val(id.as_str())), ("name".into(), val(p.name.as_str())), ("kind".into(), val(p.kind.as_str())), ("seen".into(), val(p.seen)), ("owner".into(), val("")), ("state".into(), val(state)), ("needs".into(), val(d.map_or("none", |d| door(d.needs)))),
-                ("way".into(), val(d.map_or("", |d| if state == "away" && d.link.no_way.load(Relaxed) { "none" } else { d.way }))), ("pace".into(), val(d.map_or(0, |d| d.link.pace.load(Relaxed)))), ("path".into(), val(at.to_string_lossy().as_ref())), ("drives".into(), val(drives))])
+                ("way".into(), val(way)), ("pace".into(), val(d.map_or(0, |d| d.link.pace.load(Relaxed)))), ("path".into(), val(at.to_string_lossy().as_ref())), ("drives".into(), val(drives))])
         }).collect();
         (all, s.session.as_ref().map_or(vec![], |x| x.local()), s.session.as_ref().is_some_and(|s| s.on.load(Relaxed)))
     }

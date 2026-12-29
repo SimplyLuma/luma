@@ -167,7 +167,7 @@ at = sam.device("maya")["path"]
 ls = lambda: sam.py(f"import os; print(sorted(n for n in os.listdir({at!r}) if n[0] != '.'))")
 if AWAY == ["symmetric", "symmetric"]:  # two networks that let nobody through: that is said, soon
     t = time.time(); sam.call("Do", "maya", "open"); d = sam.device("maya")
-    is_("no way between these two networks, and it says so", d["state"] == "away" and d["way"] == "none", str(d)); print(f"     after {time.time() - t:.0f} s")
+    is_("no way between these two networks, and it says so", d["state"] == "no-route", str(d)); print(f"     after {time.time() - t:.0f} s")
     os.environ.get("LOGS") and logs(); os._exit(bool(bad))
 is_("the first opening needs the password", until(lambda: sam.call("Do", "maya", "open") == ["password"]) and "Documents" not in ls(), str(sam.device("maya")))
 is_("a wrong one", sam.call("Authenticate", "maya", "sams own") == ["password"] and "Documents" not in ls())
@@ -181,7 +181,7 @@ if AWAY:  # what is left to know: whether it is as good as at home, and what is 
     t = time.time(); is_("a save arrives", sam.py(f"import os; f=open({at!r}+'/Documents/new','wb'); f.write(b'x'*5000000); f.flush(); os.fsync(f.fileno()); print('ok')") == "ok" and os.path.getsize(maya.home + "/Documents/new") == 5000000); print(f"     {5 / (time.time() - t):.1f} MB/s")
     # the router there begins anew and has forgotten everybody (masquerade does, when its address goes)
     sh("ip", "netns", "exec", "r1", "ip", "addr", "del", "203.0.113.1/24", "dev", "wan"); time.sleep(12)
-    is_("the line there is down: it says so", until(lambda: "Documents" not in ls() and sam.device("maya")["state"] == "away", 40), str(sam.device("maya")))
+    is_("the line there is down: it says so", until(lambda: "Documents" not in ls() and sam.device("maya")["state"] in ("away", "no-route"), 40), str(sam.device("maya")))
     sh("ip", "netns", "exec", "r1", "ip", "addr", "add", "203.0.113.21/24", "dev", "wan")
     is_("up again with another address: it comes back by itself", until(lambda: sam.device("maya")["state"] == "here", 60) and "Documents" in ls(), str(sam.device("maya")))
     print(len(bad), "bad"); os.environ.get("LOGS") and logs(); os._exit(bool(bad))
