@@ -131,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
     once.add_argument("--app")
+    commands.add_parser("photos-check", help="fetch every encrypted photo of the account, open it and compare it with its fingerprint; changes nothing")
     network = commands.add_parser("wifi", help="this device's Wi-Fi networks; mark one to stay on this device")
     network.add_argument("action", choices=["list", "this-device-only", "follow"])
     network.add_argument("network", nargs="?", help="its name or UUID")
@@ -202,6 +203,13 @@ def main(argv: list[str] | None = None) -> int:
             _print(sync.app_list())
         elif arguments.command == "restore":
             _print(sync.restore())
+        elif arguments.command == "photos-check":
+            from .files import Files
+            whole, bad = Files(sync).check("photos-files", lambda done, of: print(f"{done:,} of {of:,}", flush=True))
+            print(f"{whole:,} of {whole + len(bad):,} photos and videos on the server open and are what they were.")
+            for sha in bad:
+                print(f"not whole: {sha}")
+            return 1 if bad or not whole else 0
         elif arguments.command == "offers":
             _print(sync.offers())
         elif arguments.command == "conflicts":

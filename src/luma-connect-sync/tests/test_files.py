@@ -314,6 +314,14 @@ class LyingHubTests(FilesBase):
         other = self.second()
         self.assertEqual(other.listing(ZONE, -1)["items"], [], "neither opens under the other's name")
 
+    def test_checking_the_whole_library(self) -> None:
+        photos = [self.photo(size) for size in (100, 40000, PIECE + 5)]
+        for photo in photos:
+            self.store(self.fa, *photo)
+        self.assertEqual(self.fa.check(ZONE), (3, []))
+        self.zone()["blobs"].pop(self.fa.entry(ZONE, photos[1][0])["p"][0][0])
+        self.assertEqual(self.fa.check(ZONE), (2, [photos[1][0]]))
+
     def test_pieces_dropped_after_they_were_taken(self) -> None:
         photo = self.photo()
         put = self.a.hub.put_blob

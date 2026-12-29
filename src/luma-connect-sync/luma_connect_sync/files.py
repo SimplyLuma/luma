@@ -259,6 +259,27 @@ class Files:
             raise CryptoError("a file did not match its fingerprint")
         return value
 
+    def check(self, label: str, tell=lambda done, of: None) -> tuple[int, list[str]]:
+        """(how many are whole, the fingerprints that aren't): every file fetched, opened and compared, nothing kept."""
+        self.engine.fetch(label)
+        shas, whole, bad = sorted(self._entries(label)), 0, []
+        for n, sha in enumerate(shas, 1):
+            while True:
+                try:
+                    self.read(label, sha)
+                    whole += 1
+                except (CryptoError, HubError) as error:
+                    if isinstance(error, HubError) and error.status == 429:
+                        time.sleep(max(1, min(error.retry_after or 60, 900)))
+                        continue
+                    if isinstance(error, HubError) and error.status != 404:
+                        raise
+                    bad.append(sha)
+                break
+            if n % 500 == 0:
+                tell(n, len(shas))
+        return whole, bad
+
     def load(self, label: str, sha: str, target: Path, until: float | None = None) -> dict:
         """The file, whole and checked, at ``target`` (not there before). {loaded: False, done, pieces}: its time was over;
         a part is there, and the next call with the same target goes on. Otherwise nothing is there."""
