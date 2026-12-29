@@ -152,10 +152,6 @@ find %{buildroot}%{winelib} -name '*.a' -delete
 python3 -I %{SOURCE1} %{buildroot} %{template} %{winelib}/wine
 
 %check
-# The three kinds of program, from Wine's own tools: ARM64, x86-64 (its code is
-# ARM64EC here, so only the start is proven) and translated x86.
-export HOME=$PWD/check-home WINEPREFIX=$PWD/check-prefix WINEDEBUG=-all
-mkdir -p "$HOME"
 test -s %{buildroot}%{template}/system.reg
 test -f %{buildroot}%{winelib}/wine/aarch64-windows/luma_relay.dll
 test -f %{buildroot}%{winelib}/wine/i386-windows/luma_relay.dll
