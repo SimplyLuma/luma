@@ -37,9 +37,14 @@ fn word(p: PathBuf) -> String { std::fs::read_to_string(p).unwrap_or_default().t
 /// The names at the top of a drive, read once for each time it is mounted.
 fn top(at: &str) -> BTreeSet<String> {
     let names = |p: &Path| -> Vec<String> { std::fs::read_dir(p).into_iter().flatten().take(4096).filter_map(|e| Some(e.ok()?.file_name().to_str()?.to_string())).collect() };
-    let mut out = BTreeSet::new();
+    let (mut out, mut homes) = (BTreeSet::new(), 0);
     for n in names(Path::new(at)) {
         if n.eq_ignore_ascii_case("users") || n.eq_ignore_ascii_case("home") { out.extend(names(&Path::new(at).join(&n)).into_iter().map(|p| format!("{n}/{p}"))); }
+        // A disk that is a /home, or a copy of one. Few are looked into: it may be a slow drive with many folders.
+        if homes < 64 && !n.starts_with('.') && Path::new(at).join(&n).is_dir() {
+            homes += 1;
+            if [".bashrc", ".bash_profile", ".profile", ".zshrc", "NTUSER.DAT"].iter().any(|f| Path::new(at).join(&n).join(f).symlink_metadata().is_ok()) { out.insert(format!("person/{n}")); }
+        }
         out.insert(n);
     }
     out

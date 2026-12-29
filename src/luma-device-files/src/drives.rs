@@ -25,7 +25,8 @@ pub struct Facts {
     pub hurt: bool,
     /// File system type from the mount table: network places have no udev record.
     pub mounted_as: String,
-    /// Names at the top of the disk, those in `Users` or `home` as `Users/maya`.
+    /// Names at the top of the disk, those in `Users` or `home` as `Users/maya`; a folder at the top that is a person's
+    /// home as `person/maya` too.
     pub top: BTreeSet<String>,
 }
 
@@ -106,6 +107,9 @@ pub fn class(f: &Facts, me: &[&str]) -> Class {
     let people: Vec<String> = f.top.iter().filter_map(|t| t.split_once('/')).filter(|(d, _)| ["Users", "home"].iter().any(|h| h.eq_ignore_ascii_case(d))).map(|(_, n)| plain(n))
         .filter(|n| !["public", "default", "defaultuser", "allusers", "shared", "guest", "desktopini", "lostfound", ""].contains(&n.as_str())).collect();
     if windows || mac || linux { return if !people.is_empty() && people.iter().all(|p| me.iter().any(|m| plain(m) == *p)) { Storage } else { Off(Why::OtherSystem) }; }
+    // A disk that is somebody's /home, or a copy of one: whoever it belongs to decides on their own computer.
+    let homes: Vec<String> = f.top.iter().filter_map(|t| t.strip_prefix("person/")).map(plain).collect();
+    if !homes.is_empty() && !homes.iter().all(|p| me.iter().any(|m| plain(m) == *p)) { return Off(Why::OtherSystem); }
     if f.top.contains("LOST.DIR") && top("Android") && top("Alarms") { return Off(Why::Gadget); } // a phone's own memory in "USB drive" mode
     Storage
 }
@@ -159,12 +163,15 @@ pub struct Known {
     pub off: Option<Why>,
     #[serde(default)]
     pub kind: String,
+    /// Its content was in view once: before that nobody knows whose it is.
+    #[serde(default)]
+    pub looked: bool,
 }
 impl Known { fn kind(&self) -> &'static str { match self.kind.as_str() { "usb" => "usb", "card" => "card", _ => "disk" } } }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive { pub id: String, pub name: String, pub at: String, pub shared: bool, pub locked: bool, /// Its icon: usb, card or disk.
-                   pub kind: &'static str, pub hurt: bool, pub node: String, pub here: bool, pub off: Option<Why>, pub size: u64, pub mounted: u32 }
+                   pub kind: &'static str, pub looked: bool, pub hurt: bool, pub node: String, pub here: bool, pub off: Option<Why>, pub size: u64, pub mounted: u32 }
 
 /// Every drive this computer has seen, by identity; a small file in the person's own settings.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -184,26 +191,33 @@ impl Book {
             // A Btrfs over several disks has one record for each: the mounted one counts, or the first.
             if let Some(o) = out.iter_mut().find(|o| o.id == id) {
                 let many = !get(&f.own, "ID_FS_UUID_SUB").is_empty();
-                if many || o.at == f.at { if o.at.is_empty() { o.at = f.at.clone(); } continue; }
+                if many || o.at == f.at {
+                    if let (true, false, Some(k)) = (o.at.is_empty(), f.at.is_empty(), self.drives.get_mut(&id)) {
+                        k.looked = true;
+                        k.off = if let Class::Off(w) = c { Some(w) } else { None };
+                        (o.at, o.mounted, o.hurt, o.node, o.looked, o.off, o.shared) = (f.at.clone(), f.mounted, f.hurt, f.node.clone(), true, k.off, k.share.unwrap_or(k.off.is_none()));
+                    }
+                    continue;
+                }
                 // Two copies of one disk at once: the second by its own number.
                 id = format!("{id}:{}", get(&f.own, "ID_SERIAL_SHORT"));
                 if out.iter().any(|o| o.id == id) { continue; }
             }
             let off = if let Class::Off(w) = c { Some(w) } else { None };
             let new = !self.drives.contains_key(&id);
-            let k = self.drives.entry(id.clone()).or_insert_with(|| Known { name: String::new(), share: None, told: false, seen: now, size: f.size, off, kind: String::new() });
+            let k = self.drives.entry(id.clone()).or_insert_with(|| Known { name: String::new(), share: None, told: false, seen: now, size: f.size, off, kind: String::new(), looked: false });
             // The name stays when only the port or the lock changed; a new label is a new name.
             if k.name.is_empty() || c != Class::Locked && !get(&f.own, "ID_FS_LABEL").is_empty() { k.name = name(f); }
             (k.seen, k.size) = (now, f.size);
             k.kind = kind(f).into();
-            // What it is can be told only with its content in view; locked says nothing new.
-            if c != Class::Locked { k.off = off; }
+            // What it is can be told only with its content in view: locked or not opened yet says nothing new.
+            if !f.at.is_empty() { k.looked = true; k.off = off; } else if off.is_some() { k.off = off; }
             let locked = c == Class::Locked;
             let shared = !locked && k.share.unwrap_or(k.off.is_none());
             let mut name = k.name.clone();
             let mut n = 2;
             while out.iter().any(|o| o.name.eq_ignore_ascii_case(&name)) { name = format!("{} {n}", k.name); n += 1; }
-            let d = Drive { id, name, at: f.at.clone(), shared, locked, kind: kind(f), hurt: f.hurt, node: f.node.clone(), here: true, off: k.off, size: f.size, mounted: f.mounted };
+            let d = Drive { id, name, at: f.at.clone(), shared, locked, kind: kind(f), looked: k.looked, hurt: f.hurt, node: f.node.clone(), here: true, off: k.off, size: f.size, mounted: f.mounted };
             if shared && !k.told && k.share.is_none() && can_be_pulled(f) && !f.at.is_empty() { k.told = true; tell.push(d.clone()); }
             let _ = new;
             out.push(d);
@@ -211,7 +225,7 @@ impl Book {
         self.drives.retain(|_, k| now.saturating_sub(k.seen) < REMEMBER || k.share.is_some());
         for (id, k) in &self.drives {
             if out.iter().any(|o| o.id == *id) || now.saturating_sub(k.seen) >= REMEMBER { continue; }
-            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, kind: k.kind(), hurt: false, node: String::new(), here: false, off: k.off, size: k.size, mounted: 0 });
+            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, kind: k.kind(), looked: k.looked, hurt: false, node: String::new(), here: false, off: k.off, size: k.size, mounted: 0 });
         }
         (out, tell)
     }

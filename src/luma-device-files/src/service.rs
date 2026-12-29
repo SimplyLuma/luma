@@ -641,9 +641,9 @@ impl Session {
     }
     /// A drive called like a folder in the person's home would hide that folder.
     fn shown(&self, name: &str) -> String { if self.home.join(name).symlink_metadata().is_ok() { format!("{name} (drive)") } else { name.into() } }
-    /// For the other devices.
+    /// For the other devices. A drive nobody has opened here yet may be anybody's: it waits until it was looked at.
     fn disks(&self) -> Vec<crate::Disk> {
-        self.drives.lock().unwrap().now.iter().filter(|d| d.shared || d.locked && d.off.is_none()).map(|d| crate::Disk { name: self.shown(&d.name), path: d.at.clone().into(), kind: d.kind.into(), size: d.size,
+        self.drives.lock().unwrap().now.iter().filter(|d| d.looked && (d.shared || d.locked && d.off.is_none())).map(|d| crate::Disk { name: self.shown(&d.name), path: d.at.clone().into(), kind: d.kind.into(), size: d.size,
             note: if d.locked { "locked" } else if d.hurt { "damaged" } else if d.here && d.at.is_empty() { "closed" } else { "" }.into() }).collect()
     }
     /// For Filer and Settings here.

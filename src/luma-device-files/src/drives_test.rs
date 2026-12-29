@@ -27,6 +27,7 @@ fn storage() {
         ("a card in the slot", facts("mmcblk0p1", 256., "ID_FS_USAGE=filesystem ID_FS_TYPE=exfat ID_FS_UUID=A1B2-C3D4 ID_DRIVE_FLASH_SD=1 ID_NAME=SN256", "", "DCIM")),
         ("a Steam Deck's card in a reader", facts("sdd1", 512., &format!("{DATA} ID_FS_TYPE=ext4 ID_FS_UUID=77777777-1111-4222-8333-444444444444"), "ID_VENDOR=Realtek ID_MODEL=USB3.0-CRW ID_VENDOR_ID=0bda ID_USB_INTERFACES=:080650:", "lost+found steamapps")),
         ("this person's own Windows", facts("nvme0n1p3", 900., "ID_FS_USAGE=filesystem ID_FS_TYPE=ntfs ID_FS_UUID=01D9A0B1C2D3E4F5", "", "Windows Users Program\\x20Files Users/Maya Users/Public Users/Default")),
+        ("a copy of this person's own home", facts("sda1", 1000., &disk("6A2B-11C3"), T7, "maya person/maya Films")),
         ("a backup that has a Users folder", facts("sda1", 1000., &disk("6A2B-11C1"), T7, "Users Users/sam")),
         ("a drive with Android folders from a card", facts("sda1", 64., &disk("6A2B-11C2"), "ID_VENDOR=Kingston ID_MODEL=DataTraveler ID_VENDOR_ID=0951 ID_USB_INTERFACES=:080650:", "Android DCIM LOST.DIR")),
     ] { assert_eq!(c(&f), Class::Storage, "{what}"); }
@@ -53,6 +54,8 @@ fn not_by_itself() {
         ("somebody else's Windows", facts("sda3", 500., &format!("{DATA} ID_FS_TYPE=ntfs ID_FS_UUID=01D9A0B1C2D3E4F6"), T7, "Windows Users Users/Sam Users/Public"), OtherSystem),
         ("a family's Windows: one of them is me", facts("sda3", 500., &format!("{DATA} ID_FS_TYPE=ntfs ID_FS_UUID=01D9A0B1C2D3E4F7"), T7, "Windows Users Users/Sam Users/maya"), OtherSystem),
         ("another Linux", facts("nvme1n1p2", 500., "ID_FS_USAGE=filesystem ID_FS_TYPE=ext4 ID_FS_UUID=11111111-2222-4333-8444-555555555555", "", "etc usr home home/deck"), OtherSystem),
+        ("a disk that was somebody's /home", facts("sdb1", 2000., "ID_FS_USAGE=filesystem ID_FS_TYPE=ext4 ID_FS_UUID=11111111-2222-4333-8444-555555555556", "", "lost+found sam person/sam"), OtherSystem),
+        ("a /home of several, one of them me", facts("sdb1", 2000., "ID_FS_USAGE=filesystem ID_FS_TYPE=ext4 ID_FS_UUID=11111111-2222-4333-8444-555555555557", "", "sam maya person/sam person/maya"), OtherSystem),
         ("a NAS that is mounted here", nas, Network),
     ] { assert_eq!(c(&f), Class::Off(why), "{what}"); }
 }
@@ -83,6 +86,21 @@ fn the_same_drive_everywhere() {
     let (m, _) = b.look(3, &[], ME);
     assert!(!m[0].here && m[0].name == l[0].name);
     assert_eq!(b.look(2 + 30 * day, &[], ME).0.len(), 0);
+}
+
+/// Nobody knows whose a disk is before it was opened here: until then it isn't offered.
+#[test]
+fn unopened_is_nobodys() {
+    let mut b = Book::default();
+    let inside = |at: &str, top: &str| { let mut f = facts("sdb3", 900., "ID_FS_USAGE=filesystem ID_FS_TYPE=ntfs ID_FS_UUID=01D9A0B1C2D3E4F8", "", top); f.at = at.into(); f };
+    let l = b.look(1, &[inside("", "")], ME).0;
+    assert!(!l[0].looked && l[0].off.is_none());
+    let l = b.look(2, &[inside("/run/media/maya/x", "Windows Users Users/Sam")], ME).0;
+    assert!(l[0].looked && !l[0].shared && l[0].off == Some(Why::OtherSystem));
+    let l = b.look(3, &[inside("", "")], ME).0;
+    assert!(!l[0].shared && l[0].off == Some(Why::OtherSystem), "closed again it is still somebody else's");
+    b.set(&l[0].id.clone(), true);
+    assert!(b.look(4, &[inside("/run/media/maya/x", "Windows Users Users/Sam")], ME).0[0].shared);
 }
 
 #[test]
@@ -116,7 +134,7 @@ fn locks_and_several_disks() {
     // Btrfs over two disks is one drive; two copies of one disk are two.
     let two = |n: &str, sub: &str, at: &str| { let mut f = facts(n, 8000., &format!("ID_FS_USAGE=filesystem ID_FS_TYPE=btrfs ID_FS_UUID=abababab-0000-4000-8000-000000000001 ID_FS_LABEL=Tank ID_FS_UUID_SUB={sub}"), "", ""); f.at = at.into(); f };
     let m = Book::default().look(1, &[two("sdb", "1", ""), two("sdc", "2", "/run/media/maya/Tank")], ME).0;
-    assert!(m.len() == 1 && m[0].at.ends_with("Tank"), "{m:?}");
+    assert!(m.len() == 1 && m[0].at.ends_with("Tank") && m[0].looked && m[0].node == "sdc", "{m:?}");
     let copy = |n: &str| facts(n, 64., &format!("{} ID_FS_LABEL=Stick ID_SERIAL_SHORT={n}", disk("5555-6666")), "ID_VENDOR_ID=0781 ID_USB_INTERFACES=:080650:", "");
     let m = Book::default().look(1, &[copy("sdb1"), copy("sdc1")], ME).0;
     assert_eq!(m.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Stick", "Stick 2"]);
