@@ -1,33 +1,31 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
-"""The cable between the two VMs (QEMU's socket netdev is one TCP stream), with a delay: milliseconds for each way in the file `delay`
-beside the VMs, read again twice a second. wire.py LISTEN CONNECT DELAYFILE"""
-import asyncio, sys
+"""The cable between the two VMs of vms.sh, with a delay: wire.py FILE. FILE holds the milliseconds each way and may change.
+One UDP packet is one Ethernet frame. (A TCP cable held small frames back for up to 40 ms: Nagle in one of the QEMUs.)
+pc 2303 <-> 2305 [wire] 2306 <-> 2304 surface."""
+import asyncio, socket, sys
 
 delay = 0.0
 async def watch(path):
     global delay
     while True:
-        try: delay = float(open(path).read()) / 1000
+        try: delay = float(open(path).read() or 0) / 1000
         except (OSError, ValueError): delay = 0.0
         await asyncio.sleep(.5)
 
-async def way(r, w):
-    q, loop = asyncio.Queue(), asyncio.get_running_loop()
-    async def out():
-        while (item := await q.get()) is not None:
-            wait = item[0] - loop.time()
-            if wait > 0: await asyncio.sleep(wait)
-            w.write(item[1])
-        w.close()
-    t = asyncio.create_task(out())
-    while data := await r.read(65536): q.put_nowait((loop.time() + delay, data))
-    q.put_nowait(None); await t
+class End(asyncio.DatagramProtocol):
+    def __init__(self, to): self.to, self.other = ("127.0.0.1", to), None
+    def connection_made(self, t):
+        self.t = t
+        for o in (socket.SO_SNDBUF, socket.SO_RCVBUF): t.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, o, 4 << 20)
+    def datagram_received(self, data, _a):
+        o = self.other
+        if delay: asyncio.get_running_loop().call_later(delay, o.t.sendto, data, o.to)
+        else: o.t.sendto(data, o.to)
+    def error_received(self, e): pass
 
-async def main(listen, to, path):
-    async def one(r, w):
-        a, b = await asyncio.open_connection("127.0.0.1", int(to))
-        for s in (w, b): s.get_extra_info("socket").setsockopt(6, 1, 1)
-        await asyncio.gather(way(r, b), way(a, w), return_exceptions=True)
-    asyncio.create_task(watch(path)); s = await asyncio.start_server(one, "127.0.0.1", int(listen)); await s.serve_forever()
-asyncio.run(main(*sys.argv[1:]))
+async def main(path):
+    loop = asyncio.get_running_loop()
+    (_, a), (_, b) = [await loop.create_datagram_endpoint(lambda to=to: End(to), local_addr=("127.0.0.1", at)) for at, to in ((2305, 2303), (2306, 2304))]
+    a.other, b.other = b, a; await watch(path)
+asyncio.run(main(sys.argv[1]))

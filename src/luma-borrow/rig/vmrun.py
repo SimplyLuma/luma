@@ -43,7 +43,7 @@ def until(what, f, seconds=20, quiet=False):
             if not quiet: print(f"ok   {what} ({time.time() - start:.0f} s)", flush=True)
             return r
         time.sleep(.25)
-    for m in ("pc", "surface"): print(f"--- {m}\n" + root(m, "journalctl -b --no-pager -t luma-borrowd -t luma-borrow-view -o cat | tail -8", check=False)); shot(m, f"failed-{m}")
+    for m in ("pc", "surface"): print(f"--- {m}\n" + root(m, "journalctl -b --no-pager -t luma-borrowd -t luma-borrow-view -o cat | grep -vE '^(HOST|VIEW) ' | tail -8", check=False)); shot(m, f"failed-{m}")
     raise SystemExit(f"FAILED: {what}")
 
 

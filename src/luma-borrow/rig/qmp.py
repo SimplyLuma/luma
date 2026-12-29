@@ -6,7 +6,7 @@ wait SECONDS"""
 import json, os, socket, sys, time
 
 s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1]); f = s.makefile("rw")
-W, H = 1280, 800
+W, H = map(int, os.environ.get("SCREEN", "1280x800").split("x"))
 KEYS = {" ": "spc", "-": "minus", ".": "dot", ",": "comma", "/": "slash", "\n": "ret", "'": "apostrophe", ";": "semicolon", "=": "equal"}
 
 
@@ -19,7 +19,8 @@ def do(cmd, **args):
 
 
 def send(*events): do("input-send-event", events=[{"type": t, "data": d} for t, d in events])
-def at(x, y): last[:] = x, y; send(("abs", {"axis": "x", "value": int(x * 32767 / W)}), ("abs", {"axis": "y", "value": int(y * 32767 / H)}))
+def at(x, y):
+    last[:] = x, y; open(sys.argv[1] + ".at", "w").write(f"{x} {y}"); send(("abs", {"axis": "x", "value": int(x * 32767 / W)}), ("abs", {"axis": "y", "value": int(y * 32767 / H)}))
 def button(b, down): send(("btn", {"button": b, "down": down}))
 def key(q, down): send(("key", {"key": {"type": "qcode", "data": q}, "down": down}))
 def press(combo):
@@ -29,6 +30,8 @@ def press(combo):
 
 
 FILM, last = {"dir": None, "n": 0, "log": None}, [640., 400.]
+try: last = [float(n) for n in open(sys.argv[1] + ".at").read().split()]
+except OSError: pass
 def picture():
     """One frame of the film, with its time."""
     if not FILM["dir"]: return
@@ -57,7 +60,7 @@ while a:
     elif k == "glide": glide(n(), n(), n())
     elif k == "film":
         FILM["dir"] = a.pop(0); os.makedirs(FILM["dir"], exist_ok=True); FILM["log"] = open(FILM["dir"] + "/times", "a")
-        FILM["n"] = sum(1 for x in os.listdir(FILM["dir"]) if x.endswith(".ppm"))
+        FILM["n"] = sum(1 for _ in open(FILM["dir"] + "/times"))
     elif k == "move": at(n(), n())
     elif k == "click":
         at(n(), n()); time.sleep(.06); b = a.pop(0) if a and a[0] in ("left", "right", "middle") else "left"
