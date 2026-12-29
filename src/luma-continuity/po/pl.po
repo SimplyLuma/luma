@@ -85,12 +85,12 @@ msgid "Not kept yet · the only way back if you lose every device"
 msgstr "Jeszcze niezachowany · jedyna droga powrotu, gdy stracisz wszystkie urządzenia"
 
 #: luma_continuity/connect_welcome.py:22
-msgid "Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. Notes, contacts and calendar aren’t locked that way yet, so Luma could read them."
-msgstr "Ustawienia, hasła, sieci Wi-Fi, aplikacje i schowek też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty i kalendarz nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
+msgid "Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
+msgstr "Ustawienia, hasła, sieci Wi-Fi, aplikacje i schowek też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty, kalendarz, zadania i inne listy nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
 
 #: luma_continuity/connect_welcome.py:24
-msgid "Your settings, Wi-Fi and apps follow you too. Only your devices can read those. Notes, contacts and calendar aren’t locked that way yet, so Luma could read them."
-msgstr "Ustawienia, sieci Wi-Fi i aplikacje też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty i kalendarz nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
+msgid "Your settings, Wi-Fi and apps follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
+msgstr "Ustawienia, sieci Wi-Fi i aplikacje też są z Tobą. Mogą je odczytać tylko Twoje urządzenia. Notatki, kontakty, kalendarz, zadania i inne listy nie są jeszcze tak zabezpieczone, więc Luma mogłaby je odczytać."
 
 #: luma_continuity/connect_welcome.py:27
 msgid "Use this tablet from your other devices"
@@ -114,8 +114,8 @@ msgid "Those words don’t match your recovery key."
 msgstr "Te słowa nie pasują do Twojego klucza odzyskiwania."
 
 #: luma_continuity/connect_welcome.py:37
-msgid "Your key was shown again since, so these words don’t count. Close this and show it once more."
-msgstr "Klucz pokazano od tego czasu ponownie, więc te słowa się nie liczą. Zamknij to i pokaż go jeszcze raz."
+msgid "A newer key was made since, so these words don’t work any more. Close this and show the key again."
+msgstr "Od tego czasu powstał nowszy klucz, więc te słowa już nie działają. Zamknij to i pokaż klucz jeszcze raz."
 
 #: luma_continuity/connect_welcome.py:38
 msgid "This device was removed before. One of your other devices has to approve it."
@@ -130,8 +130,8 @@ msgid "Sync"
 msgstr "Synchronizacja"
 
 #: luma_continuity/connect_welcome.py:96
-msgid "Notes, contacts, calendar and lists, the same everywhere."
-msgstr "Notatki, kontakty, kalendarz i listy, wszędzie takie same."
+msgid "Notes, contacts, calendar and tasks on all your devices."
+msgstr "Notatki, kontakty, kalendarz i zadania na każdym urządzeniu."
 
 #: luma_continuity/connect_welcome.py:99
 msgid "Photos"
@@ -154,12 +154,12 @@ msgid "On elsewhere. They aren’t encrypted yet, so Luma could see them."
 msgstr "Włączone na innych urządzeniach. Nie są jeszcze zaszyfrowane, więc Luma mogłaby je zobaczyć."
 
 #: luma_continuity/connect_welcome.py:104
-msgid "See its screen and control it, with its password each time."
-msgstr "Zobacz jego ekran i steruj nim, za każdym razem po podaniu hasła."
+msgid "See and control its screen. You enter its password each time."
+msgstr "Zobacz jego ekran i steruj nim. Za każdym razem podajesz jego hasło."
 
 #: luma_continuity/connect_welcome.py
-msgid "Not while it signs in by itself: its saved passwords stay locked then."
-msgstr "Nie, gdy loguje się samodzielnie: zapisane hasła są wtedy zablokowane."
+msgid "Not while it signs in without your password."
+msgstr "Nie, dopóki logowanie odbywa się bez hasła."
 
 #: luma_continuity/connect_welcome.py:140
 #, python-brace-format
@@ -290,8 +290,12 @@ msgid "Not Now"
 msgstr "Nie teraz"
 
 #: luma_continuity/connect_welcome.py:482
-msgid "Your other devices can’t use this one: that needs an administrator’s password. Everything else is on."
-msgstr "Inne urządzenia nie mogą używać tego: potrzebne jest hasło administratora. Cała reszta jest włączona."
+msgid "Without the password, your other devices can’t use this one. Everything else is on."
+msgstr "Bez hasła inne urządzenia nie mogą używać tego. Cała reszta jest włączona."
+
+#: luma_continuity/connect_welcome.py
+msgid "Your other devices can’t use this one yet. Everything else is on."
+msgstr "Inne urządzenia nie mogą jeszcze używać tego. Cała reszta jest włączona."
 
 #: luma_continuity/connect_welcome.py:545
 msgid "If you lose all your devices, these 24 words bring everything back. Luma never sees them."
@@ -303,8 +307,8 @@ msgstr "Jeśli wcześniej zapisano inne słowa, wyrzuć je."
 
 #: luma_continuity/connect_welcome.py:561
 #, python-brace-format
-msgid "With this new key, {devices} has to ask to join again."
-msgstr "Po zmianie klucza trzeba ponownie dołączyć: {devices}."
+msgid "With this new key, you’ll have to approve {devices} again."
+msgstr "Po zmianie klucza trzeba ponownie zatwierdzić: {devices}."
 
 #: luma_continuity/connect_welcome.py:564
 msgid "Print"

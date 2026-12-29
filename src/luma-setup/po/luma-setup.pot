@@ -448,7 +448,7 @@ msgid "Sign in with a code"
 msgstr ""
 
 #: luma_setup/sheet.py:1703 luma_setup/welcome.py:320
-msgid "Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."
+msgid "Your notes, contacts and calendar on every device, if you want. They’re kept on Luma’s server, and for now Luma could read them."
 msgstr ""
 
 #: luma_setup/sheet.py:1727 luma_setup/welcome.py:333 luma_setup/welcome.py:352

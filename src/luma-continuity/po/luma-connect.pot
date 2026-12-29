@@ -93,11 +93,11 @@ msgid "Not kept yet · the only way back if you lose every device"
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:22
-msgid "Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. Notes, contacts and calendar aren’t locked that way yet, so Luma could read them."
+msgid "Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:24
-msgid "Your settings, Wi-Fi and apps follow you too. Only your devices can read those. Notes, contacts and calendar aren’t locked that way yet, so Luma could read them."
+msgid "Your settings, Wi-Fi and apps follow you too. Only your devices can read those. Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:27
@@ -122,7 +122,7 @@ msgid "Those words don’t match your recovery key."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:37
-msgid "Your key was shown again since, so these words don’t count. Close this and show it once more."
+msgid "A newer key was made since, so these words don’t work any more. Close this and show the key again."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:38
@@ -138,7 +138,7 @@ msgid "Sync"
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:96
-msgid "Notes, contacts, calendar and lists, the same everywhere."
+msgid "Notes, contacts, calendar and tasks on all your devices."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:99
@@ -162,11 +162,11 @@ msgid "On elsewhere. They aren’t encrypted yet, so Luma could see them."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:104
-msgid "See its screen and control it, with its password each time."
+msgid "See and control its screen. You enter its password each time."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py
-msgid "Not while it signs in by itself: its saved passwords stay locked then."
+msgid "Not while it signs in without your password."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:140
@@ -298,7 +298,11 @@ msgid "Not Now"
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:482
-msgid "Your other devices can’t use this one: that needs an administrator’s password. Everything else is on."
+msgid "Without the password, your other devices can’t use this one. Everything else is on."
+msgstr ""
+
+#: luma_continuity/connect_welcome.py
+msgid "Your other devices can’t use this one yet. Everything else is on."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:545
@@ -311,7 +315,7 @@ msgstr ""
 
 #: luma_continuity/connect_welcome.py:561
 #, python-brace-format
-msgid "With this new key, {devices} has to ask to join again."
+msgid "With this new key, you’ll have to approve {devices} again."
 msgstr ""
 
 #: luma_continuity/connect_welcome.py:564
