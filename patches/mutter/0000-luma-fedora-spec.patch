@@ -81,8 +81,8 @@
 +Patch1071:     0072-input-capture-Let-the-release-of-an-earlier-press-th.patch
 +Patch1072:     0073-monitor-config-manager-Restore-the-layout-saved-for-the-same-displays.patch
 +Patch1073:     0074-wayland-Find-the-window-under-a-fingers-compositor-drag.patch
-+Patch1074:     0075-place-Place-an-X11-window-that-left-its-position-open.patch
-+Patch1075:     0076-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
++Patch1076:     0077-place-Place-an-X11-window-that-left-its-position-open.patch
++Patch1077:     0078-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
  
  
  BuildRequires: cvt

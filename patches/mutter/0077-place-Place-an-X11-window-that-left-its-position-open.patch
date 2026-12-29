@@ -8,23 +8,14 @@ it, so most Windows programs opened in the corner of the display. A normal X11
 window that wants exactly a display's corner, and isn't as large as the
 display, now goes through the placement algorithm.
 ---
- src/core/place.c | 50 ++++++++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 46 insertions(+), 4 deletions(-)
+ src/core/place.c | 48 +++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 46 insertions(+), 2 deletions(-)
 
 diff --git a/src/core/place.c b/src/core/place.c
 index b506ec2..cf8da99 100644
 --- a/src/core/place.c
 +++ b/src/core/place.c
-@@ -348,8 +348,6 @@ find_most_freespace (MetaWindow *window,
- 
-   meta_window_get_work_area_current_monitor (focus_window, &work_area);
-   meta_window_get_frame_rect (focus_window, &avoid);
--  meta_window_get_frame_rect (window, &frame_rect);
--
-   /* Find the areas of choosing the various sides of the focus window */
-   max_width  = MIN (avoid.width, frame_rect.width);
-   max_height = MIN (avoid.height, frame_rect.height);
-@@ -869,6 +867,49 @@ keep_on_parent_monitor (MetaWindow *window,
+@@ -869,6 +869,49 @@ keep_on_parent_monitor (MetaWindow *window,
                window->desc, parent->desc, *x, *y);
  }
  
@@ -74,7 +65,7 @@ index b506ec2..cf8da99 100644
  void
  meta_window_place (MetaWindow        *window,
                     MetaPlaceFlag      flags,
-@@ -971,8 +1012,9 @@ meta_window_place (MetaWindow        *window,
+@@ -971,8 +1014,9 @@ meta_window_place (MetaWindow        *window,
      {
        /* workarounds enabled */
  
