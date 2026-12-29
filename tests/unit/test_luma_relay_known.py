@@ -117,6 +117,8 @@ class KnownTest(unittest.TestCase):
     def test_without_questions_only_when_the_terms_can_be_named(self) -> None:
         self.make()
         self.assertEqual(self.plan(), known.Plan(("/S",), "https://painter.example/terms"))
+        self.assertFalse(self.plan().exact)  # only its name says so
+        self.assertTrue(self.plan(sha256=TWO, maker="other").exact)
         self.assertEqual(self.plan(sha256=TWO, maker="other").quiet[0], "--quiet")
         for facts in ({"name": "Unknown"}, {"suggested_action": "open"}, {"maker": "other"},
                       {"sha256": SHARED, "name": "B", "publisher": "A", "maker": "inno"}):
