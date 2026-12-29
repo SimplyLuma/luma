@@ -1,0 +1,16 @@
+# The sign-in first-time setup sealed for this account, and a new sign-in the Hub hasn't heard of yet (no network then):
+# the Connect daemon takes care of both (login.DeviceHandoff, new_sign_in). Nothing runs at a login without one of them.
+[Unit]
+Description=Luma Connect: a new sign-in
+ConditionPathExists=|%h/.local/state/luma-setup/connect.cred
+ConditionPathExists=|%h/.local/share/luma-connect/new-sign-in.json
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+# Through D-Bus, so that the background agent is taken when it owns the name already.
+ExecStart=/usr/bin/busctl --user --quiet call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.projectluma.Connect1 0
+
+[Install]
+WantedBy=graphical-session.target

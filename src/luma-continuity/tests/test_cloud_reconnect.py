@@ -89,9 +89,18 @@ class ExplicitReconnect(unittest.TestCase):
         calls=[];client=CloudSync();client._run=lambda *args,**kwargs:calls.append(args)
         client.connect('abcd efgh','Laptop',lambda problem:None)
         self.assertEqual(calls[0][0],['enrol','--hub',DEFAULT_HUB,'--code','ABCDEFGH','--name','Laptop','--force'])
+    def test_a_page_that_asks_says_so_to_a_host_that_knows_it(self):
+        calls=[];client=CloudSync();client._run=lambda *args,**kwargs:calls.append(args);client.asks=True
+        client.connect('abcd efgh','Laptop',lambda problem:None)
+        self.assertEqual(calls[0][0][-2:],['--force','--asks'])
+        self.assertEqual(command_plan({'operation':'connect','values':{'code':'ABCDEFGH','name':'Laptop','asks':True}})[0][-1],'--asks')
+        with self.assertRaises(ValueError):command_plan({'operation':'connect','values':{'code':'ABCDEFGH','name':'Laptop','asks':False}})
     def test_typed_request_never_accepts_caller_selected_force_or_hub(self):
         for extra in ({'force':False},{'force':True},{'hub':'https://other.invalid'}):
             with self.assertRaises(ValueError):command_plan({'operation':'connect','values':{'code':'ABCDEFGH','name':'Laptop',**extra}})
+    def test_a_removed_computer_is_said_in_words_for_people(self):
+        said=connect_problem("The hub rejected this device's token (401). It was revoked or replaced. Re-enrol: luma-connect-sync enrol --code CODE --hub https://x --force")
+        self.assertIn('Sign in to bring it back',said);self.assertNotIn('enrol',said)
     def test_older_host_wording_normalized_without_hiding_error(self):
         self.assertEqual(connect_problem('This computer needs to be connected to Luma Cloud again.'),
             'This computer needs to be connected to Luma Connect again.')

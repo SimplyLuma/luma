@@ -27,6 +27,7 @@ from luma_appkit.action_bubble import FloatingMenu, SearchMenu, MenuItem
 from luma_appkit.context_menu import EDGE_MARGIN, ContextItem, ContextMenu, on_context_press
 from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _double_click_ms, _last_saved_label
 from luma_appkit.rows_navigation import append_section
+from . import off_here
 from .notes_backend import Note, Folder
 from .notes_richtext import RichTextPage, INLINE_STYLES
 from .notes_phone import NotesPhone
@@ -531,6 +532,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self.search.add_controller(search_keys)
         self.search.set_name("nt-search")
         self.foot.add_button.set_name("nt-new")
+        if not self.fixture:
+            self.off_here = off_here.in_sidebar(self.sidebar, "notes")
         self.sidebar.append_footer(self.foot)
         self._build_deleted_heading()
         if self.fixture:

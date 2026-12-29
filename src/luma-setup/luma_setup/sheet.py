@@ -1695,6 +1695,7 @@ class SetupWindow(TextSize, Gtk.ApplicationWindow):
             spinner.add_css_class("su-spin")
             card.append(box(spinner, label(_("Waiting for you to approve it"), "su-note"), spacing=8,
                             halign=Gtk.Align.CENTER))
+            card.append(label(_("This device then appears in your list of devices."), "su-note", "su-c", xalign=0.5, wrap=True))
         else:
             card.append(label(flow.why or _("Sign in to Luma Connect from your desktop once Luma starts."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
