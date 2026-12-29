@@ -1,7 +1,7 @@
 ---
 type: security
 component: Viola
-packages: [viola-browser]
+packages: [viola-browser-stable]
 highlight: false
 ---
 Summary: Viola's synced tabs stay with their Luma account
