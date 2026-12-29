@@ -1581,8 +1581,12 @@ so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
 
-`0494-the-app-in-front-stays-in-sight-in-a-full-dock.patch`: a dock with more
-apps than fit scrolls, and running apps come after all the pinned ones. The dock
-now scrolls to the app in front when it opens or comes to the front, once for
-each app and length, never under the pointer or a finger. Test:
-`tests/gnome-shell/dock-scroll/`.
+`0494-every-app-in-sight-on-a-small-screen.patch`: where the dock and what is
+beside it don't fit on their edge, the dock's icons and folders get smaller
+together, from 40 px to 32 at the least (`Shelf._fitDock`). From there the pinned
+apps scroll and the open ones that aren't pinned stay at the end
+(`_syncDockTail`); a pinned app that comes to the front is scrolled to, once. The
+status, the clock and the dock's depth keep their size, so no window moves.
+Nothing changes under the pointer. The button for all apps
+(`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
+now, not in it. Test: `tests/gnome-shell/dock-scroll/`.

@@ -424,7 +424,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1483:      0483-connect-sync-approval-card-steps-aside.patch
 +Patch1484:      0484-the-screenshot-preview-in-the-hand.patch
 +Patch1485:      0485-flicks-that-never-counted.patch
-+Patch1494:      0494-the-app-in-front-stays-in-sight-in-a-full-dock.patch
++Patch1494:      0494-every-app-in-sight-on-a-small-screen.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js

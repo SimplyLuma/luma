@@ -1,0 +1,931 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: every app in sight on a small screen
+
+With the default pins the dock, the folders, the status and the clock need about
+1800 px. On anything narrower the dock scrolled, and an app that was open but
+not pinned lay past its end, with nothing to show it.
+
+The dock's tiles, icons and folders alike, now get smaller together until
+everything on the dock's edge fits: from 40 px, in whole pixels, never under 32.
+From there the pinned apps scroll and the open ones that aren't pinned stay at
+the end (_syncDockTail). An app in front that is pinned and out of sight is
+scrolled to, once.
+
+_fitDock() asks the band solver itself, so any arrangement works: one bar,
+islands, groups of their own, a side edge, the dock's own monitor. It replaces
+the 70 % cap and the second measurement of the row. The status and the clock keep
+their size, and so does the dock's depth: no window moves because an app opened.
+
+A new size is drawn in 200 ms and never under the pointer; it waits until the
+pointer has left the dock. A smaller icon keeps the full depth to be pressed in.
+Marks and badges are in proportion.
+
+The button for all apps moves out of the scrolling row, before it. A mouse wheel
+moves a right-to-left dock on, not back.
+---
+ js/ui/dash.js             |  46 ++++-
+ js/ui/iconMask.js         |   5 +-
+ js/ui/lumaDockFolders.js  |  53 +++++-
+ js/ui/shelf.js            | 440 +++++++++++++++++++++++++++++++++++---------
+ js/ui/shelfArrangement.js |   8 -
+ js/ui/shelfMetrics.js     |  36 +++-
+ 6 files changed, 478 insertions(+), 110 deletions(-)
+
+diff --git a/js/ui/dash.js b/js/ui/dash.js
+index 355502d..3370538 100644
+--- a/js/ui/dash.js
++++ b/js/ui/dash.js
+@@ -16,7 +16,7 @@ import * as DockWindows from './lumaDockWindows.js';
+ import * as Main from './main.js';
+ import {placeShelfSurface} from './lumaShelfSurface.js';
+ import * as Overview from './overview.js';
+-import {DASH_TILE_GAP, SHELF_DIVIDER_LENGTH} from './shelfMetrics.js';
++import {DASH_TILE_GAP, DASH_TILE_SIZE, SHELF_DIVIDER_LENGTH} from './shelfMetrics.js';
+ 
+ export const DASH_ANIMATION_TIME = 200;
+ const SHELF_ITEM_ANIMATION_TIME = 160;
+@@ -521,6 +521,9 @@ export const Dash = GObject.registerClass({
+         this._maxHeight = -1;
+         this.iconSize = 64;
+         this._fixedIconSize = false;
++        this.shelfTile = DASH_TILE_SIZE;
++        this.shelfGap = DASH_TILE_GAP;
++        this.pinnedEnd = Infinity;
+         this._shownInitially = false;
+ 
+         this._separator = null;
+@@ -770,6 +773,8 @@ export const Dash = GObject.registerClass({
+         item.setLabelText(app.get_name());
+ 
+         appIcon.icon.setIconSize(this.iconSize);
++        if (this._shelfEdge)
++            this._sizeShelfItem(item);
+         this._hookUpLabel(item, appIcon);
+ 
+         return item;
+@@ -1164,6 +1169,7 @@ export const Dash = GObject.registerClass({
+         const children = this._box.get_children();
+         let numChildren = children.length;
+         let boxWidth = extent(this._box);
++        const boxLength = boxWidth;
+ 
+         // Keep the placeholder out of the index calculation; assuming that
+         // the remove target has the same size as "normal" items, we don't
+@@ -1214,6 +1220,10 @@ export const Dash = GObject.registerClass({
+                 if (x >= start && x <= start + extent(placeholder))
+                     return DND.DragMotionResult.MOVE_DROP;
+             }
++            // The open apps cover the pinned ones scrolled under them
++            // (Shelf._syncDockTail): a drop there goes after the last.
++            if ((rtl ? boxLength - x : x) > this.pinnedEnd)
++                x = rtl ? 0 : boxLength;
+             pos = children.filter(child => {
+                 if (!child.child?._delegate?.app || child.animatingOut)
+                     return false;
+@@ -1373,8 +1383,8 @@ export const Dash = GObject.registerClass({
+         const vertical = edge === 'left' || edge === 'right';
+         const orientation = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
+         this._box.layout_manager.orientation = orientation;
+-        this._box.layout_manager.spacing = DASH_TILE_GAP * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         this._syncShelfSeparator();
++        this.setShelfTile(this.iconSize, this.shelfTile, this.shelfGap);
+         for (const item of this._box.get_children()) {
+             item._shelfItem = true;
+             item.child?._syncShelfArtwork?.();
+@@ -1404,6 +1414,38 @@ export const Dash = GObject.registerClass({
+         separator.show();
+     }
+ 
++    // The shelf's tiles: `size` is what they are, `drawn` and `gap` what they
++    // take while they are on their way there. The layout's spacing is whole,
++    // so the rest of the gap is inside the buttons.
++    setShelfTile(size, drawn = size, gap = DASH_TILE_GAP) {
++        this.iconSize = size;
++        this.shelfTile = drawn;
++        this.shelfGap = gap;
++        this._box.layout_manager.spacing =
++            Math.floor(gap) * St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        for (const item of this._box.get_children())
++            this._sizeShelfItem(item);
++    }
++
++    // A smaller icon keeps the full tile's depth to be pressed in.
++    _sizeShelfItem(item) {
++        const button = item.child, icon = button?._delegate?.icon;
++        if (!icon || !button._delegate.app)
++            return;
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const vertical = this._shelfEdge === 'left' || this._shelfEdge === 'right';
++        const along = (this.shelfTile + this.shelfGap - Math.floor(this.shelfGap)) * scale;
++        const across = DASH_TILE_SIZE * scale;
++        button.set_size(vertical ? across : along, vertical ? along : across);
++        // An actor of a fixed size that hasn't been placed since its last
++        // change doesn't tell its parent about the next one.
++        item.queue_relayout();
++        icon.set({x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
++        // The same image at another size: it stays until the new one is there.
++        icon.iconSize = this.iconSize;
++        icon.icon?.set_size(this.shelfTile * scale, this.shelfTile * scale);
++    }
++
+     setFixedIconSize(size) {
+         this._fixedIconSize = true;
+         this.iconSize = size;
+diff --git a/js/ui/iconMask.js b/js/ui/iconMask.js
+index eb91e35..8628d51 100644
+--- a/js/ui/iconMask.js
++++ b/js/ui/iconMask.js
+@@ -114,7 +114,8 @@ function setOverhang(icon, ratio, base = -1) {
+ // icon's own CSS icon-size is the tile's. dock: the dock's tiles only (shelf-2):
+ // the plate scale follows group transforms and the icon keeps the tile's size
+ // in layout; banners, offers and the indicator keep their earlier drawing.
+-export function syncAppIconPlate(icon, clip, size = null, dock = false) {
++// drawn: what the dock's tile takes while it is on its way to `size`.
++export function syncAppIconPlate(icon, clip, size = null, dock = false, drawn = size) {
+     let base = size;
+     if (base === null) {
+         if (!icon.get_stage())
+@@ -126,7 +127,7 @@ export function syncAppIconPlate(icon, clip, size = null, dock = false) {
+     const want = plate === null ? base : platedIconSize(base, plate);
+     if (icon.icon_size !== want)
+         icon.icon_size = want;
+-    setOverhang(icon, plate ?? 1, dock ? base : -1);
++    setOverhang(icon, plate ?? 1, dock ? drawn : -1);
+     if (plate === null && icon.gicon)
+         clip.add_style_class_name('luma-app-icon-plate');
+     else
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+index ed195f5..49086a0 100644
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -440,7 +440,8 @@ class FolderTileLayout extends Clutter.LayoutManager {
+         const tile = this.tile;
+         if (!tile)
+             return;
+-        const scale = scaleFactor();
++        // Everything in the tile is in proportion to it.
++        const scale = scaleFactor() * tile._controller.tile / DASH_TILE_SIZE;
+         const width = box.get_width(), height = box.get_height();
+         const mark = MARK_SIZE * scale;
+         const inset = Math.round((DASH_TILE_SIZE - MARK_SIZE) / 2 * scale);
+@@ -516,6 +517,7 @@ class FolderTile extends St.Button {
+         box.add_child(this._bar);
+         box.layout_manager.tile = this;
+ 
++        this.syncSize();
+         this.connect('clicked', () => this._controller.toggle(this.model));
+         this.connect('popup-menu', () => this._controller.openTileMenu(this));
+         this.connect('button-press-event', (_a, event) => {
+@@ -572,18 +574,35 @@ class FolderTile extends St.Button {
+             this.remove_accessible_state(Atk.StateType.EXPANDED);
+     }
+ 
+-    _styleBadge() {
++    // As the dock's apps (Dash._sizeShelfItem): smaller along the shelf, as
++    // deep as ever to press.
++    syncSize() {
++        const {tile, tileGap, edge} = this._controller;
++        const along = tile + tileGap - Math.floor(tileGap);
++        const vertical = edge === 'left' || edge === 'right';
+         const scale = scaleFactor();
++        this.set_size((vertical ? DASH_TILE_SIZE : along) * scale, (vertical ? along : DASH_TILE_SIZE) * scale);
++        if (this._mark.setSize)
++            this._mark.setSize(tile);
++        else
++            this._mark.icon_size = Math.round(MARK_SIZE * tile / DASH_TILE_SIZE);
++        if (this._badge.visible)
++            this._styleBadge();
++        this.child.queue_relayout();
++        this.get_parent()?.queue_relayout();
++    }
++
++    _styleBadge() {
++        const ratio = this._controller.tile / DASH_TILE_SIZE;
+         const metrics = BadgeModel.DESKTOP_METRICS;
+-        const ring = metrics.ring;
++        const ring = Math.round(metrics.ring * ratio);
+         this._badge.set_style([
+             `background-color: ${BadgeModel.BADGE_FILL}`,
+             `color: ${BadgeModel.BADGE_INK}`,
+             `border: ${ring}px solid ${this._controller.badgeRing()}`,
+-            `border-radius: ${metrics.pillHeight / 2 + ring}px`,
+-            `font-size: ${metrics.fontSize}px`,
++            `border-radius: ${metrics.pillHeight * ratio / 2 + ring}px`,
++            `font-size: ${metrics.fontSize * ratio}px`,
+         ].join('; '));
+-        void scale;
+     }
+ 
+     // The bar follows the dock to any screen edge, and goes hollow when the
+@@ -895,6 +914,8 @@ class DockFolders extends GObject.Object {
+         this._settings = settings;
+         this._models = new Map();       // uri -> FolderModel
+         this._tiles = new Map();        // uri -> FolderTile
++        this.tile = DASH_TILE_SIZE;     // and the gap beside it (setTile)
++        this.tileGap = DASH_TILE_GAP;
+         this.openFolder = null;
+         this.detached = false;
+         this._position = null;
+@@ -1153,10 +1174,11 @@ class DockFolders extends GObject.Object {
+ 
+     _syncOrientation() {
+         const vertical = this.edge === 'left' || this.edge === 'right';
+-        this._placeholder?.set_size(DASH_TILE_SIZE, DASH_TILE_SIZE);
++        this._placeholder?.set_size(vertical ? DASH_TILE_SIZE : this.tile,
++            vertical ? this.tile : DASH_TILE_SIZE);
+         this.rail.orientation = vertical
+             ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
+-        this.rail.style = `spacing: ${DASH_TILE_GAP}px;`;
++        this.rail.style = `spacing: ${Math.floor(this.tileGap)}px;`;
+         const ink = SurfaceMaterials.SURFACE_INK[SurfaceMaterials.effectiveTreatment()] ??
+             SurfaceMaterials.SURFACE_INK.dark;
+         // The same hairline the Dash already draws between the parts of a
+@@ -1170,10 +1192,23 @@ class DockFolders extends GObject.Object {
+         this._desktopUI?.syncOrientation();
+     }
+ 
++    // The dock's tile, where the rail is on the dock's edge.
++    setTile(tile, gap) {
++        if (this.tile === tile && this.tileGap === gap)
++            return;
++        this.tile = tile;
++        this.tileGap = gap;
++        this._syncOrientation();
++        for (const folder of this._tiles.values())
++            folder.syncSize();
++    }
++
+     _syncTiles() {
+         this._syncOrientation();
+-        for (const tile of this._tiles.values())
++        for (const tile of this._tiles.values()) {
++            tile.syncSize();
+             tile.sync();
++        }
+         this._desktopUI?.sync();
+     }
+ 
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 071491f..dd88048 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -19,7 +19,9 @@ import {NotificationBeacon, getNotificationTray} from './lumaNotificationBeacon.
+ import {LumaIconMask, syncAppIconPlate} from './iconMask.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {WindowMarks} from './lumaDockWindows.js';
+-import {DASH_TILE_SIZE, DIVIDER_WIDTH, SHELF_INSET, SHELF_ISLAND_RADIUS, windowMarkRow} from './shelfMetrics.js';
++import {DASH_TILE_SIZE, DIVIDER_WIDTH, SHELF_INSET, SHELF_ISLAND_RADIUS,
++    dockRunLength, dockTileGap, largestDockTile, windowMarkRow} from './shelfMetrics.js';
++import * as PointerWatcher from './pointerWatcher.js';
+ import * as Arrangement from './shelfArrangement.js';
+ import * as LiveActivity from './liveActivity.js';
+ import {ShelfArrange, DashedOutline} from './shelfArrange.js';
+@@ -139,6 +141,13 @@ const BEACON_MOTION_TIME = 200;
+ const BEACON_FADE_TIME = 150;
+ // Leaving is quicker than arriving (Luma motion: leave with a slight ease in).
+ const BEACON_LEAVE_TIME = 150;
++// How long the dock takes to bring the app in front into sight, and its tiles
++// to another size: as long as an icon takes to come or go (dash.js).
++const DOCK_REVEAL_TIME = 200;
++// How often the pointer is looked at while a new size waits for it to leave.
++const DOCK_POINTER_INTERVAL = 200;
++// In a dock that scrolls, room at the ends for the badge of the last icon.
++const DOCK_END_ROOM = 5;
+ // Luma motion for the Dash moving and the windows following it: groups
+ // sliding, and tiled windows re-fitted when the work area changes
+ // (Main.shelf.workAreaMotion), on one curve and one duration.
+@@ -328,7 +337,7 @@ class DockIndicatorLayout extends Clutter.LayoutManager {
+             // One mark per window: the row is centred under the icon, and
+             // lays out its own pill, dots and rings.
+             const geometry = windowMarkRow(shelf._edge, box.get_width(), box.get_height(),
+-                center, bar.marks, scale, shelf._padding ?? 8, rtl);
++                center, bar.marks, scale, shelf._padding ?? 8, rtl, shelf._dash.shelfTile);
+             bar.setGeometry(geometry);
+             const row = geometry.row;
+             bar.allocate(new Clutter.ActorBox({x1: row.x, y1: row.y,
+@@ -797,10 +806,36 @@ export const Shelf = GObject.registerClass({
+         this._dockIndicators._shelf = this;
+         this._dockIsland._indicators = this._dockIndicators;
+         this._dockIsland.insert_child_below(this._dockIndicators, this._dockIsland._stroke);
+-        for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment])
+-            adjustment.connectObject('notify::value', () => this._queueIndicatorLayout(), this);
+-        this._dash._box.connectObject('notify::allocation', () => this._queueIndicatorLayout(), this);
+-        Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => this._queueIndicatorLayout(), this);
++        for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment]) {
++            adjustment.connectObject('notify::value', () => {
++                this._syncDockTail();
++                this._queueIndicatorLayout();
++            }, 'changed', () => this._syncDockTail(), this);
++        }
++        this._dash._box.connectObject('notify::allocation', () => {
++            this._syncDockTail();
++            this._queueIndicatorLayout();
++            this._queueRevealFocusedApp(true);
++        }, this);
++        Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => {
++            this._queueIndicatorLayout();
++            this._queueRevealFocusedApp();
++        }, this);
++        this._dockScroll.connect('notify::has-pointer', () => this._queueRevealFocusedApp(true));
++        global.stage.connectObject('notify::key-focus', () => {
++            const focus = global.stage.key_focus;
++            if (focus && this._dash.contains(focus))
++                this.scrollDockItemIntoView(focus, true);
++        }, this);
++
++        // The size of the dock's tiles (_fitDock), and the way from one size
++        // to the next.
++        this._dockTile = DASH_TILE_SIZE;
++        this._dockScrolls = false;
++        this._dockTileFrom = this._dockTileTo = this._dockTileDrawn =
++            {tile: DASH_TILE_SIZE, gap: dockTileGap(DASH_TILE_SIZE)};
++        this._dockTileMotion = new St.Adjustment({actor: this, lower: 0, upper: 1, value: 1});
++        this._dockTileMotion.connect('notify::value', () => this._drawDockTile());
+ 
+         // Dock folders. One rail, in whichever island the setting puts it:
+         // married it is a part of the dock, behind the same divider token the
+@@ -959,6 +994,10 @@ export const Shelf = GObject.registerClass({
+             this._destroyed = true;
+             this._clearAutoHide();
+             if (this._widthLaterId) GLib.source_remove(this._widthLaterId);
++            if (this._revealAppId) GLib.source_remove(this._revealAppId);
++            this._revealAppId = 0;
++            this._dockPointerWatch?.remove();
++            this._dockPointerWatch = null;
+             this._widthLaterId = 0;
+             this._focusVisible?.destroy();
+             this._focusVisible = null;
+@@ -2000,9 +2039,8 @@ export const Shelf = GObject.registerClass({
+         }
+         if (!Number.isFinite(delta) || delta === 0)
+             return Clutter.EVENT_PROPAGATE;
+-        if (!this._vertical &&
+-            this._dockScroll.get_text_direction() === Clutter.TextDirection.RTL)
+-            delta *= -1;
++        // Down is on to the next apps, right to left too: a value counts from
++        // the start of the row.
+         // Match St's native wheel distance; step_increment describes the bar.
+         adjustment.value = Math.clamp(
+             adjustment.value + delta * Math.pow(adjustment.page_size, 2 / 3),
+@@ -2039,28 +2077,79 @@ export const Shelf = GObject.registerClass({
+             a.value = Math.clamp(this._dockPanStart - distance,
+                 a.lower, Math.max(a.lower, a.upper - a.page_size));
+         });
+-        const finish = () => { this._dockPanAdjustment = null; };
++        const finish = () => {
++            this._dockPanAdjustment = null;
++            this._queueRevealFocusedApp(true);
++        };
+         pan.connect('end', finish);
+         pan.connect('cancel', finish);
+         this._dockScroll.add_action_full('luma-dock-touch-pan', Clutter.EventPhase.CAPTURE, pan);
+         this._dockPan = pan;
+     }
+ 
+-    scrollDockItemIntoView(actor) {
++    scrollDockItemIntoView(actor, animate = false) {
+         if (!actor?.get_stage() || !this._dockScroll?.contains(actor))
+             return;
+         const adjustment = this._vertical
+             ? this._dockScroll.vadjustment : this._dockScroll.hadjustment;
+         if (!adjustment || adjustment.upper <= adjustment.page_size)
+             return;
+-        const box = actor.get_allocation_box();
+-        const start = this._vertical ? box.y1 : box.x1;
+-        const end = this._vertical ? box.y2 : box.x2;
+-        const value = adjustment.value;
+-        if (start < value)
+-            adjustment.value = start;
+-        else if (end > value + adjustment.page_size)
+-            adjustment.value = end - adjustment.page_size;
++        // Open apps that aren't pinned stay at the end, in sight.
++        const tail = this._dockTail;
++        if (tail?.items.some(item => item.contains(actor)))
++            return;
++        // Where the item is in the visible strip, whatever it sits in, and
++        // clear of the ends, where the strip fades out.
++        const page = adjustment.page_size - (tail?.length ?? 0);
++        const [ax, ay] = actor.get_transformed_position();
++        const [sx, sy] = this._dockScroll.get_transformed_position();
++        const rtl = !this._vertical && this._dockScroll.get_text_direction() === Clutter.TextDirection.RTL;
++        const length = this._vertical ? actor.height : actor.width;
++        const start = this._vertical ? ay - sy : rtl ? sx + this._dockScroll.width - ax - length : ax - sx;
++        const end = start + length;
++        const clear = Math.min(this._dockFade ?? 0, Math.max(0, (page - (end - start)) / 2));
++        let by = 0;
++        if (start < clear)
++            by = start - clear;
++        else if (end > page - clear)
++            by = end - page + clear;
++        const value = Math.clamp(adjustment.value + by, adjustment.lower,
++            Math.max(adjustment.lower, adjustment.upper - adjustment.page_size));
++        if (Math.abs(value - adjustment.value) < 1)
++            return;
++        adjustment.remove_transition('value');
++        if (animate)
++            adjustment.ease(value, {duration: DOCK_REVEAL_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        else
++            adjustment.value = value;
++    }
++
++    // The app in front is never out of sight in a dock that scrolls: running
++    // apps come after all the pinned ones, which can fill a narrow screen.
++    // Nothing moves under a pointer or a finger; it waits until they have left.
++    _queueRevealFocusedApp(waited = false) {
++        if (this._destroyed || this._revealAppId || (waited && !this._revealAppWaits))
++            return;
++        this._revealAppId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++            this._revealAppId = 0;
++            const app = Shell.WindowTracker.get_default().focus_app;
++            const item = app && this._dash._box.get_children().find(i =>
++                i.child?._delegate?.app === app && !i.animatingOut);
++            // An app that was just opened gets its icon later, and that grows
++            this._revealAppWaits = !!app && (!item?.has_allocation() || item.scale_x < 1 ||
++                this._dockScroll.has_pointer || !!this._dockPanAdjustment);
++            if (this._revealAppWaits)
++                return GLib.SOURCE_REMOVE;
++            // Once for this app in a dock of this length: the person may
++            // scroll away from it.
++            const {pageSize, upper} = this._vertical
++                ? this._dockScroll.vadjustment : this._dockScroll.hadjustment;
++            const revealed = `${app?.get_id()} ${pageSize} ${upper}`;
++            if (revealed !== this._revealedApp)
++                this.scrollDockItemIntoView(item, true);
++            this._revealedApp = revealed;
++            return GLib.SOURCE_REMOVE;
++        });
+     }
+ 
+     // The edge of the island an actor sits in: every surface opened from an
+@@ -2250,13 +2339,14 @@ export const Shelf = GObject.registerClass({
+             this._foldersMaterial.child = null;
+             this._foldersIsland.visible = false;
+             if (pinned) {
+-                for (const [actor, index] of [[divider, 1], [rail, 2]]) {
+-                    if (actor.get_parent() === this._dockMaterial) {
+-                        this._dockMaterial.set_child_at_index(actor, index);
+-                        continue;
++                let before = this._dockScroll;
++                for (const actor of [divider, rail]) {
++                    if (actor.get_parent() !== this._dockMaterial) {
++                        actor.get_parent()?.remove_child(actor);
++                        this._dockMaterial.add_child(actor);
+                     }
+-                    actor.get_parent()?.remove_child(actor);
+-                    this._dockMaterial.insert_child_at_index(actor, index);
++                    this._dockMaterial.set_child_above_sibling(actor, before);
++                    before = actor;
+                 }
+             } else {
+                 for (const actor of [divider, rail])
+@@ -3133,6 +3223,32 @@ export const Shelf = GObject.registerClass({
+         }
+     }
+ 
++    _measureAlong(actor, vertical, scale) {
++        return vertical
++            ? actor.get_preferred_height(this._thickness * scale)[1]
++            : actor.get_preferred_width(this._thickness * scale)[1];
++    }
++
++    // The groups of one band as Arrangement.solveBand takes them. Only the
++    // dock's gives up length.
++    _bandSpecs(groups, vertical, scale) {
++        return groups.map(group => {
++            const natural = this._measureAlong(group.row, vertical, scale);
++            const dock = group.row.contains(this._dockIsland) && this._dockIsland.visible;
++            const dockNatural = dock ? this._dockNatural ?? 0 : 0;
++            return {
++                group,
++                anchor: group.placement.anchor,
++                position: group.placement.position,
++                length: natural,
++                minLength: dock ? Math.max(0, natural - dockNatural + DASH_TILE_SIZE * scale) : undefined,
++                span: this._spansGroup(group.placement),
++                natural,
++                dockNatural,
++            };
++        });
++    }
++
+     // Place every group: the band solver per monitor edge, then the struts.
+     _syncGeometry() {
+         const monitor = Main.layoutManager.primaryMonitor;
+@@ -3146,9 +3262,6 @@ export const Shelf = GObject.registerClass({
+         this._lastOccupancyKey = this._occupancyKey();
+         this._syncWorkAreaInset(scale);
+         const animate = this._initialLayoutReady && St.Settings.get().enable_animations;
+-        const measure = (actor, vertical) => vertical
+-            ? actor.get_preferred_height(this._thickness * scale)[1]
+-            : actor.get_preferred_width(this._thickness * scale)[1];
+ 
+         // Solve each band.
+         const byBand = new Map();
+@@ -3167,20 +3280,7 @@ export const Shelf = GObject.registerClass({
+             if (!band)
+                 continue;
+             const vertical = band.vertical;
+-            const specs = groups.map(group => {
+-                const natural = measure(group.row, vertical);
+-                const dock = group.row.contains(this._dockIsland) && this._dockIsland.visible;
+-                const dockNatural = dock ? this._dockNatural ?? 0 : 0;
+-                return {
+-                    anchor: group.placement.anchor,
+-                    position: group.placement.position,
+-                    length: natural,
+-                    minLength: dock ? Math.max(0, natural - dockNatural + DASH_TILE_SIZE * scale) : undefined,
+-                    span: this._spansGroup(group.placement),
+-                    natural,
+-                    dockNatural,
+-                };
+-            });
++            const specs = this._bandSpecs(groups, vertical, scale);
+             // A group with nothing to show (notifications with nothing
+             // unread, no live activity) takes no length and no separation:
+             // it is solved out, and kept at its anchor with no size.
+@@ -3429,6 +3529,7 @@ export const Shelf = GObject.registerClass({
+     // The dock's viewport along its edge; `clip` when it is shorter than the
+     // dock and scrolls.
+     _setDockLength(length, clip) {
++        this._queueRevealFocusedApp();
+         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         // An unread badge on the first or last icon reaches a few pixels past
+         // the dock's content along the shelf. The viewport clips only a dock
+@@ -3442,11 +3543,210 @@ export const Shelf = GObject.registerClass({
+         // Invalidate every cross-size request cached by the material, even
+         // when setting that width did not emit notify::width.
+         this._dockMaterial.queue_relayout();
+-        const fade = (clip ? DASH_TILE_SIZE : Math.min(this._padding, DASH_TILE_SIZE / 2)) * scale;
+-        this._dockScroll.update_fade_effect(new Clutter.Margin({
+-            top: this._vertical ? fade : 0, bottom: this._vertical ? fade : 0,
+-            left: this._vertical ? 0 : fade, right: this._vertical ? 0 : fade,
+-        }));
++        this._dockFade = (clip ? DASH_TILE_SIZE : Math.min(this._padding, DASH_TILE_SIZE / 2)) * scale;
++        const across = `${this._padding}px`, along = `${clip ? DOCK_END_ROOM : 0}px`;
++        this._dockPadding.set_style(`padding: ${this._vertical ? `${along} ${across}` : `${across} ${along}`};`);
++        this._syncDockTail();
++        this._syncDockFade();
++    }
++
++    // Both ends of a dock that scrolls fade, but not the open apps at its end.
++    _syncDockFade() {
++        const fade = this._dockFade, end = this._dockTail ? 0 : fade;
++        const rtl = this._dockScroll.get_text_direction() === Clutter.TextDirection.RTL;
++        this._dockScroll.update_fade_effect(new Clutter.Margin(this._vertical
++            ? {top: fade, bottom: end, left: 0, right: 0}
++            : {top: 0, bottom: 0, left: rtl ? end : fade, right: rtl ? fade : end}));
++    }
++
++    // How large the dock's tiles can be, and how long its viewport, with
++    // everything on its edge in sight. The icons and the folders get smaller
++    // together; the status, the clock and the dock's depth keep their size, so
++    // no window moves with them. Null while the dock has no place on an edge.
++    _fitDock(scale) {
++        const placed = this._resolved?.find(p => p.islands.includes('dock'));
++        const band = placed && !placed.drag
++            ? this._computeBands(scale).bands.get(placed.monitor)?.[placed.edge] : null;
++        if (!band || !this._dockIsland.visible)
++            return null;
++        const {vertical} = band;
++        const specs = this._bandSpecs(this._groups.filter((group, index) => {
++            const other = this._resolved[index];
++            return other && !other.drag && other.monitor === placed.monitor && other.edge === placed.edge;
++        }), vertical, scale).filter(spec => spec.natural > 0);
++        const dock = specs.find(spec => spec.group.row.contains(this._dockIsland));
++        if (!dock)
++            return null;
++        const rail = this.dockFolders?.rail;
++        const railSpec = rail?.visible ? specs.find(spec => spec.group.row.contains(rail)) : null;
++        const folders = railSpec ? rail.get_children().filter(child => child.visible).length : 0;
++        const railNow = folders ? this._measureAlong(rail, vertical, scale) : 0;
++        const launcher = (this._dockLauncher ?? []).filter(actor => actor.visible);
++        const launcherNow = launcher.reduce((sum, actor) => sum + this._measureAlong(actor, vertical, scale), 0);
++        const launcherAt = tile => launcher.length ? (tile + 1 + 2 * (dockTileGap(tile) + 1)) * scale : 0;
++        // The icons that will be there: one that is leaving no longer counts,
++        // one that is growing counts in full.
++        const box = this._dash._box.get_children();
++        const apps = box.filter(item => !item.animatingOut &&
++            (item.child?._delegate?.app || item === this._dash._dragPlaceholder)).length;
++        const rule = this._dash._separator ? 1 : 0;
++        const need = tile => (dockRunLength(apps, tile) + rule * (1 + dockTileGap(tile))) * scale;
++        const beside = dock.natural - this._measureAlong(this._dockScroll, vertical, scale);
++        const separation = Arrangement.GROUP_SEPARATION * scale;
++        // What the dock's band leaves its apps when they and the folders have
++        // tiles of this size.
++        const room = tile => {
++            const sized = specs.map(spec => {
++                const length = (spec === dock ? beside + launcherAt(tile) - launcherNow + need(tile) : spec.natural) +
++                    (spec === railSpec ? dockRunLength(folders, tile) * scale - railNow : 0);
++                return {...spec, length, minLength: spec === dock
++                    ? Math.max(0, length - need(tile)) + DASH_TILE_SIZE * scale : undefined};
++            });
++            const total = sized.reduce((sum, spec) => sum + spec.length, 0) + separation * (sized.length - 1);
++            const {length} = sized[specs.indexOf(dock)];
++            // A group that spans its edge is as long as the edge, whatever is in it.
++            const given = dock.span ? length - Math.max(0, total - band.length)
++                : Arrangement.solveBand(band.length, sized, separation)[specs.indexOf(dock)].length;
++            return Math.min(given, length) - length + need(tile);
++        };
++        const fits = tile => room(tile) >= need(tile) - 0.5;
++        const tile = largestDockTile(fits);
++        // Nothing gets another size under the pointer: that waits until it has
++        // left, and the dock scrolls meanwhile.
++        if (tile !== this._dockTile && this._initialLayoutReady && this._pointerIsOnDock())
++            this._waitForPointerToLeave();
++        else
++            this._setDockTile(tile, folders > 0);
++        return {room: Math.max(DASH_TILE_SIZE * scale, room(this._dockTile)), scrolls: !fits(this._dockTile)};
++    }
++
++    // The button for all apps and the rule after it, before the apps
++    // (launcherFolders.js). size() gives them the dock's tile.
++    setDockLauncher(actors, size) {
++        this._dockLauncher = actors;
++        this._sizeDockLauncher = size;
++        let before = null;
++        for (const actor of actors) {
++            this._dockMaterial.insert_child_at_index(actor, 0);
++            if (before)
++                this._dockMaterial.set_child_above_sibling(actor, before);
++            before = actor;
++        }
++        this._queueDockWidth();
++    }
++
++    _pointerIsOnDock() {
++        const [x, y] = global.get_pointer();
++        const [left, top] = this._dockIsland.get_transformed_position();
++        const [width, height] = this._dockIsland.get_transformed_size();
++        return this._dockIsland.mapped && x >= left && x < left + width && y >= top && y < top + height;
++    }
++
++    _waitForPointerToLeave() {
++        this._dockPointerWatch ??= PointerWatcher.getPointerWatcher().addWatch(DOCK_POINTER_INTERVAL, () => {
++            if (this._pointerIsOnDock())
++                return;
++            this._dockPointerWatch?.remove();
++            this._dockPointerWatch = null;
++            this._queueDockWidth();
++        });
++    }
++
++    _setDockTile(tile, folders) {
++        const folded = folders !== this._dockTileFolders;
++        this._dockTileFolders = folders;
++        if (tile === this._dockTile) {
++            if (folded)
++                this._drawDockTile();
++            return;
++        }
++        this._dockTile = tile;
++        this._dockTileFrom = this._dockTileDrawn;
++        this._dockTileTo = {tile, gap: dockTileGap(tile)};
++        const motion = this._dockTileMotion;
++        motion.remove_transition('value');
++        if (this._initialLayoutReady && this.mapped && St.Settings.get().enable_animations) {
++            motion.value = 0;
++            motion.ease(1, {duration: DOCK_REVEAL_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        } else {
++            motion.value = 1;
++            this._drawDockTile();
++        }
++    }
++
++    _drawDockTile() {
++        const from = this._dockTileFrom, to = this._dockTileTo, {value} = this._dockTileMotion;
++        const drawn = this._dockTileDrawn = value >= 1 ? to : {
++            tile: from.tile + (to.tile - from.tile) * value,
++            gap: from.gap + (to.gap - from.gap) * value,
++        };
++        this._dash.setShelfTile(this._dockTile, drawn.tile, drawn.gap);
++        const folders = this._dockTileFolders ? drawn : {tile: DASH_TILE_SIZE, gap: dockTileGap(DASH_TILE_SIZE)};
++        this.dockFolders?.setTile(folders.tile, folders.gap);
++        this._sizeDockLauncher?.();
++        this._queueIndicatorLayout();
++        this._queueDockWidth();
++    }
++
++    // In a dock that scrolls the open apps that aren't pinned stay at its end,
++    // and the pinned ones go under them: they are moved back by what the dock
++    // is short of its own end. With so many open that hardly a pinned app would
++    // be left, everything scrolls.
++    _syncDockTail() {
++        const box = this._dash._box, rule = this._dash._separator, vertical = this._vertical;
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const {value, upper, page_size: page} = vertical
++            ? this._dockScroll.vadjustment : this._dockScroll.hadjustment;
++        const rtl = !vertical && box.get_text_direction() === Clutter.TextDirection.RTL;
++        const length = vertical ? box.height : box.width;
++        const tile = this._dockTile * scale, ends = DOCK_END_ROOM * scale;
++        // From the start of the row, in reading order.
++        const span = item => {
++            const {x1, y1, x2, y2} = item.get_allocation_box();
++            return vertical ? [y1, y2] : rtl ? [length - x2, length - x1] : [x1, x2];
++        };
++        const items = box.get_children(), first = rule ? items.indexOf(rule) : -1;
++        const back = Math.max(0, upper - page - value);
++        const start = this._dockScrolls && first > 0 && rule.has_allocation() ? span(rule)[0] : Infinity;
++        const tail = length - start + ends;
++        const stays = start < Infinity && page - tail >= 2 * tile;
++        // Where the pinned ones end: the row's own gap before the rule.
++        const end = stays ? start - back - this._dash.shelfGap * scale : Infinity;
++        const had = !!this._dockTail;
++        this._dockTail = stays ? {items: items.slice(first), length: tail} : null;
++        this._dash.pinnedEnd = end;
++        items.forEach((item, index) => {
++            const shift = stays && index >= first ? (rtl ? back : -back) : 0;
++            item.set({translation_x: vertical ? 0 : shift, translation_y: vertical ? shift : 0});
++            const button = item.child;
++            if (!button)
++                return;
++            // A pinned one goes as it gets under the open apps; the last whole
++            // one before them is fainter while there are more behind it.
++            let shown = 1, cut = false;
++            if (stays && index < first && item.has_allocation()) {
++                const [from, to] = span(item);
++                shown = 1 - 0.4 * Math.min(1, back / tile) * Math.clamp(1 - (end - to) / tile, 0, 1);
++                cut = to > end + 0.5;
++                if (cut) {
++                    const w = button.width, h = button.height, seen = Math.max(0, end - from);
++                    shown *= (seen / (to - from)) ** 1.5;
++                    if (!seen)
++                        button.set_clip(0, 0, 0, 0);
++                    else if (vertical)
++                        button.set_clip(-ends, -ends, w + 2 * ends, seen + ends);
++                    else
++                        button.set_clip(rtl ? w - seen : -ends, -ends, seen + ends, h + 2 * ends);
++                }
++            }
++            if (!cut && button.has_clip)
++                button.remove_clip();
++            button.opacity = Math.round(255 * shown);
++            if (item._shelfIndicator)
++                item._shelfIndicator.opacity = button.opacity;
++        });
++        if (had !== stays)
++            this._syncDockFade();
+     }
+ 
+     _syncDockWidth() {
+@@ -3475,27 +3775,16 @@ export const Shelf = GObject.registerClass({
+             scroll.vscrollbar_policy = vertical ? St.PolicyType.EXTERNAL : St.PolicyType.NEVER;
+             scroll.set_size(vertical ? cross : length, vertical ? length : -1);
+         };
+-        // The dock at its natural length; a band too short for it shortens
+-        // its viewport when the groups are placed (_syncGeometry).
+-        //
+-        // The dock's content, not the dash alone: married, the folders rail
+-        // and its divider are inside the same scrolling strip, and a viewport
+-        // measured without them clips the folders out of the input region.
+-        const contentNatural = this._dockIsland.visible
+-            ? measure(this._dockContent, this._vertical) : 0;
+-        this._dockNatural = Arrangement.dockViewportBudget(contentNatural,
+-            edgeLength('dock'), DASH_TILE_SIZE * scale);
++        const dockLength = () => this._dockIsland.visible ? measure(this._dash, this._vertical) : 0;
+         // A narrowed budget is only valid for the measured dock/edge. Restore
+         // its candidates when those inputs change, never on the relayout that
+         // hiding a tile itself schedules (which would oscillate on tiny edges).
+-        const liveFitSignature = JSON.stringify([contentNatural, edgeLength('live'),
++        const liveFitSignature = JSON.stringify([dockLength(), edgeLength('live'),
+             scale, this._padding, this._resolved]);
+         if (liveFitSignature !== this._liveFitSignature) {
+             this._liveFitSignature = liveFitSignature;
+             this._syncLiveBudget(true);
+         }
+-        this._setDockLength(this._dockNatural, this._dockNatural < contentNatural);
+-
+         // Keep all status controls reachable on a short/narrow display. Both
+         // adopted panel content and the dock use native scrollable boundaries;
+         // no child is silently discarded to satisfy geometry.
+@@ -3539,29 +3828,14 @@ export const Shelf = GObject.registerClass({
+             this._queueDockWidth();
+             return;
+         }
+-        // Give a dock sharing this row the measured space its peers leave.
+-        // Waiting for _syncGeometry to shorten it can read the previous
+-        // preferred-size cache: the next dock measurement then restores the
+-        // wider viewport and truncates the trailing status island instead.
+-        const dockGroup = this._resolved?.find(p => p.islands.includes('dock'));
+-        if (dockGroup && !this._vertical) {
+-            let peers = 0, count = 0;
+-            const seen = new Set();
+-            for (const id of dockGroup.islands) {
+-                const island = this.islandActorFor(id);
+-                if (!island?.visible || seen.has(island))
+-                    continue;
+-                seen.add(island);
+-                count++;
+-                if (island !== this._dockIsland)
+-                    peers += island.get_preferred_width(this._thickness * scale)[1];
+-            }
+-            const gaps = Math.max(0, count - 1) * Arrangement.ISLAND_GAP * scale;
+-            const available = edgeLength('dock') - peers - gaps - 2 * this._padding * scale;
+-            this._dockNatural = Math.min(this._dockNatural,
+-                Math.max(DASH_TILE_SIZE * scale, available));
+-            this._setDockLength(this._dockNatural, this._dockNatural < contentNatural);
+-        }
++        // The dock takes what everything else on its edge leaves it. Measured
++        // here: _syncGeometry can still read the sizes from before.
++        const fit = this._fitDock(scale);
++        const natural = dockLength();
++        this._dockScrolls = fit ? fit.scrolls : false;
++        const content = natural + (this._dockScrolls ? 2 * DOCK_END_ROOM * scale : 0);
++        this._dockNatural = Math.min(content, fit?.room ?? edgeLength('dock'));
++        this._setDockLength(this._dockNatural, this._dockScrolls);
+         this._syncGeometry();
+     }
+ });
+diff --git a/js/ui/shelfArrangement.js b/js/ui/shelfArrangement.js
+index 95c2e7f..aa0209d 100644
+--- a/js/ui/shelfArrangement.js
++++ b/js/ui/shelfArrangement.js
+@@ -313,14 +313,6 @@ export function bandGeometry(monitor, edge, metrics, reserved = {}) {
+     return {edge, vertical, rect, along: [start, end], length: Math.max(0, end - start), depth, work};
+ }
+ 
+-// The app strip gives folders and system controls room on a short edge.
+-// More icons remain reachable by scrolling inside the dock island.
+-export function dockViewportBudget(contentLength, bandLength, tileLength) {
+-    const band = Math.max(1, bandLength);
+-    const cap = Math.min(band, Math.max(tileLength, Math.floor(band * 0.7)));
+-    return Math.max(0, Math.min(contentLength, cap));
+-}
+-
+ // Where the groups of one band sit. groups: [{anchor, position, length,
+ // minLength, span}] with lengths along the band; separation: the least
+ // distance between two groups. Returns [{start, length}] relative to the
+diff --git a/js/ui/shelfMetrics.js b/js/ui/shelfMetrics.js
+index 1be3967..18e0a90 100644
+--- a/js/ui/shelfMetrics.js
++++ b/js/ui/shelfMetrics.js
+@@ -6,6 +6,9 @@
+ // syncAppIconPlate), so the tile is the content size itself.
+ export const DASH_TILE_SIZE = 40;
+ export const DASH_TILE_GAP = 8;
++// On a screen too small for all its apps the dock's tiles get smaller
++// together, down to this; from there the pinned apps scroll.
++export const DASH_TILE_MIN = 32;
+ export const SHELF_INSET = 16;
+ // The rule between pinned and running apps, and between status parts.
+ export const SHELF_DIVIDER_LENGTH = 24;
+@@ -13,6 +16,24 @@ export const SHELF_DIVIDER_LENGTH = 24;
+ // SURFACE_INK[treatment].divider.
+ export const DIVIDER_WIDTH = 1;
+ 
++// The gap that goes with a tile, in whole pixels.
++export function dockTileGap(tile) {
++    return Math.max(6, Math.round(tile * DASH_TILE_GAP / DASH_TILE_SIZE));
++}
++
++// How long `count` tiles in a row are.
++export function dockRunLength(count, tile, gap = dockTileGap(tile)) {
++    return count > 0 ? count * tile + (count - 1) * gap : 0;
++}
++
++// The largest whole tile for which fits(tile) holds, DASH_TILE_MIN at least.
++export function largestDockTile(fits) {
++    let tile = DASH_TILE_SIZE;
++    while (tile > DASH_TILE_MIN && !fits(tile))
++        tile--;
++    return tile;
++}
++
+ // A running app is a 4x4 dot 2px beneath its icon, inside the island's
+ // padding; the focused app's dot stretches to a 12x4 pill.
+ export function runningIndicatorGeometry(edge, width, height, center, scale = 1, focused = false, padding = 8) {
+@@ -69,23 +90,26 @@ export function windowMarkKinds(windows) {
+ 
+ // The row of marks under one icon, in the indicator layer's coordinates, and
+ // each mark inside that row. Whole pixels throughout: a 4px dot on a half pixel
+-// is resampled into a 5px smudge.
+-export function windowMarkRow(edge, width, height, center, marks, scale = 1, padding = 8, rtl = false) {
++// is resampled into a 5px smudge. `tile`: the marks of a smaller tile are
++// smaller with it, and stay as close to it.
++export function windowMarkRow(edge, width, height, center, marks, scale = 1, padding = 8, rtl = false,
++    tile = DASH_TILE_SIZE) {
+     const vertical = edge === 'left' || edge === 'right';
+-    const depth = 4 * scale;
++    const sized = length => Math.max(2, Math.round(length * tile / DASH_TILE_SIZE)) * scale;
++    const depth = sized(4);
+     const gap = WINDOW_MARK_GAP * scale;
+-    const lengths = marks.map(mark => (WINDOW_MARK_LENGTH[mark.kind] ?? 4) * scale);
++    const lengths = marks.map(mark => sized(WINDOW_MARK_LENGTH[mark.kind] ?? 4));
+     const total = lengths.reduce((sum, length) => sum + length, 0) +
+         Math.max(0, marks.length - 1) * gap;
+     const start = Math.round(center - total / 2);
+-    const clearance = (padding - 2) * scale;
++    const clearance = (padding - 2) * scale + Math.floor((DASH_TILE_SIZE - tile) / 2 * scale);
+     const cross = vertical
+         ? (edge === 'left' ? clearance - depth : width - clearance)
+         : (edge === 'top' ? clearance - depth : height - clearance);
+     let offset = 0;
+     const boxes = marks.map((mark, index) => {
+         const length = lengths[index];
+-        const thickness = mark.kind === 'more' ? 2 * scale : depth;
++        const thickness = mark.kind === 'more' ? sized(2) : depth;
+         const inset = Math.round((depth - thickness) / 2);
+         const along = rtl && !vertical ? total - offset - length : offset;
+         offset += length + gap;
+-- 
+2.51.0
