@@ -25,6 +25,8 @@ if DISPLAY:
 def report(path):
     if path.stem == 'broken':
         raise InstallerError('This is not a valid Debian package.')
+    if path.suffix == '.exe':
+        raise InstallerError('This program is for ARM computers. This one has an Intel or AMD processor. Look elsewhere.')
     return PackageReport(path=path, kind='appimage' if path.suffix == '.appimage' else 'deb',
                          title=path.stem.title(), summary='Synthetic', byte_size=1000, sha256=path.stem)
 
@@ -116,6 +118,23 @@ class InstallQueue(unittest.TestCase):
         window.secondary_clicked()
         self.assertTrue(window.closed)
         self.assertEqual(self.installed, [])
+
+    def test_a_windows_program_that_cannot_run_says_why_and_only_closes(self):
+        window = self.window('tool.exe')
+        self.assertEqual(self.state(window), ('This program is for ARM computers', 'tool.exe', 'Close', None))
+        self.assertEqual(window.card.phase_label.get_label(), 'This one has an Intel or AMD processor. Look elsewhere.')
+        self.assertFalse(window.card.phase_label.has_css_class('error'))
+        self.assertFalse(window.card.advanced.get_visible())
+        window.primary_clicked()
+        self.assertTrue(window.closed)
+
+    def test_one_that_cannot_run_among_others_leads_to_the_next(self):
+        window = self.window('tool.exe', 'birch.deb')
+        self.assertEqual(self.state(window), ('This program is for ARM computers', '1 of 2', 'Next', None))
+        window.primary_clicked()
+        self.settle(lambda: not window.inspecting)
+        self.assertEqual(self.state(window), ('Birch', '2 of 2', 'Install', 'Cancel'))
+        self.assertTrue(window.card.advanced.get_visible())
 
     def test_a_second_click_does_not_answer_for_the_next_file(self):
         window = self.window('alder.deb', 'birch.deb', 'cedar.deb')
