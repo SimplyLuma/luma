@@ -1581,6 +1581,12 @@ so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
 
+`0488-seal-says-what-my-devices-asks-for.patch`: Seal's table (0146) has the two
+questions of My devices (`org.projectluma.files.*`, luma-device-files): showing
+this computer's files on the person's other devices, and opening theirs after a
+restart. They asked for "administrator access". Independent of 0486. Test:
+`tests/gnome-shell/seal-conversations.js`.
+
 `0490-my-devices-who-uses-files-here.patch`: while another device of the person
 uses files here (`org.projectluma.Files1`, luma-device-files), the lip says which
 one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes

@@ -3119,3 +3119,19 @@ msgstr ""
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to show this computer’s files on your other devices"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Only devices you have in Luma Connect can open them, with this computer’s password."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to open files on your other device"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr ""
