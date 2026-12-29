@@ -69,7 +69,7 @@ DOCUMENT = {
         {"id": "com.spotify.Client", "slug": "spotify", "kind": "app", "name": "Spotify", "summary": "Music",
          "cat": "media", "dev": "Spotify", "updated": "2026-10-01", "version": "1.2"},
         {"id": "org.projectluma.Write", "slug": "write", "kind": "app", "name": "Write", "summary": "Documents",
-         "cat": "work", "first_party": True, "dev": "Luma"},
+         "cat": "work", "first_party": True, "developer": {"id": "luma", "name": "Luma", "verified": True}},
         {"id": "org.example.Unfiled", "slug": "unfiled", "kind": "app", "name": "Unfiled", "summary": "No category",
          "dev": "Example", "updated": "2026-11-05", "version": "1.0"},
         {"id": "com.valvesoftware.Steam", "slug": "steam", "kind": "app", "name": "Steam", "summary": "Games",

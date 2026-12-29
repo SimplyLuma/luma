@@ -43,7 +43,6 @@ class ResizableSidebar:
             motion.connect('enter', self.enter)
             motion.connect('leave', self.leave)
             widget.add_controller(motion)
-        self.overlay.add_tick_callback(self.allocated)
 
     def width(self, requested):
         maximum = max(self.MIN_WIDTH, min(520, self.host.get_width() - 370))
@@ -52,14 +51,14 @@ class ResizableSidebar:
             widget.set_size_request(width, 1 if widget is not self.host.sidebar else -1)
         return width
 
-    def allocated(self, *_):
+    def allocated(self):
+        """The window has a new layout (LayoutWatch)."""
         if self.host.phone:
-            return True
+            return
         width = self.host.get_width()
         if width != self.last_window_width:
             self.last_window_width = width
             self.width(self.saved_width)
-        return True
 
     def begin(self, _gesture, x, _y):
         self.dragging = True

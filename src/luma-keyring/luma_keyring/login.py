@@ -31,7 +31,7 @@ import ctypes.util
 import getpass
 import logging
 
-__all__ = ("PamUnavailable", "check_login_password", "verify_socket_path")
+__all__ = ("PamUnavailable", "check_login_password", "verify_socket_path", "signed_in_with_password")
 
 log = logging.getLogger("luma-keyring")
 
@@ -159,3 +159,23 @@ def _check_with_pam(password: str, username: str | None = None) -> bool:
     if result == 7:
         return False
     raise PamUnavailable(f"pam_authenticate returned {result}")
+
+
+def signed_in_with_password(bus=None) -> bool:
+    """Whether this session was opened by typing the password (gdm-password), from logind.
+
+    False for an automatic sign-in, a fingerprint, or when it cannot be told.
+    """
+    from gi.repository import Gio, GLib
+
+    def get(path: str, interface: str, name: str):
+        return bus.call_sync("org.freedesktop.login1", path, "org.freedesktop.DBus.Properties", "Get",
+                             GLib.Variant("(ss)", (f"org.freedesktop.login1.{interface}", name)),
+                             GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+
+    try:
+        bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        _session, path = get("/org/freedesktop/login1/user/self", "User", "Display")
+        return get(path, "Session", "Service") == "gdm-password"
+    except (GLib.Error, TypeError, ValueError):
+        return False

@@ -12,6 +12,7 @@ from pathlib import Path
 FIXTURE_PATHS = frozenset({
     "scripts/os/gate.sh",
     "scripts/os/verify-media.sh",
+    "scripts/os/verify-beside-system.sh",
     "scripts/os/lib/gate_checks_revision.py",
     "scripts/os/lib/gate-memory-guard.sh",
     "tests/os/gate/admin-prompt.sh",

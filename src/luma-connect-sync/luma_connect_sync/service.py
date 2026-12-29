@@ -68,7 +68,12 @@ TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 # Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
 # and its Install button's chips. Nothing else, and no other sandboxed app.
 SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
-                                              "GetAppTargets", "SetAppTargets"}}
+                                              "GetAppTargets", "SetAppTargets"},
+                     # Luma Connect is the page about all this: what it shows, its switches, and Settings for the rest
+                     # (turning Sync on or off, the recovery key, removing a device stay there).
+                     "org.projectluma.Connect": {"GetState", "GetDevices", "GetCategories", "GetStorage", "GetProgress", "SyncNow",
+                                                 "SetCategory", "GetDock", "SetDock", "AnswerDeviceData", "OpenSettings"}}
+SETTINGS_PAGES = {"sync": ("users", ("sync",)), "join": ("users", ("sync", "join")), "system": ("system", ())}
 
 
 def introspection() -> str:
@@ -154,6 +159,7 @@ class Service(OverviewMethods, RecordsMethods):
         self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
+        self.new_key = None         # (the Sync, its entropy): words of a new recovery key that were shown and don't count yet
         self.closed_at: dict[str, float] = {}
         self.settings_wake = threading.Event()
         self._settings_names: set[str] | None = set()
@@ -399,6 +405,8 @@ class Service(OverviewMethods, RecordsMethods):
             self.next_sign_in()
             if self.sync is None:
                 continue
+            if self.sync.account.waiting_join():
+                continue                        # no account key yet: nothing here can be read
             try:
                 offer = self.sync.clipboard.refresh(listed=self.sync._listed_for(self.seq))
             except Offline:
@@ -559,6 +567,18 @@ class Service(OverviewMethods, RecordsMethods):
         self._settings_changed(None)                   # a settings pass now, not after a full cycle
         return None
 
+    def m_OpenSettings(self, _sender, page, token):
+        """Settings at one of SETTINGS_PAGES, for an app that can't start it itself; ``token`` lets it come to the front."""
+        if page not in SETTINGS_PAGES:
+            raise SyncStateError("bad_page", "Settings has no such page.")
+        panel, rest = SETTINGS_PAGES[page]
+        launch = GLib.Variant("(sav)", (panel, [GLib.Variant("s", part) for part in rest]))
+        platform = {"activation-token": GLib.Variant("s", token), "desktop-startup-id": GLib.Variant("s", token)} if token else {}
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.gnome.Settings", "/org/gnome/Settings", "org.freedesktop.Application", "ActivateAction",
+            GLib.Variant("(sava{sv})", ("launch-panel", [launch], platform)), None, Gio.DBusCallFlags.NONE, 20000, None)
+        return None
+
     def m_SyncNow(self, _sender):
         self.wake.set()
         return None
@@ -590,23 +610,34 @@ class Service(OverviewMethods, RecordsMethods):
         return GLib.Variant("(as)", (self.sync.account.recovery_words(),))
 
     def m_ReplaceRecoveryKey(self, sender):
-        """A new recovery key with every device kept. The words come back once, in this reply, after the same check
-        as RevealRecoveryKey; the "new key" notice stays until AcknowledgeRecoveryKey."""
+        """The words of a new recovery key, after the same check as RevealRecoveryKey. They count from
+        AcknowledgeRecoveryKey on, when the person has them; until then, and when they close the window, the old ones do."""
         self._require(sender, REVEAL_ACTION)
         with self.sync.exclusive():
-            epoch, words, left_out = self.sync.account.replace_recovery()
-        self.sync.emit("StateChanged")
-        self.wake.set()
-        return GLib.Variant("(ass)", (words, json.dumps({"epoch": epoch, "left_out": left_out})))
+            _kept, left_out = self.sync.account.replace_recovery_preview()
+        return GLib.Variant("(ass)", (self._new_words(), json.dumps({"epoch": self.sync.account.bundle().epoch, "left_out": left_out})))
+
+    def _new_words(self) -> list[str]:
+        setup = self.sync.account.begin_setup()
+        self.new_key = (self.sync, setup.entropy)
+        return setup.words
 
     def m_AcknowledgeRecoveryKey(self, _sender):
+        """The person has the words that were shown. New ones (ReplaceRecoveryKey, RemoveDevice) replace the old key now."""
+        shown_for, entropy = self.new_key or (None, None)
+        if shown_for is self.sync:
+            with self.sync.exclusive():
+                self.sync.account.replace_recovery(entropy)
+            self.wake.set()
+        self.new_key = None
+        self.sync.local.put("recovery_saved_at", int(time.time()))
         self.sync.local.delete("recovery_replaced")
         self.sync.emit("StateChanged")
         return None
 
     # Joining (this device)
     def _join_json(self, view) -> GLib.Variant:
-        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers}
+        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers, "approved": view.approved}
         GLib.idle_add(self._signal, "JoinChanged", (json.dumps(value),))
         return self._json(value)
 
@@ -723,15 +754,14 @@ class Service(OverviewMethods, RecordsMethods):
         return self._json(self.sync.devices())
 
     def m_RemoveDevice(self, sender, device, new_recovery_key):
-        """Remove a device; with new_recovery_key, also replace the recovery key (returns the new words, else [])."""
+        """Remove a device. Returns the words of a new recovery key when the device knew the one there is, or with
+        new_recovery_key; as with ReplaceRecoveryKey they count from AcknowledgeRecoveryKey on."""
         self._require(sender, MANAGE_ACTION)
         with self.sync.exclusive():
-            _epoch, words = self.sync.account.revoke(device, new_recovery=bool(new_recovery_key))
-        if words:
-            self.sync.local.put("recovery_saved_at", int(time.time()))
+            self.sync.account.revoke(device)
+        due = self.sync.account.recovery_due()
         self.sync.emit("StateChanged")
-        # Words come back whenever the recovery key was replaced, including automatically because the device held it.
-        return GLib.Variant("(as)", (words or [],))
+        return GLib.Variant("(as)", (self._new_words() if new_recovery_key or due and due["why"] == "removed" else [],))
 
     def m_DeleteAllSyncedData(self, sender, words):
         """Everything synced for the account, from the Hub. The Hub asks for the recovery key (review C2.4)."""
@@ -1076,7 +1106,7 @@ class Service(OverviewMethods, RecordsMethods):
 
     def _signed_in(self, old: Sync | None) -> None:
         """Another sign-in, or none, is the device's now: whoever shows or uses the account's things looks again."""
-        self.setup, self.settings_toasts, self._rate_at = None, {}, 0.0
+        self.setup, self.new_key, self.settings_toasts, self._rate_at = None, None, {}, 0.0
         if old is not None:
             try:
                 old.cameras.shutdown()

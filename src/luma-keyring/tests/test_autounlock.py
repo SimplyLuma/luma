@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import struct
 import tempfile
 import types
 import unittest
@@ -14,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from luma_keyring import autounlock, repair  # noqa: E402
+from luma_keyring import autounlock, repair, state  # noqa: E402
 from luma_keyring.autounlock import Result  # noqa: E402
 from luma_keyring.secrets import Collection, KeyringError  # noqa: E402
 
@@ -66,6 +67,17 @@ class FakeKeyring:
 
     def reboot(self):
         self.locked = True
+
+
+def keyring_bytes(entries=0, name=b"Login"):
+    """A keyring file as gkm-secret-binary.c lays it out: `entries` in the plain
+    header, then made-up bytes where the encrypted part is (the checksum alone
+    when there are none)."""
+    body = b"\x5a" * (16 if entries == 0 else 160)
+    plain = b"".join(struct.pack(">II", n, 0) for n in range(entries))  # id, type; no attributes
+    return (b"GnomeKeyring\n\r\0\n" + b"\0" * 4 + struct.pack(">I", len(name)) + name + b"\0" * 16
+            + struct.pack(">III", 0, 0, 1711) + b"\x11" * 8 + b"\0" * 16 + struct.pack(">I", entries)
+            + plain + struct.pack(">I", len(body)) + body)
 
 
 def seal(key, user=None):
@@ -195,11 +207,12 @@ class EnsureTests(Paths):
         self.assertEqual((keyring.password, keyring.locked), (KEY, True))
         self.assertEqual(self.keyrings.joinpath("login.keyring").read_text(), "GnomeKeyring\n")
 
-    def test_a_corrupt_seal_never_makes_a_keyring(self):
+    def test_a_corrupt_seal_without_a_keyring_is_kept_and_a_new_one_made(self):
         autounlock.write_private(autounlock.credential_path(), b"garbage")
         keyring = FakeKeyring(files=self.keyrings)
-        self.assertEqual(self.ensure(keyring), Result.SEAL_UNUSABLE)
-        self.assertEqual(keyring.created, [])
+        self.assertEqual(self.ensure(keyring), Result.STARTED_FRESH)
+        self.assertEqual(keyring.created, [unseal(autounlock.credential_path())])
+        self.assertEqual(sum(n.startswith("login.cred.kept-") for n in self.slot_names()), 1)
 
     def test_still_unlocks_after_automatic_sign_in_is_turned_off(self):
         self.slots()
@@ -241,6 +254,166 @@ class EnsureTests(Paths):
     def test_no_daemon_is_not_an_error(self):
         self.assertEqual(self.ensure(FakeKeyring(running=False, files=self.keyrings)),
                          Result.NO_DAEMON)
+
+
+class RuntimeKeyring(Paths):
+    """A login keyring file and a session runtime directory."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = self.keyrings / "login.keyring"
+        runtime = self.root / "run"
+        runtime.mkdir()
+        self.addCleanup(self._put, "XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR"))
+        os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+
+    def kept(self):
+        return [p for p in self.keyrings.iterdir() if p.name.startswith("login.keyring.kept-")]
+
+
+class NothingStoredTests(RuntimeKeyring):
+    """A keyring nothing opens, with nothing in it: put aside and made anew, nobody asked."""
+
+    def test_the_number_of_entries_is_read_from_the_plain_header_only(self):
+        for entries in (0, 1, 7):
+            self.file.write_bytes(keyring_bytes(entries))
+            self.assertEqual(state.stored_entries(self.file), entries)
+        self.assertEqual(len(keyring_bytes()), 105)  # as gnome-keyring writes an empty "Login"
+        whole = keyring_bytes()
+        for doubtful in (b"", whole[:60], whole + b"x", whole[:-1], b"GnomeKeyring\n",
+                         b"[keyring]\ndisplay-name=Login\n", whole[:16] + b"\1" + whole[17:],
+                         whole[:20] + b"\xff\xff\xff\xf0" + whole[24:]):
+            self.file.write_bytes(doubtful)
+            self.assertIsNone(state.stored_entries(self.file), doubtful[:24])
+            self.assertFalse(state.nothing_stored(self.file))
+        self.file.unlink()
+        self.assertTrue(state.nothing_stored(self.file))
+
+    def test_made_anew_on_a_sealed_key_and_the_old_file_kept(self):
+        self.file.write_bytes(keyring_bytes())
+        keyring = FakeKeyring(password="a mistyped PIN", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.STARTED_FRESH)
+        self.assertEqual((keyring.password, keyring.locked), (unseal(autounlock.credential_path()), False))
+        self.assertEqual([p.read_bytes() for p in self.kept()], [keyring_bytes()])
+        self.assertFalse(autounlock.started_fresh_marker().exists())  # nothing lost: nothing said
+        keyring.reboot()
+        self.assertEqual(self.ensure(keyring), Result.UNLOCKED)
+
+    def test_with_entries_nothing_moves(self):
+        self.file.write_bytes(keyring_bytes(1))
+        keyring = FakeKeyring(password="an older password", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.NEEDS_PASSWORD)
+        self.assertEqual((keyring.created, self.kept()), ([], []))
+        self.assertFalse(autounlock.has_seal())
+
+    def test_an_open_keyring_is_left_alone(self):
+        self.file.write_bytes(keyring_bytes())
+        keyring = FakeKeyring(password=PASSWORD, locked=False, files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.ALREADY_UNLOCKED)
+        self.assertEqual(self.kept(), [])
+
+    def test_where_nothing_can_be_sealed_the_lock_screens_password_makes_it(self):
+        self.patch(autounlock, "seal_key", cannot_seal)
+        self.file.write_bytes(keyring_bytes())
+        keyring = FakeKeyring(password="a mistyped PIN", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.NEEDS_PASSWORD)
+        self.assertEqual(self.file.read_bytes(), keyring_bytes())
+        self.assertTrue(autounlock.screen_unlocked(PASSWORD, keyring, automatic=True, wait=0))
+        self.assertEqual(keyring.password, PASSWORD)
+        self.assertEqual(len(self.kept()), 1)
+
+    def test_a_password_account_waits_until_the_session_has_settled(self):
+        self.file.write_bytes(keyring_bytes())
+        keyring = FakeKeyring(password="not the password", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring, False), Result.NOT_AUTOLOGIN)
+        self.assertEqual(autounlock.ensure(keyring, autologin=False, wait=0, unseal=unseal, settled=True),
+                         Result.STARTED_FRESH)
+        # The next password sign-in moves it onto the password.
+        self.assertTrue(repair.onto_login_password(PASSWORD, keyring, unseal=unseal).ok)
+        self.assertEqual(keyring.password, PASSWORD)
+        self.assertFalse(autounlock.has_seal())
+
+    def test_a_crash_after_the_old_file_moved_is_finished_by_the_next_session(self):
+        self.file.write_bytes(keyring_bytes())
+        keyring = FakeKeyring(password="x", files=self.keyrings)
+
+        def power_out(*_args, **_kwargs):
+            raise Crash
+        keyring.create_login = power_out
+        with self.assertRaises(Crash):
+            self.ensure(keyring)
+        again = FakeKeyring(files=self.keyrings)
+        self.assertEqual(self.ensure(again), Result.CREATED)
+        self.assertEqual(again.password, unseal(autounlock.credential_path()))
+
+
+class ScreenUnlockTests(RuntimeKeyring):
+    """The password that unlocked the screen puts the keyring right, silently."""
+
+    def unlocked(self, keyring, password=PASSWORD, automatic=True):
+        return autounlock.screen_unlocked(password, keyring, automatic=automatic, wait=0)
+
+    def wanted(self):
+        return autounlock.wants_password_path().exists()
+
+    def test_a_keyring_on_the_password_is_enrolled_with_its_contents(self):
+        self.file.write_bytes(keyring_bytes(3))
+        keyring = FakeKeyring(password=PASSWORD, files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.NEEDS_PASSWORD)
+        self.assertTrue(autounlock.note_wants_password(keyring, True))
+        self.assertTrue(self.unlocked(keyring))
+        self.assertEqual(keyring.created, [])  # re-keyed in place, not made anew
+        self.assertFalse(autounlock.password_tried_path().exists())
+        self.assertFalse(self.wanted())
+        keyring.reboot()
+        self.assertEqual(self.ensure(keyring), Result.UNLOCKED)
+        self.assertFalse(autounlock.note_wants_password(keyring, True))
+
+    def test_a_seal_that_stopped_opening_is_made_again(self):
+        self.slots()
+        autounlock.write_private(autounlock.credential_path(), b"garbage")
+        self.file.write_bytes(keyring_bytes(3))
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.SEAL_UNUSABLE)
+        self.assertTrue(self.unlocked(keyring))
+        self.assertEqual(unseal(autounlock.credential_path()), KEY)
+        self.assertFalse(self.wanted())
+
+    def test_the_first_unlock_writes_the_recovery_copy(self):
+        keyring = FakeKeyring(files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.CREATED)
+        self.assertTrue(autounlock.note_wants_password(keyring, True))
+        self.assertTrue(self.unlocked(keyring))
+        self.assertEqual(autounlock.unwrap_key(autounlock.wrap_path().read_bytes(), PASSWORD),
+                         keyring.password)
+        self.assertFalse(self.wanted())
+
+    def test_an_older_password_with_entries_waits_for_the_question(self):
+        self.file.write_bytes(keyring_bytes(2))
+        keyring = FakeKeyring(password="older", files=self.keyrings)
+        self.assertFalse(self.unlocked(keyring))
+        self.assertEqual((keyring.password, keyring.locked, self.kept()), ("older", True, []))
+        self.assertTrue(self.wanted())
+        self.assertTrue(autounlock.password_tried_path().exists())
+
+    def test_a_password_account_without_slots_is_pam_gnome_keyrings(self):
+        self.file.write_bytes(keyring_bytes(2))
+        keyring = FakeKeyring(password="older", files=self.keyrings)
+        self.assertFalse(autounlock.note_wants_password(keyring, False))
+        self.assertTrue(self.unlocked(keyring, automatic=False))
+        self.assertEqual(keyring.password, "older")
+
+    def test_the_file_that_asks_is_private_and_not_followed(self):
+        keyring = FakeKeyring(files=self.keyrings)
+        target = self.root / "target"
+        path = autounlock.wants_password_path()
+        path.parent.mkdir(mode=0o700)
+        path.symlink_to(target)
+        self.assertFalse(autounlock.note_wants_password(keyring, True))
+        self.assertFalse(target.exists())
+        path.unlink()
+        self.assertTrue(autounlock.note_wants_password(keyring, True))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
 
 class TelevisionTests(Paths):

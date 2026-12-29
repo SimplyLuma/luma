@@ -96,6 +96,9 @@ def _category(app: App) -> str:
     return ""
 
 
+#: Depot's own listing. It is here, whatever the installer lists it as.
+OWN_ID = "org.projectluma.Depot"
+
 #: How many apps need real install counts before a list may say "Popular" and number them (Today shows six).
 MEASURED = 6
 
@@ -221,7 +224,7 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
                       _story.get("art", ""), int(_story.get("hue", 0) or 0))
     return World(forms=FORMS, devices=(here,), here="here", categories=CATEGORIES, apps=tuple(apps),
                  looks=tuple(v1_looks), tweaks=tuple(v1_tweaks), media=media, story=story,
-                 popular=popular, popular_measured=measured, store=store, installed={"here": tuple(installed)}, pending=pending, done=tuple(rollback),
+                 popular=popular, popular_measured=measured, store=store, installed={"here": (*installed, OWN_ID)}, pending=pending, done=tuple(rollback),
                  auto={"apps": True, "luma": bool(getattr(system_state, "automatic_download", True)), "matched": False},
                  system=_system(system_state), kept=tuple(a.app_id for a in apps if a.app_id in installed))
 
@@ -261,6 +264,9 @@ class LiveStore(Store):
         from .catalogue_v1 import MediaCache
         self.media = MediaCache(on_ready=self.rebuild)
         self._load_listings()
+        self._elsewhere: set[str] = set()
+        if self.host_client is not None:
+            self.host_client.elsewhere = self._updating_elsewhere
         try:
             from ..system_updates import SystemUpdates
             self._system_seen = None
@@ -385,6 +391,15 @@ class LiveStore(Store):
         for follower in tuple(self._followers.get(app_id, ())):
             follower(work)
 
+    def _updating_elsewhere(self, running: dict[str, tuple[str, float]]) -> None:
+        """Updates started from the Dock or Filer: shown here as they run, and gone when they end."""
+        before, self._elsewhere = self._elsewhere, set(running) - set(self._cancellables)
+        for app_id in self._elsewhere:
+            state, fraction = running[app_id]
+            self.outside(app_id, Work("update", fraction, "Queued" if state == "queued" else "Updating"))
+        for app_id in before - self._elsewhere:
+            self.outside_ended(app_id)
+
     def outside_ended(self, app_id: str) -> None:
         if app_id in self._cancellables:
             return
@@ -462,6 +477,13 @@ class LiveStore(Store):
             self.installer.launch(item.id, Gio.AppLaunchContext())
         except Exception:  # noqa: BLE001 - gone, or its launcher is broken: say so
             failed(words)
+
+    def removal_question(self, item: Item, said: Callable[[str], None]) -> None:
+        ask = getattr(self.installer, "removal_question", None)
+        if ask is not None and item.kind == "app":
+            ask(item.id, said)
+        else:
+            said("")
 
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         if item.id in self.busy:

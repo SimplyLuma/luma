@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import enum
 import os
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 
 from .secrets import Keyring
 
-__all__ = ("State", "Reading", "read", "keyring_path")
+__all__ = ("State", "Reading", "read", "keyring_path", "stored_entries", "nothing_stored")
 
 SETTLE_SECONDS = 20
 
@@ -63,6 +64,48 @@ class Reading:
 def keyring_path() -> Path:
     data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(data) / "keyrings" / "login.keyring"
+
+
+_MAGIC = b"GnomeKeyring\n\r\0\n"
+# The encrypted part of a keyring with nothing in it: its MD5 checksum alone.
+_EMPTY_BODY = 16
+
+
+def stored_entries(path: Path | None = None) -> int | None:
+    """How many entries a locked keyring holds, or None when that cannot be told.
+
+    gnome-keyring keeps the number in the file's plain header, so it is known
+    without a password. Nothing else of the file is read or used. The layout
+    is gkm-secret-binary.c's: magic, version, crypto and hash, the name, two
+    times, flags, lock timeout, iterations, salt, reserved, the number of
+    entries. Anything that is not exactly that is "cannot be told".
+    """
+    path = path or keyring_path()
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    try:
+        if data[:16] != _MAGIC or data[16:20] != b"\0\0\0\0":
+            return None
+        (name,) = struct.unpack_from(">I", data, 20)
+        offset = 24 + (0 if name == 0xFFFFFFFF else name)
+        offset += 8 + 8 + 4 + 4 + 4 + 8 + 16
+        (entries,) = struct.unpack_from(">I", data, offset)
+        if entries:
+            return entries
+        # None: then nothing but the checksum may follow.
+        (body,) = struct.unpack_from(">I", data, offset + 4)
+    except struct.error:
+        return None
+    return 0 if body == _EMPTY_BODY and len(data) == offset + 8 + _EMPTY_BODY else None
+
+
+def nothing_stored(path: Path | None = None) -> bool:
+    """Whether putting the login keyring aside loses nothing: none there, or no entries."""
+    path = path or keyring_path()
+    return not os.path.lexists(path) or stored_entries(path) == 0
 
 
 def read(keyring: Keyring | None = None) -> Reading:

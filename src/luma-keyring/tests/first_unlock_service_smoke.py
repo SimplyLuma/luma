@@ -91,8 +91,9 @@ def main() -> int:
     early = subprocess.Popen([sys.executable, "-c", CLIENT], stdout=subprocess.PIPE, text=True)
     work_client = subprocess.Popen([sys.executable, "-c", CLIENT.replace("'/login'", "'/Work'")],
                                    stdout=subprocess.PIPE, text=True) if another else None
-    check("the service decides " + ("not to ask at start" if by_hand else "to ask") + ", before GTK loads",
-          ask is not by_hand and "gi.repository.Gtk" not in sys.modules, f"ask={ask}")
+    check("the service never asks at the start, and holds the prompter only while the keyring is locked, "
+          "before GTK loads", not ask and (prompter is None) is by_hand
+          and "gi.repository.Gtk" not in sys.modules, f"ask={ask}")
 
     from luma_keyring.service import KeyringService
     service = KeyringService(ask_first=ask, prompter=prompter)

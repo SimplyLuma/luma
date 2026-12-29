@@ -101,7 +101,7 @@ class RemoteVersions(unittest.TestCase):
     def check(self, refs, changes=(), first_party=()):
         remote = SimpleNamespace(get_metadata=lambda: SimpleNamespace(get_size=lambda: 1), get_commit=lambda: "b" * 64,
                                  get_download_size=lambda: 10)
-        installation = SimpleNamespace(get_remote_by_name=self.installation.get_remote_by_name,
+        installation = SimpleNamespace(get_is_user=lambda: False, get_remote_by_name=self.installation.get_remote_by_name,
                                        fetch_remote_ref_sync=lambda *a: remote,
                                        get_path=lambda: SimpleNamespace(get_path=lambda: "/var/lib/flatpak"))
         with (patch("luma_installer.depot_flatpak.pending_updates", return_value=[(installation, r) for r in refs]),

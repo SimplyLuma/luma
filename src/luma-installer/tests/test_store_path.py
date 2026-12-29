@@ -12,6 +12,7 @@ from unittest.mock import patch
 from luma_installer import backends, capsule_refresh, closure, session_boundary, store_install, store_migration, store_refresh
 from luma_installer.desktop import read_record, write_record
 from luma_installer.errors import InstallerError
+from luma_installer.package_signature import Signature
 
 SHA = "ab" * 32
 TREE = {"id": "deb-vendor-abababababab", "format": "deb", "userland": "debian-13", "architecture": "x86_64",
@@ -44,7 +45,7 @@ class Home(unittest.TestCase):
         package.write_bytes(b"package")
         return SimpleNamespace(kind=kind, path=package, sha256=SHA, title="vendor", summary="An editor", byte_size=7,
                                details={"Package name": "vendor"}, requires_system_change=False, version="1.0",
-                               architecture="amd64")
+                               architecture="amd64", signature=Signature())
 
 
 class Install(Home):

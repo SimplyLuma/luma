@@ -111,15 +111,14 @@ export default async function ({Main, shot}) {
         global.stage.set_key_focus(null);
         await move(mon.x + mon.width * 0.5, mon.y + 40, 700);
     };
-    // A screenshot of the whole screen and its thumbnail, with the drag
-    // helper over it.
+    // A screenshot of the whole screen and its thumbnail, at rest.
     const shoot = async () => {
         t.dismiss();
         await sleep(400);
         await ui.open(0, 'screen');
         await sleep(700);
         await click(ui._bar.captureButton, 600);
-        const active = await waitFor(() => t.dragBridge.active && visible());
+        const active = await waitFor(() => visible() && t.opacity === 255 && t.translation_x === 0);
         await sleep(300);
         return {active: !!active, path: t.file?.get_path() ?? null};
     };
@@ -163,44 +162,94 @@ export default async function ({Main, shot}) {
 
     await move(mon.x + mon.width * 0.5, mon.y + 40, 300);
 
-    // Thrown fast toward the right edge: the thumbnail goes, the file stays.
-    await run('fling', async () => {
-        const s = await shoot();
-        const [x, y] = centre();
-        await move(x, y, 400);
-        press();
-        await sleep(90);
-        const path = [];
-        for (let i = 1; i <= 8; i++) {
-            await move(x + i * 32, y + i * 1.5, 16);
-            path.push(global.get_pointer()[0]);
-        }
-        release();
-        await sleep(120);
-        const midway = {translationX: t.translation_x, opacity: t.opacity};
-        await sleep(700);
-        const out = {shot: s, path, midway, visibleAfter: t.visible, fileKept: s.path ? exists(s.path) : false};
-        out.pass = s.active && !t.visible && out.fileKept;
-        return out;
-    });
-
-    // A slow drag and a short quick one both spring back.
-    for (const [name, steps, step, wait] of [['slow', 14, 5, 100], ['short', 3, 8, 16]]) {
+    // Thrown: the thumbnail goes, that way, and the file stays. The numbers
+    // are its way per 16 ms; the rule itself is tested in ../flick.js.
+    for (const [name, dx, dy] of [['fling', 32, 2], ['fling-up', 6, -30], ['fling-left', -34, 4],
+        ['fling-down', -3, 26]]) {
         await run(name, async () => {
             const s = await shoot();
             const [x, y] = centre();
             await move(x, y, 400);
             press();
-            await sleep(90);
-            for (let i = 1; i <= steps; i++)
-                await move(x + i * step, y, wait);
+            await sleep(40);
+            // The last movement may still be on its way to the Shell.
+            const apart = [];
+            let last = [x, y];
+            for (let i = 1; i <= 6; i++) {
+                await move(x + i * dx, y + i * dy, 16);
+                const [px, py] = global.get_pointer();
+                apart.push(Math.min(...[[px, py], last].map(([ax, ay]) =>
+                    Math.hypot(t.translation_x - (ax - x), t.translation_y - (ay - y)))));
+                last = [px, py];
+            }
             release();
+            await sleep(60);
+            const midway = {dx: t.translation_x, dy: t.translation_y, leaving: t._leaving};
             await sleep(900);
-            const out = {shot: s, visible: visible(), opacity: t.opacity, fileKept: s.path ? exists(s.path) : false};
-            out.pass = s.active && out.visible && out.opacity === 255 && out.fileKept;
+            const out = {shot: s, apart: Math.max(...apart), midway, visibleAfter: t.visible,
+                fileKept: s.path ? exists(s.path) : false};
+            const along = (midway.dx * dx + midway.dy * dy) / Math.hypot(midway.dx, midway.dy) / Math.hypot(dx, dy);
+            out.pass = s.active && out.apart < 1 && midway.leaving && along > 0.95 && !t.visible && out.fileKept;
             return out;
         });
     }
+
+    // A slow drag springs back, and a press that hardly moves opens it.
+    await run('slow', async () => {
+        const s = await shoot();
+        const [x, y] = centre();
+        await move(x, y, 400);
+        press();
+        await sleep(90);
+        for (let i = 1; i <= 14; i++)
+            await move(x - i * 5, y - i * 3, 60);
+        await sleep(300);
+        const held = t.held;
+        release();
+        await sleep(1200);
+        const out = {shot: s, held, visible: visible(), opacity: t.opacity, translationX: t.translation_x,
+            fileKept: s.path ? exists(s.path) : false};
+        out.pass = s.active && held && out.visible && out.opacity === 255 && out.translationX === 0 && out.fileKept;
+        return out;
+    });
+    await run('click', async () => {
+        const s = await shoot();
+        const before = readLines(`${OUT}/opened.log`).length;
+        const [x, y] = centre();
+        await move(x, y, 400);
+        press();
+        await move(x + 2, y + 1, 30);
+        await move(x + 1, y + 3, 30);
+        release();
+        const line = await waitFor(() => readLines(`${OUT}/opened.log`).slice(before)[0], 5000);
+        const out = {shot: s, line, gone: !visible()};
+        out.pass = s.active && !!line?.includes(GLib.path_get_basename(s.path)) && out.gone;
+        return out;
+    });
+
+    // Caught on its way out: it is in the hand again, and goes home from there.
+    await run('catch', async () => {
+        const s = await shoot();
+        const [x, y] = centre();
+        await move(x, y, 400);
+        press();
+        for (let i = 1; i <= 5; i++)
+            await move(x - i * 20, y, 16);
+        release();
+        await sleep(90);
+        const leaving = t._leaving;
+        const r = rect(t);
+        await move(r.x + r.w / 2 - 20, r.y + r.h / 2, 0);
+        press();
+        await sleep(60);
+        const caught = t.held && !t._leaving && t.opacity === 255;
+        await sleep(300);
+        release();
+        await sleep(1200);
+        const out = {shot: s, leaving, caught, visible: visible(), translationX: t.translation_x};
+        out.pass = s.active && leaving && caught && out.visible && out.translationX === 0;
+        return out;
+    });
 
     // Dropped into an app (droptarget.js): the app gets the file.
     await run('drop', async () => {
@@ -225,12 +274,13 @@ export default async function ({Main, shot}) {
         for (let i = 1; i <= 30; i++)
             await move(x + (tx - x) * i / 30, y + (ty - y) * i / 30, 30);
         await sleep(400);
+        const offered = t.offered;
         release();
         await sleep(2000);
         const drops = readLines(logPath).map(l => JSON.parse(l)).filter(e => e.event === 'drop');
         const uri = drops[0]?.got?.['text/uri-list']?.text ?? '';
-        const out = {shot: s, drops, thumbnailGone: !visible(), fileKept: s.path ? exists(s.path) : false};
-        out.pass = s.active && !!s.path && uri.trim() === Gio.File.new_for_path(s.path).get_uri() && out.thumbnailGone &&
+        const out = {shot: s, offered, drops, thumbnailGone: !visible(), fileKept: s.path ? exists(s.path) : false};
+        out.pass = s.active && offered && drops.length === 1 && !!s.path && uri.trim() === Gio.File.new_for_path(s.path).get_uri() && out.thumbnailGone &&
             out.fileKept;
         win.delete(global.get_current_time());
         await sleep(800);
@@ -339,11 +389,10 @@ export default async function ({Main, shot}) {
         await key([Clutter.KEY_Return], 700);
         const renamed = GLib.build_filenamev([GLib.path_get_dirname(s.path), 'Mountain view.png']);
         out.rename = {selected, name: t.nameText, oldGone: !exists(s.path), newThere: exists(renamed),
-            fileIs: t.file?.get_path(), stillShown: visible(), helperBack: t.dragBridge.active};
+            fileIs: t.file?.get_path(), stillShown: visible()};
         out.rename.pass = out.rename.oldGone && out.rename.newThere && out.rename.name === 'Mountain view.png' &&
             out.rename.fileIs === renamed;
 
-        // Renamed, then dragged: the drag carries the new name (helper shown again).
         await chooseItem('Move to Trash');
         await sleep(600);
         const trashInfo = GLib.build_filenamev([GLib.get_user_data_dir(), 'Trash', 'info', 'Mountain view.png.trashinfo']);
@@ -396,24 +445,6 @@ export default async function ({Main, shot}) {
         await key([Clutter.KEY_Escape], 500);
         out.menuKey.pass = out.menuKey.open && out.menuKey.focusInMenu;
         out.pass = out.focused && out.del.pass && out.esc.pass && out.enter.pass && out.menuKey.pass;
-        return out;
-    });
-
-    // The verdict on its own, from made-up pointer paths (µs, stage px).
-    await run('verdict', async () => {
-        const path = (n, dx, dtUs, dy = 0) => Array.from({length: n}, (_, i) => ({t: i * dtUs, x: 100 + i * dx, y: 100 + i * dy}));
-        const edgeHeld = [...path(6, 30, 16000), ...Array.from({length: 10}, (_, i) => ({t: 96000 + i * 16000, x: 250, y: 100}))];
-        const cases = {
-            fast: [Capture.flingVerdict(path(8, 24, 16000), {x: 100, y: 100}), true],
-            slow: [Capture.flingVerdict(path(15, 5, 100000), {x: 100, y: 100}), false],
-            short: [Capture.flingVerdict(path(3, 8, 16000), {x: 100, y: 100}), false],
-            left: [Capture.flingVerdict(path(8, -24, 16000), {x: 100, y: 100}), false],
-            steep: [Capture.flingVerdict(path(8, 24, 16000, 30), {x: 100, y: 100}), false],
-            edgeHeld: [Capture.flingVerdict(edgeHeld, {x: 100, y: 100}, {rightEdge: 252}), true],
-            heldLong: [Capture.flingVerdict(path(8, 24, 16000), {x: 100, y: 100}, {endTime: 112000 + 400000}), false],
-        };
-        const out = Object.fromEntries(Object.entries(cases).map(([k, [v, want]]) => [k, {...v, want, ok: v.fling === want}]));
-        out.pass = Object.values(out).every(v => v.ok);
         return out;
     });
 

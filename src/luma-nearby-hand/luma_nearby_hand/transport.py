@@ -112,7 +112,9 @@ class Stream:
 class Transport:
     """Interface Hand uses. luma-nearbyd implements this over its QUIC sessions."""
 
-    def serve(self, on_stream) -> None:  # on_stream(Stream) in a new thread per stream
+    def serve(self, on_stream, answering=lambda: True) -> None:
+        """on_stream(Stream) in a new thread per stream; while answering() is false nobody gets as far as a
+        handshake, which would show them this device's key."""
         raise NotImplementedError
 
     def open(self, addr, peer_id: str | None, kind: str) -> Stream:
@@ -136,13 +138,16 @@ class TlsTransport(Transport):
         der = tls.getpeercert(binary_form=True)
         return spki_id(x509.load_der_x509_certificate(der).public_key())
 
-    def serve(self, on_stream):
+    def serve(self, on_stream, answering=lambda: True):
         ls = socket.create_server((self.bind, self.port), reuse_port=False)
         self._lsock = ls
         self.port = ls.getsockname()[1]
 
         def handle(raw, addr):
             try:
+                if not answering():
+                    raw.close()
+                    return
                 raw.settimeout(30)
                 tls = self.srv_ctx.wrap_socket(raw, server_side=True)
                 nonce = os.urandom(32)

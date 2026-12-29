@@ -17,9 +17,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .settle import REACHES
 from .transport import Stream, Transport
 
-REACHES = ("nobody", "my-devices", "contacts", "everyone")
 EVERYONE_SECONDS = 600
 RESUME_SECONDS = 24 * 3600
 CHUNK = 256 * 1024
@@ -73,14 +73,20 @@ class State:
         self.form_factor = form_factor
         self.lock = threading.Lock()
         self.d = {"reach": "my-devices", "previous": "my-devices", "reverts_at": 0, "ask_first": True,
-                  "name": os.uname().nodename, "kind": form_factor, "devices": {}, "blocked": [], "accepted": {}}
-        if self.path.exists():
-            self.d.update(json.loads(self.path.read_text()))
+                  "name": os.uname().nodename, "kind": form_factor, "devices": {}, "blocked": [], "blocked_as": {}, "accepted": {}}
+        self.on_trust = lambda: None  # a device was saved, forgotten, blocked or unblocked
+        self.used = self.path.exists()  # there was a choice of an earlier start to go by
+        if self.used:
+            text = self.path.read_text()
+            self.d.update(json.loads(text))
+            # Versions before settle.py keep the keys they don't know, but end the file without a newline.
+            if self.d.get("settled") and not text.endswith("\n"):
+                self.d["settled"] = {}  # to be done again (settle.py)
 
     def save(self):
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d, indent=1))
+        tmp.write_text(json.dumps(self.d, indent=1) + "\n")  # the newline: see __init__
         os.replace(tmp, self.path)
 
     @property
@@ -90,6 +96,11 @@ class State:
                 self.d["reach"], self.d["reverts_at"] = self.d["previous"], 0
                 self.save()
             return self.d["reach"]
+
+    @property
+    def ask_first(self) -> bool:
+        """What holds, and what every switch shows: always on while everyone can send (ADR-059 §2.5)."""
+        return bool(self.d["ask_first"]) or self.reach == "everyone"
 
     def set_reach(self, reach: str):
         if reach not in REACHES:
@@ -109,16 +120,50 @@ class State:
         dev = self.d["devices"].get(peer_id)
         return {"device": "my-device", "contact": "contact"}.get(dev["as"], "everyone") if dev else "everyone"
 
-    def remember(self, peer_id: str, name: str, as_: str):
+    def remember(self, peer_id: str, name: str, as_: str, kind: str = "unknown"):
         with self.lock:
-            self.d["devices"][peer_id] = {"name": name, "as": as_}
+            self.d["devices"][peer_id] = {"name": name, "as": as_, "kind": kind}
             self.save()
+        self.on_trust()
 
-    def block(self, peer_id: str):
+    def forget(self, peer_id: str) -> bool:
+        with self.lock:
+            known = self.d["devices"].pop(peer_id, None)
+            if known:
+                self.save()
+        if known:
+            self.on_trust()
+        return bool(known)
+
+    def block(self, peer_id: str, name: str = "", kind: str = "unknown"):
         with self.lock:
             if peer_id not in self.d["blocked"]:
                 self.d["blocked"].append(peer_id)
+            self.d["blocked_as"][peer_id] = {"name": name, "kind": kind}
             self.save()
+        self.on_trust()
+
+    def unblock(self, peer_id: str) -> bool:
+        with self.lock:
+            blocked = peer_id in self.d["blocked"]
+            if blocked:
+                self.d["blocked"].remove(peer_id)
+                self.d["blocked_as"].pop(peer_id, None)
+                self.save()
+        if blocked:
+            self.on_trust()
+        return blocked
+
+    def trusted(self) -> list[dict]:
+        """Every saved and every blocked device; one that is both is blocked."""
+        with self.lock:
+            devices, blocked, known = dict(self.d["devices"]), list(self.d["blocked"]), dict(self.d["blocked_as"])
+        out = [{"id": i, "name": d.get("name", ""), "kind": d.get("kind", "unknown"),
+                "trust": "my-device" if d.get("as") == "device" else "contact"}
+               for i, d in devices.items() if i not in blocked]
+        known = {**devices, **known}
+        return out + [{"id": i, "name": known.get(i, {}).get("name", ""), "kind": known.get(i, {}).get("kind", "unknown"),
+                       "trust": "blocked"} for i in blocked]
 
     def admits(self, peer_id: str) -> bool:
         if peer_id in self.d["blocked"]:
@@ -129,7 +174,7 @@ class State:
 
     def must_ask(self, peer_id: str) -> bool:
         trust = self.trust(peer_id)
-        return trust == "everyone" or (trust == "contact" and self.d["ask_first"])
+        return trust == "everyone" or (trust == "contact" and self.ask_first)
 
     def was_accepted(self, peer_id: str, offer: str) -> bool:
         rec = self.d["accepted"].get(offer)
@@ -201,7 +246,7 @@ class Receiver:
             reply["code"] = code_mac(code, self.state_id(), s.peer_id)
             save = hello.get("save", "")
             if save in ("device", "contact"):
-                self.state.remember(s.peer_id, name, save)
+                self.state.remember(s.peer_id, name, save, kind)
                 s.send(reply)
                 return
             s.send(reply)
@@ -236,7 +281,7 @@ class Receiver:
             finally:
                 self.asking.pop(oid, None)
         if decision == "block":
-            self.state.block(s.peer_id)
+            self.state.block(s.peer_id, name, kind)
         if decision != "accept":
             try:
                 s.send({"t": "answer", "offer": oid, "decision": "decline"})

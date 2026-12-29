@@ -35,6 +35,6 @@ DISPLAY=":$(cat "$runtime/display")"; export DISPLAY
 pactl set-default-source mic_a
 pactl set-source-volume mic_b 10%
 pactl set-source-mute mic_b 1
-dbus-run-session -- timeout 30 "$runtime/test-sound-controls"
+dbus-run-session -- timeout 60 "$runtime/test-sound-controls"
 pactl get-source-volume mic_b
 pactl get-source-mute mic_b

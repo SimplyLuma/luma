@@ -1,0 +1,230 @@
+From a2d894de726f1713feb8bb20becf974bba15e12a Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 02:58:00 +0100
+Subject: [PATCH] Settings: mark About and System details
+
+---
+ shell/cc-luma-live-system.c |  6 +--
+ shell/cc-luma-view-system.c | 87 +++++++++++++++++++------------------
+ 2 files changed, 47 insertions(+), 46 deletions(-)
+
+diff --git a/shell/cc-luma-live-system.c b/shell/cc-luma-live-system.c
+index 894a7dc..d55e48b 100644
+--- a/shell/cc-luma-live-system.c
++++ b/shell/cc-luma-live-system.c
+@@ -53,7 +53,7 @@ publish_host (About *a)
+ {
+   g_autofree char *pretty = prop (a->hostnamed, "PrettyHostname");
+   g_autofree char *stat = prop (a->hostnamed, "StaticHostname");
+-  g_autofree char *host = prop (a->hostnamed, "Hostname");
++  g_autofree char *host = prop (a->hostnamed, "Hostname"); /* i18n: ignore */
+   g_autofree char *vendor = prop (a->hostnamed, "HardwareVendor");
+   g_autofree char *model = prop (a->hostnamed, "HardwareModel");
+   g_autofree char *fw = prop (a->hostnamed, "FirmwareVersion");
+@@ -194,7 +194,7 @@ facts_done (GObject *source, GAsyncResult *result, gpointer data)
+   if (f->fs_size)
+     {
+       g_autofree char *used = g_format_size (f->fs_used), *size = g_format_size (f->fs_size);
+-      g_autofree char *line = g_strdup_printf ("%s used of %s", used, size);
++      g_autofree char *line = g_strdup_printf (_("%s used of %s"), used, size);
+       cc_luma_fixture_publish_string (a->model, "sys.storage", line);
+     }
+   else
+@@ -412,7 +412,7 @@ ssh_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "ssh")) return FALSE;
+   if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "ssh is on or off");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "ssh is on or off"); /* i18n: ignore */
+       return FALSE;
+     }
+   /* As cc_secure_shell_set_enabled: acquire the permission, then the unit. */
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 90a7173..944ad37 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -147,7 +147,7 @@ static void toast (View *v, const char *message, const char *kind)
+ static void open_app (GtkButton *button, GtkWidget *root)
+ {
+   const char *app = g_object_get_data (G_OBJECT (button), "cf-app");
+-  g_autofree char *message = g_strdup_printf ("Opens %s", app);
++  g_autofree char *message = g_strdup_printf ("Opens %s", app); /* i18n: ignore */
+   if (view_of (root)) luma_toast_show (root, message, "opening");
+ }
+ 
+@@ -187,7 +187,7 @@ static void open_editor (View *v, const char *title, const char *icon, const cha
+                          const Field *fields, guint n_fields, const char *action, const char *done)
+ {
+   LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new (title, icon));
+-  luma_action_editor_set_form (editor, "Cancel");
++  luma_action_editor_set_form (editor, "Cancel"); /* i18n: ignore */
+   luma_action_editor_set_summary (editor, summary, NULL);
+   g_signal_connect_object (editor, "discarded", G_CALLBACK (editor_discarded), v->root, 0);
+   luma_action_center_set_editor (v->center, editor);
+@@ -260,13 +260,13 @@ static void set_time_clicked (GtkButton *b, View *v)
+   if (live (v)) { live_datetime_panel (b, v); return; }
+   toast (v, "Pick a date and time", "done"); /* i18n: ignore */
+ }
+-static void updates_clicked (GtkButton *b, View *v) { toast (v, "Opens Depot", "opening"); }
++static void updates_clicked (GtkButton *b, View *v) { toast (v, "Opens Depot", "opening"); } /* i18n: ignore */
+ 
+ static void copy_system_clicked (GtkButton *b, View *v)
+ {
+   gdk_clipboard_set_text (gtk_widget_get_clipboard (v->root),
+-                          "Luma 1.0 nightly 20260923\nLinux 6.16.8-luma1\nLuma Shell 1.0 on Wayland");
+-  toast (v, "System details copied", "copied");
++                          "Luma 1.0 nightly 20260923\nLinux 6.16.8-luma1\nLuma Shell 1.0 on Wayland"); /* i18n: ignore */
++  toast (v, "System details copied", "copied"); /* i18n: ignore */
+ }
+ 
+ static void reveal_clicked (GtkButton *b, View *v)
+@@ -859,7 +859,7 @@ static void live_about (View *v)
+ {
+   const char *os = cc_luma_view_text (v, "sys.os"), *build = cc_luma_view_text (v, "sys.build");
+   g_autofree char *meta = g_strdup_printf ("%s · %s", cc_luma_view_text (v, "devName"), os);
+-  cf_header (v, "About", meta, NULL);
++  cf_header (v, _("About"), meta, NULL);
+   {
+     GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+     g_autofree char *logo = g_get_os_info ("LOGO");
+@@ -871,56 +871,57 @@ static void live_about (View *v)
+     cf_hero (v, identity (v, mark, "cf-about", words, NULL), "cf-about-luma");
+   }
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  tx (v, g, "devName", "Computer name", NULL);
+-  g = cf_group (v, "Hardware", NULL);
+-  live_vl (v, g, "Model", "sys.model", FALSE);
+-  live_vl (v, g, "Memory", "sys.mem", FALSE);
+-  live_vl (v, g, "Processor", "sys.cpu", FALSE);
+-  live_vl (v, g, "Graphics", "sys.gpu", FALSE);
++  tx (v, g, "devName", _("Computer name"), NULL);
++  g = cf_group (v, _("Hardware"), NULL);
++  live_vl (v, g, _("Model"), "sys.model", FALSE);
++  live_vl (v, g, _("Memory"), "sys.mem", FALSE);
++  live_vl (v, g, _("Processor"), "sys.cpu", FALSE);
++  live_vl (v, g, _("Graphics"), "sys.gpu", FALSE);
+   if (*cc_luma_view_text (v, "sys.storage"))
+     {
+       g_autoptr (GDesktopAppInfo) disks = g_desktop_app_info_new ("org.gnome.DiskUtility.desktop");
+       if (disks)
+         {
+           GtkWidget *trail = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-          gtk_box_append (GTK_BOX (trail), cf_value ("Open Disks", FALSE));
++          gtk_box_append (GTK_BOX (trail), cf_value (_("Open Disks"), FALSE));
+           gtk_box_append (GTK_BOX (trail), cf_chevron ());
+-          GtkWidget *row = cf_row (g, NULL, "Storage", cc_luma_view_text (v, "sys.storage"), trail, TRUE);
++          GtkWidget *row = cf_row (g, NULL, _("Storage"), cc_luma_view_text (v, "sys.storage"), trail, TRUE);
+           gtk_widget_set_name (row, "cf-open-disks");
+           cc_luma_view_bind_command (v, row, G_CALLBACK (live_disks));
+         }
+       else
+-        cf_vl (v, g, "Storage", cc_luma_view_text (v, "sys.storage"), NULL, FALSE, NULL, NULL);
++        cf_vl (v, g, _("Storage"), cc_luma_view_text (v, "sys.storage"), NULL, FALSE, NULL, NULL);
+     }
+-  g = cf_group (v, "Software", NULL);
+-  cf_nv (v, g, "about-sys", "System details", "For support and bug reports", NULL, NULL);
++  g = cf_group (v, _("Software"), NULL);
++  cf_nv (v, g, "about-sys", _("System details"), _("For support and bug reports"), NULL, NULL);
+ }
+ 
+ /* The facts panels/system/about's details window lists, in its order. */
+ static const struct { const char *label, *key; } live_facts[] = {
+-  { "System", "sys.os" }, { "Build", "sys.build" }, { "Kernel", "sys.kernel" }, { "Firmware", "sys.fw" },
+-  { "Model", "sys.model" }, { "Processor", "sys.cpu" }, { "Memory", "sys.mem" }, { "Graphics", "sys.gpu" },
+-  { "Disk", "sys.disk" },
++  { N_("System"), "sys.os" }, { N_("Build"), "sys.build" }, { N_("Kernel"), "sys.kernel" }, { N_("Firmware"), "sys.fw" },
++  { N_("Model"), "sys.model" }, { N_("Processor"), "sys.cpu" }, { N_("Memory"), "sys.mem" }, { N_("Graphics"), "sys.gpu" },
++  { N_("Disk"), "sys.disk" },
+ };
+ 
+ static void live_copy_clicked (GtkButton *b, View *v)
+ {
++  /* The labels stay in English, as in GNOME's own report: the text goes into a bug report. */
+   g_autoptr (GString) text = g_string_new (NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (live_facts); i++)
+     if (*cc_luma_view_text (v, live_facts[i].key))
+       g_string_append_printf (text, "%s: %s\n", live_facts[i].label, cc_luma_view_text (v, live_facts[i].key));
+   gdk_clipboard_set_text (gtk_widget_get_clipboard (v->root), text->str);
+-  toast (v, "System details copied", "copied");
++  toast (v, _("System details copied"), "copied");
+ }
+ 
+ static void live_about_system (View *v)
+ {
+-  GtkWidget *copy = hero_button (v, "Copy all", G_CALLBACK (live_copy_clicked), "cf-copysys");
++  GtkWidget *copy = hero_button (v, _("Copy all"), G_CALLBACK (live_copy_clicked), "cf-copysys");
+   with_glyph (copy, "copy");
+-  cf_header (v, "System details", "Copy these into a bug report", copy);
++  cf_header (v, _("System details"), _("Copy these into a bug report"), copy);
+   GtkBox *g = cf_group (v, NULL, NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (live_facts); i++)
+-    live_vl (v, g, live_facts[i].label, live_facts[i].key, TRUE);
++    live_vl (v, g, _(live_facts[i].label), live_facts[i].key, TRUE);
+ }
+ 
+ /* gsd-sharing-enums.h: 0 no network, 1 mobile data, 2 open Wi-Fi, 3 sharing works. */
+@@ -1281,7 +1282,7 @@ static void about (View *v)
+ {
+   if (live (v)) { live_about (v); return; }
+   g_autofree char *meta = g_strdup_printf ("%s · Luma 1.0", cc_luma_view_text (v, "devName"));
+-  cf_header (v, "About", meta, NULL);
++  cf_header (v, "About", meta, NULL); /* i18n: ignore */
+   {
+     GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+     GtkWidget *state = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
+@@ -1291,37 +1292,37 @@ static void about (View *v)
+     gtk_widget_add_css_class (state, "cf-about-state");
+     gtk_widget_set_halign (state, GTK_ALIGN_START);
+     gtk_box_append (GTK_BOX (state), dot);
+-    gtk_box_append (GTK_BOX (state), cf_text ("Up to date", NULL));
++    gtk_box_append (GTK_BOX (state), cf_text ("Up to date", NULL)); /* i18n: ignore */
+     gtk_box_append (GTK_BOX (words), words_text ("Luma 1.0", "cf-about-title"));
+-    gtk_box_append (GTK_BOX (words), words_text ("Nightly · 23 September 2026", "cf-about-line"));
++    gtk_box_append (GTK_BOX (words), words_text ("Nightly · 23 September 2026", "cf-about-line")); /* i18n: ignore */
+     gtk_box_append (GTK_BOX (words), state);
+     cf_hero (v, identity (v, luma_mark (v), "cf-about", words,
+-                          hero_button (v, "Updates", G_CALLBACK (updates_clicked), "cf-open-depot")), "cf-about-luma");
++                          hero_button (v, "Updates", G_CALLBACK (updates_clicked), "cf-open-depot")), "cf-about-luma"); /* i18n: ignore */
+   }
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  tx (v, g, "devName", "Computer name", NULL);
+-  g = cf_group (v, "Hardware", NULL);
+-  cf_vl (v, g, "Model", fixture_fact (v, "sys.model", "ThinkPad X1 Carbon Gen 12"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, g, "Memory", fixture_fact (v, "sys.mem", "32 GB"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, g, "Processor", fixture_fact (v, "sys.cpu", "Intel Core Ultra 7 155U"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, g, "Graphics", fixture_fact (v, "sys.gpu", "Intel Arc"), NULL, FALSE, NULL, NULL);
+-  app_row (v, g, "Disks", "Storage", fixture_fact (v, "sys.disk", "215 GB used of 512 GB"), "Open Disks");
+-  g = cf_group (v, "Software", NULL);
+-  cf_vl (v, g, "Updates", "Nightly channel", "Change it in Depot", FALSE, NULL, NULL);
+-  cf_nv (v, g, "about-sys", "System details", "For support and bug reports", NULL, NULL);
++  tx (v, g, "devName", "Computer name", NULL); /* i18n: ignore */
++  g = cf_group (v, "Hardware", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Model", fixture_fact (v, "sys.model", "ThinkPad X1 Carbon Gen 12"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  cf_vl (v, g, "Memory", fixture_fact (v, "sys.mem", "32 GB"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  cf_vl (v, g, "Processor", fixture_fact (v, "sys.cpu", "Intel Core Ultra 7 155U"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  cf_vl (v, g, "Graphics", fixture_fact (v, "sys.gpu", "Intel Arc"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  app_row (v, g, "Disks", "Storage", fixture_fact (v, "sys.disk", "215 GB used of 512 GB"), "Open Disks"); /* i18n: ignore */
++  g = cf_group (v, "Software", NULL); /* i18n: ignore */
++  cf_vl (v, g, "Updates", "Nightly channel", "Change it in Depot", FALSE, NULL, NULL); /* i18n: ignore */
++  cf_nv (v, g, "about-sys", "System details", "For support and bug reports", NULL, NULL); /* i18n: ignore */
+ }
+ 
+ static void about_system (View *v)
+ {
+   if (live (v)) { live_about_system (v); return; }
+   static const char *facts[][2] = {
+-    { "Luma", "1.0 nightly 20260923" }, { "Kernel", "Linux 6.16.8-luma1" }, { "Desktop", "Luma Shell 1.0 on Wayland" },
+-    { "Firmware", "N3XET47W (1.22)" }, { "Processor", "Intel Core Ultra 7 155U × 14" }, { "Graphics", "Intel Arc (MTL)" },
+-    { "Disk", "Samsung PM9C1a 512 GB" },
++    { "Luma", "1.0 nightly 20260923" }, { "Kernel", "Linux 6.16.8-luma1" }, { "Desktop", "Luma Shell 1.0 on Wayland" }, /* i18n: ignore */
++    { "Firmware", "N3XET47W (1.22)" }, { "Processor", "Intel Core Ultra 7 155U × 14" }, { "Graphics", "Intel Arc (MTL)" }, /* i18n: ignore */
++    { "Disk", "Samsung PM9C1a 512 GB" }, /* i18n: ignore */
+   };
+-  GtkWidget *copy = hero_button (v, "Copy all", G_CALLBACK (copy_system_clicked), "cf-copysys");
++  GtkWidget *copy = hero_button (v, "Copy all", G_CALLBACK (copy_system_clicked), "cf-copysys"); /* i18n: ignore */
+   with_glyph (copy, "copy");
+-  cf_header (v, "System details", "Copy these into a bug report", copy);
++  cf_header (v, "System details", "Copy these into a bug report", copy); /* i18n: ignore */
+   GtkBox *g = cf_group (v, NULL, NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (facts); i++)
+     cf_vl (v, g, facts[i][0], facts[i][1], NULL, TRUE, NULL, NULL);

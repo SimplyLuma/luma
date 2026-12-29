@@ -26,7 +26,7 @@ class NativeMedia:
         self.closed = False
         self.presented = 0
         self.metrics = {'offers': 0, 'answers': 0, 'frames': 0, 'presented': 0, 'errors': []}
-        self.timer = GLib.timeout_add(500, self.health)
+        self.timer = 0   # health reports, only while a preview plays
 
     def event(self, payload):
         if self.closed:
@@ -144,6 +144,8 @@ class NativeMedia:
         if generation == self.generation and self.sink:
             self.paintable = MediaPaintable(self.sink.get_property('paintable'))
             self.preview(self.paintable, self.tab_id)
+            if not self.timer:
+                self.timer = GLib.timeout_add(500, self.health)
         return False
 
     def message(self, _bus, message, generation):
@@ -164,9 +166,10 @@ class NativeMedia:
                                             self.paintable.get_intrinsic_height()]
 
     def health(self):
-        if self.closed:
+        if self.closed or self.generation is None:
+            self.timer = 0
             return False
-        if self.generation is not None and self.frames:
+        if self.frames:
             self.update_metrics()
             now = time.monotonic()
             state = {'generation': self.generation, 'frames': self.frames,
@@ -206,5 +209,7 @@ class NativeMedia:
         if self.closed:
             return
         self.closed = True
-        GLib.source_remove(self.timer)
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
         self.stop()
