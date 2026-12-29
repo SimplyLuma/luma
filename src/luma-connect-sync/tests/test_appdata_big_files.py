@@ -37,6 +37,18 @@ class BigFileTests(test_sync.Base):
         for device in devices:
             device.appdata.sync_app(device.target(APP), quiet=True)
 
+    def test_only_the_apps_own_file_system_is_waited_for(self) -> None:
+        self.put(self.a, "data/one", b"1")
+        self.sync(self.a, self.b)
+        with mock.patch.object(appdata.os, "sync", side_effect=AssertionError("every drive")), \
+                mock.patch.object(appdata, "write_out", wraps=appdata.write_out) as written:
+            self.put(self.a, "data/one", b"2")
+            self.sync(self.a, self.b)
+        self.assertTrue(written.called)
+        self.assertEqual((self.b.target(APP).folder / "data/one").read_bytes(), b"2")
+        with self.assertRaises(OSError):
+            appdata.write_out(self.b.target(APP).folder / "data/none")
+
     def test_another_devices_update(self) -> None:
         self.put(self.a, "data/list", b"1")
         self.sync(self.a, self.b)
