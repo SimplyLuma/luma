@@ -28,9 +28,9 @@ is dimmed.
  js/js-resources.gresource.xml |   1 +
  js/ui/lumaBorrow.js           | 286 ++++++++++++++++-
  js/ui/lumaBorrowDrag.js       | 697 ++++++++++++++++++++++++++++++++++++++++
- js/ui/lumaBorrowEdge.js       |  32 +-
+ js/ui/lumaBorrowEdge.js       |  53 +--
  js/ui/lumaBorrowStrings.js    |   3 +
- 6 files changed, 1008 insertions(+), 26 deletions(-)
+ 6 files changed, 1025 insertions(+), 30 deletions(-)
 
 diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
 index 412e553642..8e3ebf2afc 100644
@@ -1223,7 +1223,7 @@ index 0000000000..631c05a23d
 +    return {x, y, width, height};
 +};
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
-index 09af80e1e1..e99ee6ea5c 100644
+index 09af80e1e1..429b56a6f0 100644
 --- a/js/ui/lumaBorrowEdge.js
 +++ b/js/ui/lumaBorrowEdge.js
 @@ -29,7 +29,7 @@ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
@@ -1235,7 +1235,12 @@ index 09af80e1e1..e99ee6ea5c 100644
  const GLOW = {dark: [250, 110, 29], light: [227, 77, 0]};
  
  const LINE = 3;
-@@ -50,7 +50,7 @@ const COVER_MS = 320;
+@@ -46,11 +46,12 @@ const CALM_MS = 900;
+ const SHOW_MS = 260;
+ const FOLD_MS = 220;
+ const COVER_MS = 320;
++const TOUCHED_MS = 4000;
+ 
  export const GLYPHS = {
      computer: 'lumaui-monitor-symbolic', laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
      handheld: 'lumaui-smartphone-symbolic', phone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
@@ -1244,7 +1249,7 @@ index 09af80e1e1..e99ee6ea5c 100644
  };
  
  export const reduceMotion = () => !St.Settings.get().enable_animations;
-@@ -79,7 +79,7 @@ export function glyph(name, styleClass) {
+@@ -79,7 +80,7 @@ export function glyph(name, styleClass) {
  // Outside: the line on the window's outline, a dark hairline on both sides so
  // it stands on any wallpaper, and the glow. Inside, for a window that fills
  // the screen, the same line just within its outline.
@@ -1253,16 +1258,27 @@ index 09af80e1e1..e99ee6ea5c 100644
      const [line, glow] = [BORROW[mode], GLOW[mode]];
      const width = contrast ? LINE + 1 : LINE;
      const hair = contrast ? 1 : 0.25;
-@@ -118,7 +118,7 @@ function profiles(mode, contrast) {
+@@ -118,8 +119,8 @@ function profiles(mode, contrast) {
  }
  
  /** The tab: whose window it is, and the way back. */
 -const Tab = GObject.registerClass({
+-    Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}},
 +export const Tab = GObject.registerClass({
-     Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}},
++    Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}, 'touched': {}},
  }, class BorrowTab extends St.Widget {
      _init({device, quiet = false}) {
-@@ -220,9 +220,9 @@ const Tab = GObject.registerClass({
+         super._init({
+@@ -159,7 +160,7 @@ const Tab = GObject.registerClass({
+         });
+         this.connect('touch-event', (_a, event) => {
+             if (event.type() === Clutter.EventType.TOUCH_BEGIN)
+-                this.emit('unfold');
++                this.emit('touched');
+             return Clutter.EVENT_PROPAGATE;
+         });
+         this.connect('notify::hover', () => this.emit('unfold'));
+@@ -220,9 +221,9 @@ const Tab = GObject.registerClass({
  
  /** The edge, the glow, the tab and the cover of one borrowed window. */
  export const BorrowEdge = GObject.registerClass({
@@ -1274,7 +1290,26 @@ index 09af80e1e1..e99ee6ea5c 100644
          super._init({reactive: false});
          loadStylesheet();
          this._window = window;
-@@ -264,15 +264,15 @@ export const BorrowEdge = GObject.registerClass({
+@@ -242,6 +243,18 @@ export const BorrowEdge = GObject.registerClass({
+             this._tab.connect('give-back', () => this.emit('give-back'));
+             this._tab.connect('drag', (_t, event) => this._drag(event));
+             this._tab.connect('unfold', () => this._syncFold());
++            // A finger doesn't hover: it opens the tab for as long as it takes
++            // to read it and touch again.
++            this._tab.connect('touched', () => {
++                if (this._touchId)
++                    GLib.source_remove(this._touchId);
++                this._touchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TOUCHED_MS, () => {
++                    this._touchId = 0;
++                    this._syncFold();
++                    return GLib.SOURCE_REMOVE;
++                });
++                this._syncFold();
++            });
+             // Text gets its final size with the style and the display's scale.
+             for (const signal of ['style-changed', 'resource-scale-changed'])
+                 this._tab._label.connect(signal, () => this._placeTabLater());
+@@ -264,15 +277,15 @@ export const BorrowEdge = GObject.registerClass({
          St.ThemeContext.get_for_stage(global.stage).connectObject('changed', () => this._restyle(), this);
          this.connect('destroy', () => this._onDestroy());
          this._restyle();
@@ -1284,16 +1319,16 @@ index 09af80e1e1..e99ee6ea5c 100644
  
      _onDestroy() {
 -        for (const id of [this._calmId, this._foldId, this._coverId]) {
-+        for (const id of [this._calmId, this._foldId, this._coverId, this.placeId]) {
++        for (const id of [this._calmId, this._foldId, this._touchId, this._coverId, this.placeId]) {
              if (id)
                  GLib.source_remove(id);
          }
 -        this._calmId = this._foldId = this._coverId = 0;
-+        this._calmId = this._foldId = this._coverId = this.placeId = 0;
++        this._calmId = this._foldId = this._touchId = this._coverId = this.placeId = 0;
          if (this._placeId)
              global.compositor.get_laters().remove(this._placeId);
          this._placeId = 0;
-@@ -280,9 +280,11 @@ export const BorrowEdge = GObject.registerClass({
+@@ -280,9 +293,11 @@ export const BorrowEdge = GObject.registerClass({
      }
  
      // It lights up, and calms down after two seconds.
@@ -1308,7 +1343,7 @@ index 09af80e1e1..e99ee6ea5c 100644
          if (reduceMotion() || St.Settings.get().high_contrast) {
              this._settle(false);
              return;
-@@ -350,6 +352,7 @@ export const BorrowEdge = GObject.registerClass({
+@@ -350,6 +365,7 @@ export const BorrowEdge = GObject.registerClass({
          this._scale = scale;
          this._holdScreen(this._window.is_fullscreen());
          this._syncFold();
@@ -1316,7 +1351,22 @@ index 09af80e1e1..e99ee6ea5c 100644
      }
  
      // Mutter can put a full screen window on the display without drawing the
-@@ -571,12 +574,13 @@ const COVER_CODE = `
+@@ -367,12 +383,12 @@ export const BorrowEdge = GObject.registerClass({
+     _syncFold() {
+         if (!this._tab || !this._width)
+             return;
+-        const open = this._tab.hover || this._tab._button.hover || !this._calm || !!this._cover || !!this._asking;
++        const open = this._tab.hover || this._tab._button.hover || !!this._touchId || !this._calm || !!this._cover || !!this._asking;
+         if (open !== this._unfolded && this._folded && this._calm && !open) {
+             // Leaves a moment to come back to it.
+             this._foldId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                 this._foldId = 0;
+-                this._unfolded = this._tab.hover || this._tab._button.hover || !!this._asking;
++                this._unfolded = this._tab.hover || this._tab._button.hover || !!this._touchId || !!this._asking;
+                 this._shapeTab();
+                 return GLib.SOURCE_REMOVE;
+             });
+@@ -571,12 +587,13 @@ const COVER_CODE = `
  vec2 half_size = size * 0.5;
  vec2 q = abs(origin + cogl_tex_coord_in[0].st * extent - half_size) - (half_size - vec2(radius));
  float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
