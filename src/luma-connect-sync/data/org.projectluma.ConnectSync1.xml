@@ -32,6 +32,8 @@
     <method name="GetDock"><arg name="json" type="s" direction="out"/></method>
     <method name="SetDock"><arg name="on" type="b" direction="in"/><arg name="keep" type="s" direction="in"/></method>
     <method name="SyncNow"/>
+    <!-- Settings at "sync", "join" (the sheet that lets this device in) or "system"; token: an activation token, or "". -->
+    <method name="OpenSettings"><arg name="page" type="s" direction="in"/><arg name="token" type="s" direction="in"/></method>
     <signal name="StateChanged"/>
 
     <!-- Settings from other devices (appearance, wallpaper, keyboard, settings).
