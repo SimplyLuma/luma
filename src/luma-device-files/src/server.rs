@@ -91,7 +91,7 @@ impl Server {
     /// The disks there are now, by the list that says it (`--drives FILE`: [{"name", "path"}]).
     pub fn drives(&self, now: &[(String, std::path::PathBuf)], brake: usize) {
         let have: Vec<String> = self.vols.read().unwrap().iter().map(|v| v.name.clone()).collect();
-        for h in &have { if !now.iter().any(|(n, _)| n == h) { log::info!("{h} is gone"); self.remove(h); } }
+        for h in have.iter().filter(|h| !h.is_empty()) { if !now.iter().any(|(n, _)| n == h) { log::info!("{h} is gone"); self.remove(h); } }
         for (n, p) in now {
             if have.contains(n) || n.is_empty() || n.contains('/') { continue; }
             match Volume::new(p, n.clone(), brake) { Ok(v) => { log::info!("{n} is here"); self.add(v); } Err(e) => log::warn!("{n} can't be used: {e}") }
