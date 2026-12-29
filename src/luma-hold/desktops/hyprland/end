@@ -1,0 +1,2 @@
+#!/bin/bash
+exec $LUMA_SWAP_LIB/end-mod hyprland

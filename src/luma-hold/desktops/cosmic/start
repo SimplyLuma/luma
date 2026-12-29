@@ -1,0 +1,3 @@
+#!/bin/bash
+( for i in $(seq 800); do pgrep -u $UID -x cosmic-panel >/dev/null && { sleep 0.3; echo LUMA-READY; break; }; sleep 0.01; done ) &
+exec env -u DISPLAY -u WAYLAND_DISPLAY COSMIC_BACKEND=kms LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so /usr/bin/start-cosmic

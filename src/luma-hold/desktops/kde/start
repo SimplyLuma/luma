@@ -1,0 +1,7 @@
+#!/bin/bash
+export KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 KDE_SESSION_UID=$UID KDE_APPLICATIONS_AS_SCOPE=1 XDG_MENU_PREFIX=plasma- QT_WAYLAND_RECONNECT=1
+# signing out: KDE's program for it ends by stopping the graphical session, which is not its own here. So it is looked at when it is through: no window left means it was not called off
+mkdir -p $XDG_RUNTIME_DIR/dbus-1/services && printf '[D-BUS Service]\nName=org.kde.Shutdown\nExec=/bin/sh -c "/usr/bin/plasma-shutdown; sleep 0.3; %s/swapd signout empty"\n' $LUMA_SWAP_LIB > $XDG_RUNTIME_DIR/dbus-1/services/org.kde.Shutdown.service
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1
+exec /usr/libexec/luma-mod-kde-plasma/plasma-session bash -c 'env | grep -E "^(KDE_|XDG_CONFIG_DIRS|XDG_MENU_PREFIX|QT_WAYLAND_RECONNECT)" > $XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env
+exec env -u DISPLAY LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="js.debug=true;kwin_scripting.debug=true" kwin_wayland --drm --socket wayland-kde /usr/share/luma/desktops/kde/shell'

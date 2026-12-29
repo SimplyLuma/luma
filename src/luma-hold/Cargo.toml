@@ -10,3 +10,7 @@ roxmltree = "0.20"
 [profile.release]
 debug = 1
 
+[lib]
+name = "luma_hidden"
+path = "src/hidden.rs"
+crate-type = ["cdylib"]
