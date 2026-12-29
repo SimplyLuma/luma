@@ -79,7 +79,7 @@ class WelcomeTests(unittest.TestCase):
 
     def test_hop_isnt_promised_where_the_saved_passwords_stay_locked(self):
         row, = [r for r in W.rows({}, {}, hop=False, noun="computer", locked=True) if r["id"] == "hop"]
-        self.assertEqual((row["on"], row["can"]), (False, False)); self.assertIn("signs in by itself", row["line"])
+        self.assertEqual((row["on"], row["can"]), (False, False)); self.assertIn("without your password", row["line"])
         row, = [r for r in W.rows({}, {}, hop=False, noun="computer") if r["id"] == "hop"]
         self.assertEqual((row["on"], row["can"]), (True, True))
         self.assertNotIn(("hop",), W.work({}, {"sync": True, "hop": False}, hop=False))

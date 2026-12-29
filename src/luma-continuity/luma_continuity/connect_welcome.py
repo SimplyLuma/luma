@@ -20,9 +20,9 @@ from .i18n import N_, _
 SYNC_BUS, SYNC_PATH = "org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1"
 HOP_BUS, HOP_PATH = "org.projectluma.HopAuth1", "/org/projectluma/HopAuth1"
 READABLE = N_("Your settings, passwords, Wi-Fi, apps and clipboard follow you too. Only your devices can read those. "
-              "Notes, contacts and calendar aren’t locked that way yet, so Luma could read them.")
+              "Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them.")
 READABLE_TV = N_("Your settings, Wi-Fi and apps follow you too. Only your devices can read those. "
-                 "Notes, contacts and calendar aren’t locked that way yet, so Luma could read them.")
+                 "Notes, contacts, calendar, tasks and other lists aren’t locked that way yet, so Luma could read them.")
 #: The third switch's words, by what LumaUI's device_noun() calls this device.
 HOP_TITLES = {"tablet": N_("Use this tablet from your other devices"), "computer": N_("Use this computer from your other devices")}
 
@@ -34,7 +34,7 @@ REFUSED = {
     "CheckFailed": N_("Those words don’t match your recovery key."),
     "WrongKey": N_("Those words don’t match your recovery key."),
     "BadKey": N_("Those words don’t match your recovery key."),
-    "ShownAgain": N_("Your key was shown again since, so these words don’t count. Close this and show it once more."),
+    "ShownAgain": N_("A newer key was made since, so these words don’t work any more. Close this and show the key again."),
     "ApprovalRequired": N_("This device was removed before. One of your other devices has to approve it."),
 }
 
@@ -104,7 +104,7 @@ def rows(cloud: dict | None, state: dict | None, *, hop: bool | None, noun: str,
     said. Files on this device get theirs when that exists."""
     services = {row.get("id"): row for row in (cloud or {}).get("services") or [] if isinstance(row, dict)}
     out = [{"id": "sync", "icon": "refresh-cw", "title": _("Sync"), "on": True,
-            "line": _("Notes, contacts, calendar and lists, the same everywhere.")}]
+            "line": _("Notes, contacts, calendar and tasks on all your devices.")}]
     if "photos" in services:
         on, elsewhere = bool(services["photos"].get("enabled")), photos_elsewhere(cloud)
         asks = (cloud or {}).get("start_question")
@@ -116,8 +116,8 @@ def rows(cloud: dict | None, state: dict | None, *, hop: bool | None, noun: str,
                     else _("Not yet. They stay here until they’re encrypted.")})
     if hop is not None:
         out.append({"id": "hop", "icon": "monitor", "title": _(HOP_TITLES.get(noun, HOP_TITLES["computer"])), "on": not locked,
-                    "can": not locked, "line": _("Not while it signs in by itself: its saved passwords stay locked then.") if locked
-                    else _("See its screen and control it, with its password each time.")})
+                    "can": not locked, "line": _("Not while it signs in without your password.") if locked
+                    else _("See and control its screen. You enter its password each time.")})
     return out
 
 
@@ -554,7 +554,8 @@ class Welcome:
             self.host.cloud_sync.set_service("photos", value[0], done)
         elif name == "hop":
             self._call("system", HOP_BUS, HOP_PATH, "SetEnabled", "(b)", (True,), lambda _answer, problem: done(
-                _("Your other devices can’t use this one: that needs an administrator’s password. Everything else is on.") if problem else None))
+                None if not problem else _("Without the password, your other devices can’t use this one. Everything else is on.") if self.no_password
+                else _("Your other devices can’t use this one yet. Everything else is on.")))
         else:
             def answered(answer, problem) -> None:
                 if self.closed:
@@ -590,7 +591,7 @@ class Welcome:
                 name = Gio.DBusError.get_remote_error(error) or ""
                 Gio.DBusError.strip_remote_error(error)
                 answer, problem = None, refusal(name, error.message, _("Turn On") != "Turn On")
-                self.no_password = name.endswith((".NotAuthorized", ".AuthorizationDismissed"))
+                self.no_password = name.endswith((".NotAuthorized", ".AuthorizationDismissed", *((".AccessDenied",) if path == HOP_PATH else ())))
             done(answer, problem)
         try:
             connection = Gio.bus_get_sync(Gio.BusType.SYSTEM if bus == "system" else Gio.BusType.SESSION, None)
@@ -633,7 +634,7 @@ class Welcome:
         if self.again_shown:
             self.body.append(self._label(_("If you wrote down earlier words, throw them away."), "cw-also"))
         if self.left_out:
-            self.body.append(self._label(_("With this new key, {devices} has to ask to join again.").format(devices=names([{"name": n} for n in self.left_out])), "cw-also"))
+            self.body.append(self._label(_("With this new key, you’ll have to approve {devices} again.").format(devices=names([{"name": n} for n in self.left_out])), "cw-also"))
         ways = Gtk.Box(spacing=self._u(8), homogeneous=True, margin_top=self._u(12))
         if not self.tv:             # a TV has no printer and no files to keep it in: the words are on the screen
             ways.append(self._button(_("Print"), "fill", self._print, "printer"))
