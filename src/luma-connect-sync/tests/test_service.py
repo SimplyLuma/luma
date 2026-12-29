@@ -4,6 +4,7 @@ turn on, join by code with the approval card's signals, the recovery key
 behind polkit, and the state, device and app lists the UI reads."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -382,6 +383,37 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(GLib.Error) as refused:
                 records(a, "Put", zone, json.dumps([{"name": "x", "value": 1, "base": 0}]))
             self.assertIn("UnknownZone", refused.exception.message, zone)
+
+        # Files (ConnectSync1.Files): one photo, sealed in the service, whole again on the other device.
+        def files(connection, method, signature, *args):
+            reply = connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1.Files",
+                                         method, GLib.Variant(signature, args), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 60000, None)
+            return json.loads(reply.unpack()[0])
+        heard = []
+        b.signal_subscribe(None, "org.projectluma.ConnectSync1.Files", "FilesChanged", "/org/projectluma/ConnectSync1", None,
+                           Gio.DBusSignalFlags.NONE, lambda *args: heard.append(args[5].unpack()))
+        data = b"\xff\xd8\xff luma-files-canary" + os.urandom(50000)
+        photo, sha = Path(self.root) / "photo.jpg", hashlib.sha256(data).hexdigest()
+        photo.write_bytes(data)
+        self.assertTrue(files(a, "FilesState", "(s)", "photos-files")["move"]["closed"], "nothing readable was ever here")
+        self.assertTrue(files(a, "FilesStore", "(ss)", "photos-files", json.dumps({"sha256": sha, "path": str(photo), "name": "Rimini.jpg"}))["stored"])
+        files(b, "FilesState", "(s)", "photos-files")
+        self.assertEqual([item["name"] for item in files(b, "FilesList", "(sx)", "photos-files", -1)["items"]], ["Rimini.jpg"])
+        self.call(b, "SyncNow")
+        deadline = time.monotonic() + 30
+        while not heard and time.monotonic() < deadline:
+            context.iteration(False) or time.sleep(0.05)
+        self.assertEqual(heard[:1], [("photos-files",)], "Photos' worker is told that another device changed something")
+        there = Path(self.root) / "there.jpg"
+        self.assertTrue(files(b, "FilesLoad", "(sss)", "photos-files", sha, str(there))["loaded"])
+        self.assertEqual(there.read_bytes(), data)
+        self.assertNotIn(b"luma-files-canary", self.fake.everything())
+        with self.assertRaises(GLib.Error) as refused:
+            files(b, "FilesLoad", "(sss)", "photos-files", sha, "photo.jpg")
+        self.assertIn("Invalid", refused.exception.message, "only a whole path")
+        with self.assertRaises(GLib.Error) as refused:
+            files(a, "FilesStore", "(ss)", "photos-library", json.dumps({"sha256": sha, "path": str(photo)}))
+        self.assertIn("UnknownZone", refused.exception.message)
 
     def test_only_the_shell_and_settings_take_keys(self) -> None:
         """Another host program in the person's own session reads the state but never reaches a key or a join code."""
