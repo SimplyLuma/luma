@@ -2,6 +2,8 @@
 Description=Changes the desktop without closing apps
 After=systemd-logind.service dbus.socket
 Before=display-manager.service
+# whatever happens to it, the sign-in it looks after waits for it
+StartLimitIntervalSec=0
 [Service]
 Environment=LUMA_SWAP_LIMIT=25
 RuntimeDirectory=luma-swap
