@@ -36,6 +36,9 @@ EXTRA = {'luma-developer-platform': (['src/luma-platform/', 'assets/icon-theme/P
                               'src/luma-continuity/'], 'packaging/rpm/luma-continuity.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
+# Packages a series builds under a name that doesn't begin with its own. Without them the release commit left
+# python3-ibus behind, and ibus requires it at its own release: the image could not be built.
+SERIES_BINARIES = {'ibus': {'python3-ibus'}, 'pygobject3': {'python3-gobject', 'python3-gobject-base'}}
 # A release commit carries these trailers; Release-through names the last
 # main commit whose source changes it released.
 THROUGH = 'Release-through'
@@ -208,7 +211,7 @@ def packages(tree: Tree) -> dict[str, Package]:
         if len(parts) == 3 and parts[2] == '0000-luma-fedora-spec.patch':
             text = tree.read(path) or ''
             found[parts[1]] = Package(parts[1], path, True, [f'patches/{parts[1]}/', *SERIES_EXTRA.get(parts[1], [])],
-                                      version=version_of(text, True))
+                                      binaries=set(SERIES_BINARIES.get(parts[1], ())), version=version_of(text, True))
     for name, group in groups.items():
         paths = group.get('paths', [])
         series = [p.split('/')[1] for p in paths
@@ -255,7 +258,7 @@ def packages(tree: Tree) -> dict[str, Package]:
             found.setdefault(package.name, package)
     for package in found.values():
         if package.series:
-            package.binaries = {package.name}
+            package.binaries |= {package.name}
     return found
 
 

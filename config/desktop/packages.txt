@@ -32,7 +32,7 @@ ibus-gtk3-1.5.34-4.luma.3.fc44.x86_64
 ibus-gtk4-1.5.34-4.luma.3.fc44.x86_64
 ibus-libs-1.5.34-4.luma.3.fc44.x86_64
 ibus-setup-1.5.34-4.luma.3.fc44.noarch
-python3-ibus-1.5.34-4.luma.2.fc44.x86_64
+python3-ibus-1.5.34-4.luma.3.fc44.x86_64
 nautilus-50.2.2-1.luma.85.fc44.x86_64
 nautilus-extensions-50.2.2-1.luma.85.fc44.x86_64
 
@@ -128,7 +128,7 @@ luma-portal-0.1.0-1.luma.16.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
 luma-hop-auth-0.1.0-1.luma.3.fc44.noarch
 # Hop (docs/hop): serves nothing until "Allow my devices to Hop in" is on (luma-hop-auth).
-luma-hop-0.1.0-1.luma.14.fc44.x86_64
+luma-hop-0.1.0-1.luma.15.fc44.x86_64
 # The Hop window: luma-hop runs it for each session.
 luma-hop-viewer-0.1.0-1.luma.4.fc44.x86_64
 # RDP on a unix socket for Hop only (patches/gnome-remote-desktop 0001); unchanged otherwise.
@@ -163,7 +163,7 @@ luma-vitals-memory-guard-0.1.0-1.luma.26.fc44.noarch
 luma-vitals-crash-evidence-0.1.0-1.luma.26.fc44.noarch
 luma-vitals-power-guard-0.1.0-1.luma.26.fc44.noarch
 luma-vitals-wifi-power-0.1.0-1.luma.26.fc44.noarch
-viola-browser-stable-151.0.7922.72-15.viola8210.native62.creator20261228.1.fc44.x86_64
+viola-browser-stable-151.0.7922.72-15.viola8210.native63.creator20261229.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
 luma-glide-0.1.0-1.luma.7.fc44.x86_64
 luma-guards-0.1.0-1.luma.1.fc44.x86_64

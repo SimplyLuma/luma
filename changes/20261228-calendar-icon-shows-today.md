@@ -1,7 +1,7 @@
 ---
 type: fix
 component: Dock
-packages: [gnome-shell, gnome-shell-common, prairie-icon-theme]
+packages: [gnome-shell, gnome-shell-common, prairie-icon-theme, prairie-core-apps]
 highlight: false
 ---
 Summary: The Calendar icon shows today's date
