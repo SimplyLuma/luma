@@ -225,7 +225,7 @@
 +Patch1202:      0203-settings-languages-wait-for-their-page.patch
 +Patch1204:      0205-settings-remove-a-lost-device.patch
 +Patch1205:      0206-settings-view-tests-run-to-their-end.patch
-+Patch1206:      0207-settings-my-devices.patch
++Patch1207:      0208-settings-my-devices.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
