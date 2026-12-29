@@ -182,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
                 if error.status != 401:
                     raise
                 # This device's Connect credential was revoked: it no longer syncs; everything on it stays.
-                _print({"state": "attention", "attention": {"reason": "revoked", "detail": "This device no longer syncs. Everything on it stays."},
+                changed = error.code == "password_changed"
+                detail = "Your Luma password changed. Sign in again with the new one." if changed else "This device no longer syncs."
+                _print({"state": "attention", "attention": {"reason": "revoked", "detail": f"{detail} Everything on it stays.", **({"why": "password"} if changed else {})},
                         "account": {"standing": "revoked"}})
                 return 0
             mine = sync.account.me(hub) or {}
