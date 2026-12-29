@@ -17,7 +17,8 @@ faults = []
 luma-hop-net = { path = "../luma-hop-net" }
 fuser = { version = "0.15", default-features = false, features = ["abi-7-31"] }
 rustix = { version = "1", features = ["fs", "event", "process"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal", "fs", "process"] }
+futures-util = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postcard = { version = "1", default-features = false, features = ["use-std"] }

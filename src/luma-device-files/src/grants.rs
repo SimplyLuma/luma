@@ -106,6 +106,8 @@ impl Grants {
         }
         Ok(self.door(device))
     }
+    /// The system lets nobody try for a while, whoever it was that tried.
+    pub fn wait(&self, device: &str) -> Door { self.inner.lock().unwrap().wrong.insert(device.into(), (TRIES, now())); self.door(device) }
     /// Its person confirmed there. Counts only for a device that has given the password before.
     pub fn confirmed(&self, device: &str) -> io::Result<Door> {
         let start = self.inner.lock().unwrap().starts.get(device).copied();

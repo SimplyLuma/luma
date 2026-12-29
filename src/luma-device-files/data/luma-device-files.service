@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Files on my other devices, and this computer's files there
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+# Started by D-Bus when Filer or Settings asks, and at sign-in while the switch is on (luma-device-files-on.service). It
+# ends by itself. Setgid luma-files: NoNewPrivileges=, and every option that implies it, would take the group away, and
+# fusermount3 its rights. The program gives the group up itself before it hears from anybody.
+Type=dbus
+BusName=org.projectluma.Files1
+ExecStart=/usr/libexec/luma-device-files service
+Restart=on-failure
+RestartSec=2
+LimitCORE=0
+LimitMEMLOCK=1M

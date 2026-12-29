@@ -956,6 +956,7 @@ dependencies = [
  "bytes",
  "env_logger",
  "fuser",
+ "futures-util",
  "landlock",
  "libc",
  "log",

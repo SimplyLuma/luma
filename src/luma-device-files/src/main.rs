@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Proof: `serve` shows one folder to the account's devices, `mount` shows it here. Who is in the account comes from
-//! Connect Sync's HopPeers answer (`--members FILE`, read again when it changes).
+//! `service` is what a person's session has: org.projectluma.Files1, the devices mounted here, and, while the switch is on,
+//! one more process, `serve --feed`, that shows this computer's files to the account's other devices. The other commands
+//! and the `--members FILE` ways are for the tests.
+mod account;
+mod auth;
 mod client;
 #[allow(dead_code)] // the daemon that feeds it comes with step 5
 mod drives;
@@ -62,12 +65,63 @@ fn confine(root: &std::path::Path, own: Option<&std::path::Path>, media: &[PathB
     Ok(r.restrict_self()?.ruleset != RulesetStatus::NotEnforced)
 }
 
-/// luma-hop-auth's check comes with the service that has its group. Until then nobody's password is right, except the
-/// one a test names, in a build for tests.
+/// The one password a test names, in a build for tests. Otherwise nobody's is right: only `--feed` has luma-hop-auth.
 fn checker(test: Option<String>) -> server::Check {
-    Arc::new(move |p: &[u8]| {
-        if let (true, Some(t)) = (cfg!(feature = "faults"), &test) { return Ok(t.as_bytes() == p); }
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "luma-hop-auth isn't connected yet"))
+    Arc::new(move |_: &PeerKey, p: &[u8]| {
+        if let (true, Some(t)) = (cfg!(feature = "faults"), &test) { return Ok(if t.as_bytes() == p { auth::Answer::Right } else { auth::Answer::Wrong }); }
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no way to luma-hop-auth"))
+    })
+}
+
+/// What `service` tells `serve --feed` first, on its standard input, and the news after that, one line each. When the
+/// line ends, so does `serve`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Start { key: String, name: String, home: PathBuf, media: Vec<PathBuf>, state: PathBuf }
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct News { #[serde(default)] members: Option<Vec<Member>>, #[serde(default)] drives: Option<Vec<Disk>> }
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Member { key: String, device: String, name: String }
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+struct Disk { name: String, path: PathBuf, kind: String, note: String }
+
+/// The descriptor on which `serve --feed` reaches luma-hop-auth.
+const DOOR: i32 = 3;
+
+fn feed() -> std::io::Result<()> {
+    use std::io::{BufRead, Error, Write};
+    use std::os::fd::FromRawFd;
+    let mut lines = std::io::BufReader::new(std::io::stdin()).lines();
+    let start: Start = serde_json::from_str(&lines.next().ok_or(std::io::ErrorKind::UnexpectedEof)??)?;
+    let id = account::from_hex(&start.key).ok_or_else(|| Error::other("no key"))?;
+    // SAFETY: the parent put it there for this.
+    let way = auth::Way::new(unsafe { std::os::fd::OwnedFd::from_raw_fd(DOOR) });
+    let who: Arc<Mutex<HashMap<PeerKey, Member>>> = Default::default();
+    let ok: server::Allowed = { let w = who.clone(); Arc::new(move |k| w.lock().unwrap().contains_key(k)) };
+    let check: server::Check = { let w = who.clone(); Arc::new(move |k: &PeerKey, p: &[u8]| { let m = w.lock().unwrap().get(k).cloned().ok_or(std::io::ErrorKind::PermissionDenied)?; way.check(&m.device, &m.name, p) }) };
+    let s = server::Server::new(start.name, ok.clone(), Some((Arc::new(grants::Grants::open(start.state.join("grants.json"))), check)));
+    s.add(save::Volume::new(&start.home, String::new(), 500)?);
+    let own = |p: &str| PathBuf::from(p);
+    if !confine(&start.home, Some(&start.state), &start.media, &[&own("/proc"), &own("/etc"), &own("/dev/null"), &own("/sys/dev/block")]).is_ok_and(|on| on) { return Err(Error::other("this system can't confine it: not serving")); }
+    // After `confine`: threads inherit it.
+    let news = s.clone();
+    std::thread::spawn(move || {
+        for l in lines.map_while(Result::ok) {
+            let Ok(n) = serde_json::from_str::<News>(&l) else { log::error!("a line that can't be read"); continue };
+            if let Some(m) = n.members { *who.lock().unwrap() = m.into_iter().filter_map(|m| Some((PeerKey::from_hex(&m.key)?, m))).collect(); }
+            if let Some(d) = n.drives {
+                news.drives(&d.iter().filter(|d| !d.path.as_os_str().is_empty()).map(|d| (d.name.clone(), d.path.clone())).collect::<Vec<_>>(), 500);
+                news.about(d.into_iter().map(|d| proto::DriveInfo { name: d.name, kind: d.kind, note: d.note, ..Default::default() }).collect());
+            }
+        }
+        std::process::exit(0);
+    });
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    rt.block_on(async move {
+        let node = Node::bind(id, ok, Config { port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() }).await?;
+        println!("port {}", node.local().port);
+        std::io::stdout().flush()?;
+        s.run(node).await;
+        Ok(())
     })
 }
 
@@ -80,6 +134,11 @@ fn this_start(given: Option<String>) -> u64 {
 fn main() -> std::io::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error,zbus=warn,tracing=warn")).init();
     let args: Vec<String> = std::env::args().collect();
+    match (args.get(1).map(String::as_str), args.get(2).map(String::as_str)) {
+        (Some("serve"), Some("--feed")) => return feed(),
+        (Some("service"), None) => return service::session(), // before any thread: it forks
+        _ => {}
+    }
     let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     let need = |n: &str| opt(n).unwrap_or_else(|| { eprintln!("needs {n}"); std::process::exit(2) });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(opt("--threads").and_then(|s| s.parse().ok()).unwrap_or(2)).enable_all().build()?;
@@ -132,7 +191,14 @@ fn main() -> std::io::Result<()> {
         }
         Some("service") => {
             let m = members(PathBuf::from(need("--members")));
-            rt.block_on(service::run(id()?, m, PathBuf::from(need("--place")), opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120), this_start(opt("--start"))))
+            let peers: service::Peers = Default::default();
+            let (p, m2) = (peers.clone(), m.clone());
+            let look = move || { *p.lock().unwrap() = m2.lock().unwrap().iter().filter(|(_, v)| v["this"] != true).map(|(k, v)| { let t = |n: &str| v[n].as_str().unwrap_or("").to_string();
+                account::Peer { device: t("device"), name: t("name"), kind: if t("kind").is_empty() { "computer".into() } else { t("kind") }, key: Some(*k), shares: true, seen: 0, near: true, here: true,
+                                addrs: v["addresses"][0].as_str().and_then(|a| Some(std::net::SocketAddr::new(a.parse().ok()?, v["port"].as_u64()? as u16))).into_iter().collect() } }).collect(); };
+            look();
+            std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); look(); });
+            rt.block_on(service::run(id()?, peers, PathBuf::from(need("--place")), opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120), this_start(opt("--start"))))
         }
         // Taken back, from Settings here or by Stop: in force at the next request of a program that is serving.
         Some("revoke") => grants::Grants::open(need("--grants").into()).revoke(&need("--key-of")),
@@ -145,7 +211,7 @@ fn main() -> std::io::Result<()> {
             let ok: luma_hop_net::Trust = Arc::new(move |k: &PeerKey| m.lock().unwrap().contains_key(k));
             let node = rt.block_on(Node::bind(id()?, ok, cfg(0)))?;
             let patience = Duration::from_secs(opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120));
-            let link = { let _g = rt.enter(); client::Link::new(node, peer, addr, patience, this_start(opt("--start"))) };
+            let link = { let _g = rt.enter(); client::Link::new(node, peer, addr.into_iter().collect(), patience, this_start(opt("--start"))) };
             if what == "knock" { // the other device's password on standard input, or `--confirmed`
                 let p = if args.iter().any(|a| a == "--confirmed") { None } else { let mut l = String::new(); std::io::stdin().read_line(&mut l)?; Some(l.trim_end_matches('\n').as_bytes().to_vec()) };
                 println!("{:?}", rt.block_on(link.knock(p))?);

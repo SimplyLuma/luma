@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Two computers with their real service: the switch, the real password check, a restart, taking back.
+
+session.py PROGRAM LUMA_HOP_AUTH_SOURCE      as root, in a container of its own: it makes the accounts maya and sam.
+Real: luma-device-files as it is installed (setgid, no test options), luma-hop-auth with PAM and /etc/shadow, D-Bus.
+Stand-ins: Connect (the list and the offers, here in this file) and polkit (its answer is decided by the test).
+"""
+import base64, grp, json, os, pwd, shutil, subprocess, sys, threading, time
+BIN, AUTH = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or polkit on the bus given
+    from gi.repository import Gio, GLib
+    who, folder = sys.argv[4], sys.argv[5]
+    if who == "polkit":
+        name, path, iface = "org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority"
+        xml = '<method name="CheckAuthorization"><arg type="(sa{sv})" direction="in"/><arg type="s" direction="in"/><arg type="a{ss}" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="(bba{ss})" direction="out"/></method>'
+        def call(method, args):
+            open(folder + "/asked", "a").write(args[1] + "\n"); return GLib.Variant("((bba{ss}))", ((os.path.exists(folder + "/person"), False, {}),))
+    else:
+        name, path, iface = "org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1"
+        xml = '<method name="ListDevices"><arg type="s" direction="out"/></method><method name="FilesPeers"><arg type="s" direction="out"/></method><method name="PublishFilesOffer"><arg type="u" direction="in"/><arg type="ay" direction="in"/><arg type="b" direction="in"/><arg type="s" direction="out"/></method><method name="WithdrawFilesOffer"/><signal name="FilesPeersChanged"/>'
+        def read(f, d):
+            try: return json.load(open(folder + "/" + f))
+            except OSError: return d
+        def call(method, args):
+            if method == "ListDevices": return GLib.Variant("(s)", (json.dumps([{**m, "this_device": m["device"] == who} for m in read("members", [])]),))
+            if method == "FilesPeers": return GLib.Variant("(s)", (json.dumps([o for m in read("members", []) if m["device"] != who for o in [read("offer." + m["device"], None)] if o]),))
+            f = folder + "/offer." + who
+            if method == "WithdrawFilesOffer": os.path.exists(f) and os.unlink(f); return None
+            json.dump({"device": who, "name": who.title() + "'s PC", "addresses": ["127.0.0.1"], "port": args[0], "key": base64.b64encode(bytes(args[1])).decode(), "shares": base64.b64encode(bytes([args[2]])).decode(), "same_network": True}, open(f + ".new", "w")); os.rename(f + ".new", f)
+            return GLib.Variant("(s)", ("published",))
+    bus = Gio.DBusConnection.new_for_address_sync(sys.argv[6], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    def on(c, sender, p, i, method, args, inv):
+        inv.return_value(call(method, args.unpack()))
+    bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>').interfaces[0], on, None, None)
+    Gio.bus_own_name_on_connection(bus, name, 0, None, None)
+    if who != "polkit":  # the push that a zone changed
+        last = [None]
+        def look():
+            now = sorted((f, os.stat(folder + "/" + f).st_mtime_ns) for f in os.listdir(folder) if f.startswith(("offer.", "members")) and not f.endswith(".new"))
+            if last[0] is not None and now != last[0]: bus.emit_signal(None, path, iface, "FilesPeersChanged", None)
+            last[0] = now; return True
+        GLib.timeout_add(100, look)
+    GLib.MainLoop().run()
+
+bad = []; T0 = time.time()
+def is_(what, ok, more=""): print("ok " if ok else "BAD", f"{time.time() - T0:5.0f} s", what, "" if ok else more, flush=True); ok or bad.append(what)
+def sh(*a, **k): return subprocess.run(a, capture_output=True, text=True, **k)
+def until(f, t=15):
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            if (r := f()): return r
+        except OSError: pass
+        time.sleep(0.1)
+T = "/tmp/two"; shutil.rmtree(T, ignore_errors=True); os.makedirs(T + "/net"); os.chmod(T, 0o755); os.chmod(T + "/net", 0o777)
+for g in ("luma-files", "luma-hop"): sh("groupadd", "-r", g)
+ME = T + "/session.py"; shutil.copy(__file__, ME); os.chmod(ME, 0o644)
+PROG = T + "/luma-device-files"; shutil.copy(BIN, PROG); os.chown(PROG, 0, grp.getgrnam("luma-files").gr_gid); os.chmod(PROG, 0o2755)
+open("/etc/pam.d/luma-hop", "w").write("auth required pam_unix.so nodelay\naccount required pam_unix.so\n")
+class Computer:
+    """One account stands for one computer: its own home, bus, service and password."""
+    def __init__(self, name, password):
+        self.name = name; sh("useradd", "-m", name); self.password(password)
+        u = pwd.getpwnam(name); self.uid, self.gid, self.home = u.pw_uid, u.pw_gid, u.pw_dir
+        self.run = f"{T}/{name}"; os.makedirs(self.run); os.chown(self.run, self.uid, self.gid)
+        self.env = {"HOME": self.home, "USER": name, "PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": self.run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={self.run}/system", "LUMA_FILES_ANY_SYNC": "1", "LUMA_FILES_KEY": self.run + "/key", "LUMA_FILES_START": "1", "RUST_LOG": "info,quinn=error,zbus=warn,tracing=warn"}
+        self.log = open(self.run + "/log", "w"); self.p = None
+        for b in ("bus", "system"): self.start(["dbus-daemon", "--session", f"--address=unix:path={self.run}/{b}", "--nofork"])
+        until(lambda: os.path.exists(self.run + "/system") and os.path.exists(self.run + "/bus"))
+        self.start([sys.executable, ME, BIN, AUTH, "--fakes", name, T + "/net", f"unix:path={self.run}/bus"]); self.start([sys.executable, ME, BIN, AUTH, "--fakes", "polkit", self.run, f"unix:path={self.run}/system"])
+        time.sleep(0.6)
+    def password(self, p): sh("chpasswd", input=f"{self.name}:{p}\n")
+    def start(self, a, **k): return subprocess.Popen(a, env=self.env, user=self.uid, group=self.gid, extra_groups=[], stderr=self.log, stdout=self.log, cwd="/", **k)
+    def service(self): self.p = self.start([PROG, "service"]); return until(lambda: self.list() is not None)
+    def stop(self): self.p.terminate(); self.p.wait(10)
+    def person(self, there): f = self.run + "/person"; open(f, "w").close() if there else os.path.exists(f) and os.unlink(f)
+    def call(self, method, *a, fd=None):
+        """In a process of its own, as this person."""
+        code = """import sys, json, os
+from gi.repository import Gio, GLib
+b = Gio.bus_get_sync(Gio.BusType.SESSION); m, a = json.loads(sys.argv[1])
+v = {"List": lambda: None, "Do": lambda: GLib.Variant("(ss)", a), "SetAllowed": lambda: GLib.Variant("(b)", a), "Authenticate": lambda: GLib.Variant("(sh)", (a[0], 0))}[m]()
+l = None
+if m == "Authenticate": r, w = os.pipe(); os.write(w, a[1].encode()); os.close(w); l = Gio.UnixFDList.new_from_array([r])
+try: r, _ = b.call_with_unix_fd_list_sync("org.projectluma.Files1", "/org/projectluma/Files1", "org.projectluma.Files1", m, v, None, 1, 60000, l, None); print(json.dumps(r.unpack()))
+except GLib.Error as e: print(json.dumps({"error": e.message}))"""
+        r = subprocess.run([sys.executable, "-c", code, json.dumps([method, a])], env=self.env, user=self.uid, group=self.gid, extra_groups=[], capture_output=True, text=True, cwd="/")
+        return json.loads(r.stdout) if r.stdout else None
+    def list(self): r = self.call("List"); return r if isinstance(r, list) else None
+    def device(self, id): return next((d for d in (self.list() or [[]])[0] if d["id"] == id), None)
+    def py(self, code): r = subprocess.run([sys.executable, "-c", code], env=self.env, user=self.uid, group=self.gid, extra_groups=[], capture_output=True, text=True, cwd="/"); return r.stdout.strip() or r.stderr.strip().split("\n")[-1]
+def members(*names): json.dump([{"device": n, "name": n.title() + "'s PC", "state": "member", "class": "computer", "last_sync": 1} for n in names], open(T + "/net/members.new", "w")); os.chmod(T + "/net/members.new", 0o644); os.rename(T + "/net/members.new", T + "/net/members")
+members("maya", "sam")
+os.makedirs("/run/luma-hop", exist_ok=True); os.makedirs("/var/lib/luma-hop", exist_ok=True)
+hopd = lambda: subprocess.Popen([sys.executable, "-c", f"""
+import sys, socket, os; sys.path.insert(0, {AUTH!r})
+from luma_hop_auth import daemon
+import threading
+d = daemon.Daemon(state_dir="/var/lib/luma-hop", log_dir={T!r}, run_dir="/run/luma-hop"); d._emit_properties = lambda: None
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET); os.path.exists("/run/luma-hop/auth.sock") and os.unlink("/run/luma-hop/auth.sock"); s.bind("/run/luma-hop/auth.sock"); os.chmod("/run/luma-hop/auth.sock", 0o666); s.listen(8)
+while True: threading.Thread(target=d.serve_client, args=(s.accept()[0],)).start()
+"""], stderr=open(T + "/hop.log", "a"))
+hop = hopd(); until(lambda: os.path.exists("/run/luma-hop/auth.sock"))
+def logs(*a):
+    a and sys.__excepthook__(*a)
+    for f in (T + "/maya/log", T + "/sam/log", T + "/hop.log"): print("--", f, "\n", open(f).read()[-2500:], flush=True)
+sys.excepthook = logs
+maya, sam = Computer("maya", "right horse"), Computer("sam", "sams own")
+os.makedirs(maya.home + "/Documents"); open(maya.home + "/Documents/a.txt", "w").write("hello"); sh("chown", "-R", "maya:maya", maya.home)
+is_("both services start", maya.service() and sam.service(), open(maya.run + "/log").read()[-600:] if not maya.list() else "")
+is_("the group is given up", all("luma-files" not in g and str(grp.getgrnam("luma-files").gr_gid) not in open(f"/proc/{c.p.pid}/status").read().split("Gid:")[1].split("Groups:")[0] for c in (maya, sam) for g in [""]))
+is_("off: nobody sees Maya's PC, and nothing serves", sam.list()[0] == [] and maya.list()[2] is False and not sh("pgrep", "-f", "serve --feed").stdout)
+is_("turning it on needs the person", "error" in (maya.call("SetAllowed", True) or {}) and maya.list()[2] is False)
+maya.person(True); r = maya.call("SetAllowed", True)
+is_("on", r == [] and maya.list()[2] is True and until(lambda: sam.device("maya")) is not None, f"{r} {sam.list()}")
+at = sam.device("maya")["path"]
+ls = lambda: sam.py(f"import os; print(sorted(n for n in os.listdir({at!r}) if n[0] != '.'))")
+is_("the first opening needs the password", until(lambda: sam.call("Do", "maya", "open") == ["password"]) and "Documents" not in ls(), str(sam.device("maya")))
+is_("a wrong one", sam.call("Authenticate", "maya", "sams own") == ["password"] and "Documents" not in ls())
+is_("the right one opens it", sam.call("Authenticate", "maya", "right horse") == ["none"] and "Documents" in ls(), ls())
+is_("and it's the real files", sam.py(f"p={at!r}+'/Documents/a.txt'; print(open(p).read()); open(p,'w').write('changed')").startswith("hello") and until(lambda: open(maya.home + "/Documents/a.txt").read() == "changed") and os.stat(maya.home + "/Documents/a.txt").st_uid == maya.uid)
+# A restart of Sam's computer.
+sam.stop(); sam.env["LUMA_FILES_START"] = "2"; sam.person(False); sam.service()
+is_("after a restart there it asks for the person", until(lambda: sam.call("Do", "maya", "open") == ["confirm"]) and "Documents" not in ls(), str(sam.device("maya")))
+is_("not confirmed: shut", "error" in sam.call("Do", "maya", "confirm") and "Documents" not in ls())
+sam.person(True); is_("finger or PIN: open", sam.call("Do", "maya", "confirm") == ["none"] and "Documents" in ls())
+is_("the person was asked for that", "org.projectluma.files.open-device" in open(sam.run + "/asked").read())
+maya.stop(); is_("the service there ends: off here", until(lambda: (sam.device("maya") or {}).get("state") in ("off", "away")) is not None, str(sam.device("maya")))
+maya.service(); is_("it comes back on by itself, and needs no password", until(lambda: sam.call("Do", "maya", "open") == ["none"]) is not None, str(sam.device("maya")))
+key = subprocess.check_output([BIN, "key", "--key", sam.run + "/key"], text=True).strip()
+forget = lambda: maya.py(f"import subprocess; print(subprocess.run([{PROG!r}, 'revoke', '--grants', {maya.home!r} + '/.local/state/luma-device-files/grants.json', '--key-of', {key!r}]).returncode)")
+t = time.time(); r = [forget(), until(lambda: "Documents" not in ls(), 5), round(time.time() - t, 1), until(lambda: sam.call("Do", "maya", "open") == ["password"])]
+is_("taken back there: ends at once", r[0] == "0" and all(x is not None for x in r[1:]), f"{r} {ls()} {sam.call('Do', 'maya', 'open')} {sam.device('maya')}")
+maya.password("new horse")
+r = sam.call("Authenticate", "maya", "right horse"); is_("after a new password the old one is wrong", r == ["password"], str(r))
+r = sam.call("Authenticate", "maya", "new horse"); is_("and the new one right", r == ["none"], str(r))
+forget(); until(lambda: sam.call("Do", "maya", "open") == ["password"])
+is_("five wrong ones", [sam.call("Authenticate", "maya", "x") for _ in range(5)][-1] == ["wait"] and sam.call("Authenticate", "maya", "new horse") == ["wait"])
+maya.stop(); maya.service(); until(lambda: sam.call("Do", "maya", "open") == ["password"])
+is_("a restart there doesn't give five more", sam.call("Authenticate", "maya", "new horse") == ["wait"])
+# As if the quarter of an hour had passed.
+st = "/var/lib/luma-hop/auth-state-%d.json" % maya.uid; hop.kill(); hop.wait(); os.path.exists(st) and os.unlink(st); hop = hopd(); maya.stop(); maya.service()
+is_("later the right one opens it", until(lambda: sam.call("Do", "maya", "open") == ["password"]) and sam.call("Authenticate", "maya", "new horse") == ["none"])
+maya.call("SetAllowed", False)
+is_("switched off: ends at once", until(lambda: "Documents" not in ls(), 5) and not sh("pgrep", "-f", "serve --feed").stdout)
+maya.call("SetAllowed", True); until(lambda: sam.call("Do", "maya", "open") == ["none"]) 
+members("maya"); t = time.time()
+is_("a removed device is out", until(lambda: "Documents" not in ls(), 8), f"after {time.time() - t:.1f} s")
+for c in (maya, sam):
+    rss = [l.split()[1] for l in open(f"/proc/{c.p.pid}/status") if l.startswith("VmRSS")]; print("memory", c.name, rss, "kB")
+print(len(bad), "bad"); hop.kill(); 
+if bad: logs()
+subprocess.run(["pkill", "-u", "maya"]); subprocess.run(["pkill", "-u", "sam"]); sys.exit(bool(bad))

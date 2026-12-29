@@ -31,8 +31,9 @@ const FAR_WAITS: Duration = Duration::from_secs(86400);
 
 pub struct Link {
     node: Node,
-    peer: PeerKey,
-    addr: Option<SocketAddr>,
+    pub peer: PeerKey,
+    /// Where it said it is; tried at once, the first that answers.
+    addrs: Mutex<Vec<SocketAddr>>,
     conn: tokio::sync::Mutex<Option<Conn>>,
     used: Mutex<Instant>,
     /// How long an app waits for a device that went away before it gets an error.
@@ -62,8 +63,8 @@ fn refused(c: &Conn) -> bool {
 fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 
 impl Link {
-    pub fn new(node: Node, peer: PeerKey, addr: Option<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addr, conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), times: 0.into() });
+    pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: false.into(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), up: Notify::new(), times: 0.into() });
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
             loop {
@@ -84,7 +85,7 @@ impl Link {
             if let Some(quinn_reason) = c.as_ref().and_then(|c| c.conn.close_reason()) {
                 if matches!(&quinn_reason, luma_hop_net::quinn::ConnectionError::ApplicationClosed(a) if a.error_code == 1u32.into()) { return Err(libc::EACCES); }
             }
-            let dial = async { match self.addr { Some(a) => self.node.connect_direct(self.peer, a).await, None => self.node.connect(self.peer).await } };
+            let dial = self.dial();
             match tokio::time::timeout(Duration::from_secs(8).min(end.saturating_duration_since(Instant::now()) + Duration::from_millis(500)), dial).await {
                 Ok(Ok(new)) => {
                     log::info!("connected in {:?}, {:?}", new.setup, new.route().map(|r| r.label));
@@ -101,6 +102,18 @@ impl Link {
             if Instant::now() >= end { return self.lost(); }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+    /// It said that it ends: whoever waits for it finds out now.
+    pub async fn leave(&self) { if let Some(c) = self.conn.lock().await.take() { c.conn.close(0u32.into(), b"gone"); } }
+    pub fn moved_to(&self, addrs: Vec<SocketAddr>) { if !addrs.is_empty() { *self.addrs.lock().unwrap() = addrs; } }
+    async fn dial(&self) -> io::Result<Conn> {
+        let all = self.addrs.lock().unwrap().clone();
+        if all.is_empty() { return self.node.connect(self.peer).await; }
+        let mut tries = tokio::task::JoinSet::new();
+        for a in all { let (n, p) = (self.node.clone(), self.peer); tries.spawn(async move { n.connect_direct(p, a).await }); }
+        let mut last = io::Error::from(io::ErrorKind::HostUnreachable);
+        while let Some(r) = tries.join_next().await { match r { Ok(Ok(c)) => return Ok(c), Ok(Err(e)) => last = e, Err(_) => {} } }
+        Err(last)
     }
     pub fn made(&self, a: &Attr) { let mut m = self.made.lock().unwrap(); if m.len() > 4096 { m.clear(); } m.insert(a.id()); }
     pub fn made_here(&self, a: &Attr) -> bool { self.made.lock().unwrap().contains(&a.id()) }
@@ -206,7 +219,7 @@ impl Link {
     }
     /// Answers the door: with the other device's password, or None after a finger, face or PIN here.
     pub async fn knock(&self, password: Option<Vec<u8>>) -> io::Result<crate::grants::Door> {
-        let dial = async { match self.addr { Some(a) => self.node.connect_direct(self.peer, a).await, None => self.node.connect(self.peer).await } };
+        let dial = self.dial();
         let c = tokio::time::timeout(LOOK, dial).await.map_err(io::Error::other)??;
         let hello = Req::Hello { v: VERSION, run: self.run, open: self.live.lock().unwrap().keys().copied().collect(), start: self.start };
         let mut r = self.once(&c, &hello).await?;

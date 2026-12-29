@@ -29,7 +29,7 @@ const CHECKPOINT: u64 = 16 << 20;
 pub type Allowed = Arc<dyn Fn(&PeerKey) -> bool + Send + Sync>;
 
 /// This computer's password: right or not. luma-hop-auth in the service (op=check), a fixed one in tests.
-pub type Check = Arc<dyn Fn(&[u8]) -> io::Result<bool> + Send + Sync>;
+pub type Check = Arc<dyn Fn(&PeerKey, &[u8]) -> io::Result<crate::auth::Answer> + Send + Sync>;
 
 pub struct Server {
     /// The first time a device needs the password. None: whoever is in the account gets in (tests).
@@ -67,9 +67,11 @@ impl Server {
         // Only when it is needed: nobody gets to guess behind an open door.
         if password.len() > 1024 || g.door(&id) != Door::Password { return Ok(g.door(&id)); }
         let round = g.round(&id);
-        let right = check(password)?;
-        if !right { log::warn!("{peer}: a wrong password"); }
-        g.password(&id, round, right)
+        use crate::auth::Answer::*;
+        let answer = check(peer, password)?;
+        if answer != Right { log::warn!("{peer}: password: {answer:?}"); }
+        if answer == LockedOut { return Ok(g.wait(&id)); }
+        g.password(&id, round, answer == Right)
     }
     /// A disk is there. What was under way on it goes on.
     pub fn add(&self, v: Volume) {
