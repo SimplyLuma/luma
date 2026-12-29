@@ -1,6 +1,6 @@
 --- a/nautilus.spec
 +++ b/nautilus.spec
-@@ -20,16 +20,201 @@
+@@ -20,16 +20,202 @@
  
  Name:           nautilus
  Version:        50.2.2
@@ -186,6 +186,7 @@
 +Patch1166:      0165-filer-folder-count-in-place.patch
 +Patch1167:      0166-filer-application-drops.patch
 +Patch1168:      0167-filer-application-updates.patch
++Patch1169:      0168-filer-my-devices.patch
 +# Luma's strings in upstream's catalogs (patches/nautilus/po)
 +Source9005:     luma-po-pl.po
 +
@@ -204,7 +205,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -74,6 +259,7 @@
+@@ -74,6 +260,7 @@
  # don't depend on soname, rather on exact version
  Requires:       %{name}-extensions%{_isa} = %{version}-%{release}
  # For the org.freedesktop.Tracker3.Miner.Files GSettings schema
@@ -212,7 +213,7 @@
  Requires:       localsearch
  
  Recommends:     glycin-thumbnailer%{_isa}
-@@ -115,14 +301,31 @@
+@@ -115,14 +302,31 @@
  # Remove -Werror from compiler flags
  sed -i '/-Werror/d' meson.build
  
@@ -244,7 +245,7 @@
  %meson_build
  
  %install
-@@ -131,9 +334,18 @@
+@@ -131,9 +335,18 @@
  %find_lang %{name}
  
  %check

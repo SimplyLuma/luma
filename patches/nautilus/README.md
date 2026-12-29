@@ -294,3 +294,13 @@ removes. `org.projectluma.ApplicationUpdates1` is asked after the folder is
 shown; without it nothing is marked. The mark is one widget
 (`nautilus-update-mark.c`). A reload of Applications keeps the files that are
 still there. `test-filer-application-updates` runs against a stand-in service.
+
+`0168-filer-my-devices.patch`: the person's other devices, by
+`org.projectluma.Files1` (luma-device-files). The sidebar gets My devices, the
+drives here then stand under On this computer. A device's page has its drives
+above its folders; one that is asleep, off, can't be reached or still needs its
+password has a page that says so, and closes over what was shown. The password
+goes to the service through a pipe. Drives here get On My Other Devices in
+their menu. What goes wrong while saving is said above the action bar for 12
+seconds. Filer watches the name and never starts it: without the service
+nothing of this is there.

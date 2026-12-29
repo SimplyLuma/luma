@@ -830,3 +830,272 @@ msgstr ""
 #: src/resources/ui/nautilus-window.blp:115
 msgid "_Quit Filer"
 msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "On this computer"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "On this phone"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Asleep"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Off"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Can’t be reached"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "On My Other Devices"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Drive"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Not plugged in"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Wearing out. Copy what matters off it soon."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Full"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s of %s free"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Last here: %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Turn it on to open its files."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is asleep. Wake it?"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is asleep"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "This can take a moment."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Its files are here as soon as it’s awake."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Wake up"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is off"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Try again"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Can’t reach %s from this network"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "This network blocks direct connections. Another Wi-Fi may work."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s went away"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Its files are here again when it’s back."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is locked for a while"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Too many wrong passwords. Try again in 15 minutes."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Open %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "The first time it needs the password you use there."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Confirm that it’s you."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Open"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Opening %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Looking for the shortest way to it."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s didn’t answer"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "It didn’t answer. Try again."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "That’s not the password there."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Enter the password you use on %s. After this, your fingerprint or PIN is enough."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Password for %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Hop in"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Use one of its apps here"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Show my screen on it"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Send a file"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Stop sharing its files…"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Stop sharing the files on %s?"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "None of your devices can open them any more. To share them again, turn it on in Settings on %s."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Stop Sharing"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "On this network"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Slow connection. Big files take longer."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Drives"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s’s folders"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Folders"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s went away while saving “%s”"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Nothing is lost. The old version is still there, and saving goes on when it’s back."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s was unplugged from %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "Plug it back in and copying goes on."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is full"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "“%s” wasn’t saved there. The old version is still there."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "“%s” can only be changed on %s"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "It starts things when you sign in there."
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Too many files on %s changed at once"
+msgstr ""
+
+#: src/nautilus-filer-devices.c
+msgid "If that wasn’t you, put everything back there. Nothing has been lost."
+msgstr ""
+
+#: src/nautilus-window.c
+#, c-format
+msgid "%u drive"
+msgid_plural "%u drives"
+msgstr[0] ""
+msgstr[1] ""
