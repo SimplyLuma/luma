@@ -314,6 +314,25 @@ class LyingHubTests(FilesBase):
         other = self.second()
         self.assertEqual(other.listing(ZONE, -1)["items"], [], "neither opens under the other's name")
 
+    def test_another_device_couldnt_fetch_it_so_whoever_has_it_sends_it_again(self) -> None:
+        photo = self.photo()
+        self.store(self.fa, *photo)
+        fb = self.second()
+        self.fa.answer_joins()
+        fb.listing(ZONE, -1)
+        self.zone()["blobs"].pop(self.fa.entry(ZONE, photo[0])["p"][0][0])       # sworn to be there, and gone
+        with self.assertRaises(SyncStateError):
+            fb.load(ZONE, photo[0], self.root / "out")
+        self.fresh(self.fa)
+        self.assertEqual(self.fa.listing(ZONE, -1)["broken"], [photo[0]], "today, not when its day in the month comes")
+        self.store(self.fa, *photo, again=True)
+        self.fa.mended(ZONE, photo[0])
+        self.assertEqual(self.fa.listing(ZONE, -1)["broken"], [], "sent once")
+        self.fresh(fb)
+        fb.listing(ZONE, -1)
+        self.loads(fb, photo)
+        self.assertEqual(fb.listing(ZONE, -1)["broken"], [])
+
     def test_checking_the_whole_library(self) -> None:
         photos = [self.photo(size) for size in (100, 40000, PIECE + 5)]
         for photo in photos:

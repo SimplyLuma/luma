@@ -52,6 +52,7 @@ OLD_WAY_DAYS = 14                       # this device's own clock: how long devi
 DELETED_AT_ONCE = 20
 UNANSWERED_DAYS = 14
 SEEN = "seen:"
+ASKS = "asks:"                 # a record of each device: {fingerprint: upload} it couldn't fetch whole, for whoever has them
 KEY_LATER = "key-later"        # a record while the account's recovery key hasn't been kept by anybody
 FILE_ZONES = {"photos-files": ("photos-files", "photos-library")}       # the zone, and the zones its checkpoints speak of
 
@@ -335,16 +336,32 @@ class Files:
             self._forget(label, name)
             if isinstance(error, CryptoError) or isinstance(error, HubError) and error.status == 404:
                 self._keep(label, "broken", sorted({*self._note(label, "broken", []), sha})[:5000])
+                self._ask(label, sha, str(value.get("u", "")))
                 raise NotNow("broken", "The server's copy isn't whole. A device that has this photo sends it again.") from error
             raise
         self._forget(label, name)
+        if sha in self._note(label, "broken", []):
+            self.mended(label, sha)
         return {"loaded": True, "n": value["n"], "t": value["t"], "m": value["m"], "s": value["s"]}
+
+    def _ask(self, label: str, sha: str, upload: str) -> None:
+        name = ASKS + self.hub.device
+        old = (self.engine.get(label, name)[1] or {}).get("f", {})
+        asked = {**{other: u for other, u in old.items() if (self.entry(label, other) or {}).get("u") == u}, sha: upload}
+        if asked != old and len(asked) <= 500:
+            self._save(label, name, {"v": 1, "f": asked})
+
+    def _asked(self, label: str) -> set[str]:
+        """What another device couldn't fetch, until it was sent again (another upload)."""
+        return {sha for name, (_version, value, _writer) in self.engine.all(label).items()
+                if name.startswith(ASKS) and name != ASKS + self.hub.device and isinstance(value, dict)
+                for sha, upload in dict(value.get("f") or {}).items() if (self.entry(label, sha) or {}).get("u") == upload}
 
     # ------------------------------------------------------------ what there is
     def listing(self, label: str, known: int) -> dict:
         self.engine.fetch(label) if self.engine.zone(label, create=False) else None
         token = self.local.token(self.engine.zone_id(label))
-        out = {"token": token, "complete": self.complete(label), "broken": self._note(label, "broken", []), "same": token == known}
+        out = {"token": token, "complete": self.complete(label), "broken": sorted({*self._note(label, "broken", []), *self._asked(label)}), "same": token == known}
         if token != known:
             out["items"] = [{"sha256": sha, "name": value.get("n", ""), "mime": value.get("m", ""), "taken_at": value.get("t", ""),
                              "size": value.get("s", 0), **({"kept": True} if value.get("kept") else {})}
