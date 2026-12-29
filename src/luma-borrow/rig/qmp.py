@@ -60,7 +60,7 @@ while a:
     elif k == "glide": glide(n(), n(), n())
     elif k == "film":
         FILM["dir"] = a.pop(0); os.makedirs(FILM["dir"], exist_ok=True); FILM["log"] = open(FILM["dir"] + "/times", "a")
-        FILM["n"] = sum(1 for x in os.listdir(FILM["dir"]) if x.endswith(".ppm"))
+        FILM["n"] = sum(1 for _ in open(FILM["dir"] + "/times"))
     elif k == "move": at(n(), n())
     elif k == "click":
         at(n(), n()); time.sleep(.06); b = a.pop(0) if a and a[0] in ("left", "right", "middle") else "left"
