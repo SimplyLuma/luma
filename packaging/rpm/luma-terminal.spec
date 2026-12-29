@@ -7,7 +7,7 @@
 # (org.projectluma.Terminal) and desktop file, and no Obsoletes or Conflicts.
 Name:           luma-terminal
 Version:        0.1.0
-Release:        1.luma.12%{?dist}
+Release:        1.luma.13%{?dist}
 Summary:        Terminal for Luma
 License:        MPL-2.0
 URL:            https://projectluma.org/
@@ -109,6 +109,10 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Terminal-tv.svg
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.13
+- A program, installer or batch file for Windows is never run here: it goes to
+  Valet, also when an older Filer asks.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12
 - A program typed into a new session waits until the shell has drawn its
   prompt; a shell that never settles gets the path typed plain, without paste

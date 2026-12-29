@@ -33,9 +33,9 @@
       "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
       "version": "50.2.2.80",
       "pending": {
-        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168); the installed app works as before; rebuild and reseal with its next release",
+        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168), Windows programs never go to Terminal (0170); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "7e34ad0e6da60b3a806d632f3b21e8f546c5de9001b1a5949e8bf5fa7f67d604"
+        "source_sha256": "bde0de31def3c6cc21ccd234556bc0f692538aa16deca007b4f477ffac76533c"
       }
     },
     "org.projectluma.Ari": {
@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "262ed78fc0bb2be5ab4aeb3855802b8aff43d01e62df7376197c7fca4ffde295"
+        "source_sha256": "74e0cf9ba825b4c5bad43bcef1eec4a9807b123116f18c82d8c52461687e322b"
       }
     },
     "org.projectluma.Imager": {
