@@ -14,5 +14,8 @@ With fewer: the icons and folders get smaller together until all of them fit, no
 under the pointer, back again when an app closes, and the work area stays the
 same.
 
+With little room, five apps, music and animations: as what stands beside the dock
+grows, the music island is there or gone, and never comes and goes.
+
 Sizes and offsets are in `result.json`. This component test does not qualify a
 whole OS, physical input hardware or performance.

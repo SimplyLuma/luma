@@ -27,10 +27,10 @@ moves a right-to-left dock on, not back.
  js/ui/dash.js             |  46 ++++-
  js/ui/iconMask.js         |  38 +++-
  js/ui/lumaDockFolders.js  |  53 +++++-
- js/ui/shelf.js            | 447 +++++++++++++++++++++++++++++++++++---------
+ js/ui/shelf.js            | 451 +++++++++++++++++++++++++++++++++++---------
  js/ui/shelfArrangement.js |   8 -
  js/ui/shelfMetrics.js     |  36 +++-
- 6 files changed, 517 insertions(+), 111 deletions(-)
+ 6 files changed, 520 insertions(+), 112 deletions(-)
 
 diff --git a/js/ui/dash.js b/js/ui/dash.js
 index 355502d..3370538 100644
@@ -307,7 +307,7 @@ index ed195f5..49086a0 100644
      }
  
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 071491f..6006169 100644
+index 071491f..a553058 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -16,10 +16,12 @@ import {MediaIslandGuard} from './lumaMediaIslandGuard.js';
@@ -588,6 +588,15 @@ index 071491f..6006169 100644
              // A group with nothing to show (notifications with nothing
              // unread, no live activity) takes no length and no separation:
              // it is solved out, and kept at its anchor with no size.
+@@ -3381,7 +3481,7 @@ export const Shelf = GObject.registerClass({
+             }
+         }
+         if (baseIcon.icon)
+-            syncAppIconPlate(baseIcon.icon, bin, baseIcon.iconSize, true);
++            syncAppIconPlate(baseIcon.icon, bin, baseIcon.iconSize, true, this._dash.shelfTile);
+         return true;
+     }
+ 
 @@ -3429,6 +3529,7 @@ export const Shelf = GObject.registerClass({
      // The dock's viewport along its edge; `clip` when it is shorter than the
      // dock and scrolls.
@@ -817,7 +826,7 @@ index 071491f..6006169 100644
      }
  
      _syncDockWidth() {
-@@ -3475,27 +3780,16 @@ export const Shelf = GObject.registerClass({
+@@ -3475,27 +3780,18 @@ export const Shelf = GObject.registerClass({
              scroll.vscrollbar_policy = vertical ? St.PolicyType.EXTERNAL : St.PolicyType.NEVER;
              scroll.set_size(vertical ? cross : length, vertical ? length : -1);
          };
@@ -836,7 +845,9 @@ index 071491f..6006169 100644
          // its candidates when those inputs change, never on the relayout that
          // hiding a tile itself schedules (which would oscillate on tiny edges).
 -        const liveFitSignature = JSON.stringify([contentNatural, edgeLength('live'),
-+        const liveFitSignature = JSON.stringify([dockLength(), edgeLength('live'),
++        // The dock counts by its items: its length follows from the room.
++        const dockItems = this._dockIsland.visible ? this._dash._box.get_children().length : 0;
++        const liveFitSignature = JSON.stringify([dockItems, edgeLength('live'),
              scale, this._padding, this._resolved]);
          if (liveFitSignature !== this._liveFitSignature) {
              this._liveFitSignature = liveFitSignature;
@@ -847,7 +858,7 @@ index 071491f..6006169 100644
          // Keep all status controls reachable on a short/narrow display. Both
          // adopted panel content and the dock use native scrollable boundaries;
          // no child is silently discarded to satisfy geometry.
-@@ -3539,29 +3833,14 @@ export const Shelf = GObject.registerClass({
+@@ -3539,29 +3835,14 @@ export const Shelf = GObject.registerClass({
              this._queueDockWidth();
              return;
          }
