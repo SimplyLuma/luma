@@ -776,15 +776,23 @@ class Service(OverviewMethods, RecordsMethods):
     def m_ListDevices(self, _sender):
         return self._json(self.sync.devices())
 
-    def m_RemoveDevice(self, sender, device, new_recovery_key):
-        """Remove a device. Returns the words of a new recovery key when the device knew the one there is, or with
-        new_recovery_key; as with ReplaceRecoveryKey they count from AcknowledgeRecoveryKey on."""
+    def m_RemoveDevice(self, sender, device, lost):
+        """Remove a device. Returns the words of a new recovery key when the device knew the one there is; as with
+        ReplaceRecoveryKey they count from AcknowledgeRecoveryKey on. ``lost``: lost or stolen; the old words end now
+        and the new ones, returned, already count."""
         self._require(sender, MANAGE_ACTION)
+        if lost:
+            self.new_key = None
+            with self.sync.exclusive():
+                words = self.sync.account.lost(device)
+            self.wake.set()
+            self.sync.emit("StateChanged")
+            return GLib.Variant("(as)", (words,))
         with self.sync.exclusive():
             self.sync.account.revoke(device)
         due = self.sync.account.recovery_due()
         self.sync.emit("StateChanged")
-        return GLib.Variant("(as)", (self._new_words() if new_recovery_key or due and due["why"] == "removed" else [],))
+        return GLib.Variant("(as)", (self._new_words() if due and due["why"] == "removed" else [],))
 
     def m_DeleteAllSyncedData(self, sender, words):
         """Everything synced for the account, from the Hub. The Hub asks for the recovery key (review C2.4)."""

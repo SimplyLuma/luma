@@ -132,10 +132,11 @@
 
     <!-- Devices: [{device, name, class: computer|handheld|tv, state, this_device, last_sync}] -->
     <method name="ListDevices"><arg name="json" type="s" direction="out"/></method>
-    <!-- polkit org.projectluma.connect-sync.manage. new_recovery_key replaces the recovery key too (offered when the
-         removed device held the words); the new words come back, else an empty list. -->
+    <!-- polkit org.projectluma.connect-sync.manage. lost: lost or stolen, the old recovery words end at once and the new
+         ones come back. Else the words of a new key come back when the removed device knew the old one, to count from
+         AcknowledgeRecoveryKey on, or an empty list. -->
     <method name="RemoveDevice">
-      <arg name="device" type="s" direction="in"/><arg name="new_recovery_key" type="b" direction="in"/>
+      <arg name="device" type="s" direction="in"/><arg name="lost" type="b" direction="in"/>
       <arg name="words" type="as" direction="out"/>
     </method>
     <!-- A device joined with the recovery key (no approval): every member raises the card, with Remove. -->
