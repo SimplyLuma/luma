@@ -15,6 +15,7 @@ faults = []
 
 [dependencies]
 luma-hop-net = { path = "../luma-hop-net" }
+fuser = { version = "0.15", default-features = false, features = ["abi-7-31"] }
 rustix = { version = "1", features = ["fs", "event", "process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal", "fs"] }
 serde = { version = "1", features = ["derive"] }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Proof: `serve` shows one folder to the account's devices. Who is in the account comes from
+//! Proof: `serve` shows one folder to the account's devices, `mount` shows it here. Who is in the account comes from
 //! Connect Sync's HopPeers answer (`--members FILE`, read again when it changes).
+mod client;
 mod fault;
+mod fs;
 mod jail;
 mod keep;
 mod proto;
@@ -59,6 +61,7 @@ fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     let need = |n: &str| opt(n).unwrap_or_else(|| { eprintln!("needs {n}"); std::process::exit(2) });
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(opt("--threads").and_then(|s| s.parse().ok()).unwrap_or(2)).enable_all().build()?;
     let id = || Identity::load_or_create(&PathBuf::from(need("--key")));
     let cfg = |port: u16| Config { port, reflector: opt("--reflector"), port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
     match args.get(1).map(String::as_str) {
@@ -86,6 +89,33 @@ fn main() -> std::io::Result<()> {
                 Ok(())
             })
         }
-        _ => { eprintln!("luma-device-files key|serve|undo"); std::process::exit(2) }
+        Some("mount") => {
+            let m = members(PathBuf::from(need("--members")));
+            let want = need("--device");
+            let (peer, addr) = { let m = m.lock().unwrap();
+                let Some((k, v)) = m.iter().find(|(_, v)| v["device"] == want.as_str() || v["name"] == want.as_str()) else { eprintln!("{want} is not one of your devices"); std::process::exit(1) };
+                (*k, v["addresses"][0].as_str().and_then(|a| Some(std::net::SocketAddr::new(a.parse().ok()?, v["port"].as_u64()? as u16)))) };
+            let ok: luma_hop_net::Trust = Arc::new(move |k: &PeerKey| m.lock().unwrap().contains_key(k));
+            let node = rt.block_on(Node::bind(id()?, ok, cfg(0)))?;
+            let patience = Duration::from_secs(opt("--patience").and_then(|s| s.parse().ok()).unwrap_or(120));
+            let link = { let _g = rt.enter(); client::Link::new(node, peer, addr, patience) };
+            if let Some(path) = opt("--read") { // how fast without the mount, for measuring
+                let r: client::Res<(u64, f64)> = rt.block_on(async {
+                    let a = link.stat(path.clone().into_bytes()).await?;
+                    let r = client::Reader::new(link.clone(), client::Source { path: path.into_bytes(), dev: a.dev, ino: a.ino, save: None }, 0);
+                    let (mut at, t) = (0, std::time::Instant::now());
+                    while at < a.size { at += r.read(at, 1 << 20).await?.len() as u64; }
+                    Ok((at, t.elapsed().as_secs_f64()))
+                });
+                return r.map(|(n, t)| println!("{:.0} MB/s", n as f64 / 1e6 / t)).map_err(std::io::Error::from_raw_os_error);
+            }
+            let f = fs::Fs::new(link, rt.handle().clone());
+            let shared = f.shared();
+            use fuser::MountOption::*;
+            let mut s = fuser::Session::new(f, need("--at"), &[FSName("luma-device".into()), Subtype("luma-device".into()), NoSuid, NoDev, DefaultPermissions])?;
+            rt.spawn(fs::watch(shared, s.notifier()));
+            s.run()
+        }
+        _ => { eprintln!("luma-device-files key|serve|mount|undo"); std::process::exit(2) }
     }
 }
