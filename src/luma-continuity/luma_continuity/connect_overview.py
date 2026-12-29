@@ -152,8 +152,10 @@ def sync_on(state: dict | None) -> bool:
     return bool((state or {}).get("member", True))
 
 
-def hero(state: dict, progress: dict, issue_count: int, now: float | None = None, here: str = "this computer") -> dict:
-    """What Sync does here. ``action``: (button, Settings page) when only the person can go on."""
+def hero(state: dict, progress: dict, issue_count: int, now: float | None = None, here: str = "this computer",
+         services: list | None = None) -> dict:
+    """What Sync does here. ``action``: (button, Settings page) when only the person can go on. ``services``: the account's
+    own (notes, contacts, calendar, lists), which can be on without Sync: things that go out aren't "only on this device"."""
     synced = ago(state.get("last_sync"), now)
     if not sync_on(state) and (state.get("attention") or {}).get("reason") != "revoked":
         if state.get("join") == "compare":
@@ -163,7 +165,9 @@ def hero(state: dict, progress: dict, issue_count: int, now: float | None = None
             return {"icon": "refresh-cw", "tone": "", "title": _("Waiting for approval"),
                     "line": _("Choose Approve on one of your other devices."), "action": (_("Show Code…"), "welcome")}
         return {"icon": "cloud-off", "tone": "", "title": _("Sync is off"),
-                "line": _("Your things are only on this device."),
+                "line": _("Turn it on and your apps, settings and passwords follow you too.")
+                if any(row.get("enabled") for row in services or [] if isinstance(row, dict))
+                else _("Your things are only on this device."),
                 "action": (_("Turn On"), "welcome")}
     if state.get("state") == "syncing" or progress.get("items"):
         left = (progress.get("bytes_total") or 0) - (progress.get("bytes_done") or 0)

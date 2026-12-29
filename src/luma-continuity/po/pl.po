@@ -62,7 +62,11 @@ msgstr "Pokaż kod…"
 msgid "Sync is off"
 msgstr "Synchronizacja jest wyłączona"
 
-#: luma_continuity/connect_overview.py:166
+#: luma_continuity/connect_overview.py:168
+msgid "Turn it on and your apps, settings and passwords follow you too."
+msgstr "Po włączeniu Twoje aplikacje, ustawienia i hasła też będą z Tobą."
+
+#: luma_continuity/connect_overview.py:170
 msgid "Your things are only on this device."
 msgstr "Twoje rzeczy są tylko na tym urządzeniu."
 

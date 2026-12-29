@@ -374,7 +374,7 @@ class TvPagesMixin:
     def _tv_hero(self, box: Gtk.Box) -> None:
         state, storage = self.ov["state"], V.storage_line(self.ov["storage"])
         progress = self.ov["progress"] if not self.syncing_now else {**self.ov["progress"], "items": [1]}
-        hero = V.hero(state, progress, len(self._ov_issues()))
+        hero = V.hero(state, progress, len(self._ov_issues()), services=(self.cloud or {}).get("services"))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("cn-tv-hero")
         card.set_name("cn-tv-hero")
