@@ -312,6 +312,8 @@ class Installed(Files):
         self.assertEqual(self.found(), {"name": "7-Zip File Manager", "arguments": '-a "b c"',
                                         "executable": "C:\\Program Files\\7-Zip\\7zFM.exe"})
         self.assertEqual(session.split_arguments('-a "b c"'), ["-a", "b c"])
+        # Wine writes the zero at the end of a shortcut's text as part of it; a command line can't have one.
+        self.assertEqual(session.split_arguments("\0"), [])
         self.assertEqual(session._working_folder(self.folder, "C:\\Program Files\\7-Zip\\7zFM.exe"),
                          "/relay/prefix/drive_c/Program Files/7-Zip")
 

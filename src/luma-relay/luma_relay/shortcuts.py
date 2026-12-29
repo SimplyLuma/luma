@@ -44,7 +44,8 @@ def read_link(path: Path) -> dict[str, str] | None:
                 count = struct.unpack_from("<H", data, offset)[0]
                 width = 2 if flags & 0x80 else 1
                 raw = data[offset + 2:offset + 2 + count * width]
-                texts[name] = raw.decode("utf-16-le" if width == 2 else "cp1252")
+                # Wine counts the closing zero as part of the text.
+                texts[name] = raw.decode("utf-16-le" if width == 2 else "cp1252").split("\0", 1)[0]
                 offset += 2 + count * width
         # An environment-variable target (%ProgramFiles%\\...) replaces the plain one.
         return {"target": target, **texts}
