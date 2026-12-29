@@ -33,9 +33,9 @@
       "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
       "version": "50.2.2.80",
       "pending": {
-        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167); the installed app works as before; rebuild and reseal with its next release",
+        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "56045853bcb29348aaa75967c63f6dcfe1bea70ab325459cb32996b3468d4def"
+        "source_sha256": "7e34ad0e6da60b3a806d632f3b21e8f546c5de9001b1a5949e8bf5fa7f67d604"
       }
     },
     "org.projectluma.Ari": {
