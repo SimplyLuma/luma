@@ -86,7 +86,8 @@ class Start(unittest.TestCase):
         for view, first in (({}, False), ({"offered": False, "state": "open", "readable": {"count": 0}}, False),
                             ({"offered": True, "state": "open", "readable": {"count": 3}}, False),
                             ({"offered": True, "state": "open", "readable": {"count": 0}}, True),
-                            ({"offered": True, "state": "moving", "readable": {"count": 3}}, True),
+                            ({"offered": True, "state": "moving", "readable": {"count": 3}}, False),
+                            ({"offered": True, "state": "moving", "readable": {"count": 0}}, True),
                             ({"offered": True, "state": "sealed", "readable": {"count": 0}}, True)):
             http = type("H", (), {"get_json": lambda self, url, token="", view=view: view})()
             self.assertEqual(locks_first(http, HUB, "t"), first, view)

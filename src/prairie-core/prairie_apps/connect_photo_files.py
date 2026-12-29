@@ -243,10 +243,10 @@ def _view(http, address: str, token: str) -> dict:
 
 
 def locks_first(http, address: str, token: str) -> bool:
-    """Whether every photo turned on here goes up encrypted: the Hub offers it, and nothing readable of the account is left
-    to be kept in step the old way until all its devices are ready."""
+    """Whether every photo turned on here goes up encrypted and nothing readable of the account is left on the server: also
+    not while its photos are being moved, which can be paused for days."""
     view = _view(http, address, token)
-    return bool(view.get("offered")) and (view.get("state") != "open" or not (view.get("readable") or {}).get("count"))
+    return bool(view.get("offered")) and not (view.get("readable") or {}).get("count")
 
 
 def _before(how: dict, shown: dict) -> str:
