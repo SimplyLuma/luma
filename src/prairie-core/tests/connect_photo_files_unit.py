@@ -368,9 +368,8 @@ class PhotoFiles(unittest.TestCase):
     def test_many_at_once_deleted_then_emptied_by_something_else(self):
         self.assertEqual(self.many("delete"), 10)
         self.b.sync()
-        self.assertEqual(self.b.shown()["trash"], 30, "the other one asks before it moves so many")
-        self.b.state[f"{self.b.scope}|photos-answer"] = "delete"
-        self.b.sync()
+        self.assertNotIn("trash", self.b.shown(), "the person has answered on the first one")
+        self.assertEqual(len(self.b.here()), 10)
         shutil.rmtree(Path(self.a.env["XDG_DATA_HOME"]) / "Trash")      # not by Photos, which would have asked
         self.a.sync()
         self.assertEqual(self.a.shown()["delete"], 30)

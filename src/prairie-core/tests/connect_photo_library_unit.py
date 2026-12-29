@@ -273,10 +273,55 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         self.assertEqual([v for v in many.zone.names().values() if any("t" in st for st in v.values())], [], "nothing was sent")
         self.assertNotIn("trash", many.sync(answer="delete", result=(told := {})) and told)
         other.sync(result=(asked := {}))
-        self.assertEqual(asked, {"trash": 35})
-        self.assertFalse(other.trashed(10), "held back on the receiving side too")
-        other.sync(answer="delete")
+        self.assertEqual(asked, {}, "the person has answered: no other device asks again")
         self.assertTrue(other.trashed(10))
+        self.assertEqual([len(row) for row in other.zone.value(cpl.AGREED)["r"]], [3], "one stretch of time, no names, no fingerprints")
+
+    def test_an_answer_is_about_those_deletions_only(self):
+        """Deleted a second time, or by a device nobody asked: the question again, once for all."""
+        big = Device(self.root, "m", self.hub, range(10, 120))
+        small, third = Device(self.root, "n", self.hub, range(10, 60)), Device(self.root, "o", self.hub, range(10, 60))
+        for device in (big, small, third):
+            device.sync()
+        for seed in range(10, 45):
+            big.catalog.trash_copy(big.copy_of(seed), Path(big.env["XDG_DATA_HOME"]))
+        big.sync(result=(asked := {}))
+        self.assertEqual(asked, {}, "not many of its own")
+        for device in (small, third):
+            device.sync(result=(asked := {}))
+            self.assertEqual(asked, {"trash": 35}, "most of what this one has: held back on the receiving side too")
+            self.assertFalse(device.trashed(10))
+        small.sync(answer="delete")
+        third.sync(result=(asked := {}))
+        self.assertEqual(asked, {}, "answered on the other device")
+        self.assertTrue(small.trashed(10) and third.trashed(10))
+        later = cpl.agreed_times(third.zone)[-1][1] + 3_600_000
+        self.assertFalse(cpl.is_agreed(later, cpl.agreed_times(third.zone)))
+
+    def test_what_is_agreed_is_said_before_it_is_deleted_and_goes_on_without_asking(self):
+        """The hourly budget cuts the deletions in two: the rest of them isn't asked about again."""
+        many = Device(self.root, "m", self.hub, range(10, 60))
+        many.sync()
+        for seed in range(10, 45):
+            many.catalog.trash_copy(many.copy_of(seed), Path(many.env["XDG_DATA_HOME"]))
+        many.zone.put("write_budget", [6.0, __import__("time").time()])
+        many.sync(answer="delete", result=(asked := {}))
+        self.assertNotIn("trash", asked)
+        gone = lambda: sum("t" in st for name, value in many.zone.names().items() if name.startswith("p:") for st in value.values())  # noqa: E731
+        self.assertTrue(0 < gone() < 35, gone())
+        self.assertTrue(many.zone.value(cpl.AGREED)["r"])
+        many.zone.put("write_budget", [300.0, __import__("time").time()])
+        many.sync(result=(asked := {}))
+        self.assertEqual((asked, gone()), ({}, 35))
+
+    def test_stretches_of_time(self):
+        zone = Device(self.root, "m", self.hub, range(10, 12)).zone
+        cpl.agree(zone, {5_000, 9_000, 40_000, 900_000})
+        self.assertEqual([row[:2] for row in cpl.agreed_times(zone)], [[5_000, 40_000], [900_000, 900_000]])
+        self.assertEqual([cpl.is_agreed(at, cpl.agreed_times(zone)) for at in (4_999, 20_000, 40_001, 900_000, None)], [False, True, False, True, False])
+        for bad in ({"r": [[1, 2]]}, {"r": "x"}, {"r": [["a", 2, 3]]}, [], None):
+            zone.save(cpl.AGREED, bad)
+            self.assertEqual(cpl.agreed_times(zone), [])
 
     def test_many_at_once_kept(self):
         many = Device(self.root, "m", self.hub, range(10, 60))
@@ -286,9 +331,13 @@ class PhotoLibrarySyncTest(unittest.TestCase):
             many.catalog.trash_copy(many.copy_of(seed), Path(many.env["XDG_DATA_HOME"]))
         many.sync(answer="keep")
         self.assertTrue((many.pictures / "photo-10.png").exists(), "back from Recently Deleted here")
-        for seed in range(10, 45):
+        many.sync()
+        for seed in range(10, 45):      # on a device with many more, where that isn't much: the smaller one asks
             many.catalog.trash_copy(many.copy_of(seed), Path(many.env["XDG_DATA_HOME"]))
-        many.sync(answer="delete")
+        with mock.patch.object(cpl, "mass_drop", return_value=False):
+            many.sync()
+        other.sync(result=(asked := {}))
+        self.assertEqual(asked, {"trash": 35})
         other.sync(answer="keep")       # asked on the other device: back everywhere
         many.sync(answer="keep")
         self.assertTrue((many.pictures / "photo-44.png").exists())

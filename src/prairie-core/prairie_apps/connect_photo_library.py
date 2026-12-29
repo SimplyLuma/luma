@@ -41,7 +41,10 @@ Safety rules:
   account's albums and states and sends nothing it lacks.
 - More than half of the library going to the Trash at once (and at least 20)
   is held in either direction until the person has answered (``trash`` in the
-  result; connect_photo_files.py asks).
+  result; connect_photo_files.py asks). One answer is for every device: a
+  "Delete" is in the record ``y:agreed`` as the times of those deletions,
+  ``{"r": [[from, to, written], ...]}`` (ms), sent before the deletions. It
+  is about Recently Deleted: whether they go for good is asked by itself.
 - The copy of the zone, its change token, the merge base, what waits to go out
   and the tombstones are kept per Luma account, in a file of its own, under
   the account GetZone names. Another account starts with none of it; going
@@ -74,6 +77,8 @@ FIELDS = ("f", "c", "pl", "e")
 WRITES_PER_HOUR = 300
 WRITE_BURST = 300
 CONFLICT_ROUNDS = 3
+AGREED = "y:agreed"
+AGREED_GAP_MS, AGREED_MOST, AGREED_DAYS = 60_000, 200, 90
 ACCOUNT_ROUNDS = 3
 DAYS = 30
 DAY_MS = 86_400_000
@@ -1036,6 +1041,31 @@ def take_back(zone, state: dict, scope: str, shas: set[str]) -> None:
     record["downloaded"] = [sha for sha in record.get("downloaded", []) if sha not in kept]
 
 
+def agreed_times(zone) -> list[list[int]]:
+    """When the photos were deleted of which the person said "Delete", on whichever device."""
+    value = zone.value(AGREED)
+    rows = value.get("r") if isinstance(value, dict) else None
+    return [row for row in rows if isinstance(row, list) and len(row) == 3 and all(type(n) is int for n in row)] if isinstance(rows, list) else []
+
+
+def is_agreed(at, times: list[list[int]]) -> bool:
+    return isinstance(at, int) and any(first <= at <= last for first, last, _written in times)
+
+
+def agree(zone, moments: set[int]) -> None:
+    """The person's "Delete" about the photos deleted at ``moments``. Those close together are one stretch."""
+    now, new = int(time.time() * 1000), []
+    for at in sorted(moments):
+        if new and at - new[-1][1] <= AGREED_GAP_MS:
+            new[-1][1] = at
+        else:
+            new.append([at, at, now])
+    for _ in range(CONFLICT_ROUNDS):
+        rows = [row for row in agreed_times(zone) if now - row[2] < AGREED_DAYS * DAY_MS] + new
+        if zone.save(AGREED, {"r": rows[-AGREED_MOST:]})[0]:
+            return
+
+
 def _photos(zone) -> dict[str, dict]:
     """sha -> what the account's records say of it."""
     return {sha: st for name, value in zone.names().items() if name.startswith("p:") and isinstance(value, dict)
@@ -1169,8 +1199,15 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, answer: str, s
     leaving = [sha for sha, (local, _b, merged) in plans.items() if merged.get("t") and not local.get("t")]
     sending = [sha for sha, (local, base, _m) in plans.items() if local.get("t") and not base.get("t")]
     held: set[str] = set()
-    for some, many in ((leaving, mass_drop(live, live - len(leaving))), (sending, mass_drop(live + len(sending), live))):
-        if not many or answer == "delete":
+    times = agreed_times(zone)
+    when = lambda sha: plans[sha][2].get("t")  # noqa: E731
+    asked = [[sha for sha in some if not is_agreed(when(sha), times)] for some in (leaving, sending)]
+    many = mass_drop(live, live - len(asked[0])), mass_drop(live + len(sending), live + len(sending) - len(asked[1]))
+    if answer == "delete" and any(many):
+        spent += 1
+        agree(zone, {when(sha) for some, much in zip(asked, many) if much for sha in some if isinstance(when(sha), int)})
+    for some, much in zip(asked, many):
+        if not much or answer == "delete":
             continue
         if answer == "keep":            # theirs come back everywhere, this device's come out of the Trash
             for sha in some:
