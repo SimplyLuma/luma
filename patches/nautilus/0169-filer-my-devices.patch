@@ -376,6 +376,62 @@ index 3b2b25d..171a9ea 100644
    NAUTILUS_SIDEBAR_SECTION_MOUNTS,
    NAUTILUS_SIDEBAR_N_SECTION_TYPES
  } NautilusSidebarSectionType;
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index cb51989..37deb3e 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -48,6 +48,7 @@
+ #include "nautilus-dialog-utilities.h"
+ #include "nautilus-error-reporting.h"
+ #include "nautilus-fd-holder.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-changes-queue.h"
+ #include "nautilus-file-conflict-dialog.h"
+ #include "nautilus-file-operations-dbus-data.h"
+@@ -100,6 +101,7 @@ typedef struct
+     gchar *target_name;
+     NautilusCopyCallback done_callback;
+     gpointer done_callback_data;
++    char *costs; /* The device this comes from, over a connection with limited data. */
+ } CopyMoveJob;
+ 
+ typedef struct
+@@ -5097,6 +5099,7 @@ copy_task_done (GObject      *source_object,
+         g_object_unref (job->destination);
+     }
+     g_hash_table_unref (job->debuting_files);
++    g_free (job->costs);
+     g_free (job->target_name);
+ 
+     g_clear_object (&job->fake_display_source);
+@@ -5120,6 +5123,7 @@ copy_job_setup (GList                          *files,
+     job->done_callback = done_callback;
+     job->done_callback_data = done_callback_data;
+     job->files = g_list_copy_deep (files, (GCopyFunc) g_object_ref, NULL);
++    job->costs = files != NULL ? g_strdup (filer_devices_costs (filer_devices_get (), files->data)) : NULL;
+     job->destination = g_object_ref (target_dir);
+     /* Need to indicate the destination for the operation notification open
+      * button. */
+@@ -5174,6 +5178,19 @@ nautilus_file_operations_copy (GTask        *task,
+         return;
+     }
+ 
++    if (job->costs != NULL && source_info.num_bytes > FILER_COSTS_FROM)
++    {
++        g_autofree char *size = g_format_size (source_info.num_bytes);
++        g_autofree char *title = g_strdup_printf (_("Copy %s Now?"), size);
++        g_autofree char *body = g_strdup_printf (_("Your connection has limited data, and %s is reached over the internet."), job->costs);
++
++        if (run_dialog (common, title, body, NULL, RESPONSE_COPY_FORCE) != RESPONSE_COPY_FORCE)
++        {
++            abort_job (common);
++            return;
++        }
++    }
++
+     if (job->destination)
+     {
+         dest = g_object_ref (job->destination);
 diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
 index 1900ad9..dcb924e 100644
 --- a/src/nautilus-file-utilities.c
@@ -902,10 +958,10 @@ index 0000000..97aebb3
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..e87b35c
+index 0000000..7817008
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,545 @@
 +/* My devices: a client of org.projectluma.Files1.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -1182,6 +1238,15 @@ index 0000000..e87b35c
 +    return FALSE;
 +}
 +
++const char *
++filer_devices_costs (FilerDevices *self, GFile *location)
++{
++    if (!g_network_monitor_get_network_metered (g_network_monitor_get_default ()) || !filer_devices_far (self, location))
++        return NULL;
++    FilerDevice *device = filer_devices_at (self, location, TRUE);
++    return device != NULL && !g_str_equal (device->way, "near") ? device->name : NULL;
++}
++
 +FilerDrive *
 +filer_device_drive_at (FilerDevice *device, GFile *location)
 +{
@@ -1444,10 +1509,10 @@ index 0000000..e87b35c
 +}
 diff --git a/src/nautilus-filer-devices.h b/src/nautilus-filer-devices.h
 new file mode 100644
-index 0000000..b470288
+index 0000000..606056c
 --- /dev/null
 +++ b/src/nautilus-filer-devices.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,83 @@
 +/* My devices: the files of the person's other devices, by org.projectluma.Files1.
 + * Filer watches the name and never starts it; without the service nothing of this is shown.
 + *
@@ -1504,6 +1569,9 @@ index 0000000..b470288
 +/* Asking for anything there may take as long as the other device takes: never in the main thread. Also true when the
 + * service has just ended. */
 +gboolean filer_devices_far (FilerDevices *self, GFile *location);
++/* The device's name when what is read from @location comes over the internet while this computer has only so much data. */
++const char *filer_devices_costs (FilerDevices *self, GFile *location);
++#define FILER_COSTS_FROM (50 * 1000 * 1000)
 +FilerDrive *filer_device_drive_at (FilerDevice *device, GFile *location);
 +FilerDrive *filer_devices_local_drive (FilerDevices *self, GFile *location, const char *node);
 +gboolean filer_device_can (FilerDevice *device, const char *what);
@@ -1610,6 +1678,124 @@ index 97bd688..9f6f639 100644
  
      /* Toolbar menu */
      builder = gtk_builder_new_from_resource ("/org/gnome/nautilus/menu/nautilus-toolbar-view-menu.ui");
+diff --git a/src/nautilus-mime-actions.c b/src/nautilus-mime-actions.c
+index db5fe78..7fea6fc 100644
+--- a/src/nautilus-mime-actions.c
++++ b/src/nautilus-mime-actions.c
+@@ -34,6 +34,7 @@
+ #include "nautilus-file.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-file-operations.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-program-choosing.h"
+ #include "nautilus-scheme.h"
+@@ -2327,6 +2328,93 @@ activation_start_mountables (ActivateParameters *parameters)
+     }
+ }
+ 
++/* A film on another device plays at once, but over a connection with limited data that is the person's to decide. */
++typedef struct
++{
++    GtkWindow *window;
++    NautilusWindowSlot *slot;
++    GList *files;
++    char *directory;
++    NautilusOpenFlags flags;
++    gboolean confirmation;
++} FilerCosts;
++
++static gboolean filer_costs_agreed = FALSE;
++
++static void
++filer_costs_free (gpointer data)
++{
++    FilerCosts *costs = data;
++
++    g_clear_weak_pointer (&costs->window);
++    g_clear_weak_pointer (&costs->slot);
++    nautilus_file_list_free (costs->files);
++    g_free (costs->directory);
++    g_free (costs);
++}
++
++static void
++filer_costs_answered (AdwAlertDialog *dialog,
++                      const char     *response,
++                      FilerCosts     *costs)
++{
++    if (g_str_equal (response, "open") && costs->window != NULL && costs->slot != NULL)
++    {
++        filer_costs_agreed = TRUE;
++        nautilus_mime_activate_files (costs->window, costs->slot, costs->files, costs->directory, costs->flags, costs->confirmation);
++        filer_costs_agreed = FALSE;
++    }
++}
++
++static gboolean
++filer_ask_costs (GtkWindow          *window,
++                 NautilusWindowSlot *slot,
++                 GList              *files,
++                 const char         *directory,
++                 NautilusOpenFlags   flags,
++                 gboolean            confirmation)
++{
++    const char *device = NULL;
++    goffset bytes = 0;
++
++    for (GList *l = files; l != NULL && window != NULL && slot != NULL && !filer_costs_agreed; l = l->next)
++    {
++        g_autoptr (GFile) location = nautilus_file_get_location (l->data);
++        const char *from = nautilus_file_is_directory (l->data) ? NULL : filer_devices_costs (filer_devices_get (), location);
++
++        if (from != NULL)
++        {
++            device = from;
++            bytes += nautilus_file_get_size (l->data);
++        }
++    }
++    if (device == NULL || bytes <= FILER_COSTS_FROM)
++    {
++        return FALSE;
++    }
++
++    FilerCosts *costs = g_new0 (FilerCosts, 1);
++    g_autofree char *size = g_format_size (bytes);
++    g_autofree char *title = g_strdup_printf (_("Open %s Now?"), size);
++    g_autofree char *body = g_strdup_printf (_("Your connection has limited data, and %s is reached over the internet."), device);
++    AdwAlertDialog *dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (title, body));
++
++    g_set_weak_pointer (&costs->window, window);
++    g_set_weak_pointer (&costs->slot, slot);
++    costs->files = nautilus_file_list_copy (files);
++    costs->directory = g_strdup (directory);
++    costs->flags = flags;
++    costs->confirmation = confirmation;
++    adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "open", _("Open"), NULL);
++    adw_alert_dialog_set_default_response (dialog, "open");
++    adw_alert_dialog_set_close_response (dialog, "cancel");
++    g_object_set_data_full (G_OBJECT (dialog), "filer-costs", costs, filer_costs_free);
++    g_signal_connect (dialog, "response", G_CALLBACK (filer_costs_answered), costs);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (window));
++
++    return TRUE;
++}
++
+ /**
+  * nautilus_mime_activate_files:
+  *
+@@ -2355,6 +2443,11 @@ nautilus_mime_activate_files (GtkWindow          *parent_window,
+         return;
+     }
+ 
++    if (filer_ask_costs (parent_window, slot, files, launch_directory, flags, user_confirmation))
++    {
++        return;
++    }
++
+     g_debug ("Calling activate_files() with files:");
+     nautilus_file_list_debug (files);
+ 
 diff --git a/src/nautilus-monitor.c b/src/nautilus-monitor.c
 index c3a8a52..a433942 100644
 --- a/src/nautilus-monitor.c
@@ -1991,6 +2177,97 @@ index 5831766..56295b9 100644
      if (g_getenv ("LUMA_FILER_FIXTURE") == NULL)
      {
          g_signal_connect_object (nautilus_trash_monitor_get (), "trash-state-changed",
+diff --git a/src/nautilus-thumbnails.c b/src/nautilus-thumbnails.c
+index cc3a0d6..4701a8f 100644
+--- a/src/nautilus-thumbnails.c
++++ b/src/nautilus-thumbnails.c
+@@ -70,6 +70,8 @@ typedef struct
+     time_t updated_file_mtime;
+     GdkPixbuf *pixbuf;
+     GPtrArray *callbacks;
++    /* When somebody last wanted to see it: a batch is what scrolls into view together. */
++    guint batch;
+ 
+     GError *error;
+ } NautilusThumbnailInfo;
+@@ -95,6 +97,44 @@ static NautilusHashQueue *thumbnails_to_make = NULL;
+ /* The icons being currently thumbnailed. */
+ static GHashTable *currently_thumbnailing_hash = NULL;
+ 
++/* What came into view last is made first: in a large folder, on another device or
++ *  a slow drive, the pictures somebody has scrolled past are not worth waiting for. */
++#define BATCH_GAP (150 * G_TIME_SPAN_MILLISECOND)
++
++static guint
++current_batch (void)
++{
++    static guint batch = 0;
++    static gint64 last = 0;
++    gint64 now = g_get_monotonic_time ();
++
++    if (now - last > BATCH_GAP)
++    {
++        batch += 1;
++    }
++    last = now;
++
++    return batch;
++}
++
++static NautilusThumbnailInfo *
++next_in_view (void)
++{
++    NautilusThumbnailInfo *next = NULL;
++
++    for (GList *l = ((GQueue *) thumbnails_to_make)->head; l != NULL; l = l->next)
++    {
++        NautilusThumbnailInfo *info = l->data;
++
++        if (next == NULL || info->batch > next->batch)
++        {
++            next = info;
++        }
++    }
++
++    return next;
++}
++
+ /* The number of currently running threads. */
+ static guint running_threads = 0;
+ 
+@@ -421,6 +461,7 @@ nautilus_create_thumbnail_async (const gchar         *uri,
+                  info->image_uri);
+ 
+         g_ptr_array_add (info->callbacks, g_steal_pointer (&cb_data));
++        info->batch = current_batch ();
+         nautilus_hash_queue_enqueue (thumbnails_to_make, info->image_uri, info);
+         g_steal_pointer (&info);
+ 
+@@ -439,6 +480,7 @@ nautilus_create_thumbnail_async (const gchar         *uri,
+ 
+         /* The file in the queue might need a new original mtime */
+         existing_info->updated_file_mtime = info->original_file_mtime;
++        existing_info->batch = current_batch ();
+         g_ptr_array_add (existing_info->callbacks, g_steal_pointer (&cb_data));
+     }
+ }
+@@ -630,7 +672,7 @@ thumbnail_starter_cb (gpointer data)
+     while (ignored_thumbnails < nautilus_hash_queue_get_length (thumbnails_to_make) &&
+            running_threads <= max_threads)
+     {
+-        info = nautilus_hash_queue_peek_head (thumbnails_to_make);
++        info = next_in_view ();
+         nautilus_hash_queue_remove (thumbnails_to_make, info->image_uri);
+ 
+         handle_cancelled_callbacks (info);
+@@ -657,6 +699,7 @@ thumbnail_starter_cb (gpointer data)
+             backoff_time = THUMBNAIL_CREATION_DELAY_SECS - (current_time - current_orig_mtime);
+             backoff_time_min = MIN (backoff_time, backoff_time_min);
+ 
++            info->batch = 0; /* the others are not held up by it */
+             nautilus_hash_queue_enqueue (thumbnails_to_make, info->image_uri, info);
+             ignored_thumbnails += 1;
+             continue;
 diff --git a/src/nautilus-window-slot.c b/src/nautilus-window-slot.c
 index 4f76d9f..e0e2a7a 100644
 --- a/src/nautilus-window-slot.c
