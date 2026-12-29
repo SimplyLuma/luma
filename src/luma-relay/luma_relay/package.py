@@ -8,6 +8,7 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import needs
 from .errors import RelayError
 
 
@@ -107,7 +108,8 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
             overlap = block[-32:]
 
         stem = path.stem.lower()
-        action = "install" if package_format == "msi" or any(
+        # The file says what it is; its name only helps where it does not.
+        action = "install" if needs.read(path).installer or any(
             word in stem for word in INSTALLER_WORDS
         ) else "open"
         return WindowsPackage(

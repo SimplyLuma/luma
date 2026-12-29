@@ -45,11 +45,14 @@ class Known:
 def _open(path: Path) -> sqlite3.Connection | None:
     try:
         database = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
         if database.execute("SELECT value FROM about WHERE name='schema'").fetchone() == (str(SCHEMA),):
             return database
-        database.close()
     except sqlite3.Error:
         pass
+    database.close()
     return None
 
 

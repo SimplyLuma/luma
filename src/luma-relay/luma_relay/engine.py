@@ -15,7 +15,7 @@ from typing import Any
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import fex, prefix as environments
+from . import fex, known, needs, prefix as environments
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
     applications_directory,
@@ -391,17 +391,34 @@ class WineEngine:
             ["/usr/bin/wine", "msiexec", "/i", path] if package.package_format == "msi"
             else ["/usr/bin/wine", "start", "/wait", "/unix", f"/source/{package.filename}"]
         )
-        result = self._run(root, command, source=staged, network=self.config.network_default, wait=True)
-        assert isinstance(result, subprocess.CompletedProcess)
-        if result.returncode != 0:
-            log = root / "logs" / "last-install.log"
-            log.write_text((result.stdout or "") + (result.stderr or ""), encoding="utf-8")
-            raise RelayError("The installer stopped before it was finished.", "installer-stopped")
-        program = self._find_program(root, package)
+        quiet = known.quiet_arguments(needs.read(staged).installer, known.lookup(package.sha256))
+        program = self._run_installer(root, package, staged, [*command, *quiet], fatal=not quiet)
+        if program is None:
+            # It did not work without its window: the person sees what the installer says.
+            program = self._run_installer(root, package, staged, command, fatal=True)
+        assert program is not None
         staged.unlink(missing_ok=True)
         manifest = self._record(app_id, package, program, portable=False, kept=True)
         self._write_launcher(manifest)
         return manifest
+
+    def _run_installer(
+        self, root: Path, package: WindowsPackage, staged: Path, command: list[str], *, fatal: bool,
+    ) -> dict[str, Any] | None:
+        """Run an installer to its end and find what it left; None when that failed and is not ``fatal``."""
+        result = self._run(root, command, source=staged, network=self.config.network_default, wait=True)
+        assert isinstance(result, subprocess.CompletedProcess)
+        try:
+            # 3010 (its last eight bits arrive here): done, Windows would like to be started again.
+            if result.returncode not in (0, 3010 & 0xFF):
+                raise RelayError("The installer stopped before it was finished.", "installer-stopped")
+            return self._find_program(root, package)
+        except RelayError:
+            (root / "logs" / "last-install.log").write_text(
+                (result.stdout or "") + (result.stderr or ""), encoding="utf-8")
+            if fatal:
+                raise
+            return None
 
     def _start_settings(self, root: Path) -> None:
         environments.prepare_start(
