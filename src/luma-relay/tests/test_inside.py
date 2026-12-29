@@ -56,6 +56,7 @@ class Home(unittest.TestCase):
             (self.root / name).mkdir(parents=True)
         for name in ("user.reg", "system.reg"):
             (self.root / "prefix" / name).write_text("WINE REGISTRY Version 2\n")
+        (self.root / "prefix/.luma-initialized").write_text("schema=1\n")
 
     def record(self, **values):
         record = {"name": "Tool", "engine": "wine", "platform": "windows", "executable": "C:\\Tool\\tool.exe",
