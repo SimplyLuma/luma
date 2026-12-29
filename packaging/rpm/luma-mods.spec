@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.35%{?dist}
+Release:        1.luma.36%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -215,7 +215,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.36
 - Signing in without a Mod no longer starts the recovery of Mods.
 
 * Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.35

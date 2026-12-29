@@ -81,7 +81,7 @@ check(M.banner(null, quota).source === 'Luma Connect', 'the banner names Luma Co
 const request = {id: 'j1', device: 'd2', name: 'ThinkPad', class: 'computer', code: '418207', created_at: 1};
 const card = M.card(request);
 check(card.title === 'Approve ThinkPad?' && card.sub === 'Computer · wants to sync with your devices', 'card title');
-check(card.body === 'Only approve if the ThinkPad shows this code. It will get your passwords, apps and settings.', 'card body');
+check(card.body === 'Only approve if ThinkPad shows this code. It will get your passwords, apps and settings.', 'card body');
 check(eq(card.code, ['418', '207']), 'the code in two groups of three');
 check(eq(card.buttons, ['Not me', 'Approve']) && card.focus === 0, 'Not me first, and the focus starts on it');
 check(M.card({...request, class: 'handheld'}).icon === M.ICON.smartphone, 'a handheld');

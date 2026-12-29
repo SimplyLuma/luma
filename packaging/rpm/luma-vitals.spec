@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.25%{?dist}
+Release:        1.luma.26%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -418,7 +418,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
-* Mon Dec 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Dec 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - power-guard: the program is native and comes with luma-guards; the unit and
   the remembered choice stay as they are.
 
