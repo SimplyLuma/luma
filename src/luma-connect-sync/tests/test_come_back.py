@@ -12,7 +12,7 @@ from harness import enrol_fake, make_device
 
 from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
-from luma_connect_sync.hub import Offline
+from luma_connect_sync.hub import HubError, Offline, refuses
 from luma_connect_sync.keystore import forget_earlier
 from test_sync import Base
 
@@ -286,6 +286,58 @@ class ComeBack(Base):
         self.assertEqual(a.account.refresh(), "member")
         self.assertEqual(a.account.recovery_due()["why"], "removed")
         self.assertEqual(a.account.recovery_words(), self.words)
+
+    def test_a_changed_password(self) -> None:
+        """Every device is signed out, and each is back after signing in again, whoever is first; nobody types words or
+        compares a code, and nobody is told to make a new recovery key."""
+        self.need_fake()
+        a, b, c = self.on("Desktop"), self.device("Laptop"), self.device("Tablet")
+        self.joined(a, b)
+        self.joined(a, c)
+        a.engine.save("apps", "one", {"id": "one"})
+        for d in (a, b, c):
+            d.account.refresh()
+            d.account.members()
+        self.fake.password_changed(self.account)
+        with self.assertRaises(HubError) as refused:
+            b.account.state()
+        self.assertEqual((refuses(refused.exception), refused.exception.code), ("not_enrolled", "password_changed"))
+        b.local.put("last", {"state": "revoked", "why": "password"})        # what its next cycle records
+        back = []
+        for old in (b, a, c):
+            new = self.sign_in(old)
+            self.assertTrue(self.come_back(new), old.name)
+            self.assertEqual(new.account.refresh(), "member")
+            back.append(new)
+        b, a, c = back
+        for d in back:
+            self.assertEqual(d.account.refresh(), "member")
+            self.assertLessEqual({x.hub.device for x in back}, set(d.account.members()))
+            d.engine.fetch("apps")
+            self.assertEqual(d.engine.get("apps", "one")[1]["id"], "one")
+        self.assertEqual(a.account.recovery_words(), self.words)
+        # Somebody goes later: the sign-ins of before the change go with it, and are nobody that left.
+        b.account.revoke(c.hub.device)
+        for d in (a, b):
+            self.assertEqual(d.account.refresh(), "member")
+            self.assertEqual(sorted(d.account.members()), sorted([a.hub.device, b.hub.device]))
+            self.assertIsNone(d.account.recovery_due())
+        b.account.revoke(a.hub.device)              # it kept the words, then and now
+        self.assertEqual(b.account.recovery_due()["why"], "removed")
+
+    def test_removed_after_a_changed_password(self) -> None:
+        self.need_fake()
+        a, b = self.on("Desktop"), self.device("Laptop")
+        self.joined(a, b)
+        self.fake.password_changed(self.account)
+        self.fake.acct(self.account)["devices"][b.hub.device]["signed_out"] = False      # removed on the account's page
+        self.fake.acct(self.account)["rekey"] = True
+        home = self.sign_in(a)
+        self.assertTrue(self.come_back(home))
+        self.assertEqual(home.account.refresh(), "member")
+        thief = self.sign_in(b)
+        self.assertFalse(self.come_back(thief))
+        self.assertIsNone(thief.account.bundle())
 
     def test_a_computer_that_typed_the_words_counts(self) -> None:
         a = self.on("Desktop")

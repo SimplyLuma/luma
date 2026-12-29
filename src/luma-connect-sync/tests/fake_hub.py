@@ -120,6 +120,20 @@ class FakeHub:
             raise Refused(403, "not_member")
         return row
 
+    def password_changed(self, account: str) -> None:
+        """The account's password changed: every device is signed out, each may come back on its own keys, and no new account
+        key is asked for (the Hub's password-changes.mjs)."""
+        with self.lock:
+            a = self.acct(account)
+            for t in self.tokens.values():
+                if t["account"] == account and not t["revoked"]:
+                    t.update(revoked=True, why="password")
+                    row = a["devices"].get(t["device"])
+                    if row and row["state"] != "revoked":
+                        row.update(state="revoked", signed_out=row["state"] == "member")
+                        a["envelopes"].pop(t["device"], None)
+            self.bump(a)
+
     # -- the routes
     def handle(self, method: str, path: str, query: dict, token: str, body: bytes, headers: dict | None = None, raw_query: str = ""):
         with self.lock:
@@ -149,7 +163,7 @@ class FakeHub:
                 return 201, {"device_id": device, "token": new}
             who = self.tokens.get(token)
             if not who or who["revoked"]:
-                raise Refused(401, "unauthorized")
+                raise Refused(401, "password_changed" if who and who.get("why") == "password" else "unauthorized")
             if self.admitted is not None and who["account"] not in self.admitted and path.startswith("/api/sync/v1/"):
                 raise Refused(403, "not_enabled", "Sync isn’t open to this account yet.")
             a = self.acct(who["account"])

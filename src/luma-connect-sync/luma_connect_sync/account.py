@@ -286,8 +286,11 @@ class Account:
             else:
                 continue
             if crypto.verify(key, unb64(row["signature"]), crypto.statement_bytes(statement)):
+                # A computer that came back (``was``: its sign-in before) knows what it knew then.
+                back = statement.get("via") == "return"
+                words = signer == "recovery" or back and (signer in bundle.holds_recovery or members[signer].get("via") == "recovery")
                 members[str(statement["device"])] = {"sign": str(statement["sign_pub"]), "box": str(statement["box_pub"]),
-                                                     **({"via": "recovery"} if signer == "recovery" else {})}
+                                                     **({"via": "recovery"} if words else {}), **({"was": str(signer)} if back else {})}
         if keep_removed:
             return members
         members = {d: k for d, k in members.items() if not crypto.is_removed(removed, d, k["sign"])}
@@ -601,7 +604,9 @@ class Account:
         if recovery is not None:
             holders = [self.device]
             words = crypto.recovery_words(new_recovery)  # type: ignore[arg-type]
-        if recovery is not None or held & removed - set(self.local.get("earlier_here", [])):
+        # The earlier sign-in of a computer that came back and stays: nothing left the account with it.
+        back = {k["was"] for d, k in members.items() if k.get("was") and d not in removed}
+        if recovery is not None or held & removed - back - set(self.local.get("earlier_here", [])):
             # The words are being retired, or were on a device that goes: no device added during this epoch that this
             # device hadn't counted before the removal goes into the new one, whoever let it in: one that came in with
             # those words, and any it then approved (review S2 and its chain).
@@ -611,7 +616,7 @@ class Account:
             removed |= late
             entries |= {crypto.removal(d, members[d]["sign"]) for d in late}
         if recovery is None:
-            self._key_was_on(held & removed, why, bundle)       # type: ignore[arg-type]
+            self._key_was_on(held & removed - back, why, bundle)       # type: ignore[arg-type]
         remaining = {d: {"sign": k["sign"], "box": k["box"]} for d, k in members.items() if d not in removed}
         # Remembered before anything is sent, so a key the removed device makes in the meantime is refused below.
         self.local.put("removed", sorted(set(self.local.get("removed", [])) | entries))
@@ -954,8 +959,9 @@ class Account:
     def come_back(self, before) -> bool:
         """The same account signed in again on this computer: Sync goes on without asking for anything.
 
-        Only when this computer's last sign-in to the account ended with a sign-out here, by the Hub's word
-        (``signed_out``): a computer that somebody removed, or that was removed on the web, asks to join. Its sealed keys stayed here. While nobody made a new
+        Only when this computer's last sign-in to the account ended with a sign-out here, or because the account's password
+        changed, by the Hub's word (``signed_out``): a computer that somebody removed, or that was removed on the web, asks
+        to join. Its sealed keys stayed here. While nobody made a new
         account key since, no other device is left (one that is makes it within minutes), and the old sign-in's own
         signature lets the new one in. Otherwise the words do, when this computer kept them. Without either this
         device asks to join like any new one. ``before``: the local state of an earlier device id, or None. False: it
@@ -976,7 +982,8 @@ class Account:
                 if bundle.account != state["account"]:
                     continue
                 local = before(device)          # the last sign-in here to this account decides, no older one
-                if device not in left or local is None or local.get("last", {}).get("state") == "revoked":
+                last = (local or {}).get("last", {})
+                if device not in left or local is None or last.get("state") == "revoked" and last.get("why") != "password":
                     break
                 if self._come_back_as(device, bundle, state):
                     self.local.put("earlier_here", sorted({device, *local.get("earlier_here", [])}))

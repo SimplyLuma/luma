@@ -228,7 +228,10 @@ class Hub:
 
     def _send(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None) -> tuple[int, bytes, str]:
         url = self.registration.hub + (path if path.startswith("/") else PREFIX + path)
-        headers = {"Authorization": f"Bearer {self.registration.token}", "Accept": "application/json", "User-Agent": USER_AGENT}
+        # X-Luma-Sync-Back: a device whose sign-in ended because the account's password changed comes back on its own keys
+        # (account.come_back). The Hub signs only such devices out then: others would need the recovery words.
+        headers = {"Authorization": f"Bearer {self.registration.token}", "Accept": "application/json", "User-Agent": USER_AGENT,
+                   "X-Luma-Sync-Back": "1"}
         if data is not None:
             headers["Content-Type"] = content_type
         relative = path if not path.startswith("/") else ""

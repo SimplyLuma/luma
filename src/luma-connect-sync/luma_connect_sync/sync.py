@@ -484,6 +484,9 @@ class Sync:
             except HubError as error:
                 refused = refuses(error)
                 if refused == "not_enrolled":
+                    if error.code == "password_changed":
+                        return self._record("revoked", "Your Luma password changed. Sign in again with the new one. Nothing on this device was lost.",
+                                            code=refused, why="password")
                     return self._record("revoked", "This device was removed from Luma Connect.", code=refused)
                 if refused == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
@@ -1376,7 +1379,9 @@ class Sync:
         attention = None
         replaced, due = self.local.get("recovery_replaced"), self.account.recovery_due()
         if state == "revoked":
-            attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
+            # why "password": nobody removed it; the account's password changed, which signs every device out.
+            attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at")),
+                         **({"why": last["why"]} if last.get("why") else {})}
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = recovery_notice(replaced)
