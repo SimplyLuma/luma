@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 import unittest.mock
 import xml.etree.ElementTree as ET
@@ -80,6 +81,21 @@ class OverviewTests(Base):
         self.assertEqual(methods, ["GetDevices", "GetCategories", "GetStorage", "GetProgress"])
         for method in root.iter("method"):
             self.assertEqual([a.get("direction") for a in method.iter("arg")], ["out"])
+
+
+class Switches(unittest.TestCase):
+    def test_a_switch_of_lumas_apps_is_seen_at_once(self) -> None:
+        """An app's line (GetHere) goes as soon as its service is on, not when the minute is over."""
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": home}):
+            asked = []
+            overview = Overview(None, prairie=lambda: asked.append(1) or {"n": len(asked)})
+            overview.prairie(), overview.prairie()
+            self.assertEqual(len(asked), 1)
+            path = Path(home) / "luma/connect/services.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+            self.assertEqual(overview.prairie(), {"n": 2})
+            self.assertEqual(overview.prairie(), {"n": 2})
 
 
 if __name__ == "__main__":

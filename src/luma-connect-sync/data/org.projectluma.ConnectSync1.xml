@@ -42,7 +42,7 @@
     <!-- Settings from other devices (appearance, wallpaper, keyboard, settings).
          GetState's settings_join {state: pending|done, choice: account|device}: right after a device joins, it asks
          once whether to use the account's look (the default) or keep this device's; settings wait for the answer up
-         to 10 minutes, then use the account's. SetJoinChoice answers ("account" or "device"). -->
+         to 10 minutes, then use the account's. ConfirmJoin and JoinWithRecoveryKey have answered it: the account's. SetJoinChoice answers ("account" or "device"). -->
     <method name="SetJoinChoice"><arg name="choice" type="s" direction="in"/></method>
     <!-- What is on this device belongs to the account it was synced with. GetState's other_account says what doesn't sync
          because it is another account's: {type: sentence}; types: apps, app_data, sign_ins, passwords, wifi, settings,

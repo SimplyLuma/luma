@@ -225,6 +225,7 @@ class ServiceTests(unittest.TestCase):
             time.sleep(0.2)
         self.approve_directly("Desktop", requests[0]["id"], view["code"])
         self.assertEqual(json.loads(self.call(b, "ConfirmJoin", GLib.Variant("(b)", (True,)), "(s)")[0])["state"], "approved")
+        self.assertEqual(json.loads(self.call(b, "GetState", None, "(s)")[0])["settings_join"], {"state": "done", "choice": "account"})     # its page said so: no wait
         joined = time.monotonic()
         self.call(b, "SyncNow")                         # its first cycle starts, and sleeps in the apps pass
 

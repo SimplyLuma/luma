@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Luma Connect
-packages: [luma-connect-sync, luma-setup, luma-developer-platform, gnome-control-center, gnome-shell]
+packages: [luma-connect-sync, luma-developer-platform, gnome-control-center, gnome-shell]
 highlight: false
 ---
 Summary: Sync can be turned on in one step, and what is off says so

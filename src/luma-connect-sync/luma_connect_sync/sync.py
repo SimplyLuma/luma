@@ -1183,6 +1183,13 @@ class Sync:
                 "categories": record.get("categories", []), "headline": headline(record, name),
                 "keys": [change["name"] for change in record.get("changes", [])]}
 
+    def take_account_settings(self) -> None:
+        """This device joined on a page that says that the person's settings follow them: the account's look at once, not
+        after CHOICE_SECONDS of a question nobody shows. The notification of the first pass has Undo."""
+        choices = self.system_settings.choices
+        if not choices.join_state():
+            choices.answer("account")
+
     def set_join_choice(self, choice: str) -> None:
         """The answer to the one question at join: "account" (use the account's look) or "device" (keep this one's)."""
         with self.exclusive():
@@ -1407,13 +1414,18 @@ class Sync:
         """Sync was turned on with "Later" for the recovery key, and nobody has said since that they have it, on any device
         of the account: each device's own record says which key it made and which one was kept there. What a device that is
         gone said is remembered here. An account whose record says nothing (older than this) owes nothing."""
-        said = [entry.get("recovery") or {} for entry in profile.read_all(self, fetch=False).values()] if getattr(self, "engine", None) else []
+        try:
+            if getattr(self, "engine", None):
+                self.account.bundle_to_show()       # remembers for a while that they can't be opened, so nothing waits again and again
+            said = [entry.get("recovery") or {} for entry in profile.read_all(self, fetch=False).values()] if getattr(self, "engine", None) else []
+        except KeystoreError:
+            return False                    # this device's keys can't be opened: the state says that, and it comes first
         if not self.local.get("recovery_made") and not any(one.get("made") for one in said):
             return False                    # nobody chose Later: no look into the keystore for that
         try:
             key = Sync._key_id(self)
         except KeystoreError:
-            return False                    # this device's keys can't be opened: the state says that, and it comes first
+            return False
         if not key or key == self.local.get("recovery_kept") or any(key == one.get("kept") for one in said):
             return False
         if key != self.local.get("recovery_made") and any(key == one.get("made") for one in said):

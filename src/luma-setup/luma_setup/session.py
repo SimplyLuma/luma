@@ -167,17 +167,6 @@ def open_connect() -> None:
         info.launch([], None)
 
 
-def ask_what_follows() -> None:
-    """Signed in at setup: Luma Connect's one page about what should follow the person, on their first desktop. It opens
-    only when that was never answered, and waits by itself for the network and its services."""
-    try:
-        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
-            "org.projectluma.Connect", "/org/projectluma/Connect", "org.freedesktop.Application", "ActivateAction",
-            GLib.Variant("(sava{sv})", ("welcome-if-due", [], {})), None, Gio.DBusCallFlags.NONE, 30000, None)
-    except GLib.Error as error:         # Luma Connect asks when it is opened
-        log.info("Luma Connect did not open: %s", error.message)
-
-
 def open_community() -> None:
     """The community's address in the browser, asked for on the last page (a phone's or tablet's button)."""
     # In a scope of its own: a browser started from the first session's service would end with it.
@@ -232,8 +221,6 @@ def first_session(stage: str) -> int:
     start_installs(list(chosen.get("apps") or []))
     if chosen.get("connect_later"):
         _notify("Luma Connect", _("Sign in to keep your photos, notes and contacts on every device."))
-    elif connect_account():
-        ask_what_follows()
     if chosen.get("community"):
         open_community()
     mark_done("first-session")

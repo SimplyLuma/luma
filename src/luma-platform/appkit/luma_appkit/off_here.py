@@ -75,7 +75,7 @@ class OffHere(Gtk.Box):
         from .lumaui import device_noun
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL if placement == "float" else Gtk.Orientation.VERTICAL,
                          spacing=12 if placement == "float" else 10, visible=not ask)
-        self.service, self._bus, self._watch = service, None, 0
+        self.service, self._bus, self._watch, self._window = service, None, 0, None
         self.add_css_class("lumaui-off-here")
         self.add_css_class(placement)
         quiet = service == "photos"
@@ -136,7 +136,14 @@ class OffHere(Gtk.Box):
         if bus is not None and not self._watch:
             self._watch = bus.signal_subscribe(BUS, BUS, "StateChanged", PATH, None, Gio.DBusSignalFlags.NONE, lambda *_a: self._ask())
 
+        window = self.get_root()
+        if isinstance(window, Gtk.Window) and self._window is None:     # back from where it was turned on
+            self._window = (window, window.connect("notify::is-active", lambda w, _p: w.is_active() and self._ask()))
+
     def _leave(self, *_args) -> None:
+        if self._window is not None:
+            self._window[0].disconnect(self._window[1])
+            self._window = None
         if self._watch:
             self._bus.signal_unsubscribe(self._watch)
             self._watch = 0

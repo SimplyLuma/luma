@@ -627,6 +627,8 @@ class Service(OverviewMethods, RecordsMethods):
         have the key, every place that shows it makes a new one (ReplaceRecoveryKey), and that one counts once they do."""
         with self.sync.exclusive():
             answer = self.sync.turn_on()
+            if answer["next"] == "key":         # the account has no settings yet: nothing to choose, this device's go out
+                self.sync.take_account_settings()
         self._apps_status_changed()
         self.wake.set()
         self.poll_wake.set()
@@ -726,6 +728,8 @@ class Service(OverviewMethods, RecordsMethods):
     def m_ConfirmJoin(self, _sender, matched):
         with self.sync.exclusive():
             view = self.sync.account.confirm_join(bool(matched))
+            if matched:
+                self.sync.take_account_settings()
         self.wake.set()
         self.poll_wake.set()                # in the account now: other devices' offers are heard as they move
         return self._join_json(view)
@@ -737,6 +741,7 @@ class Service(OverviewMethods, RecordsMethods):
     def m_JoinWithRecoveryKey(self, _sender, words):
         with self.sync.exclusive():
             self.sync.account.join_with_recovery(crypto.normalise_words(words))
+            self.sync.take_account_settings()
         self.wake.set()
         self.poll_wake.set()
         return None
