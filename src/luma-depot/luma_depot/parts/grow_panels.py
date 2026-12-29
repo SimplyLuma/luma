@@ -103,7 +103,8 @@ def uninstall_panel(item: Item, device_name: str, *, on_cancel: Callable[[], Non
     title = f"Uninstall {item.name} from {device_name}?"
     body = "You can install it again from Depot any time."
     panel.append(label(title, "dq-gunin-title", wrap=True))
-    panel.append(label(body, "dq-gunin-body", wrap=True))
+    words = label(body, "dq-gunin-body", wrap=True)
+    panel.append(words)
     panel.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, body])
     buttons = Gtk.Box(homogeneous=True)
     buttons.add_css_class("dq-gunin-buttons")
@@ -111,6 +112,12 @@ def uninstall_panel(item: Item, device_name: str, *, on_cancel: Callable[[], Non
     buttons.append(cancel)
     buttons.append(Button("Uninstall", variant=Button.DANGER, size=Button.LG, icon="trash-2", on_click=on_confirm))
     panel.append(buttons)
+
+    def say(line: str) -> None:
+        """It is open, or busy with something (the host's words, the same as Valet's question)."""
+        words.set_label(f"{line} {body}")
+        panel.update_property([Gtk.AccessibleProperty.DESCRIPTION], [f"{line} {body}"])
+    panel.say = say
     return panel
 
 

@@ -32,6 +32,10 @@ install -D -m 0755 "$src/config/desktop/luma-selinux-homedirs" /usr/libexec/luma
 install -D -m 0644 "$src/config/desktop/luma-selinux-homedirs.service" \
   /usr/lib/systemd/system/luma-selinux-homedirs.service
 install -D -m 0644 "$src/config/desktop/luma-selinux-run.conf" /usr/lib/tmpfiles.d/luma-selinux-run.conf
+# An enrolled finger signs in: authselect's with-fingerprint, from the first finger on.
+install -D -m 0755 "$src/config/desktop/luma-fingerprint-sign-in" /usr/libexec/luma-fingerprint-sign-in
+install -D -m 0644 -t /usr/lib/systemd/system "$src/config/desktop/luma-fingerprint-sign-in.service" \
+  "$src/config/desktop/luma-fingerprint-sign-in.path"
 install -D -m 0644 "$src/config/desktop/gtk-3.0/settings.ini" /etc/gtk-3.0/settings.ini
 install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/settings.ini
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
@@ -129,6 +133,7 @@ systemctl enable luma-app-baseline.service
 usage=$(/usr/libexec/luma-app-baseline-bundles --help 2>&1 || true)
 grep -Fq 'prepare|fetch|cleanup' <<<"$usage" || fail "luma-app-baseline-bundles does not run: $usage"
 systemctl enable luma-selinux-homedirs.service
+systemctl enable luma-fingerprint-sign-in.service luma-fingerprint-sign-in.path
 
 # The Luma OS Release public key (the only key the luma remote trusts) and the
 # update-graph public key luma-update verifies the graph with.
@@ -189,6 +194,13 @@ systemctl is-enabled --quiet greenboot-healthcheck.service ||
 if systemctl is-enabled --quiet flatpak-add-fedora-repos.service; then
   fail 'the Fedora OCI Flatpak remote would still be added at boot'
 fi
+# Fedora's units for the manual page index and the software catalogue cache ran
+# at every start; their timers start them once per release, after the login.
+for name in fedora-atomic-desktop-mandb-update fedora-atomic-desktop-appstream-cache-refresh; do
+  [ -f "/usr/lib/systemd/system/$name.service" ] || fail "the base image has no $name.service any more: drop its timer"
+  systemctl disable "$name.service"
+  systemctl enable "$name.timer"
+done
 # Luma's checks enforce only on trial boots through luma-update's helper, and
 # luma-update ships the luma-updated check itself.
 [ -r /usr/lib/luma-update/luma-greenboot-common.sh ] ||
@@ -248,6 +260,15 @@ if rpm -q viola-browser-stable >/dev/null 2>&1; then
   done <<<"$viola_desktops"
   dconf update
 fi
+
+# A first-party app that is not installed has no launcher: the one in /usr
+# exists only while the app's Flatpak does.
+first_party_desktops=$(python3 "$src/scripts/os/lib/first_party_launchers.py") ||
+  fail 'the launchers of the first-party apps could not be composed'
+[ -n "$first_party_desktops" ] || fail 'no launcher of a first-party app was found'
+while IFS= read -r desktop; do
+  desktop-file-validate "$desktop" || fail "the launcher does not validate: $desktop"
+done <<<"$first_party_desktops"
 
 # Fedora never replaces Luma. Every package installed from the Luma pin list
 # (config/desktop/packages.txt) is recorded in /usr/share/luma/luma-owned-packages.txt

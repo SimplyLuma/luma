@@ -38,92 +38,76 @@ counter or pointer that is zero without a borrowed window.
 meta_display_cancel_window_drag() does what Escape does, for a pointer that is on
 another device while a window is moved over the edge.
 ---
- src/compositor/meta-shaped-texture-private.h  |    5 +
- src/compositor/meta-shaped-texture.c          |   13 +
- src/compositor/meta-window-drag.c             |   89 +-
- src/compositor/meta-window-drag.h             |    2 +
- src/core/constraints.c                        |   26 +
- src/core/display.c                            |   22 +
- src/core/meta-service-channel.c               |   15 +
- src/core/meta-service-channel.h               |    4 +
- src/core/window-private.h                     |    3 +
- src/core/window.c                             |   17 +-
- src/meson.build                               |   15 +
- src/meta/display.h                            |    3 +
- src/tests/borrow-tests.c                      |  402 ++++
- src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1983 +++++++++++++++++
- src/tests/wayland-test-clients/meson.build    |    6 +
- .../wayland-test-client-utils.c               |   20 +-
- .../wayland-test-client-utils.h               |    1 +
- src/wayland/meta-borrow-leave.c               |  264 +++
- src/wayland/meta-borrow-leave.h               |   34 +
- src/wayland/meta-borrow-pen.c                 |  310 +++
- src/wayland/meta-borrow-pen.h                 |   48 +
- src/wayland/meta-borrow-screen.c              |  416 ++++
- src/wayland/meta-borrow-screen.h              |   38 +
- src/wayland/meta-borrow-seat.c                | 1603 +++++++++++++
- src/wayland/meta-borrow-seat.h                |  103 +
- src/wayland/meta-borrow-surface.c             |  723 ++++++
- src/wayland/meta-borrow-surface.h             |   50 +
- src/wayland/meta-borrow-text.c                |  415 ++++
- src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1286 +++++++++++
- src/wayland/meta-borrow.h                     |  125 ++
- src/wayland/meta-wayland-activation.c         |   22 +
- src/wayland/meta-wayland-client-sandbox.c     |   12 +-
- src/wayland/meta-wayland-client-sandbox.h     |    5 +
- .../meta-wayland-color-representation.c       |   18 +
- .../meta-wayland-color-representation.h       |    4 +
- src/wayland/meta-wayland-cursor-shape.c       |    6 +
- src/wayland/meta-wayland-cursor-surface.c     |   16 +
- src/wayland/meta-wayland-cursor-surface.h     |    3 +
- src/wayland/meta-wayland-data-device.c        |  157 +-
- src/wayland/meta-wayland-data-device.h        |   12 +
- src/wayland/meta-wayland-dma-buf.c            |   28 +
- src/wayland/meta-wayland-dma-buf.h            |   15 +
- src/wayland/meta-wayland-filter-manager.c     |   27 +
- src/wayland/meta-wayland-filter-manager.h     |    8 +
- src/wayland/meta-wayland-fractional-scale.c   |    9 +
- src/wayland/meta-wayland-gtk-shell.c          |   11 +
- src/wayland/meta-wayland-idle-inhibit.c       |   43 +-
- src/wayland/meta-wayland-idle-inhibit.h       |    4 +
- src/wayland/meta-wayland-keyboard.c           |   46 +-
- src/wayland/meta-wayland-keyboard.h           |    6 +
- src/wayland/meta-wayland-outputs.c            |    7 +-
- src/wayland/meta-wayland-pointer.c            |   19 +-
- src/wayland/meta-wayland-popup.c              |   26 +-
- src/wayland/meta-wayland-popup.h              |    2 +
- src/wayland/meta-wayland-seat.c               |   29 +
- src/wayland/meta-wayland-seat.h               |    4 +
- src/wayland/meta-wayland-surface.c            |   21 +-
- src/wayland/meta-wayland-text-input.c         |   53 +
- src/wayland/meta-wayland-text-input.h         |   18 +
- src/wayland/meta-wayland-touch.c              |   18 +-
- src/wayland/meta-wayland-touch.h              |    4 +
- src/wayland/meta-wayland-xdg-shell.c          |   56 +
- src/wayland/meta-wayland.c                    |    8 +
- src/wayland/meta-window-wayland.c             |    3 +-
+ src/compositor/meta-shaped-texture-private.h      |    5 +
+ src/compositor/meta-shaped-texture.c              |   13 +
+ src/compositor/meta-window-drag.c                 |   89 +-
+ src/compositor/meta-window-drag.h                 |    2 +
+ src/core/constraints.c                            |   26 +
+ src/core/display.c                                |   22 +
+ src/core/meta-service-channel.c                   |   15 +
+ src/core/meta-service-channel.h                   |    4 +
+ src/core/window-private.h                         |    3 +
+ src/core/window.c                                 |   17 +-
+ src/meson.build                                   |   15 +
+ src/meta/display.h                                |    3 +
+ src/tests/borrow-tests.c                          |  402 ++++
+ src/tests/meson.build                             |   11 +
+ src/tests/wayland-test-clients/borrow.c           | 1983 +++++++++++++++++++
+ src/tests/wayland-test-clients/meson.build        |    6 +
+ .../wayland-test-client-utils.c                   |   20 +-
+ .../wayland-test-client-utils.h                   |    1 +
+ src/wayland/meta-borrow-leave.c                   |  264 +++
+ src/wayland/meta-borrow-leave.h                   |   34 +
+ src/wayland/meta-borrow-pen.c                     |  310 +++
+ src/wayland/meta-borrow-pen.h                     |   48 +
+ src/wayland/meta-borrow-screen.c                  |  416 ++++
+ src/wayland/meta-borrow-screen.h                  |   38 +
+ src/wayland/meta-borrow-seat.c                    | 1603 +++++++++++++++
+ src/wayland/meta-borrow-seat.h                    |  103 +
+ src/wayland/meta-borrow-surface.c                 |  723 +++++++
+ src/wayland/meta-borrow-surface.h                 |   50 +
+ src/wayland/meta-borrow-text.c                    |  415 ++++
+ src/wayland/meta-borrow-text.h                    |   49 +
+ src/wayland/meta-borrow.c                         | 1286 ++++++++++++
+ src/wayland/meta-borrow.h                         |  125 ++
+ src/wayland/meta-wayland-activation.c             |   22 +
+ src/wayland/meta-wayland-client-sandbox.c         |   12 +-
+ src/wayland/meta-wayland-client-sandbox.h         |    5 +
+ src/wayland/meta-wayland-color-representation.c   |   18 +
+ src/wayland/meta-wayland-color-representation.h   |    4 +
+ src/wayland/meta-wayland-cursor-shape.c           |    6 +
+ src/wayland/meta-wayland-cursor-surface.c         |   16 +
+ src/wayland/meta-wayland-cursor-surface.h         |    3 +
+ src/wayland/meta-wayland-data-device.c            |  157 +-
+ src/wayland/meta-wayland-data-device.h            |   12 +
+ src/wayland/meta-wayland-dma-buf.c                |   28 +
+ src/wayland/meta-wayland-dma-buf.h                |   15 +
+ src/wayland/meta-wayland-filter-manager.c         |   27 +
+ src/wayland/meta-wayland-filter-manager.h         |    8 +
+ src/wayland/meta-wayland-fractional-scale.c       |    9 +
+ src/wayland/meta-wayland-gtk-shell.c              |   11 +
+ src/wayland/meta-wayland-idle-inhibit.c           |   43 +-
+ src/wayland/meta-wayland-idle-inhibit.h           |    4 +
+ src/wayland/meta-wayland-keyboard.c               |   46 +-
+ src/wayland/meta-wayland-keyboard.h               |    6 +
+ src/wayland/meta-wayland-outputs.c                |    7 +-
+ src/wayland/meta-wayland-pointer.c                |   19 +-
+ src/wayland/meta-wayland-popup.c                  |   26 +-
+ src/wayland/meta-wayland-popup.h                  |    2 +
+ src/wayland/meta-wayland-seat.c                   |   29 +
+ src/wayland/meta-wayland-seat.h                   |    4 +
+ src/wayland/meta-wayland-surface.c                |   21 +-
+ src/wayland/meta-wayland-text-input.c             |   53 +
+ src/wayland/meta-wayland-text-input.h             |   18 +
+ src/wayland/meta-wayland-touch.c                  |   18 +-
+ src/wayland/meta-wayland-touch.h                  |    4 +
+ src/wayland/meta-wayland-xdg-shell.c              |   56 +
+ src/wayland/meta-wayland.c                        |    8 +
+ src/wayland/meta-window-wayland.c                 |    3 +-
  66 files changed, 8754 insertions(+), 67 deletions(-)
- create mode 100644 src/tests/borrow-tests.c
- create mode 100644 src/tests/wayland-test-clients/borrow.c
- create mode 100644 src/wayland/meta-borrow-leave.c
- create mode 100644 src/wayland/meta-borrow-leave.h
- create mode 100644 src/wayland/meta-borrow-pen.c
- create mode 100644 src/wayland/meta-borrow-pen.h
- create mode 100644 src/wayland/meta-borrow-screen.c
- create mode 100644 src/wayland/meta-borrow-screen.h
- create mode 100644 src/wayland/meta-borrow-seat.c
- create mode 100644 src/wayland/meta-borrow-seat.h
- create mode 100644 src/wayland/meta-borrow-surface.c
- create mode 100644 src/wayland/meta-borrow-surface.h
- create mode 100644 src/wayland/meta-borrow-text.c
- create mode 100644 src/wayland/meta-borrow-text.h
- create mode 100644 src/wayland/meta-borrow.c
- create mode 100644 src/wayland/meta-borrow.h
 
 diff --git a/src/compositor/meta-shaped-texture-private.h b/src/compositor/meta-shaped-texture-private.h
-index b1fcfa5..69ac148 100644
+index b1fcfa55e5..69ac1485a3 100644
 --- a/src/compositor/meta-shaped-texture-private.h
 +++ b/src/compositor/meta-shaped-texture-private.h
 @@ -84,3 +84,8 @@ gboolean meta_shaped_texture_should_get_via_offscreen (MetaShapedTexture *stex);
@@ -136,7 +120,7 @@ index b1fcfa5..69ac148 100644
 +                                    ClutterPaintContext   *paint_context,
 +                                    const ClutterActorBox *box);
 diff --git a/src/compositor/meta-shaped-texture.c b/src/compositor/meta-shaped-texture.c
-index b47b4e6..d1d1a6d 100644
+index b47b4e6f01..d1d1a6dae8 100644
 --- a/src/compositor/meta-shaped-texture.c
 +++ b/src/compositor/meta-shaped-texture.c
 @@ -1145,6 +1145,19 @@ meta_shaped_texture_paint_content (MetaShapedTexture   *stex,
@@ -160,7 +144,7 @@ index b47b4e6..d1d1a6d 100644
  meta_shaped_texture_clutter_paint_content (ClutterContent      *content,
                                             ClutterActor        *actor,
 diff --git a/src/compositor/meta-window-drag.c b/src/compositor/meta-window-drag.c
-index e145170..11ea45f 100644
+index e145170b96..11ea45feda 100644
 --- a/src/compositor/meta-window-drag.c
 +++ b/src/compositor/meta-window-drag.c
 @@ -558,6 +558,57 @@ is_modifier (xkb_keysym_t keysym)
@@ -267,7 +251,7 @@ index e145170..11ea45f 100644
        /* End grab */
        return FALSE;
 diff --git a/src/compositor/meta-window-drag.h b/src/compositor/meta-window-drag.h
-index e0a39bb..0eb3347 100644
+index e0a39bb0fb..0eb3347af9 100644
 --- a/src/compositor/meta-window-drag.h
 +++ b/src/compositor/meta-window-drag.h
 @@ -46,6 +46,8 @@ gboolean meta_window_drag_begin (MetaWindowDrag      *drag,
@@ -280,7 +264,7 @@ index e0a39bb..0eb3347 100644
  
  META_EXPORT_TEST
 diff --git a/src/core/constraints.c b/src/core/constraints.c
-index f42e8d8..a8b5199 100644
+index f42e8d8cce..a8b519921a 100644
 --- a/src/core/constraints.c
 +++ b/src/core/constraints.c
 @@ -36,6 +36,7 @@
@@ -324,7 +308,7 @@ index f42e8d8..a8b5199 100644
                           &info,
                           window,
 diff --git a/src/core/display.c b/src/core/display.c
-index f636505..79d8ed5 100644
+index f636505337..79d8ed563e 100644
 --- a/src/core/display.c
 +++ b/src/core/display.c
 @@ -1539,6 +1539,28 @@ meta_display_is_grabbed (MetaDisplay *display)
@@ -357,7 +341,7 @@ index f636505..79d8ed5 100644
  meta_display_queue_retheme_all_windows (MetaDisplay *display)
  {
 diff --git a/src/core/meta-service-channel.c b/src/core/meta-service-channel.c
-index 14dbddd..318cc52 100644
+index 14dbddd594..318cc52d56 100644
 --- a/src/core/meta-service-channel.c
 +++ b/src/core/meta-service-channel.c
 @@ -448,3 +448,18 @@ meta_service_channel_get_service_client (MetaServiceChannel    *service_channel,
@@ -380,7 +364,7 @@ index 14dbddd..318cc52 100644
 +  return META_SERVICE_CLIENT_TYPE_NONE;
 +}
 diff --git a/src/core/meta-service-channel.h b/src/core/meta-service-channel.h
-index 6ae1ad4..22ad815 100644
+index 6ae1ad4de9..22ad8154d8 100644
 --- a/src/core/meta-service-channel.h
 +++ b/src/core/meta-service-channel.h
 @@ -42,3 +42,7 @@ MetaServiceChannel * meta_service_channel_new (MetaContext *context);
@@ -392,7 +376,7 @@ index 6ae1ad4..22ad815 100644
 +MetaServiceClientType meta_service_channel_get_client_type (MetaServiceChannel *service_channel,
 +                                                            MetaWaylandClient  *wayland_client);
 diff --git a/src/core/window-private.h b/src/core/window-private.h
-index 505b340..4cadd60 100644
+index 505b340a36..4cadd60c6a 100644
 --- a/src/core/window-private.h
 +++ b/src/core/window-private.h
 @@ -297,6 +297,9 @@ struct _MetaWindow
@@ -406,7 +390,7 @@ index 505b340..4cadd60 100644
     * kept in size_hints.min_aspect and max_aspect, like an ICCCM aspect hint,
     * but applies to the frame rectangle less this fixed size (the client's
 diff --git a/src/core/window.c b/src/core/window.c
-index d749506..b29ccb6 100644
+index d749506fdb..b29ccb6ff5 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -83,6 +83,7 @@
@@ -483,7 +467,7 @@ index d749506..b29ccb6 100644
  
  void
 diff --git a/src/meson.build b/src/meson.build
-index e64a2a9..35634db 100644
+index e64a2a984f..35634db98a 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -685,6 +685,20 @@ mutter_sources += [
@@ -516,7 +500,7 @@ index e64a2a9..35634db 100644
    ['luma-window-shape-v1', 'private', ],
    ['wlr-layer-shell-unstable-v1', 'private', ],
 diff --git a/src/meta/display.h b/src/meta/display.h
-index 59a6787..5d4318f 100644
+index 59a6787075..5d4318f83f 100644
 --- a/src/meta/display.h
 +++ b/src/meta/display.h
 @@ -133,6 +133,9 @@ MetaWindow* meta_display_get_tab_current (MetaDisplay   *display,
@@ -531,7 +515,7 @@ index 59a6787..5d4318f 100644
                                        const char          *name,
 diff --git a/src/tests/borrow-tests.c b/src/tests/borrow-tests.c
 new file mode 100644
-index 0000000..816cd83
+index 0000000000..816cd83210
 --- /dev/null
 +++ b/src/tests/borrow-tests.c
 @@ -0,0 +1,402 @@
@@ -938,10 +922,10 @@ index 0000000..816cd83
 +  return result;
 +}
 diff --git a/src/tests/meson.build b/src/tests/meson.build
-index 90d235d..3948e39 100644
+index a5a234a1ed..c69d6493be 100644
 --- a/src/tests/meson.build
 +++ b/src/tests/meson.build
-@@ -1216,6 +1216,17 @@ wayland_test_cases = [
+@@ -1238,6 +1238,17 @@ wayland_test_cases = [
        test_client_executables.get('hidden-pointer-client'),
      ],
    },
@@ -961,7 +945,7 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..6994dfb
+index 0000000000..6994dfb908
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
 @@ -0,0 +1,1983 @@
@@ -2949,7 +2933,7 @@ index 0000000..6994dfb
 +  return EXIT_SUCCESS;
 +}
 diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
-index 9a318b9..e0cf41e 100644
+index c82aa15050..8bc6794a57 100644
 --- a/src/tests/wayland-test-clients/meson.build
 +++ b/src/tests/wayland-test-clients/meson.build
 @@ -26,6 +26,12 @@ wayland_test_client_utils_deps = [
@@ -2966,7 +2950,7 @@ index 9a318b9..e0cf41e 100644
      'name': 'buffer-transform',
    },
 diff --git a/src/tests/wayland-test-clients/wayland-test-client-utils.c b/src/tests/wayland-test-clients/wayland-test-client-utils.c
-index 08ce40d..4a9c163 100644
+index 08ce40d0e4..4a9c1639cb 100644
 --- a/src/tests/wayland-test-clients/wayland-test-client-utils.c
 +++ b/src/tests/wayland-test-clients/wayland-test-client-utils.c
 @@ -266,7 +266,8 @@ pointer_handle_leave (void              *user_data,
@@ -3019,7 +3003,7 @@ index 08ce40d..4a9c163 100644
  
  static void
 diff --git a/src/tests/wayland-test-clients/wayland-test-client-utils.h b/src/tests/wayland-test-clients/wayland-test-client-utils.h
-index 703796f..cdfae72 100644
+index 703796f730..cdfae7265f 100644
 --- a/src/tests/wayland-test-clients/wayland-test-client-utils.h
 +++ b/src/tests/wayland-test-clients/wayland-test-client-utils.h
 @@ -122,6 +122,7 @@ struct _WaylandSurface
@@ -3032,7 +3016,7 @@ index 703796f..cdfae72 100644
    gboolean has_alpha;
 diff --git a/src/wayland/meta-borrow-leave.c b/src/wayland/meta-borrow-leave.c
 new file mode 100644
-index 0000000..9da9e03
+index 0000000000..9da9e03450
 --- /dev/null
 +++ b/src/wayland/meta-borrow-leave.c
 @@ -0,0 +1,264 @@
@@ -3302,7 +3286,7 @@ index 0000000..9da9e03
 +}
 diff --git a/src/wayland/meta-borrow-leave.h b/src/wayland/meta-borrow-leave.h
 new file mode 100644
-index 0000000..49d3b00
+index 0000000000..49d3b00edf
 --- /dev/null
 +++ b/src/wayland/meta-borrow-leave.h
 @@ -0,0 +1,34 @@
@@ -3342,7 +3326,7 @@ index 0000000..49d3b00
 +                                       MetaWindow *parent);
 diff --git a/src/wayland/meta-borrow-pen.c b/src/wayland/meta-borrow-pen.c
 new file mode 100644
-index 0000000..3dd052a
+index 0000000000..3dd052a24b
 --- /dev/null
 +++ b/src/wayland/meta-borrow-pen.c
 @@ -0,0 +1,310 @@
@@ -3658,7 +3642,7 @@ index 0000000..3dd052a
 +}
 diff --git a/src/wayland/meta-borrow-pen.h b/src/wayland/meta-borrow-pen.h
 new file mode 100644
-index 0000000..16e909a
+index 0000000000..16e909acbb
 --- /dev/null
 +++ b/src/wayland/meta-borrow-pen.h
 @@ -0,0 +1,48 @@
@@ -3712,7 +3696,7 @@ index 0000000..16e909a
 +void meta_borrow_pen_leave (MetaBorrowPen *pen);
 diff --git a/src/wayland/meta-borrow-screen.c b/src/wayland/meta-borrow-screen.c
 new file mode 100644
-index 0000000..051a3f8
+index 0000000000..051a3f87c3
 --- /dev/null
 +++ b/src/wayland/meta-borrow-screen.c
 @@ -0,0 +1,416 @@
@@ -4134,7 +4118,7 @@ index 0000000..051a3f8
 +}
 diff --git a/src/wayland/meta-borrow-screen.h b/src/wayland/meta-borrow-screen.h
 new file mode 100644
-index 0000000..dda133c
+index 0000000000..dda133c177
 --- /dev/null
 +++ b/src/wayland/meta-borrow-screen.h
 @@ -0,0 +1,38 @@
@@ -4178,7 +4162,7 @@ index 0000000..dda133c
 +                                      struct wl_resource *xdg_output);
 diff --git a/src/wayland/meta-borrow-seat.c b/src/wayland/meta-borrow-seat.c
 new file mode 100644
-index 0000000..3cd70c5
+index 0000000000..3cd70c5972
 --- /dev/null
 +++ b/src/wayland/meta-borrow-seat.c
 @@ -0,0 +1,1603 @@
@@ -5787,7 +5771,7 @@ index 0000000..3cd70c5
 +}
 diff --git a/src/wayland/meta-borrow-seat.h b/src/wayland/meta-borrow-seat.h
 new file mode 100644
-index 0000000..babfcdd
+index 0000000000..babfcddf2b
 --- /dev/null
 +++ b/src/wayland/meta-borrow-seat.h
 @@ -0,0 +1,103 @@
@@ -5896,7 +5880,7 @@ index 0000000..babfcdd
 +void meta_borrow_seat_local_keyboard (MetaWaylandKeyboard *keyboard);
 diff --git a/src/wayland/meta-borrow-surface.c b/src/wayland/meta-borrow-surface.c
 new file mode 100644
-index 0000000..5036561
+index 0000000000..5036561bb7
 --- /dev/null
 +++ b/src/wayland/meta-borrow-surface.c
 @@ -0,0 +1,723 @@
@@ -6625,7 +6609,7 @@ index 0000000..5036561
 +}
 diff --git a/src/wayland/meta-borrow-surface.h b/src/wayland/meta-borrow-surface.h
 new file mode 100644
-index 0000000..2c64bf9
+index 0000000000..2c64bf9c5b
 --- /dev/null
 +++ b/src/wayland/meta-borrow-surface.h
 @@ -0,0 +1,50 @@
@@ -6681,7 +6665,7 @@ index 0000000..2c64bf9
 +                                 uint32_t           order);
 diff --git a/src/wayland/meta-borrow-text.c b/src/wayland/meta-borrow-text.c
 new file mode 100644
-index 0000000..4d72aeb
+index 0000000000..4d72aeb85c
 --- /dev/null
 +++ b/src/wayland/meta-borrow-text.c
 @@ -0,0 +1,415 @@
@@ -7102,7 +7086,7 @@ index 0000000..4d72aeb
 +}
 diff --git a/src/wayland/meta-borrow-text.h b/src/wayland/meta-borrow-text.h
 new file mode 100644
-index 0000000..885ff43
+index 0000000000..885ff4392b
 --- /dev/null
 +++ b/src/wayland/meta-borrow-text.h
 @@ -0,0 +1,49 @@
@@ -7157,7 +7141,7 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..f77d576
+index 0000000000..f77d57674a
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
 @@ -0,0 +1,1286 @@
@@ -8449,7 +8433,7 @@ index 0000000..f77d576
 +}
 diff --git a/src/wayland/meta-borrow.h b/src/wayland/meta-borrow.h
 new file mode 100644
-index 0000000..8c78911
+index 0000000000..8c78911c2d
 --- /dev/null
 +++ b/src/wayland/meta-borrow.h
 @@ -0,0 +1,125 @@
@@ -8579,7 +8563,7 @@ index 0000000..8c78911
 +
 +MetaBorrowWindow * meta_borrow_window_from_resource (struct wl_resource *resource);
 diff --git a/src/wayland/meta-wayland-activation.c b/src/wayland/meta-wayland-activation.c
-index c76eb9f..a9efa56 100644
+index c76eb9f985..a9efa56bcb 100644
 --- a/src/wayland/meta-wayland-activation.c
 +++ b/src/wayland/meta-wayland-activation.c
 @@ -24,6 +24,7 @@
@@ -8626,7 +8610,7 @@ index c76eb9f..a9efa56 100644
      return FALSE;
  
 diff --git a/src/wayland/meta-wayland-client-sandbox.c b/src/wayland/meta-wayland-client-sandbox.c
-index d7bc7d5..8ef1979 100644
+index d7bc7d5f18..8ef1979e39 100644
 --- a/src/wayland/meta-wayland-client-sandbox.c
 +++ b/src/wayland/meta-wayland-client-sandbox.c
 @@ -353,8 +353,8 @@ luma_application_id (const char *level,
@@ -8670,7 +8654,7 @@ index d7bc7d5..8ef1979 100644
  
  static void
 diff --git a/src/wayland/meta-wayland-client-sandbox.h b/src/wayland/meta-wayland-client-sandbox.h
-index 61b1469..6f1b6a8 100644
+index 61b1469580..6f1b6a8d66 100644
 --- a/src/wayland/meta-wayland-client-sandbox.h
 +++ b/src/wayland/meta-wayland-client-sandbox.h
 @@ -60,3 +60,8 @@ const MetaWaylandClientIdentity * meta_wayland_client_get_identity (const struct
@@ -8683,7 +8667,7 @@ index 61b1469..6f1b6a8 100644
 +
 +char * meta_wayland_read_executable_name (pid_t pid);
 diff --git a/src/wayland/meta-wayland-color-representation.c b/src/wayland/meta-wayland-color-representation.c
-index dc34f71..d4ab65b 100644
+index dc34f717b6..d4ab65b863 100644
 --- a/src/wayland/meta-wayland-color-representation.c
 +++ b/src/wayland/meta-wayland-color-representation.c
 @@ -83,6 +83,24 @@ static const struct {
@@ -8712,7 +8696,7 @@ index dc34f71..d4ab65b 100644
  on_surface_destroyed (MetaWaylandSurface                    *surface,
                        MetaWaylandColorRepresentationSurface *crs)
 diff --git a/src/wayland/meta-wayland-color-representation.h b/src/wayland/meta-wayland-color-representation.h
-index 428b528..3181a5a 100644
+index 428b528f26..3181a5ad7d 100644
 --- a/src/wayland/meta-wayland-color-representation.h
 +++ b/src/wayland/meta-wayland-color-representation.h
 @@ -26,3 +26,7 @@
@@ -8724,7 +8708,7 @@ index 428b528..3181a5a 100644
 +                                            uint32_t                     *coefficients,
 +                                            uint32_t                     *range);
 diff --git a/src/wayland/meta-wayland-cursor-shape.c b/src/wayland/meta-wayland-cursor-shape.c
-index 5fca218..a4918d3 100644
+index 5fca2187de..a4918d3263 100644
 --- a/src/wayland/meta-wayland-cursor-shape.c
 +++ b/src/wayland/meta-wayland-cursor-shape.c
 @@ -20,6 +20,8 @@
@@ -8748,7 +8732,7 @@ index 5fca218..a4918d3 100644
          return;
  
 diff --git a/src/wayland/meta-wayland-cursor-surface.c b/src/wayland/meta-wayland-cursor-surface.c
-index 6884bc6..26559a2 100644
+index 6884bc6761..26559a28cd 100644
 --- a/src/wayland/meta-wayland-cursor-surface.c
 +++ b/src/wayland/meta-wayland-cursor-surface.c
 @@ -471,3 +471,19 @@ meta_wayland_cursor_surface_get_renderer (MetaWaylandCursorSurface *cursor_surfa
@@ -8772,7 +8756,7 @@ index 6884bc6..26559a2 100644
 +    }
 +}
 diff --git a/src/wayland/meta-wayland-cursor-surface.h b/src/wayland/meta-wayland-cursor-surface.h
-index c1670db..a730b43 100644
+index c1670db3d8..a730b4354d 100644
 --- a/src/wayland/meta-wayland-cursor-surface.h
 +++ b/src/wayland/meta-wayland-cursor-surface.h
 @@ -44,3 +44,6 @@ void                 meta_wayland_cursor_surface_get_hotspot  (MetaWaylandCursor
@@ -8783,7 +8767,7 @@ index c1670db..a730b43 100644
 +void meta_wayland_cursor_surface_emit_frame_callbacks (MetaWaylandCursorSurface *cursor_surface,
 +                                                       uint32_t                  time);
 diff --git a/src/wayland/meta-wayland-data-device.c b/src/wayland/meta-wayland-data-device.c
-index bcaecce..ce7a51a 100644
+index 02d8dc589a..54c0bc4682 100644
 --- a/src/wayland/meta-wayland-data-device.c
 +++ b/src/wayland/meta-wayland-data-device.c
 @@ -26,6 +26,8 @@
@@ -8795,8 +8779,8 @@ index bcaecce..ce7a51a 100644
  #include <glib.h>
  #include <stdio.h>
  #include <stdlib.h>
-@@ -172,6 +174,9 @@ struct _MetaWaylandDragGrab {
-   MetaDataDragResult      compositor_result;
+@@ -174,6 +176,9 @@ struct _MetaWaylandDragGrab {
+   guint                   first_motion_id;
  
    guint                   need_initial_focus : 1;
 +
@@ -8805,7 +8789,7 @@ index bcaecce..ce7a51a 100644
  };
  
  static void
-@@ -241,6 +246,10 @@ meta_wayland_drag_grab_set_cursor (MetaWaylandDragGrab *drag_grab,
+@@ -243,6 +248,10 @@ meta_wayland_drag_grab_set_cursor (MetaWaylandDragGrab *drag_grab,
      return;
  #endif
  
@@ -8816,17 +8800,17 @@ index bcaecce..ce7a51a 100644
    grab_actor = clutter_stage_get_grab_actor (stage);
    clutter_actor_set_cursor_type (grab_actor, cursor_type);
    clutter_sprite_invalidate_cursor (drag_grab->sprite);
-@@ -451,7 +460,8 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
-   MetaDisplay *display = display_from_data_device (data_device);
+@@ -454,7 +463,8 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
    MetaCompositor *compositor = meta_display_get_compositor (display);
  
+   g_clear_handle_id (&drag_grab->first_motion_id, g_source_remove);
 -  meta_wayland_drag_grab_set_cursor (drag_grab, CLUTTER_CURSOR_DEFAULT);
 +  if (drag_grab->handler)
 +    meta_wayland_drag_grab_set_cursor (drag_grab, CLUTTER_CURSOR_DEFAULT);
  
    if (META_IS_WAYLAND_DATA_SOURCE_COMPOSITOR (drag_grab->drag_data_source))
      {
-@@ -490,9 +500,10 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
+@@ -493,9 +503,10 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
        input = meta_wayland_seat_get_input (data_device->seat);
        meta_wayland_input_detach_event_handler (input, drag_grab->handler);
        drag_grab->handler = NULL;
@@ -8838,7 +8822,7 @@ index bcaecce..ce7a51a 100644
  
    g_free (drag_grab);
  }
-@@ -982,6 +993,110 @@ meta_wayland_data_device_cancel_compositor_drag (MetaWaylandDataDevice *data_dev
+@@ -1075,6 +1086,110 @@ meta_wayland_data_device_cancel_compositor_drag (MetaWaylandDataDevice *data_dev
      drag_grab_cancel (drag_grab);
  }
  
@@ -8949,7 +8933,7 @@ index bcaecce..ce7a51a 100644
  static void
  data_device_start_drag (struct wl_client  *client,
                          struct wl_resource *resource,
-@@ -1004,6 +1119,16 @@ data_device_start_drag (struct wl_client  *client,
+@@ -1097,6 +1212,16 @@ data_device_start_drag (struct wl_client  *client,
    if (!surface)
      return;
  
@@ -8966,7 +8950,7 @@ index bcaecce..ce7a51a 100644
    if (!meta_wayland_seat_get_grab_info (seat,
                                          surface,
                                          serial,
-@@ -1088,6 +1213,17 @@ meta_wayland_drag_dest_focus_in (MetaWaylandDataDevice *data_device,
+@@ -1181,6 +1306,17 @@ meta_wayland_drag_dest_focus_in (MetaWaylandDataDevice *data_device,
        wl_data_offer_send_source_actions (resource, source_actions);
      }
  
@@ -8984,7 +8968,7 @@ index bcaecce..ce7a51a 100644
    clutter_seat_query_state (data_device->seat->clutter_seat,
                              grab->sprite,
                              &pos, NULL);
-@@ -1268,7 +1404,9 @@ data_device_set_selection (struct wl_client   *client,
+@@ -1361,7 +1497,9 @@ data_device_set_selection (struct wl_client   *client,
          }
      }
  
@@ -8995,7 +8979,7 @@ index bcaecce..ce7a51a 100644
      {
        if (source)
          meta_wayland_data_source_cancel (source);
-@@ -1306,6 +1444,19 @@ owner_changed_cb (MetaSelection         *selection,
+@@ -1399,6 +1537,19 @@ owner_changed_cb (MetaSelection         *selection,
  {
    struct wl_resource *data_device_resource;
  
@@ -9016,7 +9000,7 @@ index bcaecce..ce7a51a 100644
      return;
  
 diff --git a/src/wayland/meta-wayland-data-device.h b/src/wayland/meta-wayland-data-device.h
-index ed3a3f3..5145b41 100644
+index ed3a3f3d1f..5145b41858 100644
 --- a/src/wayland/meta-wayland-data-device.h
 +++ b/src/wayland/meta-wayland-data-device.h
 @@ -58,6 +58,18 @@ void meta_wayland_data_device_init (MetaWaylandDataDevice *data_device,
@@ -9039,7 +9023,7 @@ index ed3a3f3..5145b41 100644
                                           MetaWaylandSurface    *surface);
  
 diff --git a/src/wayland/meta-wayland-dma-buf.c b/src/wayland/meta-wayland-dma-buf.c
-index b11ec92..b6e9e4b 100644
+index b11ec92b3e..b6e9e4bee4 100644
 --- a/src/wayland/meta-wayland-dma-buf.c
 +++ b/src/wayland/meta-wayland-dma-buf.c
 @@ -942,6 +942,34 @@ meta_wayland_dma_buf_from_buffer (MetaWaylandBuffer *buffer)
@@ -9078,7 +9062,7 @@ index b11ec92..b6e9e4b 100644
  {
    GSource base;
 diff --git a/src/wayland/meta-wayland-dma-buf.h b/src/wayland/meta-wayland-dma-buf.h
-index 729c0a5..a931a99 100644
+index 729c0a516f..a931a998fa 100644
 --- a/src/wayland/meta-wayland-dma-buf.h
 +++ b/src/wayland/meta-wayland-dma-buf.h
 @@ -55,6 +55,21 @@ meta_wayland_dma_buf_fds_for_wayland_buffer (MetaWaylandBuffer *buffer);
@@ -9104,7 +9088,7 @@ index 729c0a5..a931a99 100644
                                                   gpointer           user_data);
  
 diff --git a/src/wayland/meta-wayland-filter-manager.c b/src/wayland/meta-wayland-filter-manager.c
-index a4b9050..0800d27 100644
+index a4b9050e25..0800d271c5 100644
 --- a/src/wayland/meta-wayland-filter-manager.c
 +++ b/src/wayland/meta-wayland-filter-manager.c
 @@ -23,6 +23,7 @@
@@ -9153,7 +9137,7 @@ index a4b9050..0800d27 100644
 +  return global;
 +}
 diff --git a/src/wayland/meta-wayland-filter-manager.h b/src/wayland/meta-wayland-filter-manager.h
-index 28a5310..6927678 100644
+index 28a5310fc3..6927678add 100644
 --- a/src/wayland/meta-wayland-filter-manager.h
 +++ b/src/wayland/meta-wayland-filter-manager.h
 @@ -49,3 +49,11 @@ void meta_wayland_filter_manager_add_global (MetaWaylandFilterManager *filter_ma
@@ -9169,7 +9153,7 @@ index 28a5310..6927678 100644
 +                                                              wl_global_bind_func_t      bind,
 +                                                              MetaWaylandFilterFunc      filter_func);
 diff --git a/src/wayland/meta-wayland-fractional-scale.c b/src/wayland/meta-wayland-fractional-scale.c
-index 9a19775..ddfea3c 100644
+index 9a197758c4..ddfea3c58e 100644
 --- a/src/wayland/meta-wayland-fractional-scale.c
 +++ b/src/wayland/meta-wayland-fractional-scale.c
 @@ -20,6 +20,8 @@
@@ -9196,7 +9180,7 @@ index 9a19775..ddfea3c 100644
    if (logical_monitor)
      {
 diff --git a/src/wayland/meta-wayland-gtk-shell.c b/src/wayland/meta-wayland-gtk-shell.c
-index 051e689..145eac0 100644
+index 051e6890a4..145eac0b94 100644
 --- a/src/wayland/meta-wayland-gtk-shell.c
 +++ b/src/wayland/meta-wayland-gtk-shell.c
 @@ -22,6 +22,8 @@
@@ -9225,7 +9209,7 @@ index 051e689..145eac0 100644
                                          NULL, &x, &y))
      return;
 diff --git a/src/wayland/meta-wayland-idle-inhibit.c b/src/wayland/meta-wayland-idle-inhibit.c
-index 21c6df7..5639372 100644
+index 21c6df798d..563937284e 100644
 --- a/src/wayland/meta-wayland-idle-inhibit.c
 +++ b/src/wayland/meta-wayland-idle-inhibit.c
 @@ -18,6 +18,7 @@
@@ -9321,7 +9305,7 @@ index 21c6df7..5639372 100644
  meta_wayland_idle_inhibit_init (MetaWaylandCompositor *compositor)
  {
 diff --git a/src/wayland/meta-wayland-idle-inhibit.h b/src/wayland/meta-wayland-idle-inhibit.h
-index 21773c9..c85e1d8 100644
+index 21773c9fb7..c85e1d83c4 100644
 --- a/src/wayland/meta-wayland-idle-inhibit.h
 +++ b/src/wayland/meta-wayland-idle-inhibit.h
 @@ -23,3 +23,7 @@
@@ -9333,7 +9317,7 @@ index 21773c9..c85e1d8 100644
 +
 +gboolean meta_wayland_idle_inhibit_has_surface (MetaWaylandSurface *surface);
 diff --git a/src/wayland/meta-wayland-keyboard.c b/src/wayland/meta-wayland-keyboard.c
-index f5d2b78..8b9f78f 100644
+index f5d2b78359..8b9f78f494 100644
 --- a/src/wayland/meta-wayland-keyboard.c
 +++ b/src/wayland/meta-wayland-keyboard.c
 @@ -45,6 +45,8 @@
@@ -9429,7 +9413,7 @@ index f5d2b78..8b9f78f 100644
 +        send_keymap (keyboard, resource);
 +}
 diff --git a/src/wayland/meta-wayland-keyboard.h b/src/wayland/meta-wayland-keyboard.h
-index 52c1a47..7db4376 100644
+index 52c1a47c36..7db43768f9 100644
 --- a/src/wayland/meta-wayland-keyboard.h
 +++ b/src/wayland/meta-wayland-keyboard.h
 @@ -90,6 +90,12 @@ void meta_wayland_keyboard_create_new_resource (MetaWaylandKeyboard *keyboard,
@@ -9446,7 +9430,7 @@ index 52c1a47..7db4376 100644
                                                   MetaWaylandSurface  *surface,
                                                   uint32_t             serial);
 diff --git a/src/wayland/meta-wayland-outputs.c b/src/wayland/meta-wayland-outputs.c
-index fa12235..1b9ea7d 100644
+index fa12235e0d..1b9ea7dcf0 100644
 --- a/src/wayland/meta-wayland-outputs.c
 +++ b/src/wayland/meta-wayland-outputs.c
 @@ -29,6 +29,7 @@
@@ -9471,7 +9455,7 @@ index fa12235..1b9ea7d 100644
    wayland_output->xdg_output_resources =
      g_list_prepend (wayland_output->xdg_output_resources, xdg_output_resource);
 diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
-index 355a028..c0e2a81 100644
+index 355a02826f..c0e2a81bb7 100644
 --- a/src/wayland/meta-wayland-pointer.c
 +++ b/src/wayland/meta-wayland-pointer.c
 @@ -59,6 +59,8 @@
@@ -9524,7 +9508,7 @@ index 355a028..c0e2a81 100644
  
  static gboolean
 diff --git a/src/wayland/meta-wayland-popup.c b/src/wayland/meta-wayland-popup.c
-index 288b577..efbd1fd 100644
+index 288b577bce..efbd1fd194 100644
 --- a/src/wayland/meta-wayland-popup.c
 +++ b/src/wayland/meta-wayland-popup.c
 @@ -44,6 +44,8 @@
@@ -9596,7 +9580,7 @@ index 288b577..efbd1fd 100644
    key_focus = clutter_backend_get_key_focus (clutter_backend, stage);
    meta_wayland_input_invalidate_focus (input, CLUTTER_FOCUS (key_focus));
 diff --git a/src/wayland/meta-wayland-popup.h b/src/wayland/meta-wayland-popup.h
-index a5b7e31..6472fc6 100644
+index a5b7e31f7d..6472fc651d 100644
 --- a/src/wayland/meta-wayland-popup.h
 +++ b/src/wayland/meta-wayland-popup.h
 @@ -46,6 +46,8 @@ MetaWaylandPopupGrab *meta_wayland_popup_grab_create (MetaWaylandSeat         *s
@@ -9609,7 +9593,7 @@ index a5b7e31..6472fc6 100644
  
  MetaWaylandSurface *meta_wayland_popup_grab_get_top_popup (MetaWaylandPopupGrab *grab);
 diff --git a/src/wayland/meta-wayland-seat.c b/src/wayland/meta-wayland-seat.c
-index 2034446..0e3f453 100644
+index 2034446436..0e3f4533ae 100644
 --- a/src/wayland/meta-wayland-seat.c
 +++ b/src/wayland/meta-wayland-seat.c
 @@ -21,6 +21,8 @@
@@ -9660,7 +9644,7 @@ index 2034446..0e3f453 100644
 +    }
 +}
 diff --git a/src/wayland/meta-wayland-seat.h b/src/wayland/meta-wayland-seat.h
-index f7eee88..5f758df 100644
+index f7eee88884..5f758dfbdb 100644
 --- a/src/wayland/meta-wayland-seat.h
 +++ b/src/wayland/meta-wayland-seat.h
 @@ -100,6 +100,10 @@ gboolean meta_wayland_seat_has_pointer (MetaWaylandSeat *seat);
@@ -9675,7 +9659,7 @@ index f7eee88..5f758df 100644
  
  MetaWaylandInput * meta_wayland_seat_get_input (MetaWaylandSeat *seat);
 diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
-index 512ca65..27a49e0 100644
+index 512ca65516..27a49e0b83 100644
 --- a/src/wayland/meta-wayland-surface.c
 +++ b/src/wayland/meta-wayland-surface.c
 @@ -22,6 +22,9 @@
@@ -9729,7 +9713,7 @@ index 512ca65..27a49e0 100644
  
    if (wl_resource_get_version (surface->resource) >=
 diff --git a/src/wayland/meta-wayland-text-input.c b/src/wayland/meta-wayland-text-input.c
-index 74e76be..116ee5d 100644
+index 74e76beae2..116ee5dc24 100644
 --- a/src/wayland/meta-wayland-text-input.c
 +++ b/src/wayland/meta-wayland-text-input.c
 @@ -19,6 +19,8 @@
@@ -9810,7 +9794,7 @@ index 74e76be..116ee5d 100644
  text_input_manager_destroy (struct wl_client   *client,
                              struct wl_resource *resource)
 diff --git a/src/wayland/meta-wayland-text-input.h b/src/wayland/meta-wayland-text-input.h
-index 458614c..8d75627 100644
+index 458614c959..8d756278f2 100644
 --- a/src/wayland/meta-wayland-text-input.h
 +++ b/src/wayland/meta-wayland-text-input.h
 @@ -43,3 +43,21 @@ gboolean meta_wayland_text_input_update (MetaWaylandTextInput *text_input,
@@ -9836,7 +9820,7 @@ index 458614c..8d75627 100644
 +uint32_t meta_wayland_text_input_get_serial (MetaWaylandTextInput *text_input,
 +                                             struct wl_resource   *resource);
 diff --git a/src/wayland/meta-wayland-touch.c b/src/wayland/meta-wayland-touch.c
-index 3d6ccde..b804aa1 100644
+index 3d6ccde564..b804aa1fd9 100644
 --- a/src/wayland/meta-wayland-touch.c
 +++ b/src/wayland/meta-wayland-touch.c
 @@ -591,6 +591,22 @@ meta_wayland_touch_cancel (MetaWaylandTouch *touch)
@@ -9872,7 +9856,7 @@ index 3d6ccde..b804aa1 100644
  
  void
 diff --git a/src/wayland/meta-wayland-touch.h b/src/wayland/meta-wayland-touch.h
-index 77281e5..b9ceea6 100644
+index 77281e55ed..b9ceea68ef 100644
 --- a/src/wayland/meta-wayland-touch.h
 +++ b/src/wayland/meta-wayland-touch.h
 @@ -49,6 +49,10 @@ struct _MetaWaylandTouch
@@ -9887,7 +9871,7 @@ index 77281e5..b9ceea6 100644
  
  void meta_wayland_touch_update (MetaWaylandTouch   *touch,
 diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
-index 1301861..cf2c312 100644
+index 1301861d69..cf2c3123b1 100644
 --- a/src/wayland/meta-wayland-xdg-shell.c
 +++ b/src/wayland/meta-wayland-xdg-shell.c
 @@ -23,6 +23,8 @@
@@ -10017,7 +10001,7 @@ index 1301861..cf2c312 100644
      meta_compositor_get_current_window_drag (window->display->compositor);
  
 diff --git a/src/wayland/meta-wayland.c b/src/wayland/meta-wayland.c
-index 6751340..3f754ea 100644
+index 6751340f9d..3f754ea1ee 100644
 --- a/src/wayland/meta-wayland.c
 +++ b/src/wayland/meta-wayland.c
 @@ -67,6 +67,7 @@
@@ -10057,7 +10041,7 @@ index 6751340..3f754ea 100644
    meta_wayland_drm_lease_manager_init (compositor);
  #endif
 diff --git a/src/wayland/meta-window-wayland.c b/src/wayland/meta-window-wayland.c
-index 54bf493..418a289 100644
+index 54bf4932df..418a2898fa 100644
 --- a/src/wayland/meta-window-wayland.c
 +++ b/src/wayland/meta-window-wayland.c
 @@ -1529,7 +1529,8 @@ meta_window_wayland_is_resize (MetaWindowWayland *wl_window,

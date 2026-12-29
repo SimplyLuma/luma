@@ -58,6 +58,32 @@ def listen_peers(seconds: float):
     return seen
 
 
+def tell_daemon(a) -> bool:
+    """The running service keeps its own copy of the settings and would write it over ours: ask it instead."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except Exception:  # noqa: BLE001 - no PyGObject or no session: there is no service either
+        return False
+    name = "org.projectluma.Nearby1.Hand"
+
+    def call(iface, method, params):
+        return bus.call_sync(name, "/org/projectluma/Nearby1", iface, method, params, None,
+                             Gio.DBusCallFlags.NO_AUTO_START, 10000, None)
+    try:
+        call("org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (name,)))
+    except GLib.Error:
+        return False
+    if a.value:
+        call(name, "SetReach", GLib.Variant("(s)", (a.value,)))
+    if a.ask_first:
+        call(name, "SetAskFirst", GLib.Variant("(b)", (a.ask_first == "on",)))
+    props = call("org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (name,))).unpack()[0]
+    print(json.dumps({"reach": props["Reach"], "reverts_at": props["ReachRevertsAt"], "ask_first": props["AskFirst"],
+                      "name": props["DeviceName"]}))
+    return True
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["daemon"]:
@@ -91,6 +117,8 @@ def main(argv=None):
     p.add_argument("--wait", type=float, default=5)
     a = ap.parse_args(argv)
 
+    if a.cmd == "reach" and a.state == default_state_dir() and (a.value or a.ask_first) and tell_daemon(a):
+        return 0
     state = State(a.state, a.form_factor)
     ident = Identity(a.state)
     if a.cmd == "id":

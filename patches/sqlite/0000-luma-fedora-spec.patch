@@ -1,0 +1,80 @@
+diff --git a/sqlite.spec b/sqlite.spec
+index da246aa..204a436 100644
+--- a/sqlite.spec
++++ b/sqlite.spec
+@@ -13,7 +13,7 @@
+ Summary: Library that implements an embeddable SQL database engine
+ Name: sqlite
+ Version: %{rpmver}
+-Release: 3%{?dist}
++Release: 3.luma.1%{?dist}
+ License: blessing
+ URL: http://www.sqlite.org/
+ 
+@@ -48,6 +48,11 @@ Patch12: sqlite-3.51.2-CVE-2026-119379.patch
+ Patch13: sqlite-3.51.2-CVE-2026-119586.patch
+ # https://sqlite.org/src/info/ab621a3e11ee4acc
+ Patch14: sqlite-3.51.2-CVE-2026-119591.patch
++# Luma (patches/sqlite): upstream's WAL-reset fix from 3.51.3, and no
++# SQLITE_DISABLE_DIRSYNC (rhbz#237427, 2007). Without the directory sync a
++# power cut on btrfs can bring a deleted journal back. Return to Fedora's
++# package once it builds without the switch and carries 3.51.3 or later.
++Patch100: 0001-Fix-a-race-between-a-checkpoint-and-a-WAL-reset.patch
+ 
+ BuildRequires: make
+ BuildRequires: gcc gcc-c++
+@@ -81,7 +86,6 @@ are named to permit each to be installed on a single host
+ SQLite is built with some non-default settings:
+ - Additional APIs for table's and query's metadata are enabled 
+   (SQLITE_ENABLE_COLUMN_METADATA)
+-- Directory syncs are disabled (SQLITE_DISABLE_DIRSYNC)
+ - `secure_delete` defaults to 'on', so deleted content is overwritten
+   with zeros (SQLITE_SECURE_DELETE)
+ - `sqlite3_unlock_notify()` is enabled - this feature allows to register a 
+@@ -208,6 +212,7 @@ This package contains the analysis program for %{name}.
+ %patch -P 12 -p1
+ %patch -P 13 -p1
+ %patch -P 14 -p1
++%patch -P 100 -p1
+ 
+ # The atof test is failing on the i686 architecture, when binary configured with
+ # --enable-rtree option. Failing part is text->real conversion and
+@@ -229,7 +234,6 @@ rm -f %{name}-doc-%{docver}/sqlite.css~ || :
+ # following CFLAGS are not possible to set via the configure script
+ export CFLAGS="$RPM_OPT_FLAGS $RPM_LD_FLAGS \
+                -DSQLITE_ENABLE_COLUMN_METADATA=1 \
+-               -DSQLITE_DISABLE_DIRSYNC=1 \
+                -DSQLITE_SECURE_DELETE=1 \
+                -DSQLITE_ENABLE_UNLOCK_NOTIFY=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 \
+                -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 \
+@@ -258,7 +262,6 @@ make clean
+ # Now rebuild rest of the packages normally
+ export CFLAGS="$RPM_OPT_FLAGS $RPM_LD_FLAGS \
+                -DSQLITE_ENABLE_COLUMN_METADATA=1 \
+-               -DSQLITE_DISABLE_DIRSYNC=1 \
+                -DSQLITE_SECURE_DELETE=1 \
+                -DSQLITE_ENABLE_UNLOCK_NOTIFY=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 \
+                -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 \
+@@ -338,6 +341,11 @@ export MALLOC_CHECK_=3
+ rm test/csv01.test
+ %endif
+ 
++# Luma: the options are Fedora's without the switch.
++./sqlite3 :memory: 'pragma compile_options' >luma-compile-options.txt
++grep -qx 'SECURE_DELETE' luma-compile-options.txt
++if grep 'DISABLE_DIRSYNC' luma-compile-options.txt; then exit 1; fi
++
+ make test
+ %endif
+ # ends %%{with check} if
+@@ -387,6 +395,10 @@ make test
+ %endif
+ 
+ %changelog
++* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 3.51.2-3.luma.1
++- Build without SQLITE_DISABLE_DIRSYNC: a deleted journal stays deleted after a power cut
++- Backport the WAL-reset fix of 3.51.3
++
+ * Wed Nov 18 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 3.51.2-3
+ - Fix CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375,
+       CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379, CVE-2026-119586, CVE-2026-119591

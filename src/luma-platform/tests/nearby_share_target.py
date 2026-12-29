@@ -2,7 +2,7 @@
 """Nearby in the share sheet and the share panel against a stand-in org.projectluma.Nearby1.Hand on the session
 bus (run under dbus-run-session): the target follows the bus name, discovery is held while the list is open,
 rows are grouped in trust order without protocol names, tap sends, Progress/Finished drive the row, a second tap
-cancels, Use a code shows the service's digits."""
+cancels. No code is offered while none can be typed anywhere, and who can send to this device is not set from here."""
 import time
 
 import gi
@@ -20,7 +20,6 @@ XML = '''<node><interface name="org.projectluma.Nearby1.Hand">
  <method name="Send"><arg name="peer_id" type="s" direction="in"/><arg name="items" type="aa{sv}" direction="in"/>
   <arg name="transfer_id" type="s" direction="out"/></method>
  <method name="Cancel"><arg name="id" type="s" direction="in"/></method>
- <method name="ShowCode"><arg name="code" type="s" direction="out"/></method>
  <signal name="PeersChanged"><arg name="peers" type="aa{sv}"/></signal>
  <signal name="Progress"><arg name="id" type="s"/><arg name="done" type="t"/><arg name="total" type="t"/></signal>
  <signal name="Finished"><arg name="id" type="s"/><arg name="outcome" type="s"/><arg name="receipt" type="a{sv}"/></signal>
@@ -56,8 +55,6 @@ class StandIn:
         elif name == 'Send':
             self.n += 1
             invocation.return_value(GLib.Variant('(s)', (f't{self.n}',)))
-        elif name == 'ShowCode':
-            invocation.return_value(GLib.Variant('(s)', ('4831',)))
         else:
             invocation.return_value(None)
 
@@ -154,10 +151,11 @@ assert view is not None and not sheet.head.get_visible()
 assert spin(lambda: len(view.rows) == 5), view.rows
 assert stand.names().count('StartDiscovery') == 1 and view.looking.get_visible()
 shown = texts(view)
-for word in ('Nearby', 'Looking', '3 photos', '14 MB', 'My devices', 'Contacts', 'Everyone', 'Use a code',
+for word in ('Nearby', 'Looking', '3 photos', '14 MB', 'My devices', 'Contacts', 'Everyone',
              'Not verified', 'Priya Raman', 'Pixel 9 · nearby', 'Over the internet'):
     assert word in shown, (word, shown)
-assert shown.index('My devices') < shown.index('Contacts') < shown.index('Everyone') < shown.index('Use a code')
+assert shown.index('My devices') < shown.index('Contacts') < shown.index('Everyone')
+assert not any('code' in word.lower() for word in shown), shown
 assert not any(p in ' '.join(shown).lower() for p in ('quickshare', 'quick share', 'localsend', 'airdrop', 'hand'))
 assert view.rows['e1'][0].has_css_class('unverified') and not view.rows['m1'][0].has_css_class('unverified')
 
@@ -184,13 +182,6 @@ assert view.rows['c1'][1].get_label() == 'Pixel 9 · nearby'
 stand.emit('PeersChanged', GLib.Variant('(aa{sv})', (PEERS[1:2],)))
 assert spin(lambda: list(view.rows) == ['m1'])
 
-# Use a code: the service's digits in wells.
-view.service.show_code(view._code_ready)
-assert spin(lambda: view.code == '4831')
-wells = [w for w in texts(view.code_box) if len(w) == 1]
-assert sorted(wells) == sorted('4831'), wells
-assert 'It works once, for the next 2 minutes.' in texts(view.code_box)
-
 # Back lets go of discovery and redraws the targets.
 sheet._close_nearby()
 assert spin(lambda: 'StopDiscovery' in stand.names()) and sheet.nearby_view is None and sheet.head.get_visible()
@@ -202,6 +193,7 @@ assert spin(lambda: stand.names().count('StartDiscovery') == 2)
 sheet._open_nearby()
 Gio.bus_unown_name(stand.own)
 assert spin(lambda: not service.available)
+assert set(stand.names()) <= {'StartDiscovery', 'StopDiscovery', 'GetPeers', 'Send', 'Cancel'}, stand.names()
 assert panel.nearby_view is None and 'nearby' not in [t[2] for t in panel.shown_targets()]
 assert sheet.nearby_view is None and 'nearby' not in [t.key for t in sheet.shown_targets()]
 sheet.close()

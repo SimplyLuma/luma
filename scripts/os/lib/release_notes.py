@@ -29,6 +29,12 @@ Fragment format (changes/<topic>.md):
   Summary: Added mute and deafen buttons to Live Activities
   Details: One to three short sentences with more depth, not repeating the headline.
 
+A change that reaches people only with the next build of an app's Flatpak has
+its fragment in changes/held/, with "waits-for: APP_ID" in the front matter. It
+is in no release's notes, but its packages count as named. `validate` fails once
+that app has no pending hold in config/os/app-baseline-lock.json any more: the
+new build is in, so the file moves up to changes/.
+
 The Summary is a short release-note headline (usually 3-8 words). Headlines
 over 10 words, and names from config/os/release-notes-lint.txt (third-party
 apps a change is not about), are reported as lint warnings.
@@ -43,6 +49,7 @@ import os
 import sys
 from pathlib import Path
 
+HELD = "changes/held/"
 TYPES = ("feature", "improvement", "fix", "security")
 TYPE_LABELS = {"feature": "Features", "improvement": "Improvements", "fix": "Fixes", "security": "Security"}
 HEADLINE_WORDS = 10
@@ -91,6 +98,7 @@ def parse_fragment(text, where):
         "type": kind,
         "component": meta.get("component", ""),
         "packages": packages,
+        "waits_for": meta.get("waits-for", ""),
         "summary": summary.group(1) if summary else "",
         "details": " ".join(details.group(1).split()) if details else "",
     }
@@ -123,9 +131,27 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout
 
 
-def fragments_at(repo, rev):
-    out = git(repo, "ls-tree", "-r", "--name-only", rev, "--", "changes/")
-    return {line for line in out.splitlines() if line.endswith(".md") and "/" not in line[len("changes/"):]}
+def fragments_at(repo, rev, folder="changes/"):
+    out = git(repo, "ls-tree", "-r", "--name-only", rev, "--", folder)
+    return {line for line in out.splitlines() if line.endswith(".md") and "/" not in line[len(folder):]}
+
+
+def held_problems(root):
+    """Fragments in changes/held/ that are wrong, or whose app has its new build."""
+    held = sorted((root / HELD).glob("*.md"))
+    if not held:
+        return []
+    applications = json.loads((root / "config/os/app-baseline-lock.json").read_text(encoding="utf-8"))["applications"]
+    problems = []
+    for path in held:
+        fragment, found = parse_fragment(path.read_text(encoding="utf-8"), str(path))
+        problems.extend(found)
+        app = fragment["waits_for"] if fragment else ""
+        if fragment and app not in applications:
+            problems.append(f"{path}: waits-for must name an app of config/os/app-baseline-lock.json, not {app or 'nothing'}")
+        elif fragment and "pending" not in applications[app]:
+            problems.append(f"{path}: {app} has its new build; move this file to changes/")
+    return problems
 
 
 def spec_subpackages(repo, rev, name):
@@ -162,6 +188,10 @@ def cmd_validate(args):
         problems.extend(found)
         if fragment and not found:
             warnings.extend(lint_fragment(fragment, str(path), names))
+        if fragment and fragment["waits_for"]:
+            problems.append(f"{path}: a fragment with waits-for belongs in {HELD}")
+    if not args.fragments:
+        problems.extend(held_problems(root))
     for problem in problems:
         print(problem)
     for warning in warnings:
@@ -214,6 +244,10 @@ def cmd_build(args):
                 name, vr, reason = (line.split(None, 2) + [""])[:3]
                 exceptions[(name, vr)] = reason
     covered = {p for f in fragments for p in f["packages"]}
+    # A change that waits for an app's next build has its note already (changes/held/).
+    for name in fragments_at(repo, args.to_rev, HELD) - (fragments_at(repo, args.from_rev, HELD) if args.from_rev else set()):
+        fragment, _found = parse_fragment(git(repo, "show", f"{args.to_rev}:{name}"), name)
+        covered.update(fragment["packages"] if fragment else ())
     # A subpackage built from a named package's spec in the same build (luma-os-remote
     # from luma-update) is covered by that package's fragment.
     # A package rebuilt from an imported SRPM (NetworkManager, gnome-shell) has no

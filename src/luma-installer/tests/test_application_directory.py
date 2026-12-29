@@ -77,6 +77,16 @@ class MainContextAdmission(unittest.TestCase):
         b=self.broker();b.active={':1.'+str(i):Gio.Cancellable() for i in range(4)};inv=mock.Mock()
         b._call(mock.Mock(),':1.8','','','List',GLib.Variant('(s)',('',)),inv)
         inv.return_dbus_error.assert_called_once();self.assertEqual(len(b.active),4)
+    def test_the_service_stays_while_a_folder_shows_every_application(self):
+        gone={}
+        b=self.broker();b.showing={};b.bus=mock.Mock();b.loop=mock.Mock()
+        watch=lambda _bus,sender,_flags,_here,vanished:gone.setdefault(sender,vanished) and len(gone)
+        with mock.patch.object(directory.Gio,'bus_watch_name_on_connection',side_effect=watch), \
+                mock.patch.object(directory.Gio,'bus_unwatch_name'):
+            b._show(':1.9');b._show(':1.9')
+            self.assertEqual(b._idle(),GLib.SOURCE_CONTINUE);b.loop.quit.assert_not_called()
+            gone[':1.9']()
+            self.assertEqual(b._idle(),GLib.SOURCE_REMOVE);b.loop.quit.assert_called_once()
     def test_actual_dbus_signature_is_bounded_public_rows(self):
         node=Gio.DBusNodeInfo.new_for_xml(directory.XML)
         self.assertEqual(node.interfaces[0].name,directory.BUS)
