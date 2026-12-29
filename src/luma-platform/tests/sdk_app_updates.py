@@ -135,7 +135,8 @@ class RealPortalBehavior(unittest.TestCase):
     def test_close_during_delayed_create_does_not_leave_monitor(self):
         self.portal.delay=100;self.client.start()
         self.assertTrue(spin(lambda:self.portal.created==1))
-        self.client.close();spin(seconds=.25)
+        self.client.close()
+        self.assertTrue(spin(lambda:self.portal.closed_paths),'the monitor that came late was never closed')
         self.assertEqual(self.portal.monitors,{})
     def test_portal_disappearance_does_not_leave_installing_forever(self):
         self.ready();self.client.install();spin(lambda:self.portal.updates==1)
@@ -159,9 +160,8 @@ class RealPortalBehavior(unittest.TestCase):
         timer=GLib.timeout_add(5,lambda:(ticks.append(True) or GLib.SOURCE_CONTINUE))
         self.client.start()
         self.assertTrue(spin(lambda:self.portal.created==1))
-        spin(seconds=.04)
+        self.assertTrue(spin(lambda:len(ticks)>3))
         GLib.source_remove(timer)
-        self.assertGreater(len(ticks),3)
         self.assertTrue(spin(lambda:self.client.state=='available'))
 
     def test_initial_signal_does_not_enable_before_exact_acknowledgement(self):
