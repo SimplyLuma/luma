@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
-from .fonts import SUBSTITUTES
+from . import fonts
 from .display import display_scale
 from .prefix import set_folders, set_values
 
@@ -37,6 +37,7 @@ def _write(path: Path, changes: list[tuple[str, dict[str, str]]]) -> None:
 def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
     """Everything about this start that isn't about the program: folders, look, scale."""
     set_folders(prefix, grants)
+    fonts.link_faces(prefix)
     dark, scale = _dark(), display_scale()
     light = f"dword:{0 if dark else 1:08x}"
     try:
@@ -53,7 +54,8 @@ def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
         ])
         _write(prefix / "system.reg", [
             (r"Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
-             {name: f'"{font}"' for name, font in SUBSTITUTES.items()}),
+             {name: f'"{font}"' for name, font in fonts.SUBSTITUTES.items()}),
+            (r"Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink", fonts.links()),
         ])
     except OSError:
         pass

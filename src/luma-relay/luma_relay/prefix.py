@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -129,10 +130,9 @@ def link_folders(prefix: Path, folders: dict[str, Path]) -> None:
                 continue
             path.unlink()
         elif path.is_dir():
-            try:
-                path.rmdir()
-            except OSError:
+            if any(names for _folder, _folders, names in os.walk(path)):
                 continue
+            shutil.rmtree(path)  # Wine makes some, with empty folders inside
         if target is not None:
             path.symlink_to(target)
         else:

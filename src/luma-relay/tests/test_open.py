@@ -400,6 +400,16 @@ class Fonts(Files):
         for length in range(len(font)):
             fonts.smoothed(font[:length])
 
+    def test_the_typeface_and_what_stands_behind_it(self):
+        font = b"\0\1\0\0" + struct.pack(">H", 1) + bytes(6) + struct.pack(">4sIII", b"name", 0, 28, 18)
+        names = "Tahoma".encode("utf-16-be") + b"Tahoma"
+        self.assertEqual(fonts.renamed(font + names + b"Tahoma", "Tahoma", fonts.BEHIND),
+                         font + fonts.BEHIND.encode("utf-16-be") + fonts.BEHIND.encode() + b"Tahoma")
+        self.assertEqual(len(fonts.BEHIND), len("Tahoma"))
+        value = bytes(int(part, 16) for part in fonts.links()[fonts.TYPEFACE].removeprefix("hex(7):").split(","))
+        self.assertEqual(value.decode("utf-16-le").split("\0")[:2],
+                         ["tahoma.ttf,LumaFb", "LiberationSans-Regular.ttf,Liberation Sans"])
+
     def test_a_program_sees_the_copies_and_nothing_else_changes(self):
         wine, liberation = self.folder / "wine", self.folder / "fonts"
         (liberation / "liberation-sans-fonts").mkdir(parents=True); wine.mkdir()

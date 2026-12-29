@@ -4,7 +4,7 @@ Name:           luma-relay
 Version:        0.1.0
 Release:        1.luma.14%{?dist}
 Summary:        Project Luma application compatibility integration
-License:        Apache-2.0
+License:        Apache-2.0 AND OFL-1.1
 URL:            https://projectluma.org/relay
 BuildArch:      noarch
 
@@ -17,6 +17,7 @@ BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  python3-gobject-base
 BuildRequires:  desktop-file-utils
 BuildRequires:  python3-devel
+BuildRequires:  python3-fonttools
 BuildRequires:  shared-mime-info
 BuildRequires:  systemd-rpm-macros
 Requires:       bubblewrap
@@ -43,10 +44,13 @@ and optional translation components retain their upstream identities.
 cp %{SOURCE1} LICENSE.md
 
 %build
+# Figtree as four files, which is how Windows programs know a typeface.
+python3 fonts/windows-faces.py "fonts/Figtree[wght].ttf" "fonts/Figtree-Italic[wght].ttf" faces
 
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_relay
 install -m 0644 luma_relay/*.py %{buildroot}%{python3_sitelib}/luma_relay/
+install -D -m 0644 -t %{buildroot}%{_datadir}/luma-relay/fonts faces/*.ttf
 install -D -m 0755 bin/luma-relay %{buildroot}%{_bindir}/luma-relay
 install -D -m 0755 bin/luma-relay-installer %{buildroot}%{_bindir}/luma-relay-installer
 install -D -m 0755 bin/luma-relay-settings %{buildroot}%{_bindir}/luma-relay-settings
@@ -90,6 +94,9 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 
 %files
 %license LICENSE.md
+%license fonts/OFL.txt
+%dir %{_datadir}/luma-relay
+%{_datadir}/luma-relay/fonts/
 %config(noreplace) %{_sysconfdir}/luma/relay.conf
 %{_bindir}/luma-relay
 %{_bindir}/luma-relay-installer

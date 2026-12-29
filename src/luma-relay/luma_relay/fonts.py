@@ -1,4 +1,9 @@
-"""Smooth text in Windows programs.
+"""The text of Windows programs: the desktop's typeface, and smooth.
+
+Programs ask for "Segoe UI", "Tahoma" or the "MS Shell Dlg" of their dialogs
+and get Figtree, in four files made for them (fonts/windows-faces.py). Letters
+Figtree doesn't have come from Wine's Tahoma, which goes by another name here
+so that Figtree can have its own.
 
 A font says in its "gasp" table at which sizes it wants to be smoothed. The
 fonts Windows programs ask for by name come from a time of coarse screens and
@@ -19,18 +24,22 @@ from .config import relay_root
 
 WINE_FONTS = Path("/usr/share/wine/fonts")
 LIBERATION = Path("/usr/share/fonts")
-TYPEFACE = "Tahoma"
-#: What programs ask for -> what they get; the widths are the originals', letter by letter.
+FACES = Path("/usr/share/luma-relay/fonts")
+TYPEFACE = "Figtree UI"
+#: Wine's Tahoma under a name of the same length: what is left of it is the letters Figtree lacks.
+BEHIND = "LumaFb"
+#: What programs ask for -> what they get. Figtree is as wide as Segoe UI; the
+#: Liberation fonts have the widths of the originals, so documents keep their lines.
 SUBSTITUTES = {
     **dict.fromkeys(("MS Shell Dlg", "MS Shell Dlg 2", "MS Sans Serif", "Microsoft Sans Serif", "Helv", "Segoe UI",
-                     "Segoe UI Variable", "MS UI Gothic"), TYPEFACE),
+                     "Segoe UI Variable", "Segoe UI Semibold", "Tahoma", "MS UI Gothic"), TYPEFACE),
     **dict.fromkeys(("Arial", "Helvetica"), "Liberation Sans"),
     **dict.fromkeys(("Times New Roman", "Times", "Tms Rmn"), "Liberation Serif"),
     **dict.fromkeys(("Courier New", "Courier"), "Liberation Mono"),
 }
 #: A font that is there goes before its substitute, so Wine's own drawings of these are left out.
 LEFT_OUT = re.compile(r"(arial|times|cour)\.ttf$|(sse[ref]|sserif|cou[er])[0-9a-z]*\.fon$")
-FORMAT = b"1"
+FORMAT = b"2"
 SMOOTH = 0x0003  # fit to the grid, and smooth
 LARGEST = 8 * 1024 * 1024
 
@@ -61,6 +70,46 @@ def smoothed(font: bytes) -> bytes | None:
     return bytes(result) if result != font else None
 
 
+def renamed(font: bytes, old: str, new: str) -> bytes:
+    """Another family name of the same length, changed in place."""
+    try:
+        offset, length = _tables(font)[b"name"]
+    except KeyError:
+        return font
+    names = font[offset:offset + length]
+    for encoding in ("utf-16-be", "latin-1"):
+        names = names.replace(old.encode(encoding), new.encode(encoding))
+    return font[:offset] + names + font[offset + length:]
+
+
+def link_faces(prefix: Path) -> None:
+    """The four faces are in the program's own font folder, as links."""
+    folder = prefix / "drive_c/windows/Fonts"
+    if not FACES.is_dir():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    for face in FACES.glob("*.ttf"):
+        if not (folder / face.name).is_symlink():
+            (folder / face.name).unlink(missing_ok=True)
+            (folder / face.name).symlink_to(face)
+
+
+#: Where to look for a letter or sign that a typeface doesn't have, in this order.
+LINKED = (
+    f"tahoma.ttf,{BEHIND}", "LiberationSans-Regular.ttf,Liberation Sans", "DroidSansFallbackFull.ttf,Droid Sans Fallback",
+    "DroidSansHebrew-Regular.ttf,Droid Sans Hebrew", "DroidKufi-Regular.ttf,Droid Arabic Kufi",
+    "DroidSansThai.ttf,Droid Sans Thai", "DroidSansDevanagari-Regular.ttf,Droid Sans Devanagari",
+    "Symbola.ttf,Symbola",
+)
+
+
+def links() -> dict[str, str]:
+    """The registry's lists for the typefaces programs get."""
+    data = "".join(f"{font}\0" for font in LINKED) + "\0"
+    value = "hex(7):" + ",".join(f"{byte:02x}" for byte in data.encode("utf-16-le"))
+    return dict.fromkeys((TYPEFACE, "Liberation Sans", "Liberation Serif", "Liberation Mono"), value)
+
+
 def _wanted() -> list[Path]:
     found = [WINE_FONTS / name for name in ("tahoma.ttf", "tahomabd.ttf")]
     for family in ("sans", "serif", "mono"):
@@ -89,7 +138,12 @@ def _copies() -> tuple[Path, list[Path]]:
         making = Path(tempfile.mkdtemp(prefix=".making-", dir=root))
         try:
             for path in fonts:
-                content = smoothed(path.read_bytes())
+                original = path.read_bytes()
+                content = smoothed(original) or original
+                if path.parent == WINE_FONTS and FACES.is_dir():
+                    content = renamed(content, "Tahoma", BEHIND)
+                if content == original:
+                    content = None
                 if content is not None:
                     (making / path.name).write_bytes(content)
             try:
