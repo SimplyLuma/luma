@@ -1,0 +1,648 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 28 Dec 2026 12:00:00 -0600
+Subject: [PATCH] monitor-config-manager: Restore the layout saved for the same
+ displays
+
+The displays of a configuration are part of its key with their
+connectors. When the same displays are on other connectors, the layout
+that was saved last for them isn't found: an older one saved for these
+connectors is applied, or a new one is made. Only the primary display
+was restored.
+
+Look for the configuration saved last for the same displays, comparing
+vendor, product and serial, and apply it with the displays on the
+connectors they are on now. The stored configurations stay as they are,
+so what was saved for other displays doesn't change.
+
+The resolution is kept, as the layout depends on it. For the refresh
+rate, prefer what was saved for this connector, then the last one if it
+needs no more than the preferred mode, then the preferred mode: another
+cable or dock may not carry more, and the display would stay black.
+When the resolution isn't there, or the configuration doesn't apply for
+another reason, only the primary display is restored, as before.
+
+Two displays of one model without serial numbers can't be told apart
+once one of them is on another connector: the connectors decide, as
+before. The same goes for displays without an EDID.
+
+/backends/monitor/display-settings/layout-other-connector fails without
+this.
+---
+ src/backends/meta-monitor-config-manager.c  | 349 ++++++++++++++++++++++++----
+ src/backends/meta-monitor-manager-private.h |   4 +
+ src/backends/meta-monitor-manager.c         |   2 +-
+ src/tests/monitor-display-settings-tests.c  | 128 ++++++++++
+ 4 files changed, 438 insertions(+), 45 deletions(-)
+
+diff --git a/src/backends/meta-monitor-config-manager.c b/src/backends/meta-monitor-config-manager.c
+index 249ede7..fb26390 100644
+--- a/src/backends/meta-monitor-config-manager.c
++++ b/src/backends/meta-monitor-config-manager.c
+@@ -43,7 +43,7 @@ struct _MetaMonitorConfigManager
+   MetaMonitorsConfig *current_config;
+   GQueue config_history;
+ 
+-  /* A stored configuration with the primary display restored. */
++  /* A stored configuration made to fit the connectors in use. */
+   MetaMonitorsConfig *restored_config;
+ };
+ 
+@@ -507,6 +507,18 @@ meta_create_monitors_config_key_for_current_state (MetaMonitorManager *monitor_m
+ 
+ static MetaMonitor * find_stored_primary_monitor (MetaMonitorConfigManager *config_manager);
+ 
++static MetaMonitorsConfig * find_last_config_for_displays (MetaMonitorConfigManager  *config_manager,
++                                                           MetaMonitorsConfigKey     *config_key,
++                                                           GHashTable               **out_specs);
++
++static gboolean are_connectors_ambiguous (MetaMonitorsConfigKey *config_key,
++                                          GHashTable            *specs);
++
++static MetaMonitorsConfig * create_config_for_connectors (MetaMonitorConfigManager *config_manager,
++                                                          MetaMonitorsConfig       *config,
++                                                          MetaMonitorsConfig       *connectors_config,
++                                                          GHashTable               *specs);
++
+ static MetaMonitorsConfig *
+ create_config_with_primary (MetaMonitorsConfig *config,
+                             MetaMonitor        *primary_monitor)
+@@ -551,7 +563,9 @@ meta_monitor_config_manager_get_stored (MetaMonitorConfigManager *config_manager
+   MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
+   MetaMonitorsConfigKey *config_key;
+   MetaMonitorsConfig *config;
++  MetaMonitorsConfig *last_config;
+   MetaMonitor *primary_monitor;
++  g_autoptr (GHashTable) specs = NULL;
+   g_autoptr (MetaMonitorsConfig) restored_config = NULL;
+ 
+   config_key =
+@@ -561,12 +575,26 @@ meta_monitor_config_manager_get_stored (MetaMonitorConfigManager *config_manager
+ 
+   config = meta_monitor_config_store_lookup (config_manager->config_store,
+                                              config_key);
++
++  /* The same displays may have been saved together later on other connectors,
++   * or only there: the last choice counts, wherever they are plugged in. */
++  last_config = find_last_config_for_displays (config_manager, config_key,
++                                               &specs);
++  if (last_config && last_config != config &&
++      !are_connectors_ambiguous (config_key, specs))
++    restored_config = create_config_for_connectors (config_manager,
++                                                    last_config, config, specs);
+   meta_monitors_config_key_free (config_key);
++  if (restored_config)
++    {
++      g_set_object (&config_manager->restored_config, restored_config);
++      return config_manager->restored_config;
++    }
++
+   if (!config)
+     return NULL;
+ 
+-  /* The same displays may have been saved together later on other
+-   * connectors, with another primary display: the last choice counts. */
++  /* That one doesn't work here. The primary display still counts. */
+   primary_monitor = find_stored_primary_monitor (config_manager);
+   if (primary_monitor)
+     restored_config = create_config_with_primary (config, primary_monitor);
+@@ -890,52 +918,293 @@ is_same_display (const MetaMonitorSpec *monitor_spec,
+           g_str_equal (monitor_spec->serial, other_monitor_spec->serial));
+ }
+ 
+-/* Whether two configurations are for the same displays, on whichever
+- * connectors. */
+-static gboolean
+-is_for_same_displays (MetaMonitorsConfigKey *config_key,
+-                      MetaMonitorsConfigKey *other_config_key)
++/* Finds out which display of a stored configuration is which connected one,
++ * on whichever connectors. Returns a table from the stored to the connected
++ * specs, or NULL if they aren't the same displays. */
++static GHashTable *
++match_displays (MetaMonitorsConfigKey *stored_config_key,
++                MetaMonitorsConfigKey *config_key)
+ {
++  g_autoptr (GHashTable) specs = NULL;
+   g_autoptr (GList) monitor_specs = NULL;
+-  g_autoptr (GList) other_monitor_specs = NULL;
++  g_autoptr (GList) stored_monitor_specs = NULL;
+   GList *l;
+ 
+-  if (config_key->layout_mode != other_config_key->layout_mode ||
+-      g_list_length (config_key->monitor_specs) !=
+-      g_list_length (other_config_key->monitor_specs))
+-    return FALSE;
++  if (stored_config_key->layout_mode != config_key->layout_mode ||
++      g_list_length (stored_config_key->monitor_specs) !=
++      g_list_length (config_key->monitor_specs))
++    return NULL;
++
++  specs = g_hash_table_new (NULL, NULL);
+ 
+   /* A display on the same connector first, so that displays that can't be
+    * told apart are matched where they are. */
+-  other_monitor_specs = g_list_copy (other_config_key->monitor_specs);
++  stored_monitor_specs = g_list_copy (stored_config_key->monitor_specs);
+   for (l = config_key->monitor_specs; l; l = l->next)
+     {
+       GList *found;
+ 
+-      found = g_list_find_custom (other_monitor_specs, l->data,
++      found = g_list_find_custom (stored_monitor_specs, l->data,
+                                   (GCompareFunc) meta_monitor_spec_compare);
+       if (found)
+-        other_monitor_specs = g_list_delete_link (other_monitor_specs, found);
++        {
++          g_hash_table_insert (specs, found->data, l->data);
++          stored_monitor_specs = g_list_delete_link (stored_monitor_specs, found);
++        }
+       else
+-        monitor_specs = g_list_prepend (monitor_specs, l->data);
++        {
++          monitor_specs = g_list_prepend (monitor_specs, l->data);
++        }
+     }
+ 
+   for (l = monitor_specs; l; l = l->next)
+     {
+-      GList *l_other;
++      GList *l_stored;
+ 
+-      for (l_other = other_monitor_specs; l_other; l_other = l_other->next)
++      for (l_stored = stored_monitor_specs; l_stored; l_stored = l_stored->next)
+         {
+-          if (is_same_display (l->data, l_other->data))
++          if (is_same_display (l->data, l_stored->data))
+             break;
+         }
+-      if (!l_other)
+-        return FALSE;
++      if (!l_stored)
++        return NULL;
+ 
+-      other_monitor_specs = g_list_delete_link (other_monitor_specs, l_other);
++      g_hash_table_insert (specs, l_stored->data, l->data);
++      stored_monitor_specs = g_list_delete_link (stored_monitor_specs, l_stored);
+     }
+ 
+-  return TRUE;
++  return g_steal_pointer (&specs);
++}
++
++/* The configuration saved last for the displays of the key. */
++static MetaMonitorsConfig *
++find_last_config_for_displays (MetaMonitorConfigManager  *config_manager,
++                               MetaMonitorsConfigKey     *config_key,
++                               GHashTable               **out_specs)
++{
++  GList *l;
++
++  l = meta_monitor_config_store_get_recent_configs (config_manager->config_store);
++  for (; l; l = l->next)
++    {
++      MetaMonitorsConfig *config = l->data;
++      g_autoptr (GHashTable) specs = NULL;
++
++      specs = match_displays (config->key, config_key);
++      if (specs)
++        {
++          if (out_specs)
++            *out_specs = g_steal_pointer (&specs);
++          return config;
++        }
++    }
++
++  return NULL;
++}
++
++/* Whether a display is on another connector that has a connected twin: two
++ * displays of one model without serial numbers. Then nothing tells which of
++ * them is which, and the connectors decide. */
++static gboolean
++are_connectors_ambiguous (MetaMonitorsConfigKey *config_key,
++                          GHashTable            *specs)
++{
++  GHashTableIter iter;
++  MetaMonitorSpec *stored_spec, *spec;
++
++  g_hash_table_iter_init (&iter, specs);
++  while (g_hash_table_iter_next (&iter,
++                                 (gpointer *) &stored_spec, (gpointer *) &spec))
++    {
++      GList *l;
++
++      if (meta_monitor_spec_equals (stored_spec, spec))
++        continue;
++
++      for (l = config_key->monitor_specs; l; l = l->next)
++        {
++          if (l->data != spec && is_same_display (l->data, spec))
++            return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
++static MetaMonitorSpec *
++get_connected_spec (GHashTable      *specs,
++                    MetaMonitorSpec *monitor_spec)
++{
++  GHashTableIter iter;
++  MetaMonitorSpec *stored_spec, *spec;
++
++  g_hash_table_iter_init (&iter, specs);
++  while (g_hash_table_iter_next (&iter,
++                                 (gpointer *) &stored_spec, (gpointer *) &spec))
++    {
++      if (meta_monitor_spec_equals (stored_spec, monitor_spec))
++        return spec;
++    }
++
++  return NULL;
++}
++
++static gboolean
++is_same_resolution (MetaMonitorModeSpec *mode_spec,
++                    MetaMonitorModeSpec *other_mode_spec)
++{
++  return (mode_spec->width == other_mode_spec->width &&
++          mode_spec->height == other_mode_spec->height);
++}
++
++static double
++get_pixel_rate (MetaMonitorModeSpec *mode_spec)
++{
++  return (double) mode_spec->width * mode_spec->height * mode_spec->refresh_rate;
++}
++
++/* The mode for a display on another connector than the one it was configured
++ * on, in the same resolution, as the layout depends on it. The other cable or
++ * dock may not carry what the last one did, and the display would stay black:
++ * take a mode that was saved for this connector, the last one if it needs no
++ * more than the preferred one, or the preferred one. */
++static MetaMonitorModeSpec *
++get_mode_spec_for_connector (MetaMonitor         *monitor,
++                             MetaMonitorModeSpec *mode_spec,
++                             MetaMonitorsConfig  *connectors_config)
++{
++  MetaMonitorMode *preferred_mode = meta_monitor_get_preferred_mode (monitor);
++  MetaMonitorModeSpec *preferred_mode_spec;
++
++  if (connectors_config)
++    {
++      MetaMonitorConfig *monitor_config =
++        find_monitor_config (connectors_config, monitor);
++
++      if (monitor_config &&
++          is_same_resolution (monitor_config->mode_spec, mode_spec) &&
++          meta_monitor_get_mode_from_spec (monitor, monitor_config->mode_spec))
++        return monitor_config->mode_spec;
++    }
++
++  preferred_mode_spec = meta_monitor_mode_get_spec (preferred_mode);
++  if (meta_monitor_get_mode_from_spec (monitor, mode_spec) &&
++      get_pixel_rate (mode_spec) <= get_pixel_rate (preferred_mode_spec))
++    return mode_spec;
++
++  if (is_same_resolution (preferred_mode_spec, mode_spec))
++    return preferred_mode_spec;
++
++  return NULL;
++}
++
++static GList *
++clone_connected_specs (GHashTable *specs,
++                       GList      *monitor_specs)
++{
++  GList *new_monitor_specs = NULL;
++  GList *l;
++
++  for (l = monitor_specs; l; l = l->next)
++    {
++      MetaMonitorSpec *monitor_spec = get_connected_spec (specs, l->data);
++
++      if (monitor_spec)
++        {
++          new_monitor_specs = g_list_append (new_monitor_specs,
++                                             meta_monitor_spec_clone (monitor_spec));
++        }
++    }
++
++  return new_monitor_specs;
++}
++
++/* A stored configuration with its displays on the connectors they are on now,
++ * or NULL if it doesn't work there. The stored one stays as it is.
++ * connectors_config is the one saved for these connectors, if there is one. */
++static MetaMonitorsConfig *
++create_config_for_connectors (MetaMonitorConfigManager *config_manager,
++                              MetaMonitorsConfig       *config,
++                              MetaMonitorsConfig       *connectors_config,
++                              GHashTable               *specs)
++{
++  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
++  g_autoptr (MetaMonitorsConfig) new_config = NULL;
++  g_autoptr (GError) error = NULL;
++  GList *logical_monitor_configs;
++  gboolean is_complete = TRUE;
++  GList *l, *l_monitor;
++
++  logical_monitor_configs =
++    meta_clone_logical_monitor_config_list (config->logical_monitor_configs);
++  for (l = logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++
++      for (l_monitor = logical_monitor_config->monitor_configs;
++           l_monitor;
++           l_monitor = l_monitor->next)
++        {
++          MetaMonitorConfig *monitor_config = l_monitor->data;
++          MetaMonitorSpec *monitor_spec;
++          MetaMonitorModeSpec *mode_spec;
++          MetaMonitor *monitor;
++
++          monitor_spec = get_connected_spec (specs,
++                                             monitor_config->monitor_spec);
++          monitor = monitor_spec
++            ? meta_monitor_manager_get_monitor_from_spec (monitor_manager,
++                                                          monitor_spec)
++            : NULL;
++          if (!monitor)
++            {
++              is_complete = FALSE;
++              continue;
++            }
++
++          if (meta_monitor_spec_equals (monitor_spec,
++                                        monitor_config->monitor_spec))
++            continue;
++
++          mode_spec = get_mode_spec_for_connector (monitor,
++                                                   monitor_config->mode_spec,
++                                                   connectors_config);
++          if (!mode_spec)
++            {
++              is_complete = FALSE;
++              continue;
++            }
++
++          mode_spec = g_memdup2 (mode_spec, sizeof (MetaMonitorModeSpec));
++          g_free (monitor_config->mode_spec);
++          monitor_config->mode_spec = mode_spec;
++          meta_monitor_spec_free (monitor_config->monitor_spec);
++          monitor_config->monitor_spec = meta_monitor_spec_clone (monitor_spec);
++        }
++    }
++
++  new_config =
++    meta_monitors_config_new_full (logical_monitor_configs,
++                                   clone_connected_specs (specs,
++                                                          config->disabled_monitor_specs),
++                                   clone_connected_specs (specs,
++                                                          config->for_lease_monitor_specs),
++                                   config->layout_mode,
++                                   config->flags);
++  if (!is_complete)
++    return NULL;
++
++  if (!meta_monitor_manager_is_config_applicable (monitor_manager, new_config,
++                                                  &error) ||
++      !meta_verify_monitors_config (new_config, monitor_manager, &error))
++    {
++      meta_topic (META_DEBUG_BACKEND,
++                  "The configuration saved for these displays doesn't work on "
++                  "their connectors: %s", error->message);
++      return NULL;
++    }
++
++  return g_steal_pointer (&new_config);
+ }
+ 
+ /* The display that was the primary one when the connected displays were last
+@@ -946,6 +1215,7 @@ find_stored_primary_monitor (MetaMonitorConfigManager *config_manager)
+ {
+   MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
+   MetaMonitorsConfigKey *config_key;
++  MetaMonitorsConfig *config;
+   MetaMonitorSpec *primary_spec = NULL;
+   MetaMonitor *primary_monitor = NULL;
+   GList *l;
+@@ -955,29 +1225,20 @@ find_stored_primary_monitor (MetaMonitorConfigManager *config_manager)
+   if (!config_key)
+     return NULL;
+ 
+-  l = meta_monitor_config_store_get_recent_configs (config_manager->config_store);
+-  for (; l; l = l->next)
+-    {
+-      MetaMonitorsConfig *config = l->data;
+-      GList *l_logical;
+-
+-      if (!is_for_same_displays (config->key, config_key))
+-        continue;
++  config = find_last_config_for_displays (config_manager, config_key, NULL);
++  meta_monitors_config_key_free (config_key);
++  if (!config)
++    return NULL;
+ 
+-      for (l_logical = config->logical_monitor_configs;
+-           l_logical;
+-           l_logical = l_logical->next)
+-        {
+-          MetaLogicalMonitorConfig *logical_monitor_config = l_logical->data;
+-          MetaMonitorConfig *monitor_config =
+-            logical_monitor_config->monitor_configs->data;
++  for (l = config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
+ 
+-          if (logical_monitor_config->is_primary)
+-            primary_spec = monitor_config->monitor_spec;
+-        }
+-      break;
++      if (logical_monitor_config->is_primary)
++        primary_spec = monitor_config->monitor_spec;
+     }
+-  meta_monitors_config_key_free (config_key);
+ 
+   if (!primary_spec)
+     return NULL;
+diff --git a/src/backends/meta-monitor-manager-private.h b/src/backends/meta-monitor-manager-private.h
+index f791578..3d5f9dd 100644
+--- a/src/backends/meta-monitor-manager-private.h
++++ b/src/backends/meta-monitor-manager-private.h
+@@ -324,6 +324,10 @@ void               meta_monitor_manager_tiled_monitor_removed (MetaMonitorManage
+ META_EXPORT_TEST
+ MetaMonitorsConfig * meta_monitor_manager_ensure_configured (MetaMonitorManager *manager);
+ 
++gboolean           meta_monitor_manager_is_config_applicable (MetaMonitorManager  *manager,
++                                                              MetaMonitorsConfig  *config,
++                                                              GError             **error);
++
+ META_EXPORT_TEST
+ void               meta_monitor_manager_update_logical_state (MetaMonitorManager *manager,
+                                                               MetaMonitorsConfig *config,
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index 0bcdeac..ba86dec 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -2485,7 +2485,7 @@ meta_monitor_manager_is_scale_supported_for_config (MetaMonitorManager *manager,
+   return FALSE;
+ }
+ 
+-static gboolean
++gboolean
+ meta_monitor_manager_is_config_applicable (MetaMonitorManager *manager,
+                                            MetaMonitorsConfig *config,
+                                            GError            **error)
+diff --git a/src/tests/monitor-display-settings-tests.c b/src/tests/monitor-display-settings-tests.c
+index 7709f7f..992f1e6 100644
+--- a/src/tests/monitor-display-settings-tests.c
++++ b/src/tests/monitor-display-settings-tests.c
+@@ -568,6 +568,132 @@ meta_test_primary (void)
+   set_lid_closed (FALSE);
+ }
+ 
++#define MODE_DESK_XML(connector, x, rate, primary) \
++  "<logicalmonitor><x>" x "</x><y>0</y><scale>1</scale>" primary \
++  "<monitor><monitorspec><connector>" connector "</connector>" \
++  "<vendor>MetaProduct&apos;s Inc.</vendor><product>MetaMonitor</product>" \
++  "<serial>desk</serial></monitorspec><mode><width>3840</width>" \
++  "<height>2160</height><rate>" rate "</rate></mode></monitor></logicalmonitor>"
++#define TWIN_XML(connector, x, primary) \
++  "<logicalmonitor><x>" x "</x><y>0</y><scale>1</scale>" primary \
++  "<monitor><monitorspec><connector>" connector "</connector>" \
++  "<vendor>MetaProduct&apos;s Inc.</vendor><product>MetaMonitor</product>" \
++  "<serial>" NO_SERIAL "</serial></monitorspec><mode><width>1920</width>" \
++  "<height>1080</height><rate>60</rate></mode></monitor></logicalmonitor>"
++#define LAPTOP_OFF_XML \
++  "<disabled><monitorspec><connector>eDP-1</connector>" \
++  "<vendor>MetaProduct&apos;s Inc.</vendor><product>MetaMonitor</product>" \
++  "<serial>laptop</serial></monitorspec></disabled>"
++
++static void
++meta_test_layout_other_connector (void)
++{
++  TestDisplay other_port_desk = desk;
++  TestDisplay docked_desk = desk;
++  TestDisplay small_docked_desk = desk;
++  TestDisplay twin = projector;
++  TestDisplay other_twin = projector;
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++
++  other_port_desk.connector = "DP-2";
++  other_port_desk.connector_number = 2;
++  docked_desk.connector = "DP-7";
++  docked_desk.connector_number = 7;
++
++  /* First kept on DP-2 with the display on the right, later on DP-1 with the
++   * display on the left. */
++  load_configs (CONFIGURATION (LAPTOP_XML ("0", "1.5", PRIMARY)
++                               DESK_XML ("DP-2", "1920", ""))
++                CONFIGURATION (LAPTOP_XML ("0", "1.5", PRIMARY)
++                               PROJECTOR_XML ("1920", ""))
++                CONFIGURATION (MODE_DESK_XML ("DP-1", "0", "144", PRIMARY)
++                               LAPTOP_XML ("3840", "1.5", "")),
++                NULL);
++
++  connect_displays (&laptop, &other_port_desk, NULL);
++  assert_primary (&other_port_desk);
++  assert_display (&other_port_desk, 0, 0, 3840, 2160, 1.0);
++  assert_display (&laptop, 3840, 0, 1920, 1200, 1.5);
++  /* What was kept for this connector is known to work on it. */
++  assert_refresh_rate (&other_port_desk, 60.0);
++
++  /* On the connector it was kept on, everything is as it was. */
++  connect_displays (&laptop, NULL);
++  connect_displays (&laptop, &desk, NULL);
++  assert_primary (&desk);
++  assert_display (&laptop, 3840, 0, 1920, 1200, 1.5);
++  assert_refresh_rate (&desk, 144.0);
++
++  /* On a connector never used, with no more than the preferred mode needs. */
++  connect_displays (&laptop, NULL);
++  connect_displays (&laptop, &docked_desk, NULL);
++  assert_primary (&docked_desk);
++  assert_display (&docked_desk, 0, 0, 3840, 2160, 1.0);
++  assert_display (&laptop, 3840, 0, 1920, 1200, 1.5);
++  assert_refresh_rate (&docked_desk, 60.0);
++
++  /* The other set is as it was kept. */
++  connect_displays (&laptop, &projector, NULL);
++  assert_primary (&laptop);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_display (&projector, 1920, 0, 1920, 1080, 1.0);
++
++  /* A change kept through the dock counts on every connector. */
++  connect_displays (&laptop, &docked_desk, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &laptop), 0, 0, 1.5,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 60.0f);
++  set_up_display (find_logical_monitor_config (config, &docked_desk), 1920, 0,
++                  1.0, MTK_MONITOR_TRANSFORM_NORMAL, 60.0f);
++  keep_config (config);
++  connect_displays (&laptop, &desk, NULL);
++  assert_primary (&desk);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_display (&desk, 1920, 0, 3840, 2160, 1.0);
++  assert_refresh_rate (&desk, 144.0);
++
++  /* Where the resolution isn't there, the display is still the primary one. */
++  small_docked_desk = docked_desk;
++  small_docked_desk.connector = "DP-8";
++  small_docked_desk.connector_number = 8;
++  small_docked_desk.modes[0] = MODE_1920X1080_60;
++  small_docked_desk.n_modes = 1;
++  connect_displays (&laptop, &small_docked_desk, NULL);
++  assert_primary (&small_docked_desk);
++  g_assert_nonnull (meta_monitor_get_logical_monitor (get_display_monitor (&laptop)));
++
++  /* The laptop display was turned off. */
++  load_configs (CONFIGURATION (DESK_XML ("DP-1", "0", PRIMARY) LAPTOP_OFF_XML),
++                NULL);
++  connect_displays (&laptop, &docked_desk, NULL);
++  assert_primary (&docked_desk);
++  g_assert_null (meta_monitor_get_logical_monitor (get_display_monitor (&laptop)));
++  connect_displays (&laptop, NULL);
++  assert_primary (&laptop);
++
++  /* Two displays that can't be told apart: the connectors decide. */
++  twin.serial = NO_SERIAL;
++  other_twin.serial = NO_SERIAL;
++  other_twin.connector = "HDMI-2";
++  other_twin.connector_number = 2;
++  load_configs (CONFIGURATION (TWIN_XML ("HDMI-1", "0", PRIMARY)
++                               TWIN_XML ("HDMI-2", "1920", ""))
++                CONFIGURATION (TWIN_XML ("DP-7", "1920", "")
++                               TWIN_XML ("DP-8", "0", PRIMARY)),
++                NULL);
++  connect_displays (&twin, &other_twin, NULL);
++  assert_display (&twin, 0, 0, 1920, 1080, 1.0);
++  assert_display (&other_twin, 1920, 0, 1920, 1080, 1.0);
++
++  /* One of them alone can only be that model. */
++  load_configs (CONFIGURATION (TWIN_XML ("HDMI-1", "0", PRIMARY)
++                               LAPTOP_XML ("1920", "1.5", "")),
++                NULL);
++  connect_displays (&laptop, &other_twin, NULL);
++  assert_primary (&other_twin);
++  assert_display (&laptop, 1920, 0, 1920, 1200, 1.5);
++}
++
+ static void
+ meta_test_saved_order (void)
+ {
+@@ -885,6 +1011,8 @@ init_display_settings_tests (void)
+                          meta_test_keep_preview);
+   meta_add_monitor_test ("/backends/monitor/display-settings/primary",
+                          meta_test_primary);
++  meta_add_monitor_test ("/backends/monitor/display-settings/layout-other-connector",
++                         meta_test_layout_other_connector);
+ }
+ 
+ int
+-- 
+2.52.0

@@ -74,6 +74,8 @@ class BrowserServices:
             time.sleep(.05)
         if len(self.sessions) != len(wanted):
             raise RuntimeError('Existing Viola service surfaces are unavailable')
+        self.wait_ready('sidebar', 'chrome://viola/', deadline)
+        self.wait_ready('overlay', 'chrome://viola/overlay.html', deadline)
         session = self.sessions['sidebar']
         self.engine.call('Runtime.enable', session=session)
         self.engine.call('Runtime.addBinding', {'name': 'violaNativeStateProbe'}, session)
@@ -104,6 +106,27 @@ class BrowserServices:
             self.enable_native_media()
         self.enable_native_find()
         self.wait_state(lambda state: bool(state), timeout)
+
+    def wait_ready(self, surface, url, deadline):
+        """Wait until the surface's own document has run its host bridge.
+
+        Its target is listed with its final URL before that. On a busy or slow
+        computer the subscription below then met a page without `vela`, and
+        that one failed command closed the browser with every window in it.
+        """
+        question = "location.href === " + json.dumps(url) + " && typeof vela === 'object' && typeof vela.on === 'function'"
+        while True:
+            try:
+                if self.evaluate(surface, question):
+                    return
+            except RuntimeError as error:
+                # The first document gives way to the surface's own.
+                if not any(text in str(error) for text in ('context was destroyed', 'Cannot find context',
+                                                           'navigated or closed')):
+                    raise
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Existing Viola service surfaces are unavailable')
+            time.sleep(.025)
 
     def enable_native_find(self):
         """Subscribe the overlay surface's find:result; False when this engine's bridge lacks find.
@@ -167,12 +190,20 @@ class BrowserServices:
             return true;
         })()""")
 
+    def housekeeping(self, expression):
+        """Nobody asked for this: when it fails, nobody is told."""
+        try:
+            return self.evaluate('sidebar', expression)
+        except RuntimeError as error:
+            error.quiet = True
+            raise
+
     def media_answer(self, generation, answer):
-        return self.evaluate('sidebar', 'window.__violaNativeMediaReply?.(' + json.dumps(generation)
+        return self.housekeeping('window.__violaNativeMediaReply?.(' + json.dumps(generation)
                              + ',' + json.dumps(answer) + '); true')
 
     def media_health(self, health):
-        return self.evaluate('sidebar', 'window.__violaNativeMediaHealth=' + json.dumps(health) + '; true')
+        return self.housekeeping('window.__violaNativeMediaHealth=' + json.dumps(health) + '; true')
 
     def _event(self, event):
         if (event.get('method') == 'Runtime.bindingCalled'
@@ -309,7 +340,7 @@ class BrowserServices:
             'expression': expression, 'returnByValue': True}, self.sessions['sidebar'])
 
     def dismiss_menu(self, nonce):
-        return self.evaluate('sidebar', 'chrome.send("violaNativeMenuProbeDismiss", '
+        return self.housekeeping('chrome.send("violaNativeMenuProbeDismiss", '
                              + json.dumps([nonce]) + '); true')
 
     def favicon(self, page_url, revision=None):

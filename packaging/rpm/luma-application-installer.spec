@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.127%{?dist}
+Release:        1.luma.130%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -173,9 +173,11 @@ ln -s ../luma-retired-apps.service %{buildroot}%{_userunitdir}/default.target.wa
 # autostart and user services from every Flatpak, at sign-in and whenever the
 # overrides change (luma_installer.flatpak_guard).
 install -D -m 0755 bin/luma-flatpak-guard %{buildroot}%{_libexecdir}/luma-flatpak-guard
+install -D -m 0755 bin/luma-flatpak-guard-signin %{buildroot}%{_libexecdir}/luma-flatpak-guard-signin
+install -D -m 0644 data/luma-flatpak-guard-signin.service %{buildroot}%{_userunitdir}/luma-flatpak-guard-signin.service
 install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/luma-flatpak-guard.service
 install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
-ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+ln -s ../luma-flatpak-guard-signin.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard-signin.service
 ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
 install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
 install -d %{buildroot}%{_userunitdir}/timers.target.wants
@@ -283,6 +285,7 @@ install -D -m 0644 data/luma-system-app-related.service %{buildroot}%{_unitdir}/
 install -D -m 0644 data/49-luma-system-app-related.rules \
   %{buildroot}%{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 install -D -m 0644 data/org.projectluma.AppData1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+install -D -m 0644 data/org.projectluma.ApplicationUpdates1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 install -D -m 0644 data/org.projectluma.DepotHost1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 install -D -m 0644 data/app-org.projectluma.Depot@host.service %{buildroot}%{_userunitdir}/app-org.projectluma.Depot@host.service
 install -D -m 0644 data/org.projectluma.ApplicationDirectory1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
@@ -328,10 +331,12 @@ grep -qx 'X-GNOME-UsesNotifications=true' \
 python3 -m py_compile %{buildroot}%{python3_sitelib}/luma_installer/*.py
 PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies python3 tests/smoke.py
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 30s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/valet_android_preview.py
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v tests/test_valet_signature_view.py
 # The discovery above has no display and skips what needs one.
-GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth test_valet_install_queue
 # Real widgets must retain scrolling while installation progress arrives.
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies LUMA_DEPOT_STYLE_PATH=%{buildroot}%{_datadir}/luma-depot/depot.css GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/native_depot_preview.py
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_seal_proof
 grep -qx 'NoDisplay=true' %{buildroot}%{_datadir}/applications/org.projectluma.SoftwareUpdate.desktop
 
 %post
@@ -414,9 +419,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_libexecdir}/luma-app-permissions
 %{_libexecdir}/luma-refusal-watch
 %{_libexecdir}/luma-flatpak-guard
+%{_libexecdir}/luma-flatpak-guard-signin
+%{_userunitdir}/luma-flatpak-guard-signin.service
 %{_userunitdir}/luma-flatpak-guard.service
 %{_userunitdir}/luma-flatpak-guard.path
-%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+%{_userunitdir}/default.target.wants/luma-flatpak-guard-signin.service
 %{_userunitdir}/default.target.wants/luma-flatpak-guard.path
 %{_userunitdir}/luma-flatpak-guard.timer
 %{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
@@ -447,6 +454,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 %{_tmpfilesdir}/luma-app-baseline.conf
 %{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 %{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 %{_userunitdir}/app-org.projectluma.Depot@host.service
 %{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service

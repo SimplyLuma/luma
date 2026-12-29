@@ -1,0 +1,1356 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Update and Uninstall for an application in Applications
+
+An application with an update waiting carries a disc with an arrow at its
+icon's foot; while the update runs, a ring stands around the icon and
+"Updating…" in place of the name. The menu has Update after Open, only while
+there is one, and Uninstall alone at the end. The accessible name says both.
+
+org.projectluma.ApplicationUpdates1 is the only source. It is asked once the
+folder is on screen, and again when it says that something changed. Without it
+(an older Luma) nothing is marked and Uninstall is as before.
+
+A reload of Applications, which every update causes, keeps the files that are
+still there, and with them the selection and the place in the folder.
+
+diff --git a/src/meson.build b/src/meson.build
+index 22678b4..19da9e9 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -41,6 +41,10 @@ libnautilus_sources = [
+   'nautilus-app-chooser-widget.h',
+   'nautilus-applications-directory.c',
+   'nautilus-applications-directory.h',
++  'nautilus-application-updates.c',
++  'nautilus-application-updates.h',
++  'nautilus-update-mark.c',
++  'nautilus-update-mark.h',
+   'nautilus-application.c',
+   'nautilus-application.h',
+   'nautilus-batch-rename-dialog.c',
+diff --git a/src/nautilus-application-updates.c b/src/nautilus-application-updates.c
+new file mode 100644
+index 0000000..6881af9
+--- /dev/null
++++ b/src/nautilus-application-updates.c
+@@ -0,0 +1,395 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-application-updates.h"
++
++#include <glib/gi18n.h>
++
++#include "nautilus-ui-utilities.h"
++
++#define SERVICE "org.projectluma.ApplicationUpdates1"
++#define OBJECT "/org/projectluma/ApplicationUpdates1"
++
++typedef struct
++{
++    NautilusApplicationUpdate update;
++    gboolean failed;
++    gboolean removable;
++    double progress;
++    char *message;
++} Row;
++
++typedef struct
++{
++    NautilusApplicationUpdatesChanged changed;
++    gpointer data;
++} Watcher;
++
++/* An update asked for here, until it has ended: only then is a failure told. */
++typedef struct
++{
++    char *name;
++    GWeakRef window;
++} Wanted;
++
++static GDBusConnection *bus;
++static GHashTable *rows;
++static GHashTable *wanted;
++static GList *watchers;
++static gboolean answered;
++static gboolean asking;
++static gboolean ask_again;
++
++static void
++row_free (gpointer data)
++{
++    Row *row = data;
++
++    g_free (row->message);
++    g_free (row);
++}
++
++static void
++wanted_free (gpointer data)
++{
++    Wanted *want = data;
++
++    g_weak_ref_clear (&want->window);
++    g_free (want->name);
++    g_free (want);
++}
++
++static void
++tell_failure (Wanted     *want,
++              const char *why)
++{
++    g_autoptr (GtkWidget) window = g_weak_ref_get (&want->window);
++    /* Translators: %s is an application. */
++    g_autofree char *heading = g_strdup_printf (_("%s Wasn’t Updated"), want->name);
++
++    if (window != NULL)
++    {
++        nautilus_show_ok_dialog (heading, why, window);
++    }
++}
++
++static Row *
++parse_row (GVariant *values)
++{
++    Row *row = g_new0 (Row, 1);
++    const char *state = "";
++
++    g_variant_lookup (values, "state", "&s", &state);
++    g_variant_lookup (values, "progress", "d", &row->progress);
++    g_variant_lookup (values, "message", "s", &row->message);
++    g_variant_lookup (values, "removable", "b", &row->removable);
++    row->progress = CLAMP (row->progress, 0, 1);
++    row->failed = g_str_equal (state, "failed");
++    if (row->failed || g_str_equal (state, "available") || g_str_equal (state, "held"))
++    {
++        row->update = NAUTILUS_APPLICATION_UPDATE_WAITING;
++    }
++    else if (g_str_equal (state, "updating") || g_str_equal (state, "queued"))
++    {
++        row->update = NAUTILUS_APPLICATION_UPDATE_RUNNING;
++    }
++
++    return row;
++}
++
++static gboolean
++rows_equal (Row *a,
++            Row *b)
++{
++    return a != NULL && b != NULL && a->update == b->update &&
++           a->removable == b->removable && ABS (a->progress - b->progress) < .001;
++}
++
++static void
++take_rows (GHashTable *now)
++{
++    g_autoptr (GHashTable) before = rows;
++    g_autoptr (GHashTable) changed = g_hash_table_new (g_str_hash, g_str_equal);
++    GHashTableIter iter;
++    gpointer id, value;
++
++    rows = now;
++    g_hash_table_iter_init (&iter, now);
++    while (g_hash_table_iter_next (&iter, &id, &value))
++    {
++        if (before == NULL || !rows_equal (value, g_hash_table_lookup (before, id)))
++        {
++            g_hash_table_add (changed, id);
++        }
++    }
++    if (before != NULL)
++    {
++        g_hash_table_iter_init (&iter, before);
++        while (g_hash_table_iter_next (&iter, &id, NULL))
++        {
++            if (!g_hash_table_contains (now, id))
++            {
++                g_hash_table_add (changed, id);
++            }
++        }
++    }
++
++    if (wanted != NULL)
++    {
++        g_hash_table_iter_init (&iter, wanted);
++        while (g_hash_table_iter_next (&iter, &id, &value))
++        {
++            Row *row = g_hash_table_lookup (now, id);
++
++            if (row != NULL && row->update == NAUTILUS_APPLICATION_UPDATE_RUNNING)
++            {
++                continue;
++            }
++            if (row != NULL && row->failed)
++            {
++                tell_failure (value, row->message != NULL ? row->message : "");
++            }
++            g_hash_table_iter_remove (&iter);
++        }
++    }
++
++    if (g_hash_table_size (changed) == 0)
++    {
++        return;
++    }
++    for (GList *l = watchers; l != NULL; l = l->next)
++    {
++        Watcher *watcher = l->data;
++
++        watcher->changed (changed, watcher->data);
++    }
++}
++
++static void
++listed (GObject      *source,
++        GAsyncResult *result,
++        gpointer      data)
++{
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    GHashTable *now = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, row_free);
++
++    asking = FALSE;
++    answered = reply != NULL;
++    if (reply != NULL)
++    {
++        g_autoptr (GVariant) applications = g_variant_get_child_value (reply, 0);
++        GVariantIter iter;
++        const char *id;
++        GVariant *values;
++
++        g_variant_iter_init (&iter, applications);
++        while (g_variant_iter_loop (&iter, "{&s@a{sv}}", &id, &values))
++        {
++            g_hash_table_insert (now, g_strdup (id), parse_row (values));
++        }
++    }
++    take_rows (now);
++    if (ask_again)
++    {
++        ask_again = FALSE;
++        nautilus_application_updates_refresh ();
++    }
++}
++
++void
++nautilus_application_updates_refresh (void)
++{
++    if (bus == NULL || watchers == NULL)
++    {
++        return;
++    }
++    if (asking)
++    {
++        ask_again = TRUE;
++        return;
++    }
++    asking = TRUE;
++    g_dbus_connection_call (bus, SERVICE, OBJECT, SERVICE, "List", NULL,
++                            G_VARIANT_TYPE ("(a{sa{sv}})"), G_DBUS_CALL_FLAGS_NONE,
++                            -1, NULL, listed, NULL);
++}
++
++static void
++on_changed (GDBusConnection *connection,
++            const char      *sender,
++            const char      *path,
++            const char      *interface,
++            const char      *signal,
++            GVariant        *parameters,
++            gpointer         data)
++{
++    nautilus_application_updates_refresh ();
++}
++
++/* The service leaves when it is idle. When it left in the middle of an update
++ * nobody else will say how that ended. */
++static void
++on_vanished (GDBusConnection *connection,
++             const char      *name,
++             gpointer         data)
++{
++    GHashTableIter iter;
++    gpointer value;
++
++    if (rows == NULL)
++    {
++        return;
++    }
++    g_hash_table_iter_init (&iter, rows);
++    while (g_hash_table_iter_next (&iter, NULL, &value))
++    {
++        if (((Row *) value)->update == NAUTILUS_APPLICATION_UPDATE_RUNNING)
++        {
++            nautilus_application_updates_refresh ();
++            return;
++        }
++    }
++}
++
++static void
++got_bus (GObject      *source,
++         GAsyncResult *result,
++         gpointer      data)
++{
++    if (bus != NULL)
++    {
++        return;
++    }
++    bus = g_bus_get_finish (result, NULL);
++    if (bus == NULL)
++    {
++        return;
++    }
++    g_dbus_connection_signal_subscribe (bus, SERVICE, SERVICE, "Changed", OBJECT, NULL,
++                                        G_DBUS_SIGNAL_FLAGS_NONE, on_changed, NULL, NULL);
++    g_bus_watch_name_on_connection (bus, SERVICE, G_BUS_NAME_WATCHER_FLAGS_NONE,
++                                    NULL, on_vanished, NULL, NULL);
++    nautilus_application_updates_refresh ();
++}
++
++void
++nautilus_application_updates_watch (NautilusApplicationUpdatesChanged changed,
++                                    gpointer                          data)
++{
++    Watcher *watcher = g_new0 (Watcher, 1);
++
++    watcher->changed = changed;
++    watcher->data = data;
++    watchers = g_list_prepend (watchers, watcher);
++    if (bus == NULL)
++    {
++        g_bus_get (G_BUS_TYPE_SESSION, NULL, got_bus, NULL);
++    }
++    else
++    {
++        nautilus_application_updates_refresh ();
++    }
++}
++
++void
++nautilus_application_updates_unwatch (gpointer data)
++{
++    for (GList *l = watchers; l != NULL; l = l->next)
++    {
++        if (((Watcher *) l->data)->data == data)
++        {
++            g_free (l->data);
++            watchers = g_list_delete_link (watchers, l);
++            return;
++        }
++    }
++}
++
++static Row *
++get_row (const char *id)
++{
++    return rows != NULL && id != NULL ? g_hash_table_lookup (rows, id) : NULL;
++}
++
++NautilusApplicationUpdate
++nautilus_application_updates_get (const char *id,
++                                  double     *progress)
++{
++    Row *row = get_row (id);
++
++    if (progress != NULL)
++    {
++        *progress = row != NULL ? row->progress : 0;
++    }
++    return row != NULL ? row->update : NAUTILUS_APPLICATION_UPDATE_NONE;
++}
++
++gboolean
++nautilus_application_updates_may_uninstall (const char *id)
++{
++    Row *row = get_row (id);
++
++    return !answered || (row != NULL && row->removable);
++}
++
++static void
++started (GObject      *source,
++         GAsyncResult *result,
++         gpointer      data)
++{
++    g_autofree char *id = data;
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++
++    if (reply != NULL)
++    {
++        const char *outcome;
++
++        g_variant_get (reply, "(&s)", &outcome);
++        if (g_str_equal (outcome, "review") || g_str_equal (outcome, "current"))
++        {
++            g_hash_table_remove (wanted, id);
++        }
++        nautilus_application_updates_refresh ();
++        return;
++    }
++
++    Wanted *want = g_hash_table_lookup (wanted, id);
++
++    if (want != NULL)
++    {
++        g_dbus_error_strip_remote_error (error);
++        tell_failure (want, error->message);
++        g_hash_table_remove (wanted, id);
++    }
++}
++
++void
++nautilus_application_updates_start (const char *id,
++                                    const char *name,
++                                    GtkWidget  *window)
++{
++    g_autoptr (GdkAppLaunchContext) context = NULL;
++    g_autofree char *token = NULL;
++    Wanted *want;
++
++    if (bus == NULL)
++    {
++        return;
++    }
++    if (wanted == NULL)
++    {
++        wanted = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, wanted_free);
++    }
++    want = g_new0 (Wanted, 1);
++    want->name = g_strdup (name);
++    g_weak_ref_init (&want->window, window);
++    g_hash_table_replace (wanted, g_strdup (id), want);
++
++    /* For Depot's window, should the update need a review. */
++    context = gdk_display_get_app_launch_context (gtk_widget_get_display (window));
++    token = g_app_launch_context_get_startup_notify_id (G_APP_LAUNCH_CONTEXT (context), NULL, NULL);
++    g_dbus_connection_call (bus, SERVICE, OBJECT, SERVICE, "Update",
++                            g_variant_new ("(ss)", id, token != NULL ? token : ""),
++                            G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE,
++                            -1, NULL, started, g_strdup (id));
++}
+diff --git a/src/nautilus-application-updates.h b/src/nautilus-application-updates.h
+new file mode 100644
+index 0000000..8e07994
+--- /dev/null
++++ b/src/nautilus-application-updates.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gtk/gtk.h>
++
++/* What org.projectluma.ApplicationUpdates1 says about the applications here:
++ * which have an update waiting or running, and which may be uninstalled. Its
++ * answer comes after the folder is shown and nothing waits for it. Without the
++ * service nothing is known, so nothing is marked. Main thread only. */
++
++typedef enum
++{
++    NAUTILUS_APPLICATION_UPDATE_NONE,
++    NAUTILUS_APPLICATION_UPDATE_WAITING,
++    NAUTILUS_APPLICATION_UPDATE_RUNNING,
++} NautilusApplicationUpdate;
++
++/* Told when the rows of some applications changed: their desktop ids. */
++typedef void (*NautilusApplicationUpdatesChanged) (GHashTable *ids, gpointer data);
++
++void nautilus_application_updates_watch (NautilusApplicationUpdatesChanged changed,
++                                         gpointer                          data);
++void nautilus_application_updates_unwatch (gpointer data);
++
++/* Ask again: applications came, went or were replaced. */
++void nautilus_application_updates_refresh (void);
++
++NautilusApplicationUpdate nautilus_application_updates_get (const char *id,
++                                                            double     *progress);
++/* TRUE as well when no service says otherwise (an older Luma): the installer decides then. */
++gboolean nautilus_application_updates_may_uninstall (const char *id);
++/* Update now, or open Depot's review of what the update asks for. */
++void nautilus_application_updates_start (const char *id,
++                                         const char *name,
++                                         GtkWidget  *window);
+diff --git a/src/nautilus-applications-directory.c b/src/nautilus-applications-directory.c
+index 20f2563..6ceceeb 100644
+--- a/src/nautilus-applications-directory.c
++++ b/src/nautilus-applications-directory.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "nautilus-applications-directory.h"
++#include "nautilus-application-updates.h"
+ 
+ #include <gio/gdesktopappinfo.h>
+ #include <glib/gi18n.h>
+@@ -30,6 +31,7 @@ struct _NautilusApplicationsDirectory
+     guint reload_source;
+     GDBusConnection *host_bus;
+     guint host_subscription;
++    gboolean watches_updates;
+ };
+ 
+ typedef struct
+@@ -417,6 +419,17 @@ scan_applications (GTask *task, gpointer source_object,
+     g_task_return_pointer (task, infos, (GDestroyNotify) g_ptr_array_unref);
+ }
+ 
++static void
++on_updates_changed (GHashTable *ids, gpointer data)
++{
++    NautilusApplicationsDirectory *self = data;
++    g_autolist (NautilusFile) files = nautilus_file_list_copy (self->files);
++
++    for (GList *l = files; l != NULL; l = l->next)
++        if (g_hash_table_contains (ids, nautilus_file_get_name (l->data)))
++            nautilus_file_application_update_changed (l->data);
++}
++
+ static void
+ applications_ready (GObject *source_object, GAsyncResult *result, gpointer user_data)
+ {
+@@ -429,23 +442,55 @@ applications_ready (GObject *source_object, GAsyncResult *result, gpointer user_
+         nautilus_directory_emit_load_error (directory, error);
+         infos = g_ptr_array_new_with_free_func (g_object_unref);
+     }
+-    g_autolist (NautilusFile) removed = g_steal_pointer (&self->files);
++    /* An application that is still here keeps its file: a reload, which every
++     * update causes, must not cost the selection or the place in the folder. */
++    g_autoptr (GHashTable) before = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, g_object_unref);
++    g_autolist (NautilusFile) removed = NULL;
++    g_autolist (NautilusFile) changed = NULL;
++    g_autolist (NautilusFile) added = NULL;
+     (void) user_data;
+-    for (GList *l = removed; l != NULL; l = l->next)
+-        nautilus_file_mark_gone (l->data);
+-    if (removed != NULL)
+-        nautilus_directory_emit_files_changed (directory, removed);
++    for (GList *l = self->files; l != NULL; l = l->next)
++        g_hash_table_insert (before, (gpointer) nautilus_file_get_name (l->data), l->data);
++    g_clear_pointer (&self->files, g_list_free);
+     for (guint i = 0; i < infos->len; i++)
+     {
+-        NautilusFile *file = nautilus_file_new_from_info (directory, g_ptr_array_index (infos, i));
+-        nautilus_directory_add_file (directory, file);
++        GFileInfo *info = g_ptr_array_index (infos, i);
++        gpointer name, file = NULL;
++
++        if (g_hash_table_steal_extended (before, g_file_info_get_name (info), &name, &file))
++        {
++            if (nautilus_file_update_info (file, info))
++                changed = g_list_prepend (changed, g_object_ref (file));
++        }
++        else
++        {
++            file = nautilus_file_new_from_info (directory, info);
++            nautilus_directory_add_file (directory, file);
++            added = g_list_prepend (added, g_object_ref (file));
++        }
+         self->files = g_list_prepend (self->files, file);
+     }
+     self->files = g_list_reverse (self->files);
++    removed = g_hash_table_get_values (before);
++    g_list_foreach (removed, (GFunc) g_object_ref, NULL);
++    for (GList *l = removed; l != NULL; l = l->next)
++        nautilus_file_mark_gone (l->data);
++    changed = g_list_concat (changed, nautilus_file_list_copy (removed));
++    gboolean reloaded = self->loaded;
+     self->loading = FALSE;
+     self->loaded = TRUE;
+-    if (self->files != NULL)
+-        nautilus_directory_emit_files_added (directory, self->files);
++    if (changed != NULL)
++        nautilus_directory_emit_files_changed (directory, changed);
++    if (added != NULL)
++        nautilus_directory_emit_files_added (directory, added);
++    /* Only now, with the folder on screen: what has an update. */
++    if (!self->watches_updates)
++    {
++        self->watches_updates = TRUE;
++        nautilus_application_updates_watch (on_updates_changed, self);
++    }
++    else if (reloaded)
++        nautilus_application_updates_refresh ();
+     nautilus_directory_emit_done_loading (directory);
+     /* A callback may reenter/cancel another callback. Remove each entry from
+      * the live queue before invoking it, so cancellation still works. */
+@@ -544,6 +589,7 @@ nautilus_applications_directory_finalize (GObject *object)
+                                           on_applications_changed,
+                                           self);
+     g_clear_object (&self->app_monitor);
++    nautilus_application_updates_unwatch (self);
+     if (self->host_subscription != 0)
+         g_dbus_connection_signal_unsubscribe (self->host_bus, self->host_subscription);
+     g_clear_object (&self->host_bus);
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index cf7106c..787f42f 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -47,6 +47,7 @@
+ 
+ #include "nautilus-date-utilities.h"
+ #include "nautilus-directory-notify.h"
++#include "nautilus-application-updates.h"
+ #include "nautilus-directory-private.h"
+ #include "nautilus-enums.h"
+ #include "nautilus-file-operations.h"
+@@ -2927,6 +2928,13 @@ update_info_and_name (NautilusFile *file,
+     return update_info_internal (file, info, TRUE);
+ }
+ 
++void
++nautilus_file_application_update_changed (NautilusFile *file)
++{
++    g_object_notify_by_pspec (G_OBJECT (file), properties[PROP_A11Y_NAME]);
++    nautilus_file_changed (file);
++}
++
+ gboolean
+ nautilus_file_update_info (NautilusFile *file,
+                            GFileInfo    *info)
+@@ -8673,7 +8681,16 @@ nautilus_file_get_property (GObject    *object,
+                                 C_("Role", "File");
+ 
+             g_autofree gchar *accessible_name = NULL;
+-            if (is_starred)
++            NautilusApplicationUpdate update = nautilus_file_is_in_applications (file) ?
++                                               nautilus_application_updates_get (nautilus_file_get_name (file), NULL) :
++                                               NAUTILUS_APPLICATION_UPDATE_NONE;
++            if (update != NAUTILUS_APPLICATION_UPDATE_NONE)
++            {
++                accessible_name = g_strdup_printf ("%s. %s", file->details->display_name,
++                                                   update == NAUTILUS_APPLICATION_UPDATE_RUNNING ?
++                                                   _("Updating") : _("Update available"));
++            }
++            else if (is_starred)
+             {
+                 accessible_name = g_strdup_printf (
+                     /* A "." is added in between file name and the role,
+diff --git a/src/nautilus-file.h b/src/nautilus-file.h
+index 36ba20f..30a44dd 100644
+--- a/src/nautilus-file.h
++++ b/src/nautilus-file.h
+@@ -190,6 +190,8 @@ gboolean                nautilus_file_is_in_search                      (Nautilu
+ gboolean                nautilus_file_is_in_trash                       (NautilusFile                   *file);
+ gboolean                nautilus_file_is_in_recent                      (NautilusFile                   *file);
+ gboolean                nautilus_file_is_in_starred                     (NautilusFile                   *file);
++/* What nautilus_application_updates_get says about this application changed. */
++void                    nautilus_file_application_update_changed        (NautilusFile                   *file);
+ gboolean                nautilus_file_is_in_applications                (NautilusFile                   *file);
+ gboolean                nautilus_file_is_in_admin                       (NautilusFile                   *file);
+ gboolean                nautilus_file_is_remote                         (NautilusFile                   *file);
+diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
+index e7b411c..97bd688 100644
+--- a/src/nautilus-files-view.c
++++ b/src/nautilus-files-view.c
+@@ -24,6 +24,7 @@
+  */
+ #define G_LOG_DOMAIN "nautilus-view"
+ 
++#include "nautilus-application-updates.h"
+ #include "nautilus-files-view.h"
+ #include <luma-ui.h>
+ 
+@@ -7286,9 +7287,25 @@ action_uninstall_application (GSimpleAction *action, GVariant *state, gpointer u
+                             on_application_uninstall_requested, g_object_ref (self));
+ }
+ 
++static void
++action_update_application (GSimpleAction *action, GVariant *state, gpointer user_data)
++{
++    NautilusFilesView *self = NAUTILUS_FILES_VIEW (user_data);
++    g_autolist (NautilusFile) selection = nautilus_files_view_get_selection (self);
++
++    if (selection != NULL && selection->next == NULL &&
++        nautilus_file_is_in_applications (selection->data))
++    {
++        nautilus_application_updates_start (nautilus_file_get_name (selection->data),
++                                            nautilus_file_get_display_name (selection->data),
++                                            GTK_WIDGET (nautilus_files_view_get_containing_window (self)));
++    }
++}
++
+ const GActionEntry view_entries[] =
+ {
+     { .name = "uninstall-application", .activate = action_uninstall_application },
++    { .name = "update-application", .activate = action_update_application },
+     { .name = "add-to-favorites", .activate = action_add_favorite },
+     { .name = "pin-folder-to-dock", .activate = action_pin_folder_to_dock },
+     /* Toolbar menu */
+@@ -7755,7 +7772,14 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group), "uninstall-application");
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+                                  selection != NULL && selection->next == NULL &&
+-                                 nautilus_file_is_in_applications (selection->data));
++                                 nautilus_file_is_in_applications (selection->data) &&
++                                 nautilus_application_updates_may_uninstall (nautilus_file_get_name (selection->data)));
++    action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group), "update-application");
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
++                                 selection != NULL && selection->next == NULL &&
++                                 nautilus_file_is_in_applications (selection->data) &&
++                                 nautilus_application_updates_get (nautilus_file_get_name (selection->data), NULL) ==
++                                 NAUTILUS_APPLICATION_UPDATE_WAITING);
+     selection_contains_home_dir = home_dir_in_selection (selection);
+     selection_contains_recent = showing_recent_directory (self);
+     selection_contains_starred = showing_starred_directory (self);
+diff --git a/src/nautilus-grid-cell.c b/src/nautilus-grid-cell.c
+index fbdb0e9..7c8d6b2 100644
+--- a/src/nautilus-grid-cell.c
++++ b/src/nautilus-grid-cell.c
+@@ -5,6 +5,10 @@
+  */
+ 
+ #include "nautilus-grid-cell.h"
++#include <glib/gi18n.h>
++
++#include "nautilus-application-updates.h"
++#include "nautilus-update-mark.h"
+ 
+ #include <luma-ui.h>
+ 
+@@ -40,6 +44,8 @@ struct _NautilusGridCell
+     GtkWidget *duration_badge;
+     GtkWidget *document_app_icon;
+     GtkWidget *play_badge;
++    GtkWidget *update_mark;
++    GtkWidget *updating_label;
+ 
+     gboolean in_file_change;
+ };
+@@ -274,11 +280,29 @@ update_emblems (NautilusGridCell *self)
+     }
+ }
+ 
++static void
++update_mark (NautilusGridCell *self)
++{
++    g_autoptr (NautilusViewItem) item = nautilus_view_cell_get_item (NAUTILUS_VIEW_CELL (self));
++    g_return_if_fail (item != NULL);
++    NautilusFile *file = nautilus_view_item_get_file (item);
++    gboolean running = nautilus_update_mark_set_file (NAUTILUS_UPDATE_MARK (self->update_mark), file) &&
++                       nautilus_application_updates_get (nautilus_file_get_name (file), NULL) ==
++                       NAUTILUS_APPLICATION_UPDATE_RUNNING;
++
++    /* The word stands where the name was, so the tile keeps its size. */
++    gtk_widget_set_visible (self->updating_label, running);
++    gtk_widget_set_opacity (self->label, running ? 0 : 1);
++    gtk_widget_set_opacity (self->icon, running ? .55 : 1);
++}
++
+ static void
+ on_file_changed (NautilusGridCell *self)
+ {
+     self->in_file_change = TRUE;
+ 
++    update_mark (self);
++
+     update_icon (self);
+     update_emblems (self);
+     update_captions (self);
+@@ -357,6 +381,8 @@ nautilus_grid_cell_dispose (GObject *object)
+     gtk_widget_unparent (self->duration_badge);
+     gtk_widget_unparent (self->document_app_icon);
+     gtk_widget_unparent (self->play_badge);
++    gtk_widget_unparent (self->update_mark);
++    gtk_widget_unparent (self->updating_label);
+     gtk_widget_dispose_template (GTK_WIDGET (self), NAUTILUS_TYPE_GRID_CELL);
+     g_clear_object (&self->item_signal_group);
+ 
+@@ -519,6 +545,11 @@ nautilus_grid_cell_size_allocate (GtkWidget *widget,
+         26, 26
+     };
+     gtk_widget_size_allocate (self->play_badge, &child_allocation, -1);
++    child_allocation = (GtkAllocation) {
++        (width - (int) icon_size) / 2, 0,
++        icon_size, icon_size
++    };
++    gtk_widget_size_allocate (self->update_mark, &child_allocation, -1);
+ 
+     /* An emblem may extend inwards over the icon; never squeeze its natural
+      * width into the six/fourteen pixel outer inset. */
+@@ -543,6 +574,9 @@ nautilus_grid_cell_size_allocate (GtkWidget *widget,
+         baseline -= icon_size + VERTICAL_PADDING;
+     }
+     gtk_widget_size_allocate (self->labels_box, &child_allocation, baseline);
++    gtk_widget_measure (self->updating_label, GTK_ORIENTATION_VERTICAL, width,
++                        NULL, &child_allocation.height, NULL, NULL);
++    gtk_widget_size_allocate (self->updating_label, &child_allocation, -1);
+ }
+ 
+ static void
+@@ -639,6 +673,14 @@ nautilus_grid_cell_init (NautilusGridCell *self)
+     gtk_widget_add_css_class (self->play_badge, "filer-grid-play");
+     gtk_widget_set_visible (self->play_badge, FALSE);
+     gtk_widget_set_parent (self->play_badge, GTK_WIDGET (self));
++    self->update_mark = nautilus_update_mark_new ();
++    gtk_widget_set_parent (self->update_mark, GTK_WIDGET (self));
++    self->updating_label = gtk_label_new (_("Updating…"));
++    gtk_label_set_ellipsize (GTK_LABEL (self->updating_label), PANGO_ELLIPSIZE_END);
++    gtk_widget_add_css_class (self->updating_label, "dim-label");
++    gtk_accessible_update_state (GTK_ACCESSIBLE (self->updating_label), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
++    gtk_widget_set_visible (self->updating_label, FALSE);
++    gtk_widget_set_parent (self->updating_label, GTK_WIDGET (self));
+ 
+     g_signal_connect (self, "notify::icon-size",
+                       G_CALLBACK (on_icon_size_changed), NULL);
+diff --git a/src/nautilus-name-cell.c b/src/nautilus-name-cell.c
+index d8f6873..a2b64c6 100644
+--- a/src/nautilus-name-cell.c
++++ b/src/nautilus-name-cell.c
+@@ -5,6 +5,10 @@
+  */
+ 
+ #include "nautilus-name-cell.h"
++#include <glib/gi18n.h>
++
++#include "nautilus-application-updates.h"
++#include "nautilus-update-mark.h"
+ 
+ #include "nautilus-directory.h"
+ #include "nautilus-file.h"
+@@ -33,6 +37,7 @@ struct _NautilusNameCell
+     GtkWidget *spinner;
+     GtkWidget *icon;
+     GtkWidget *symbolic_folder_icon;
++    GtkWidget *update_mark;
+     GtkWidget *emblems_box;
+     GtkWidget *snippet_button;
+     GtkLabel *snippet;
+@@ -243,6 +248,12 @@ update_emblems (NautilusNameCell *self)
+         gtk_box_remove (GTK_BOX (self->emblems_box), child);
+     }
+ 
++    if (nautilus_update_mark_set_file (NAUTILUS_UPDATE_MARK (self->update_mark), file) &&
++        nautilus_application_updates_get (nautilus_file_get_name (file), NULL) == NAUTILUS_APPLICATION_UPDATE_RUNNING)
++    {
++        gtk_box_append (GTK_BOX (self->emblems_box), gtk_label_new (_("Updating…")));
++    }
++
+     theme = gtk_icon_theme_get_for_display (gdk_display_get_default ());
+     emblems = nautilus_file_get_emblem_icons (file);
+     for (GList *l = emblems; l != NULL; l = l->next)
+@@ -381,6 +392,9 @@ nautilus_name_cell_init (NautilusNameCell *self)
+ {
+     gtk_widget_init_template (GTK_WIDGET (self));
+ 
++    self->update_mark = nautilus_update_mark_new ();
++    gtk_overlay_add_overlay (GTK_OVERLAY (gtk_widget_get_parent (self->icon)), self->update_mark);
++
+     self->inline_snippet = GTK_LABEL (gtk_label_new (NULL));
+     gtk_widget_set_visible (GTK_WIDGET (self->inline_snippet), FALSE);
+     gtk_label_set_ellipsize (self->inline_snippet, PANGO_ELLIPSIZE_END);
+diff --git a/src/nautilus-update-mark.c b/src/nautilus-update-mark.c
+new file mode 100644
+index 0000000..eb521cb
+--- /dev/null
++++ b/src/nautilus-update-mark.c
+@@ -0,0 +1,165 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-update-mark.h"
++
++#include <math.h>
++
++#include "nautilus-application-updates.h"
++
++struct _NautilusUpdateMark
++{
++    GtkWidget parent_instance;
++
++    NautilusApplicationUpdate update;
++    double progress;
++};
++
++G_DEFINE_FINAL_TYPE (NautilusUpdateMark, nautilus_update_mark, GTK_TYPE_WIDGET)
++
++/* The mark: white with dark ink on any picture and in both appearances, the
++ * same as on the Dock's applications (luma-app-update-mark). */
++#define DISC_SHARE (20. / 64.)
++#define DISC_MIN 11
++#define DISC_MAX 24
++static const GdkRGBA disc_color = { 1, 1, 1, 1 };
++static const GdkRGBA disc_ink = { .113f, .113f, .125f, 1 };
++static const GdkRGBA disc_edge = { 0, 0, 0, .22f };
++
++static void
++draw_arrow (GtkSnapshot *snapshot,
++            float        x,
++            float        y,
++            float        side)
++{
++    /* Lucide's arrow-up on its grid of 24. */
++    g_autoptr (GskPath) path = gsk_path_parse ("M 5 12 L 12 5 L 19 12 M 12 19 L 12 5");
++    g_autoptr (GskStroke) stroke = gsk_stroke_new (2.6);
++
++    gsk_stroke_set_line_cap (stroke, GSK_LINE_CAP_ROUND);
++    gsk_stroke_set_line_join (stroke, GSK_LINE_JOIN_ROUND);
++    gtk_snapshot_save (snapshot);
++    gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (x, y));
++    gtk_snapshot_scale (snapshot, side / 24, side / 24);
++    gtk_snapshot_append_stroke (snapshot, path, stroke, &disc_ink);
++    gtk_snapshot_restore (snapshot);
++}
++
++static void
++draw_disc (GtkSnapshot *snapshot,
++           float        x,
++           float        y,
++           float        side)
++{
++    graphene_rect_t bounds = GRAPHENE_RECT_INIT (x, y, side, side);
++    GskRoundedRect disc;
++    const float edge[4] = { 1, 1, 1, 1 };
++    const GdkRGBA edges[4] = { disc_edge, disc_edge, disc_edge, disc_edge };
++
++    gsk_rounded_rect_init_from_rect (&disc, &bounds, side / 2);
++    gtk_snapshot_append_outset_shadow (snapshot, &disc, &(GdkRGBA) { 0, 0, 0, .3f }, 0, 1, 0, 2);
++    gtk_snapshot_push_rounded_clip (snapshot, &disc);
++    gtk_snapshot_append_color (snapshot, &disc_color, &bounds);
++    gtk_snapshot_pop (snapshot);
++    gtk_snapshot_append_border (snapshot, &disc, edge, edges);
++    draw_arrow (snapshot, x + side * .175f, y + side * .175f, side * .65f);
++}
++
++static void
++draw_ring (NautilusUpdateMark *self,
++           GtkSnapshot        *snapshot,
++           float               width,
++           float               height)
++{
++    float line = MAX (2, MIN (width, height) / 24);
++    float radius = MIN (width, height) / 2 - line / 2;
++    g_autoptr (GskPathBuilder) builder = gsk_path_builder_new ();
++    g_autoptr (GskPath) circle = NULL;
++    g_autoptr (GskStroke) stroke = gsk_stroke_new (line);
++    GdkRGBA ink;
++
++    gtk_widget_get_color (GTK_WIDGET (self), &ink);
++    gsk_path_builder_add_circle (builder, &GRAPHENE_POINT_INIT (width / 2, height / 2), radius);
++    circle = gsk_path_builder_to_path (builder);
++    ink.alpha *= .2f;
++    gtk_snapshot_append_stroke (snapshot, circle, stroke, &ink);
++    if (self->progress <= 0)
++    {
++        return;
++    }
++
++    double end = 2 * G_PI * MIN (self->progress, .999);
++    g_autoptr (GskPathBuilder) arc = gsk_path_builder_new ();
++    g_autoptr (GskPath) part = NULL;
++
++    gsk_path_builder_move_to (arc, width / 2, height / 2 - radius);
++    gsk_path_builder_svg_arc_to (arc, radius, radius, 0, end > G_PI, TRUE,
++                                 width / 2 + radius * sin (end), height / 2 - radius * cos (end));
++    part = gsk_path_builder_to_path (arc);
++    ink.alpha /= .2f;
++    gsk_stroke_set_line_cap (stroke, GSK_LINE_CAP_ROUND);
++    gtk_snapshot_append_stroke (snapshot, part, stroke, &ink);
++}
++
++static void
++nautilus_update_mark_snapshot (GtkWidget   *widget,
++                               GtkSnapshot *snapshot)
++{
++    NautilusUpdateMark *self = NAUTILUS_UPDATE_MARK (widget);
++    float width = gtk_widget_get_width (widget);
++    float height = gtk_widget_get_height (widget);
++    float side = CLAMP (roundf (MIN (width, height) * DISC_SHARE), DISC_MIN, DISC_MAX);
++
++    if (self->update == NAUTILUS_APPLICATION_UPDATE_RUNNING)
++    {
++        draw_ring (self, snapshot, width, height);
++    }
++    else if (self->update == NAUTILUS_APPLICATION_UPDATE_WAITING)
++    {
++        gboolean right_to_left = gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL;
++
++        draw_disc (snapshot, right_to_left ? 0 : width - side, height - side, side);
++    }
++}
++
++gboolean
++nautilus_update_mark_set_file (NautilusUpdateMark *self,
++                               NautilusFile       *file)
++{
++    double progress = 0;
++    NautilusApplicationUpdate update = nautilus_file_is_in_applications (file) ?
++                                       nautilus_application_updates_get (nautilus_file_get_name (file), &progress) :
++                                       NAUTILUS_APPLICATION_UPDATE_NONE;
++
++    if (self->update != update || self->progress != progress)
++    {
++        self->update = update;
++        self->progress = progress;
++        gtk_widget_set_visible (GTK_WIDGET (self), update != NAUTILUS_APPLICATION_UPDATE_NONE);
++        gtk_widget_queue_draw (GTK_WIDGET (self));
++    }
++
++    return update != NAUTILUS_APPLICATION_UPDATE_NONE;
++}
++
++static void
++nautilus_update_mark_class_init (NautilusUpdateMarkClass *klass)
++{
++    GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++    widget_class->snapshot = nautilus_update_mark_snapshot;
++    gtk_widget_class_set_css_name (widget_class, "updatemark");
++    /* The file's accessible name says it (nautilus_file, a11y-name). */
++    gtk_widget_class_set_accessible_role (widget_class, GTK_ACCESSIBLE_ROLE_PRESENTATION);
++}
++
++static void
++nautilus_update_mark_init (NautilusUpdateMark *self)
++{
++    gtk_widget_set_can_target (GTK_WIDGET (self), FALSE);
++    gtk_widget_set_visible (GTK_WIDGET (self), FALSE);
++}
++
++GtkWidget *
++nautilus_update_mark_new (void)
++{
++    return g_object_new (NAUTILUS_TYPE_UPDATE_MARK, NULL);
++}
+diff --git a/src/nautilus-update-mark.h b/src/nautilus-update-mark.h
+new file mode 100644
+index 0000000..3f80edc
+--- /dev/null
++++ b/src/nautilus-update-mark.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gtk/gtk.h>
++
++#include "nautilus-file.h"
++
++#define NAUTILUS_TYPE_UPDATE_MARK (nautilus_update_mark_get_type())
++G_DECLARE_FINAL_TYPE (NautilusUpdateMark, nautilus_update_mark, NAUTILUS, UPDATE_MARK, GtkWidget)
++
++/* An application's update, drawn over its icon: a disc with an arrow at the
++ * icon's foot while it waits, a ring around the icon while it runs. */
++GtkWidget *nautilus_update_mark_new (void);
++/* Whether the file's application has something to show. */
++gboolean nautilus_update_mark_set_file (NautilusUpdateMark *self,
++                                        NautilusFile       *file);
+diff --git a/src/resources/menu/nautilus-files-view-context-menus.ui b/src/resources/menu/nautilus-files-view-context-menus.ui
+index 4658bbf..d699689 100644
+--- a/src/resources/menu/nautilus-files-view-context-menus.ui
++++ b/src/resources/menu/nautilus-files-view-context-menus.ui
+@@ -22,13 +22,13 @@
+   <menu id="applications-selection-menu">
+     <section>
+       <item>
+-        <attribute name="label" translatable="yes">_Uninstall…</attribute>
+-        <attribute name="action">view.uninstall-application</attribute>
++        <attribute name="label" translatable="yes">_Open</attribute>
++        <attribute name="action">view.open-with-default-application</attribute>
+         <attribute name="hidden-when">action-disabled</attribute>
+       </item>
+       <item>
+-        <attribute name="label" translatable="yes">_Open</attribute>
+-        <attribute name="action">view.open-with-default-application</attribute>
++        <attribute name="label" translatable="yes">_Update</attribute>
++        <attribute name="action">view.update-application</attribute>
+         <attribute name="hidden-when">action-disabled</attribute>
+       </item>
+       <item>
+@@ -37,6 +37,13 @@
+         <attribute name="hidden-when">action-disabled</attribute>
+       </item>
+     </section>
++    <section>
++      <item>
++        <attribute name="label" translatable="yes">_Uninstall…</attribute>
++        <attribute name="action">view.uninstall-application</attribute>
++        <attribute name="hidden-when">action-disabled</attribute>
++      </item>
++    </section>
+   </menu>
+   <menu id="background-menu">
+     <item>
+diff --git a/test/automated/display/meson.build b/test/automated/display/meson.build
+index e76be9f..af3f99e 100644
+--- a/test/automated/display/meson.build
++++ b/test/automated/display/meson.build
+@@ -7,6 +7,9 @@ tests = {
+     'tracker': true,
+     'is_parallel' : false,
+   },
++  'test-filer-application-updates': {
++    'is_parallel': false,
++  },
+   'test-sidebar': {
+     'is_parallel' : false,
+   },
+diff --git a/test/automated/display/test-filer-application-updates.c b/test/automated/display/test-filer-application-updates.c
+new file mode 100644
+index 0000000..d9caba6
+--- /dev/null
++++ b/test/automated/display/test-filer-application-updates.c
+@@ -0,0 +1,267 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* What Filer shows and asks about the updates of applications, against a
++ * stand-in org.projectluma.ApplicationUpdates1. */
++#include <gtk/gtk.h>
++
++#include "nautilus-application-updates.h"
++#include "nautilus-directory-private.h"
++#include "nautilus-file.h"
++#include "nautilus-file-private.h"
++#include "nautilus-file-utilities.h"
++#include "nautilus-scheme.h"
++#include "nautilus-tag-manager.h"
++#include "nautilus-update-mark.h"
++
++#define SERVICE "org.projectluma.ApplicationUpdates1"
++#define OBJECT "/org/projectluma/ApplicationUpdates1"
++#define NOTES "org.example.Notes.desktop"
++#define MAPS "org.example.Maps.desktop"
++
++static const char xml[] =
++    "<node><interface name='" SERVICE "'>"
++    "<method name='List'><arg type='a{sa{sv}}' direction='out'/></method>"
++    "<method name='Update'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
++    "<arg type='s' direction='out'/></method>"
++    "<signal name='Changed'/></interface></node>";
++
++static GDBusConnection *service;
++static guint owned;
++static const char *state;
++static double progress;
++static char *asked;
++static guint lists;
++static GHashTable *told;
++
++static void
++on_call (GDBusConnection       *connection,
++         const char            *sender,
++         const char            *path,
++         const char            *interface,
++         const char            *method,
++         GVariant              *parameters,
++         GDBusMethodInvocation *invocation,
++         gpointer               data)
++{
++    if (g_str_equal (method, "Update"))
++    {
++        const char *token;
++
++        g_clear_pointer (&asked, g_free);
++        g_variant_get (parameters, "(s&s)", &asked, &token);
++        g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "started"));
++        return;
++    }
++
++    g_auto (GVariantBuilder) rows;
++
++    lists++;
++    g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{sa{sv}}"));
++    g_variant_builder_open (&rows, G_VARIANT_TYPE ("{sa{sv}}"));
++    g_variant_builder_add (&rows, "s", NOTES);
++    g_variant_builder_open (&rows, G_VARIANT_TYPE ("a{sv}"));
++    if (state != NULL)
++    {
++        g_variant_builder_add (&rows, "{sv}", "state", g_variant_new_string (state));
++        g_variant_builder_add (&rows, "{sv}", "progress", g_variant_new_double (progress));
++    }
++    g_variant_builder_add (&rows, "{sv}", "removable", g_variant_new_boolean (TRUE));
++    g_variant_builder_close (&rows);
++    g_variant_builder_close (&rows);
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(a{sa{sv}})", &rows));
++}
++
++static void
++settle (void)
++{
++    gint64 until = g_get_monotonic_time () + 300 * G_TIME_SPAN_MILLISECOND;
++
++    while (g_get_monotonic_time () < until)
++    {
++        g_main_context_iteration (NULL, FALSE);
++        g_usleep (1000);
++    }
++}
++
++static void
++say_changed (void)
++{
++    g_dbus_connection_emit_signal (service, NULL, OBJECT, SERVICE, "Changed", NULL, NULL);
++    settle ();
++}
++
++static void
++serve (gboolean on)
++{
++    if (on)
++    {
++        owned = g_bus_own_name_on_connection (service, SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE, NULL, NULL, NULL, NULL);
++    }
++    else
++    {
++        g_bus_unown_name (owned);
++    }
++    settle ();
++}
++
++static void
++on_changed (GHashTable *ids,
++            gpointer    data)
++{
++    GHashTableIter iter;
++    gpointer id;
++
++    g_hash_table_iter_init (&iter, ids);
++    while (g_hash_table_iter_next (&iter, &id, NULL))
++    {
++        g_hash_table_add (told, g_strdup (id));
++    }
++}
++
++static void
++test_without_the_service (void)
++{
++    /* An older Luma: nothing is marked, and Uninstall stays as it was. */
++    nautilus_application_updates_watch (on_changed, told);
++    settle ();
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_NONE);
++    g_assert_true (nautilus_application_updates_may_uninstall (MAPS));
++    g_assert_cmpuint (g_hash_table_size (told), ==, 0);
++}
++
++static void
++test_from_mark_to_ring (void)
++{
++    double share = 0;
++
++    state = "available";
++    serve (TRUE);
++    say_changed ();
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_WAITING);
++    g_assert_true (nautilus_application_updates_may_uninstall (NOTES));
++    g_assert_false (nautilus_application_updates_may_uninstall (MAPS));
++    g_assert_true (g_hash_table_contains (told, NOTES));
++
++    /* The same answer again redraws nothing. */
++    g_hash_table_remove_all (told);
++    say_changed ();
++    g_assert_cmpuint (g_hash_table_size (told), ==, 0);
++
++    state = "held";
++    say_changed ();
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_WAITING);
++
++    state = "updating";
++    progress = .4;
++    say_changed ();
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, &share), ==, NAUTILUS_APPLICATION_UPDATE_RUNNING);
++    g_assert_cmpfloat (share, ==, .4);
++
++    state = NULL;
++    say_changed ();
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_NONE);
++}
++
++static void
++test_a_service_that_leaves (void)
++{
++    guint before;
++
++    /* Idle, it leaves: nobody asks, so it can stay away. */
++    state = "available";
++    say_changed ();
++    before = lists;
++    serve (FALSE);
++    g_assert_cmpuint (lists, ==, before);
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_WAITING);
++
++    /* In the middle of an update, it is asked how that ended. */
++    serve (TRUE);
++    state = "updating";
++    say_changed ();
++    serve (FALSE);
++    g_assert_cmpint (nautilus_application_updates_get (NOTES, NULL), ==, NAUTILUS_APPLICATION_UPDATE_NONE);
++    serve (TRUE);
++}
++
++static void
++test_update_and_names (void)
++{
++    g_autoptr (GFileInfo) info = g_file_info_new ();
++    g_autoptr (GIcon) icon = g_themed_icon_new ("application-x-executable");
++    g_autoptr (NautilusDirectory) directory = nautilus_directory_get_by_uri (SCHEME_APPLICATIONS ":///");
++    g_autoptr (NautilusFile) file = NULL;
++    g_autoptr (GtkWidget) mark = g_object_ref_sink (nautilus_update_mark_new ());
++    g_autoptr (GtkWidget) window = g_object_ref_sink (gtk_window_new ());
++    g_autofree char *name = NULL;
++    g_autofree char *updating = NULL;
++
++    g_file_info_set_name (info, NOTES);
++    g_file_info_set_display_name (info, "Notes");
++    g_file_info_set_file_type (info, G_FILE_TYPE_REGULAR);
++    g_file_info_set_content_type (info, "application/x-desktop");
++    g_file_info_set_icon (info, icon);
++    g_file_info_set_size (info, 0);
++    file = nautilus_file_new_from_info (directory, info);
++    nautilus_directory_add_file (directory, file);
++    g_assert_true (nautilus_file_is_in_applications (file));
++
++    state = "available";
++    say_changed ();
++    g_assert_true (nautilus_update_mark_set_file (NAUTILUS_UPDATE_MARK (mark), file));
++    g_assert_true (gtk_widget_get_visible (mark));
++    g_object_get (file, "a11y-name", &name, NULL);
++    g_assert_cmpstr (name, ==, "Notes. Update available");
++
++    nautilus_application_updates_start (NOTES, "Notes", window);
++    settle ();
++    g_assert_cmpstr (asked, ==, NOTES);
++    state = "updating";
++    say_changed ();
++    g_object_get (file, "a11y-name", &updating, NULL);
++    g_assert_cmpstr (updating, ==, "Notes. Updating");
++
++    state = NULL;
++    say_changed ();
++    g_assert_false (nautilus_update_mark_set_file (NAUTILUS_UPDATE_MARK (mark), file));
++    g_assert_false (gtk_widget_get_visible (mark));
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++    /* Filer keeps its connection for good; the bus ends with this process. */
++    GTestDBus *bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++    const GDBusInterfaceVTable table = { .method_call = on_call };
++    g_autoptr (NautilusTagManager) tag_manager = NULL;
++
++    g_setenv ("GIO_USE_VFS", "local", TRUE);
++    g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++
++    g_test_dbus_up (bus);
++    if (display != NULL)
++    {
++        g_setenv ("DISPLAY", display, TRUE);  /* g_test_dbus_up() takes it away */
++    }
++    if (!gtk_init_check ())
++    {
++        return 77;
++    }
++    g_test_init (&argc, &argv, NULL);
++    nautilus_ensure_extension_points ();
++    tag_manager = nautilus_tag_manager_new_dummy ();
++    told = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++    service = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (bus),
++                                                      G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                      NULL, NULL, NULL);
++    g_assert_nonnull (service);
++    g_dbus_connection_register_object (service, OBJECT, node->interfaces[0], &table, NULL, NULL, NULL);
++
++    g_test_add_func ("/application-updates/without-the-service", test_without_the_service);
++    g_test_add_func ("/application-updates/from-mark-to-ring", test_from_mark_to_ring);
++    g_test_add_func ("/application-updates/a-service-that-leaves", test_a_service_that_leaves);
++    g_test_add_func ("/application-updates/update-and-names", test_update_and_names);
++    return g_test_run ();
++}

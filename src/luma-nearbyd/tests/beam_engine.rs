@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A built-in `beam` cast between two daemons on private buses, with a stand-in engine on both sides: room
 //! code (wrong, then right), approval on the receiver, the engine socket carried over QUIC both ways
-//! (reliable bytes spanning packets, datagrams, 0x80 stats), and Stop reaching both engines.
+//! (reliable bytes spanning packets, datagrams, 0x80 stats), Stop reaching both engines, and wrong codes
+//! counted across casts.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -188,6 +189,35 @@ fn beam_cast_through_engine() {
     next("ended stopped");
     let _ = cast.wait();
     until(10, "both engines stopped", || (a.engine("sender")["stopped"] == "stopped" && b.engine("receiver")["stopped"] == "stopped-by-peer").then_some(()));
+
+    // Wrong codes count across casts: after the fifth, a new cast isn't even asked for one.
+    let try_codes = |codes: &[&str]| -> (usize, String) {
+        let mut cast = Command::new("timeout").args(["60", BIN, "cast", &screen, "mirror", "-", "monitor=TEST-1"]).env("DBUS_SESSION_BUS_ADDRESS", &a.bus).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut session, mut asked, mut codes) = (String::new(), 0, codes.iter());
+        let mut end = String::new();
+        for l in BufReader::new(cast.stdout.take().unwrap()).lines().map_while(Result::ok) {
+            if l.starts_with("/org/projectluma/Beam1/") {
+                session = l;
+            } else if l.starts_with("needs-code") {
+                asked += 1;
+                match codes.next() {
+                    Some(c) => a.cli(&["code", &session, c]),
+                    None => a.cli(&["stop", &session]),
+                };
+            } else if l.starts_with("ended") {
+                end = l;
+                break;
+            }
+        }
+        let _ = cast.wait();
+        (asked, end)
+    };
+    let (asked, end) = try_codes(&[wrong, wrong, wrong]);
+    assert_eq!((asked, end.starts_with("ended stopped")), (4, true), "{end}");
+    let (asked, end) = try_codes(&[wrong, wrong]);
+    assert_eq!((asked, end.starts_with("ended declined")), (2, true), "{end}");
+    let (asked, end) = try_codes(&[&code]);
+    assert_eq!((asked, end.starts_with("ended declined")), (0, true), "{end}");
     drop(a);
     drop(b);
     let _ = std::fs::remove_dir_all(&root);

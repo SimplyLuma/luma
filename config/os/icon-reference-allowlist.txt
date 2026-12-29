@@ -13,3 +13,6 @@ org.projectluma.ModReview         */luma_mods/review.py        # AppWindow(icon_
 # the earlier text is never what the built Shell draws.
 lumaui-hotspot-symbolic  *patches/gnome-shell/0203-luma-studio-measured-metrics.patch*  # 0232 replaces it with lumaui-radio-tower-symbolic (Studio draws hotspot as Lucide radio-tower); .156 verify block asserts the Shell never asks for hotspot
 fingerprint-symbolic  *patches/gnome-shell/0227-luma-poster-login.patch*  # 0240 replaces it with lumaui-fingerprint-symbolic (0227 stays byte-identical for the security review); the .208 verify block asserts the Shell never asks for fingerprint-symbolic
+
+# Names that follow "icon_name" in a list of field names, not as its value.
+line  */luma_depot/model/catalogue_v1.py  # _DETAILS lists the keys a Look or a Tweak may add ("icon_name", "line"); no icon is named

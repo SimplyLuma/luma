@@ -321,11 +321,17 @@ async fn dial(peer: &crate::peers::Peer, key: &Arc<crate::keys::DeviceKey>, last
     Ok((io, a, rtt, route))
 }
 
+/// Times a device that refused this one's key is asked again, a second apart (peers::UNKNOWN_RELOAD_GAP and a bit).
+const UNKNOWN_TRIES: u32 = 35;
+fn is_unknown(e: &str) -> bool { e.contains("AccessDenied") }
+
 /// Times a dropped link is dialled again, over any route, before the password exchange gives up.
 const REDIALS: u32 = 2;
 
 async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>, stop: Stop) -> Result<(), String> {
     let key = crate::keys::load_or_create().await.0;
+    let _known = crate::Known::new(&key).await;
+    let mut unknown = 0;
     let t0 = Instant::now();
     let me = crate::host::user_name();
     // A link that drops mid-exchange is dialled again and the device asks again (authenticate's `resend`).
@@ -340,6 +346,12 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>, 
         macro_rules! lost {
             ($e:expr) => {{
                 let e = $e;
+                // It doesn't know this device's key yet: it reads the account's list again when that happens.
+                if is_unknown(&e.to_string()) && unknown < UNKNOWN_TRIES {
+                    unknown += 1;
+                    tokio::select! { biased; _ = stop.wait() => return Err("stopped".into()), _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
+                    continue 'dial;
+                }
                 if redials < REDIALS { redials += 1; eprintln!("luma-hop: Hop into {}: link via {addr} lost ({e}); dialling again", peer.name); continue 'dial; }
                 return Err(format!("{} stopped answering via {addr}: {e}", peer.name));
             }};
@@ -581,6 +593,12 @@ mod tests {
         assert_eq!(reason_of("Surface: busy"), "busy");
         assert_eq!(reason_of("stopped"), "stopped");
         assert_eq!(reason_of("cannot reach Surface: refused"), "unreachable");
+    }
+
+    #[test]
+    fn a_refused_key_is_asked_again() {
+        assert!(is_unknown("received fatal alert: AccessDenied"));
+        assert!(!is_unknown("connection reset by peer"));
     }
 
     #[test]

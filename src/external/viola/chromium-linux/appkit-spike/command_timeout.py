@@ -40,3 +40,27 @@ class CommandTimeoutPolicy:
 
     def snapshot(self):
         return {'count': self.count, 'recent': list(self.recent)}
+
+
+class FailureContainment:
+    """One failed command is one feature that did nothing, not the end of every window.
+
+    A qualification run, a browser that is still starting and a dead engine
+    stop as before: there the failure is the result, or nothing is left to keep.
+    The person is told when it was a command of theirs (an exception), at most
+    once a minute; housekeeping (`quiet`, or only a message) goes to the journal.
+    """
+    def __init__(self, policy, interactive, stop, report, notify=lambda: None):
+        self.policy, self.interactive, self.stop, self.report = policy, interactive, stop, report
+        self.notify, self.last_notice = notify, float('-inf')
+
+    def __call__(self, message):
+        if self.interactive and self.policy.ready and self.policy.engine_alive():
+            self.report('VIOLA_COMMAND_FAILED ' + str(message)[:500])
+            now = self.policy.clock()
+            if isinstance(message, Exception) and not getattr(message, 'quiet', False) and now - self.last_notice >= 60:
+                self.last_notice = now
+                self.notify()
+            return False
+        self.report('VIOLA_STOPPED ' + str(message)[:500])
+        return self.stop(message)

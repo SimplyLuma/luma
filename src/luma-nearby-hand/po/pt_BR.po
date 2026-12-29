@@ -1,0 +1,53 @@
+# Brazilian Portuguese translation of luma-nearby-hand.
+# DRAFT: written without review by a native speaker. Corrections welcome (docs/translation.md).
+# SPDX-License-Identifier: Apache-2.0
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-nearby-hand\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2026-12-27 00:00+0000\n"
+"Last-Translator: none (draft)\n"
+"Language-Team: Brazilian Portuguese (draft, unreviewed)\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: luma_nearby_hand/daemon.py:537
+msgid "Unnamed device"
+msgstr "Dispositivo sem nome"
+
+#: luma_nearby_hand/daemon.py:706
+msgid "Nobody can send you anything"
+msgstr "Ninguém pode enviar nada a você"
+
+#: luma_nearby_hand/daemon.py:706
+msgid "Only your own devices can send you something"
+msgstr "Somente seus dispositivos podem enviar algo a você"
+
+#: luma_nearby_hand/daemon.py:707
+msgid "Only devices you saved can send you something"
+msgstr "Somente dispositivos que você salvou podem enviar algo a você"
+
+#: luma_nearby_hand/daemon.py:709
+msgid "You’re asked before something is received"
+msgstr "Você é consultado antes de receber algo"
+
+#: luma_nearby_hand/daemon.py:710
+msgid "Fewer devices can find this one with Beam"
+msgstr "Menos dispositivos podem encontrar este com o Beam"
+
+#: luma_nearby_hand/daemon.py:711
+msgid ""
+"Settings and Quick Options had different choices. Now the stricter one "
+"counts everywhere. You can change it in Settings, under Nearby."
+msgstr ""
+"As Configurações e as Opções rápidas tinham escolhas diferentes. Agora vale "
+"a mais restrita em todos os lugares. Você pode mudar isso em Configurações, "
+"em Nearby."
+
+#: luma_nearby_hand/daemon.py:723
+msgid "Nearby"
+msgstr "Nearby"

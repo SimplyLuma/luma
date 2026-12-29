@@ -556,7 +556,7 @@ static void apply_auth(HopWin *w) {
   gboolean wrong = w->state == HOP_UI_AUTH_WRONG, lock = w->state == HOP_UI_AUTH_LOCKOUT;
   gboolean busy = w->session != NULL && hop_session_get_busy(w->session);
   g_autofree char *title = approve ? g_strdup_printf("Waiting for %s", w->name)
-                         : out ? g_strdup_printf("Sign in to %s", w->name) : g_strdup_printf("%s is locked", w->name);
+                         : out ? g_strdup_printf("Sign in to %s", w->name) : g_strdup_printf("Hop into %s", w->name);
   gtk_label_set_label(GTK_LABEL(w->auth_title), title);
   g_autofree char *body = NULL;
   if (approve) body = g_strdup("Your password is right. Someone is using it, so they’re asked to let you in.");
@@ -566,7 +566,7 @@ static void apply_auth(HopWin *w) {
     body = mins <= 1 ? g_strdup("Too many tries. Try again in a minute.")
                      : g_strdup_printf("Too many tries. Try again in %d minutes.", mins);
   } else if (out) body = g_strdup("Nobody is signed in there. Your password starts your session.");
-  else body = g_strdup("Enter your password to unlock it.");
+  else body = g_strdup_printf("Enter the password you use on %s.", w->name);
   gtk_label_set_label(GTK_LABEL(w->auth_body), body);
   gtk_widget_set_visible(w->auth_avatar, !approve);
   gtk_widget_set_visible(w->approve_spinner, approve);
@@ -574,8 +574,8 @@ static void apply_auth(HopWin *w) {
   gtk_widget_set_sensitive(w->password, !lock && !busy);
   gtk_widget_set_visible(w->go, !approve && !lock);
   gtk_widget_set_sensitive(w->go, !busy);
-  gtk_widget_set_tooltip_text(w->go, out ? "Sign in" : "Unlock");
-  gtk_accessible_update_property(GTK_ACCESSIBLE(w->go), GTK_ACCESSIBLE_PROPERTY_LABEL, out ? "Sign in" : "Unlock", -1);
+  gtk_widget_set_tooltip_text(w->go, out ? "Sign in" : "Hop in");
+  gtk_accessible_update_property(GTK_ACCESSIBLE(w->go), GTK_ACCESSIBLE_PROPERTY_LABEL, out ? "Sign in" : "Hop in", -1);
   g_autofree char *hint = NULL;
   if (wrong) {
     int left = w->session != NULL ? hop_session_get_attempts_left(w->session) : 2;

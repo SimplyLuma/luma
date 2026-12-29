@@ -19,6 +19,8 @@ on:
       - 'tests/gnome-control-center/**'
       - 'tests/nautilus/**'
       - 'tests/gnome-shell/**'
+      - 'src/luma-nearby-hand/**'
+      - 'src/luma-shell-presentation/nearbyModel.js'
       - 'config/desktop/inputs.env'
       - 'scripts/packages/run-in-rpm-builder.sh'
       - 'scripts/packages/spec-release.sh'

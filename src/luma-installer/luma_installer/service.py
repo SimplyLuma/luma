@@ -28,6 +28,9 @@ INTERFACE_XML = """
     <method name="RequestInstall">
       <arg type="s" name="uri" direction="in"/>
     </method>
+    <method name="RequestInstallFiles">
+      <arg type="as" name="uris" direction="in"/>
+    </method>
   </interface>
 </node>
 """
@@ -44,6 +47,22 @@ def local_path_from_uri(uri: str) -> Path:
     if kind_for_path(candidate) is None:
         raise InstallerError("Luma does not recognize this application package format.")
     return candidate
+
+
+#: As many files as one drag in the Shell carries (xdndHandler.js).
+MAX_INSTALL_FILES = 64
+
+
+def request_install(uris: list[str]) -> None:
+    """Files dropped on Applications: one Valet window asks about each in turn.
+
+    Every file is checked before anything starts, so a drop is taken whole or
+    not at all.
+    """
+    if not 0 < len(uris) <= MAX_INSTALL_FILES:
+        raise InstallerError(f"Drop between 1 and {MAX_INSTALL_FILES} application packages at once.")
+    paths = [str(local_path_from_uri(uri)) for uri in dict.fromkeys(uris)]
+    subprocess.Popen(["/usr/bin/luma-install", "--install", *paths], start_new_session=True, close_fds=True)
 
 
 DEFAULT_INSTALLER_IDS = frozenset({
@@ -92,8 +111,11 @@ class Service:
                 invocation.return_value(GLib.Variant("(b)", (handled,)))
                 return
             if method == "RequestInstall":
-                path = local_path_from_uri(parameters.unpack()[0])
-                subprocess.Popen(["/usr/bin/luma-install", str(path)], start_new_session=True, close_fds=True)
+                request_install([parameters.unpack()[0]])
+                invocation.return_value(None)
+                return
+            if method == "RequestInstallFiles":
+                request_install(parameters.unpack()[0])
                 invocation.return_value(None)
                 return
             raise InstallerError("Unknown installer request.")

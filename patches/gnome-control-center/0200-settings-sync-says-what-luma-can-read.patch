@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 18:00:00 -0600
+Subject: [PATCH] Settings: the Sync page says what is end-to-end encrypted and
+ what isn't yet
+
+"Only your devices can read what syncs" holds for Connect Sync. Photos, notes,
+contacts, calendars and the shared lists of Luma's apps go to the Hub another
+way and aren't end-to-end encrypted. The line now speaks of this page, and a
+second one names the rest.
+---
+ shell/cc-luma-view-sync.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 109c1ab..2144f35 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -13,7 +13,9 @@
+ 
+ /* TV posture draws the sheet at 1.5 times (sheet.html ?posture=tv). */
+ #define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
+-#define LOCK_LINE N_("Only your devices can read what syncs. Luma can’t.")
++#define LOCK_LINE N_("Only your devices can read what syncs here. Luma can’t.")
++/* What Luma's own apps send to the Hub outside Connect Sync (connect_services.py): true until each has moved. */
++#define OPEN_LINE N_("Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them.")
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+@@ -2198,6 +2200,12 @@ lock_line (View *v)
+   gtk_box_append (GTK_BOX (line), glyph ("lock", "cs-ok"));
+   gtk_box_append (GTK_BOX (line), wrap (label (_(LOCK_LINE), NULL)));
+   gtk_box_append (v->body, line);
++
++  line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
++  gtk_widget_add_css_class (line, "cs-lock");
++  gtk_box_append (GTK_BOX (line), glyph ("info", NULL));
++  gtk_box_append (GTK_BOX (line), wrap (label (_(OPEN_LINE), NULL)));
++  gtk_box_append (v->body, line);
+ }
+ 
+ static GtkWidget *

@@ -514,9 +514,12 @@ class Units(unittest.TestCase):
                     "name": name, "default_enabled": default,
                     "layers": {"sysext": {"path": str(image), "enable": str(etc / f"{name}.raw")}}}))
             os.symlink(image, etc / "android.raw")
+            # Every image offers desktops this computer has not downloaded: no manifest, no layer.
             merged = {"android"}
             with mock.patch.object(engine, "BUILTIN", builtin), \
+                    mock.patch.object(engine.mod_refs, "offers", lambda: ["kde"]), \
                     mock.patch.object(engine, "merged_extensions", lambda: set(merged)):
+                self.assertEqual(engine.names(), ["android", "drill", "kde"])
                 self.assertTrue(engine.shipped_set())
                 merged.clear()  # android removed: the base caches still carry it
                 self.assertFalse(engine.shipped_set())
@@ -525,6 +528,11 @@ class Units(unittest.TestCase):
                 merged.discard("kde")
                 (etc / "android.raw").unlink()
                 os.symlink(top / "other.raw", etc / "android.raw")
+                self.assertFalse(engine.shipped_set())
+                (etc / "android.raw").unlink()
+                os.symlink(image, etc / "android.raw")
+                self.assertTrue(engine.shipped_set())
+                (builtin / "drill.json").write_text("{")  # an unreadable manifest of the image's own
                 self.assertFalse(engine.shipped_set())
 
     def test_boot_merge_is_not_repeated_without_a_cache_layer(self):
