@@ -261,10 +261,11 @@ if __name__ == "__main__":
     import faulthandler; faulthandler.dump_traceback_later(int(os.environ.get('LIMIT', '3000')), exit=True)
     from collections import Counter
     names = sys.argv[2:] or list(SCEN); jobs = []; t = time.time()
+    only = [int(x) for x in os.environ.get("AT", "").split(",") if x]  # AT=5,9: only these places
     for n in names:
         k = count(n); print(f"{n}: {k} places", flush=True)
         at = range(1, k + 1) if k <= 40 else sorted(set(list(range(1, 13)) + list(range(k - 14, k + 1)) + random.Random(1).sample(range(13, k - 14), 10)))
-        jobs += [(n, h, i) for h in HOW for i in at]
+        jobs += [(n, h, i) for h in HOW for i in only or at]
     bad, seen, places = [], Counter(), set()
     def run(j):
         r, where, g = one(*j); g.end(keep=bool(r)); return j, r, where, g.d
@@ -273,7 +274,9 @@ if __name__ == "__main__":
             j, r, where, d = f.result()
             if r is None: continue
             seen[j[:2]] += 1; places.add(where)
-            if r: bad.append(j); print("BAD", j, r[:400], d, flush=True)
+            if r:
+                bad.append(j); print("BAD", j, r[:400], d, flush=True)
+                if os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)
     for h in HOW: print(f"{h:20}", " ".join(f"{n} {seen[(n, h)]}" for n in names))
     print(f"{sum(seen.values())} failures made at {len(places)} places in {time.time() - t:.0f} s: {len(bad)} bad")
     sys.exit(bool(bad))

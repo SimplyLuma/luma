@@ -14,7 +14,7 @@ use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileExt;
@@ -58,6 +58,8 @@ struct Note {
     safe: u64,
     /// An edit in place that is complete: it is the file now as soon as its way back is gone.
     done: bool,
+    /// Its way back becomes an earlier version.
+    keep: bool,
 }
 
 pub struct Save {
@@ -85,6 +87,8 @@ pub struct Save {
     found: bool,
     pub unsynced: u64,
     pub streams: Arc<AtomicU32>,
+    /// How far the note on the disk is: a checkpoint that comes in late must not take it back.
+    noted: Arc<std::sync::Mutex<u64>>,
     pub seen: Instant,
 }
 
@@ -100,7 +104,8 @@ impl Volume {
         let root = root.canonicalize()?;
         let keep = Keep::new(&root, brake)?;
         let s = root.join(KEPT).join("saves");
-        if !s.is_dir() { std::fs::DirBuilder::new().mode(0o700).create(&s)?; }
+        // On the disk before it is used: FAT keeps a folder that nobody can read when the power goes just after.
+        if !s.is_dir() { std::fs::DirBuilder::new().mode(0o700).create(&s)?; rfs::syncfs(std::fs::File::open(&s)?)?; }
         let jail = Jail::new(&root)?;
         let dev = jail.stat(b"").map_err(io::Error::from)?.dev;
         Ok(Volume { name, away: false.into(), dev, jail, keep, saves: rfs::open(&s, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, root, dirty: false.into() })
@@ -140,6 +145,13 @@ impl Volume {
     }
     fn rm(&self, name: &str) { let _ = rfs::unlinkat(&self.saves, name, AtFlags::empty()); }
     pub fn sync(&self) { if self.dirty.swap(false, Ordering::Relaxed) { let _ = rfs::syncfs(&self.saves); } }
+
+    fn note_on(&self, noted: &std::sync::Mutex<u64>, n: &Note, sync: bool) -> Result<(), Errno> {
+        let mut at = noted.lock().unwrap();
+        if n.safe < *at { return Ok(()); }
+        self.note(n, sync)?;
+        Ok(*at = n.safe)
+    }
 
     /// What an earlier run of this service left behind: saves that can go on, the rest cleaned up.
     pub fn recover(self: &Arc<Self>) -> Vec<Save> {
@@ -216,6 +228,32 @@ impl Undo {
         rfs::fsync(&v.saves)?;
         Ok(Undo { keep: false, name, whole: false, size: a.size, base: a, log, have: vec![] })
     }
+    /// The way back of an edit that a restart interrupted: it goes on, and what was put away stays the state before it.
+    fn again(v: &Volume, id: u64, file: &File, base: Option<Attr>, keep: bool) -> Result<Option<Undo>, Errno> {
+        let open = |n: &str, f| match rfs::openat(&v.saves, n, f, Mode::empty()) { Ok(f) => Ok(Some(File::from(f))), Err(Errno::NOENT) => Ok(None), Err(e) => Err(e) };
+        let base = match base { Some(b) => b, None => jail::stat_fd(file)? };
+        let name = format!("{id:016x}.old");
+        if let Some(log) = open(&name, RD)? { let size = jail::stat_fd(&log)?.size; return Ok(Some(Undo { keep, name, whole: true, size, base, log, have: vec![] })); }
+        let name = format!("{id:016x}.undo");
+        let Some(log) = open(&name, OFlags::RDWR | OFlags::CLOEXEC)? else { return Ok(None) };
+        let mut r = io::BufReader::with_capacity(1 << 20, &log);
+        let Some(h) = frame::<UndoHead>(&mut r) else { return Ok(None) }; // not one byte was changed before this was written down
+        let mut u = Undo { keep, name, whole: false, size: h.attr.size, base: h.attr, log: log.try_clone().map_err(io_errno)?, have: vec![] };
+        let mut end = r.stream_position().map_err(io_errno)?;
+        while let Some(p) = frame::<UndoPiece>(&mut r) {
+            let mut b = vec![0; (p.len as usize).min(CHUNK)];
+            if r.read_exact(&mut b).is_err() || sum(&b) != p.sum { break; }
+            u.put(p.off, p.off + b.len() as u64);
+            end = r.stream_position().map_err(io_errno)?;
+        }
+        rfs::ftruncate(&log, end)?; // the next piece follows the last whole one
+        Ok(Some(u))
+    }
+    fn put(&mut self, a: u64, b: u64) {
+        self.have.push((a, b));
+        self.have.sort_unstable();
+        self.have.dedup_by(|n, p| if p.1 == n.0 { p.1 = n.1; true } else { false });
+    }
     /// Puts away what lies between `a` and `b` before it is overwritten or cut off, each byte once.
     fn before(&mut self, v: &Volume, f: &File, a: u64, b: u64) -> Result<(), Errno> {
         if self.whole { return Ok(()); }
@@ -230,9 +268,7 @@ impl Undo {
             out.extend(d);
             let pos = self.log.metadata().map_err(io_errno)?.len();
             v.room(out.len() as u64, || self.log.write_all_at(&out, pos).map_err(io_errno))?;
-            self.have.push((at, to));
-            self.have.sort_unstable();
-            self.have.dedup_by(|n, p| if p.1 == n.0 { p.1 = n.1; true } else { false });
+            self.put(at, to);
             at = to;
             wrote = true;
         }
@@ -256,7 +292,7 @@ impl Save {
     fn name(&self) -> OsString { OsString::from_vec(self.path.rsplit(|b| *b == b'/').next().unwrap_or(b"").to_vec()) }
     fn note(&self) -> Result<Note, Errno> {
         Ok(Note { peer: self.peer.0, run: self.run, id: self.id, path: self.path.clone(), base: self.base, hold: self.hold,
-                  part: if self.part { Some(jail::stat_fd(&*self.file)?.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false })
+                  part: if self.part { Some(jail::stat_fd(&*self.file)?.id()) } else { None }, beside: self.beside, safe: self.safe.load(Ordering::Relaxed), done: false, keep: self.undo.as_ref().is_some_and(|u| u.keep) })
     }
 
     /// `hold`: `path` is an empty file made for this save.
@@ -281,8 +317,8 @@ impl Save {
         let file = Arc::new(File::from(file));
         let last = match now { Some(a) => a, None => jail::stat_fd(&*file)? };
         let s = Save { peer, run, id, vol: vol.clone(), path: path.clone(), dir, file, part: whole, beside, base, hold: hold.map(|h| h.id()), undo: None, applied: from, safe: Arc::new(from.into()),
-                       err: None, last, fin: None, time: None, gone: false, found: false, unsynced: 0, streams: Default::default(), seen: Instant::now() };
-        if whole { if let Err(e) = s.note().and_then(|n| vol.note(&n, false)) { let _ = rfs::unlinkat(s.part_dir(), &s.part_name(), AtFlags::empty()); return Err(e); } }
+                       err: None, last, fin: None, time: None, gone: false, found: false, unsynced: 0, streams: Default::default(), noted: Default::default(), seen: Instant::now() };
+        if whole { if let Err(e) = s.note().and_then(|n| vol.note_on(&s.noted, &n, false)) { let _ = rfs::unlinkat(s.part_dir(), &s.part_name(), AtFlags::empty()); return Err(e); } }
         point("save: begun");
         Ok(s)
     }
@@ -291,26 +327,27 @@ impl Save {
     fn again(vol: &Arc<Volume>, n: Note) -> Result<Save, Errno> {
         let peer = PeerKey(n.peer);
         let (dir, name) = vol.jail.split(&n.path)?;
-        let old = format!("{:016x}.old", n.id);
-        let undo = format!("{:016x}.undo", n.id);
-        let mut finished = None;
-        if n.part.is_none() { // an edit in place: back at once, the asking side has everything since and may start over
-            let f = File::from(rfs::openat(&dir, name, RW, Mode::empty())?);
-            if n.done { // written down after the new content was on the disk: forward, not back
-                for (u, whole) in [(&old, true), (&undo, false)] { if jail::stat_at(&vol.saves, OsStr::new(u)).is_ok() { let _ = vol.keep.edited(peer, &vol.saves, u, whole, name, &n.path); } }
-                finished = Some((jail::stat_fd(&f)?, Arc::new(f)));
-            } else if let Ok(o) = rfs::openat(&vol.saves, old.as_str(), RD, Mode::empty()) {
-                let a = jail::stat_fd(&o)?;
-                rfs::ioctl_ficlone(&f, &o)?;
-                f.set_len(a.size).and_then(|_| f.sync_data()).map_err(io_errno)?;
-                if let Some(b) = n.base { time(&f, b.mtime)?; }
-            } else if let Ok(u) = rfs::openat(&vol.saves, undo.as_str(), RD, Mode::empty()) { apply_undo(&File::from(u), &f).map_err(io_errno)?; }
-            if finished.is_none() { return Err(Errno::CANCELED); }
+        let (mut finished, mut undo) = (None, None);
+        if n.part.is_none() {
+            let f = Arc::new(File::from(rfs::openat(&dir, name, RW, Mode::empty())?));
+            if n.done { // written down after the new content was on the disk
+                for (u, whole) in [("old", true), ("undo", false)] { let u = format!("{:016x}.{u}", n.id); if jail::stat_at(&vol.saves, OsStr::new(&u)).is_ok() { let _ = vol.keep.edited(peer, &vol.saves, &u, whole, name, &n.path); } }
+                finished = Some((jail::stat_fd(&*f)?, f));
+            } else {
+                // An edit in place goes on from what is on the disk: everything since is sent again, and writing it twice
+                // gives the same bytes. It goes back (`let_go`) when nobody comes to finish it.
+                undo = Undo::again(vol, n.id, &f, n.base, n.keep)?;
+                finished = Some((jail::stat_fd(&*f)?, f));
+            }
         }
         let mut s = Save { peer, run: n.run, id: n.id, vol: vol.clone(), path: n.path.clone(), file: Arc::new(File::open("/dev/null").map_err(io_errno)?), dir, part: true, beside: n.beside, base: n.base, hold: n.hold, undo: None,
                            applied: n.safe, safe: Arc::new(n.safe.into()), err: None, last: n.base.unwrap_or(Attr { kind: Kind::File, mode: 0o600, size: 0, blocks: 0, mtime: (0, 0), dev: 0, ino: 0 }),
-                           fin: None, time: None, gone: false, found: false, unsynced: 0, streams: Default::default(), seen: Instant::now() };
-        if let Some((a, f)) = finished { (s.file, s.part, s.last, s.fin, s.found) = (f, false, a, Some((a, None)), true); return Ok(s); }
+                           fin: None, time: None, gone: false, found: false, unsynced: 0, streams: Default::default(), noted: Default::default(), seen: Instant::now() };
+        if let Some((a, f)) = finished {
+            (s.file, s.part, s.last) = (f, false, a);
+            if n.done { (s.fin, s.found) = (Some((a, None)), true); } else { s.undo = undo; }
+            return Ok(s);
+        }
         match rfs::openat(s.part_dir(), &s.part_name(), RW, Mode::empty()) {
             Ok(fd) => {
                 s.file = Arc::new(File::from(fd));
@@ -373,7 +410,7 @@ impl Save {
         u.keep = keep;
         self.undo = Some(u);
         point("edit: undo made");
-        self.vol.note(&self.note()?, true)
+        self.vol.note_on(&self.noted, &self.note()?, true)
     }
     fn data(&mut self, off: u64, data: &[u8]) -> Result<(), Errno> {
         self.editing()?;
@@ -407,7 +444,7 @@ impl Save {
                 (n.safe, n.done) = (self.applied + 1, true);
                 // A full disk must not end here: going back needs room too, and what a shorter file gave free may be
                 // taken. Without this note only an answer lost at a restart stays an open question.
-                if let Err(e) = v.note(&n, true) { if !matches!(e, Errno::NOSPC | Errno::DQUOT) { return Err(e); } }
+                if let Err(e) = v.note_on(&self.noted, &n, true) { if !matches!(e, Errno::NOSPC | Errno::DQUOT) { return Err(e); } }
                 let u = self.undo.take().unwrap();
                 if u.keep { v.keep.edited(self.peer, &v.saves, &u.name, u.whole, &self.name(), &self.path)?; } else { v.rm(&u.name); }
                 point("edit: kept");
@@ -483,13 +520,12 @@ impl Save {
     /// Everything written so far is on the disk, and written down as such. Runs beside the save.
     pub fn checkpoint(&mut self) -> Option<impl FnOnce() -> bool + Send + 'static> {
         self.unsynced = 0;
-        let (v, f, safe, seq, mut n) = (self.vol.clone(), self.file.clone(), self.safe.clone(), self.applied, self.note().ok()?);
+        let (v, f, safe, noted, seq, mut n) = (self.vol.clone(), self.file.clone(), self.safe.clone(), self.noted.clone(), self.applied, self.note().ok()?);
         n.safe = seq;
-        let whole = self.part;
         Some(move || {
             if rfs::fdatasync(&*f).is_err() { return false; }
-            // An edit in place starts over from its last finish after a restart: only the memory there is freed.
-            if whole && v.note(&n, true).is_err() { return false; }
+            // Told to the other side only when a restart goes on from here: it forgets everything before.
+            if v.note_on(&noted, &n, true).is_err() { return false; }
             point("checkpoint");
             safe.fetch_max(seq, Ordering::Relaxed);
             true
@@ -503,7 +539,7 @@ impl Save {
         if let Some(h) = self.hold.take() {
             let name = self.name();
             if jail::stat_at(&self.dir, &name).is_ok_and(|a| a.id() == h && a.size == 0) { let _ = rfs::unlinkat(&self.dir, &name, AtFlags::empty()); }
-            if self.part { self.base = None; if let Ok(n) = self.note() { let _ = self.vol.note(&n, false); } }
+            if self.part { self.base = None; if let Ok(n) = self.note() { let _ = self.vol.note_on(&self.noted, &n, false); } }
         }
         if let Some(u) = self.undo.take() {
             match u.back(&self.file) {
