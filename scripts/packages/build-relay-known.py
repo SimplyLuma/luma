@@ -168,7 +168,8 @@ def make_database(source: Path, output: Path) -> dict[str, int]:
     for number, row in enumerate(rows, 1):
         database.execute("INSERT INTO packages VALUES (?,?,?,?,?,?,?,?,?,?)", (
             number, *(row[field] for field in FIELDS[:-1]), called(row["name"], row["publisher"])))
-        database.executemany("INSERT INTO files VALUES (?,?)", (
+        # The same file for one person or for everybody: the plain way, which comes first.
+        database.executemany("INSERT OR IGNORE INTO files VALUES (?,?)", (
             (bytes.fromhex(mark), number) for mark in row["marks"].split()))
     database.execute("CREATE INDEX by_name ON packages (called)")
     database.executemany("INSERT INTO about VALUES (?,?)", [
