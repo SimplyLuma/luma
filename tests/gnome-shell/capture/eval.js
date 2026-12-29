@@ -689,8 +689,7 @@ export default async function ({Main, shot}) {
             await ui.open(0, 'screen');
             await sleep(700);
             await click(ui._bar.captureButton, 600);
-            const bridge = ui._thumbnail.dragBridge;
-            const active = await waitFor(() => bridge.active && ui._thumbnail.visible, 12000);
+            const active = await waitFor(() => ui._thumbnail.visible && ui._thumbnail.opacity === 255, 12000);
             return {active: !!active, file: ui._thumbnail.file?.get_path() ?? null};
         };
         const dragTo = async (x, y) => {
@@ -701,40 +700,13 @@ export default async function ({Main, shot}) {
             for (let i = 1; i <= 30; i++)
                 await move(t.x + t.w / 2 + (x - t.x - t.w / 2) * i / 30, t.y + t.h * 0.4 + (y - t.y - t.h * 0.4) * i / 30, 30);
             await sleep(400);
-            out.midDrag ??= {thumbnailOpacity: ui._thumbnail.opacity};
+            out.midDrag ??= {offered: ui._thumbnail.offered, opacity: ui._thumbnail.opacity};
             release();
             await sleep(1500);
         };
 
-        // The helper window: not in the window list, above, never focused.
-        const before = global.display.focus_window?.get_title() ?? null;
-        const first = await shoot();
-        await sleep(1500);
-        const helper = global.get_window_actors().map(a => a.metaWindow).find(w => ui._thumbnail.dragBridge._client?.owns_window(w));
-        const hf = helper?.get_frame_rect();
-        const tr = rect(ui._thumbnail);
-        out.helper = {first, found: !!helper, skipTaskbar: helper?.skip_taskbar ?? null, above: helper?.is_above?.() ?? null,
-            onAllWorkspaces: helper?.is_on_all_workspaces?.() ?? null,
-            frame: hf ? [hf.x, hf.y, hf.width, hf.height] : null, thumbnail: [tr.x, tr.y, tr.w, tr.h].map(r2),
-            inTabList: helper ? global.display.get_tab_list(0, null).includes(helper) : null,
-            trackerApp: helper ? Shell.WindowTracker.get_default().get_window_app(helper)?.get_id?.() ?? null : null,
-            focusBefore: before, focusAfter: global.display.focus_window?.get_title() ?? null,
-            dockApps: (() => {
-                const ids = new Set();
-                const walk = actor => {
-                    const app = actor._delegate?.app ?? actor.app;
-                    if (app?.get_id && actor.visible)
-                        ids.add(app.get_id());
-                    for (const child of actor.get_children())
-                        walk(child);
-                };
-                const shelf = Main.layoutManager.uiGroup.get_children().find(a => a.name === 'lumaShelf');
-                if (shelf)
-                    walk(shelf);
-                return [...ids];
-            })()};
+        await shoot();
         await snapAround('drag-thumbnail', [ui._thumbnail], 40);
-        log('drag-helper', out.helper);
 
         const targets = (GLib.getenv('C_DROP_TARGETS') || 'gtk4').split(',');
         for (const target of targets) {
@@ -791,7 +763,7 @@ export default async function ({Main, shot}) {
             await sleep(800);
         }
 
-        // A click on the thumbnail (through the helper) still opens the file.
+        // A click on the thumbnail still opens the file.
         const clickShot = await shoot();
         await click(ui._thumbnail, 2000);
         out.click = {shot: clickShot, opened: GLib.file_test(`${OUT}/opened.log`, GLib.FileTest.EXISTS)

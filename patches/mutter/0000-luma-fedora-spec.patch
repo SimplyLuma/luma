@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,73 @@
+@@ -37,6 +37,74 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -80,10 +80,11 @@
 +Patch1070:     0071-Close-every-file-descriptor-once.patch
 +Patch1071:     0072-input-capture-Let-the-release-of-an-earlier-press-th.patch
 +Patch1072:     0073-monitor-config-manager-Restore-the-layout-saved-for-the-same-displays.patch
++Patch1073:     0074-wayland-Find-the-window-under-a-fingers-compositor-drag.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +237,14 @@
+@@ -170,6 +238,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -98,7 +99,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +255,45 @@
+@@ -180,6 +256,47 @@
  
  %find_lang %{name}
  
@@ -137,6 +138,8 @@
 +# is saved, and the primary display and the layout follow the displays (0063,
 +# 0064, 0068, 0073).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-display-settings-tests
++# Luma: a finger drags what the Shell shows into a window (0074).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:touch-data-drag
 +# Luma: no file descriptor is closed twice (0071).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:descriptors
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
@@ -144,7 +147,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +315,7 @@
+@@ -201,6 +318,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
