@@ -45,7 +45,7 @@ def _value(name: str, *texts: str) -> str:
 
 def installers(text: str) -> Iterator[dict[str, Any]]:
     """The installers of one manifest. Reads the regular layout winget-pkgs enforces, no YAML library."""
-    head, _, rest = text.replace("\r\n", "\n").partition("\nInstallers:")
+    head, _, rest = text.partition("\nInstallers:")
     parts: list[str] = []
     # Only the package's own dependencies, never the "PackageIdentifier" of the file itself.
     dependencies = re.findall(r"^\s+- PackageIdentifier:\s*(\S+)", text, re.MULTILINE)
@@ -69,10 +69,12 @@ def manifests(stream: IO[bytes]) -> Iterator[tuple[str, str, str]]:
     """(kind of file, package folder, text) for the manifests that matter."""
     with tarfile.open(fileobj=stream, mode="r|gz", bufsize=1 << 20) as archive:
         for member in archive:
+            # tarfile remembers every entry; there are more than a million.
+            archive.members.clear()  # type: ignore[attr-defined]
             if member.name.endswith((".installer.yaml", ".locale.en-US.yaml")) and member.size < 1 << 20:
                 source = archive.extractfile(member)
                 if source is not None:
-                    yield member.name.rsplit(".", 2 if "installer" in member.name else 3)[1], os.path.dirname(member.name), source.read().decode("utf-8", "replace")
+                    yield member.name.rsplit(".", 2 if "installer" in member.name else 3)[1], os.path.dirname(member.name), source.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def build(stream: IO[bytes], output: Path, verdicts: dict[str, str], made: int) -> dict[str, int]:

@@ -24,6 +24,7 @@ QUIET = {
     "nsis": ("/S",),
     "inno": ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"),
     "burn": ("/quiet", "/norestart"),
+    "wix": ("/quiet", "/norestart"),  # the same tool, as identify.py names it
     "msi": ("/qn", "/norestart"),
     "squirrel": ("--silent",),
 }

@@ -56,7 +56,7 @@ Installers:
     Silent: --quiet --folder "C:\\Ink Folder"
 """),
     "p/Painter/Ink/1.0/Painter.Ink.locale.en-US.yaml":
-        "PackageIdentifier: Painter.Ink\nPublisher: 'Painter & Sons'\nPackageName: Ink\n",
+        "PackageIdentifier: Painter.Ink\r\nPublisher: 'Painter & Sons'\r\nPackageName: Ink\r\n",
     "a/A/B/1.0/A.B.installer.yaml": manifest("A.B", f"InstallerType: inno\nInstallers:\n- Architecture: x86\n  InstallerSha256: {SHARED}\n"),
     "c/C/D/1.0/C.D.installer.yaml": manifest("C.D", f"InstallerType: inno\nInstallers:\n- Architecture: x86\n  InstallerSha256: {SHARED}\n"),
 }
