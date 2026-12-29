@@ -26,11 +26,11 @@ is dimmed.
 ---
  data/theme/luma-borrow.css    |  15 +-
  js/js-resources.gresource.xml |   1 +
- js/ui/lumaBorrow.js           | 272 +++++++++++++++-
- js/ui/lumaBorrowDrag.js       | 686 ++++++++++++++++++++++++++++++++++++++++
+ js/ui/lumaBorrow.js           | 286 ++++++++++++++++-
+ js/ui/lumaBorrowDrag.js       | 697 ++++++++++++++++++++++++++++++++++++++++
  js/ui/lumaBorrowEdge.js       |  32 +-
  js/ui/lumaBorrowStrings.js    |   3 +
- 6 files changed, 984 insertions(+), 25 deletions(-)
+ 6 files changed, 1008 insertions(+), 26 deletions(-)
 
 diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
 index 412e553642..8e3ebf2afc 100644
@@ -85,7 +85,7 @@ index df4c607de4..d0c1123fdf 100644
      <file>ui/lumaBorrowStrings.js</file>
      <file>ui/lumaGlide.js</file>
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
-index ca1f28be81..156ec4016a 100644
+index ca1f28be81..7af03e686b 100644
 --- a/js/ui/lumaBorrow.js
 +++ b/js/ui/lumaBorrow.js
 @@ -32,12 +32,13 @@ import * as ModalDialog from './modalDialog.js';
@@ -129,15 +129,18 @@ index ca1f28be81..156ec4016a 100644
          this._questions = new Map();     // a dialog of this Shell -> the app it asks for
          this._asked = new Set();         // window ids luma-borrowd knows to be waiting for an answer here
          this._signals = [];
-@@ -87,6 +98,7 @@ export class Borrow extends Signals.EventEmitter {
+@@ -86,7 +97,9 @@ export class Borrow extends Signals.EventEmitter {
+     }
  
      _start() {
-         this._checker = new DBusSenderChecker([NAME]);
-+        this._hopChecker = new DBusSenderChecker([HOP_NAME]);
+-        this._checker = new DBusSenderChecker([NAME]);
++        // Once: they watch the names, which come and go with the services.
++        this._checker ??= new DBusSenderChecker([NAME]);
++        this._hopChecker ??= new DBusSenderChecker([HOP_NAME]);
          this._exported = Gio.DBusExportedObject.wrapJSObject(SHELL_INTERFACE, this);
          this._exported.export(Gio.DBus.session, SHELL_PATH);
          const subscribe = (iface, member, arg0, callback) => this._signals.push(
-@@ -131,8 +143,13 @@ export class Borrow extends Signals.EventEmitter {
+@@ -131,8 +144,13 @@ export class Borrow extends Signals.EventEmitter {
          this.devices = [];
          this.sessions.clear();
          this._requests.clear();
@@ -152,7 +155,7 @@ index ca1f28be81..156ec4016a 100644
          this._sync();
      }
  
-@@ -181,6 +198,191 @@ export class Borrow extends Signals.EventEmitter {
+@@ -181,6 +199,202 @@ export class Borrow extends Signals.EventEmitter {
          invocation.return_value(new GLib.Variant(`(${type})`, [value(!Main.sessionMode.isLocked)]));
      }
  
@@ -236,15 +239,26 @@ index ca1f28be81..156ec4016a 100644
 +
 +    async _pull(device, hop, o) {
 +        const [window] = await this._call('DragOut', new GLib.Variant('(s)', [device.id]), '(a{sv})');
-+        if (!(window.width > 0 && window.height > 0) || !hop.get_compositor_private())
++        if (!(window.width > 0 && window.height > 0))
 +            return 'nothing';
++        // From here on it can't be seen over there: every way out gives it back.
++        if (!hop.get_compositor_private()) {
++            this._dragBack({device, window: window.window}, false);
++            return 'nothing';
++        }
 +        const buffer = hop.get_buffer_rect();
 +        // Screen pixels of the other computer to stage pixels here.
 +        const k = o.width / o.shown_width;
 +        const from = {x: buffer.x + o.x, y: buffer.y + o.y, width: o.width, height: o.height};
 +        const small = k * (window.scale > 0 ? window.scale : 1);
 +        const home = {x: from.x + window.x * small - o.shown_x * k, y: from.y + window.y * small - o.shown_y * k};
-+        const lift = this._lift = new Lift({window, device, hop, from, home, small, inside: !!o.push, touch: !!o.touch});
++        let lift;
++        try {
++            lift = this._lift = new Lift({window, device, hop, from, home, small, inside: !!o.push, touch: !!o.touch});
++        } catch (e) {
++            this._dragBack({device, window: window.window}, false);
++            throw e;
++        }
 +        lift.connect('destroy', () => {
 +            if (this._lift === lift)
 +                this._lift = null;
@@ -344,7 +358,7 @@ index ca1f28be81..156ec4016a 100644
      WindowsAsync(_params, invocation) {
          this._answer(invocation, 'aa{sv}', open => open ? this._lendable().map(w => this._describeWindow(w)) : []);
      }
-@@ -242,10 +444,15 @@ export class Borrow extends Signals.EventEmitter {
+@@ -242,10 +456,15 @@ export class Borrow extends Signals.EventEmitter {
          const live = this.available ? [...this.sessions.values()] : [];
          if (this.available && !this._watching) {
              this._watching = true;
@@ -360,7 +374,7 @@ index ca1f28be81..156ec4016a 100644
              global.display.disconnectObject(this);
              for (const actor of global.get_window_actors()) {
                  actor.meta_window.disconnectObject(this);
-@@ -272,12 +479,17 @@ export class Borrow extends Signals.EventEmitter {
+@@ -272,12 +491,17 @@ export class Borrow extends Signals.EventEmitter {
              if (!edge) {
                  // A dialog wears the edge; the tab is on the window it belongs to.
                  const parent = window.get_transient_for();
@@ -379,7 +393,7 @@ index ca1f28be81..156ec4016a 100644
              }
              edge.setState(session);
          }
-@@ -300,6 +512,31 @@ export class Borrow extends Signals.EventEmitter {
+@@ -300,6 +524,31 @@ export class Borrow extends Signals.EventEmitter {
          this._syncQuestions();
      }
  
@@ -411,7 +425,7 @@ index ca1f28be81..156ec4016a 100644
      // luma-borrow-view names its windows "borrow:<session>:<window>" before
      // they show (xdg-toplevel tag), so the edge comes up with the window. Any
      // app can set such a tag; it counts only from the process luma-borrowd
-@@ -335,7 +572,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -335,7 +584,8 @@ export class Borrow extends Signals.EventEmitter {
      _addPlace(session, byId) {
          const id = session.windows?.find(w => this._pictures.has(w) || byId.has(w));
          const window = byId.get(id);
@@ -421,7 +435,7 @@ index ca1f28be81..156ec4016a 100644
          for (const w of session.windows ?? [])
              this._pictures.delete(w);
          const frame = picture?.frame ?? window?.get_frame_rect();
-@@ -451,6 +689,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -451,6 +701,8 @@ export class Borrow extends Signals.EventEmitter {
      // ── What went wrong ──────────────────────────────────────────────────
  
      _failed(request, reason) {
@@ -430,7 +444,7 @@ index ca1f28be81..156ec4016a 100644
          const asked = this._requests.get(request);
          // The signal may overtake the reply that names the request.
          if (!asked && !this._late?.has(request)) {
-@@ -464,6 +704,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -464,6 +716,8 @@ export class Borrow extends Signals.EventEmitter {
          }
          const device = this.device(asked?.device) ?? {id: '', name: Strings.anotherDevice()};
          if (reason === 'need-password') {
@@ -439,7 +453,7 @@ index ca1f28be81..156ec4016a 100644
              this._card?.close();
              this._card = new PasswordCard({
                  device, lend: !!asked?.lend,
-@@ -471,6 +713,15 @@ export class Borrow extends Signals.EventEmitter {
+@@ -471,6 +725,15 @@ export class Borrow extends Signals.EventEmitter {
                  closed: card => {
                      if (this._card === card)
                          this._card = null;
@@ -455,7 +469,7 @@ index ca1f28be81..156ec4016a 100644
                  },
              });
              this._card.request = request;
-@@ -481,9 +732,14 @@ export class Borrow extends Signals.EventEmitter {
+@@ -481,9 +744,14 @@ export class Borrow extends Signals.EventEmitter {
              return;
          }
          this._requests.delete(request);
@@ -471,7 +485,7 @@ index ca1f28be81..156ec4016a 100644
          this._say(reason, device, !!asked?.lend);
      }
  
-@@ -741,7 +997,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+@@ -741,7 +1009,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
              this._closeId = 0;
              if (this.active)
                  this._open();
@@ -480,7 +494,7 @@ index ca1f28be81..156ec4016a 100644
              return;
          }
          this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
-@@ -780,7 +1036,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+@@ -780,7 +1048,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
      }
  
      _shut() {
@@ -489,7 +503,7 @@ index ca1f28be81..156ec4016a 100644
          this._panel.hide();
      }
  
-@@ -876,7 +1132,6 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+@@ -876,7 +1144,6 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
          this.connect('closed', () => {
              this._entry.set_text('');
              closed(this);
@@ -497,7 +511,7 @@ index ca1f28be81..156ec4016a 100644
          });
          this.open();
          scrim.ease({opacity: 255, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-@@ -917,6 +1172,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+@@ -917,6 +1184,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
      }
  
      succeed() {
@@ -507,10 +521,10 @@ index ca1f28be81..156ec4016a 100644
          this._scrim.ease({opacity: 0, duration: 180});
 diff --git a/js/ui/lumaBorrowDrag.js b/js/ui/lumaBorrowDrag.js
 new file mode 100644
-index 0000000000..4c292ac7ff
+index 0000000000..631c05a23d
 --- /dev/null
 +++ b/js/ui/lumaBorrowDrag.js
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,697 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Pulling a window out of another computer's screen (docs/borrow/shell.md,
 +// "The drag"). A person moves a window in Hop, on over Hop's edge, and lets
@@ -544,6 +558,8 @@ index 0000000000..4c292ac7ff
 +const LAND_MS = 180;
 +const BACK_MS = 260;
 +const GHOST_MS = 160;
++// Longer than anybody holds a window in the hand.
++const OUT_LIMIT_S = 60;
 +// The app's own window takes its time: after this long the tab says so.
 +const PATIENCE_MS = 900;
 +// How far a push goes on past the lower edge (as Glide's), and the pause that ends one.
@@ -1095,6 +1111,13 @@ index 0000000000..4c292ac7ff
 +        global.window_group.insert_child_above(ghost, actor);
 +        this._out = {
 +            window, actor, picture, ghost, unmanaged: window.connect('unmanaged', () => this.back(false)),
++            // Whatever went wrong over there, it is not gone here for good.
++            limit: GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, OUT_LIMIT_S, () => {
++                if (this._out)
++                    this._out.limit = 0;
++                this.back(false);
++                return GLib.SOURCE_REMOVE;
++            }),
 +            grab: [clamp((px - frame.x) / frame.width, 0, 1), clamp((py - frame.y) / frame.height, 0, 1)],
 +        };
 +        if (picture) {
@@ -1112,8 +1135,8 @@ index 0000000000..4c292ac7ff
 +        };
 +    }
 +
-+    // Escape is how a person takes a move back; Mutter then puts the window
-+    // where it was, maximized if it was.
++    // As if the person took the move back: Mutter puts the window where it
++    // was, maximized if it was.
 +    _endMove() {
 +        return new Promise(resolve => {
 +            const late = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
@@ -1126,11 +1149,11 @@ index 0000000000..4c292ac7ff
 +                // Mutter says it before it has let go.
 +                GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => resolve(true));
 +            };
-+            this._keys ??= global.stage.context.get_backend().get_default_seat()
-+                .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-+            const time = GLib.get_monotonic_time();
-+            this._keys.notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-+            this._keys.notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
++            // Over already: nothing to wait for.
++            if (!global.display.cancel_window_drag()) {
++                this._waiting();
++                this._waiting = null;
++            }
 +        });
 +    }
 +
@@ -1186,6 +1209,8 @@ index 0000000000..4c292ac7ff
 +        if (!out)
 +            return null;
 +        out.window.disconnect(out.unmanaged);
++        if (out.limit)
++            GLib.source_remove(out.limit);
 +        out.ghost.ease({
 +            opacity: 0, duration: GHOST_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => out.ghost.destroy(),
 +        });
