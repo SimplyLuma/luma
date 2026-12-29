@@ -38,6 +38,9 @@ class SqliteDirsync(unittest.TestCase):
         result = self.run_on({'bin/tool': CODE})
         self.assertEqual(result.returncode, 1)
         self.assertIn('unlisted /bin/tool', result.stderr)
+        result = self.run_on({'lib/opt/viola/browser/chrome': CODE})
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("unlisted /lib/opt/viola/browser/chrome (Viola's engine", result.stdout)
 
     def test_the_wrong_folder_is_no_pass(self):
         result = self.run_on({'share/notes.txt': b'SQLite format 3\0'}, '--expect', '1')

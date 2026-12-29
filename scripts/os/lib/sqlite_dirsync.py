@@ -29,7 +29,9 @@ SWITCH = b'\0DISABLE_DIRSYNC'
 LISTED = b'\0THREADSAFE='        # every build with an option list has this entry
 SMALLEST = 300_000               # SQLite's own code is larger than this
 # Copies without an option list whose build was read instead: {file name: where}.
-UNLISTED = {}
+UNLISTED = {
+    'chrome': "Viola's engine: Chromium's third_party/sqlite does not set the switch (read at 151.0.7922.72)",
+}
 
 
 def judge(data):
