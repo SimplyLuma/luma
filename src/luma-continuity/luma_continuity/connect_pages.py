@@ -543,7 +543,7 @@ class OverviewMixin:
     def _ov_hero(self, box: Gtk.Box) -> None:
         state, storage = self.ov["state"], V.storage_line(self.ov["storage"])
         hero = V.hero(state, self.ov["progress"] if not self.syncing_now else {**self.ov["progress"], "items": [1]},
-                      len(self._ov_issues()), here=self._ov_word())
+                      len(self._ov_issues()), here=self._ov_word(), services=(self.cloud or {}).get("services"))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("cn-hero")
         card.set_name("cn-hero")

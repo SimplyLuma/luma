@@ -9,8 +9,9 @@ PartOf=graphical-session.target
 
 [Service]
 Type=oneshot
-# Through D-Bus, so that the background agent is taken when it owns the name already.
-ExecStart=/usr/bin/busctl --user --quiet call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.projectluma.Connect1 0
+# Through D-Bus, so that the background agent is taken when it owns the name already. Only a nudge: a computer that is
+# slow at its first sign-in answers late, and the daemon's own service starts it again when it fails.
+ExecStart=-/usr/bin/busctl --user --quiet --timeout=90 call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.projectluma.Connect1 0
 
 [Install]
 WantedBy=graphical-session.target

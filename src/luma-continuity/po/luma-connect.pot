@@ -70,7 +70,11 @@ msgstr ""
 msgid "Sync is off"
 msgstr ""
 
-#: luma_continuity/connect_overview.py:166
+#: luma_continuity/connect_overview.py:168
+msgid "Turn it on and your apps, settings and passwords follow you too."
+msgstr ""
+
+#: luma_continuity/connect_overview.py:170
 msgid "Your things are only on this device."
 msgstr ""
 
