@@ -573,7 +573,7 @@ class OverviewMixin:
         lock = Gtk.Box()
         lock.add_css_class("cn-lock")
         lock.append(glyph("lock", 14))
-        lock.append(label(V.lock_line(count, self._photos_locked()), "cn-12", "cn-dim", wrap=True))
+        lock.append(label(V.lock_line(len(self.ov["devices"]), self._photos_locked()), "cn-12", "cn-dim", wrap=True))
         box.append(lock)
         box.append(label(V.open_line(self._photos_locked()), "cn-12", "cn-dim", "cn-open", wrap=True))
 
