@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
+import time
 from typing import Callable
 
 import gi
@@ -20,6 +21,7 @@ gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 READY, MISSING, BROKEN = "ready", "missing", "broken"
+AGAIN = 45.0  # seconds: what got ready is put away after a minute without a choice
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,8 @@ class DesktopGallery(Gtk.Widget):
         self.progress: float | None = None
         self.trouble = ""
         self._looking: str | None = None
+        self._looked = 0.0
+        self.likely: int | None = None  # what gets ready as soon as the gallery is open, before anything is pointed at
         self._ticking = 0
         self._drag = 0.0
         self.cards = [CardButton(item) for item in items]
@@ -197,6 +201,10 @@ class DesktopGallery(Gtk.Widget):
         for i, item in enumerate(items):
             pill = Gtk.Button(label=item.title, css_classes=["lg-pill"])
             pill.connect("clicked", lambda _b, i=i: self.choose(i))
+            hover = Gtk.EventControllerMotion()
+            hover.connect("enter", lambda _c, _x, _y, i=i: self.look_at(i))
+            hover.connect("leave", lambda _c, i=i: self.look_at(None))
+            pill.add_controller(hover)
             self.pills.append(pill)
         for child in (self.words, self.pills):
             child.set_parent(self)
@@ -241,11 +249,14 @@ class DesktopGallery(Gtk.Widget):
             return
         if index is None and self.front != self.here:
             index = self.front
-        name = self.items[index].name if index not in (None, self.here) and self.items[index].state == READY and self._keeps(index) else None
         for i, card in enumerate(self.cards):
             card.ring_goal = float(i == index and i != self.front)
-        if name != self._looking:
-            self._looking = name
+        if index in (None, self.here) or self.items[index].state != READY or not self._keeps(index):
+            index = self.likely
+        name = self.items[index].name if index is not None else None
+        now = time.monotonic()
+        if name != self._looking or name and now - self._looked > AGAIN:
+            self._looking, self._looked = name, now
             if self.live:
                 self._look(name)
         self._run()

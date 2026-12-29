@@ -149,6 +149,11 @@ class GalleryWindow(Gtk.ApplicationWindow):
         self.set_child(self.view)
         self.connect("notify::default-width", lambda *_a: self._size())
         self.view.connect("map", lambda _v: self._size())
+        if self.door is not None:
+            # the desktop before this one, or the only other one: by the time it is chosen it stands ready
+            others = [i for i, item in enumerate(items) if i != self.view.here and item.state == READY and not item.signs_out]
+            self.view.likely = min(others, key=lambda i: answer.index(NAMES.get(items[i].name, items[i].name)), default=None)
+            self.view.connect("map", lambda _v: self.view.look_at(None))
         self.fullscreen()
 
     def _size(self) -> None:
