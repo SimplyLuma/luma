@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,236 @@
+@@ -28,14 +28,237 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -223,6 +223,7 @@
 +Patch1200:      0201-settings-sync-switches-for-networks-and-passwords.patch
 +Patch1201:      0202-settings-joining-is-in-only-once-it-is.patch
 +Patch1202:      0203-settings-languages-wait-for-their-page.patch
++Patch1204:      0205-settings-remove-a-lost-device.patch
 +Patch1205:      0206-settings-view-tests-run-to-their-end.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
@@ -238,7 +239,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +307,17 @@
+@@ -85,6 +308,17 @@
  %endif
  
  # Versioned library deps
@@ -256,7 +257,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +400,16 @@
+@@ -167,19 +401,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -281,7 +282,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +430,74 @@
+@@ -200,6 +431,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  
