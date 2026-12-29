@@ -410,6 +410,8 @@ class DesktopGallery(Gtk.Widget):
                     line = "Your apps stay open. This is taking a little longer."
         elif self.trouble:
             line = self.trouble
+            if self.front != self.here and item.state == MISSING:
+                act, back = f"Get {item.title}", True  # to try it again
         elif self.front != self.here:
             back = True
             if item.state == MISSING:
