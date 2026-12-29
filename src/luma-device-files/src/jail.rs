@@ -40,9 +40,20 @@ pub fn fixed(path: &[u8]) -> bool {
 /// for one path.
 static LOOSE: std::sync::RwLock<Vec<u64>> = std::sync::RwLock::new(vec![]);
 pub fn loose(dev: u64) -> bool { LOOSE.read().unwrap().contains(&dev) }
+/// Btrfs gives a disk another number at each mount; its own mark stays. By (number, mark).
+static MARKS: std::sync::RwLock<Vec<(u64, u64)>> = std::sync::RwLock::new(vec![]);
+const MADE_UP: u64 = 1 << 63;
+pub fn made_up(dev: u64) -> bool { dev & MADE_UP != 0 }
 fn learn(root: &OwnedFd) {
     let (Ok(s), Ok(x)) = (rfs::fstatfs(root), rfs::statx(root, "", AtFlags::EMPTY_PATH, mask())) else { return };
     let (dev, fat) = (rfs::makedev(x.stx_dev_major, x.stx_dev_minor), matches!(s.f_type as u64, 0x4d44 | 0x2011_bab0));
+    if s.f_type as u64 == 0x9123_683e {
+        // SAFETY: two numbers; the type has no way to read them.
+        let m = MADE_UP | crate::save::sum(&unsafe { std::mem::transmute::<_, [u8; 8]>(s.f_fsid) });
+        let mut all = MARKS.write().unwrap();
+        all.retain(|(d, k)| *d != dev && *k != m);
+        all.push((dev, m));
+    } else { MARKS.write().unwrap().retain(|(d, _)| *d != dev); }
     let mut l = LOOSE.write().unwrap();
     l.retain(|d| *d != dev);
     if fat { l.push(dev); }
@@ -150,6 +161,7 @@ pub fn attr(s: rfs::Statx) -> Res<Attr> {
     };
     let dev = rfs::makedev(s.stx_dev_major, s.stx_dev_minor);
     let ino = if loose(dev) { ((s.stx_btime.tv_sec as u64) << 8 | (s.stx_btime.tv_nsec / 10_000_000) as u64) | 1 << 62 } else { s.stx_ino };
+    let dev = MARKS.read().unwrap().iter().find(|(d, _)| *d == dev).map_or(dev, |(_, m)| *m);
     Ok(Attr { kind, mode: s.stx_mode & 0o777, size: s.stx_size, blocks: s.stx_blocks, mtime: (s.stx_mtime.tv_sec, s.stx_mtime.tv_nsec),
               dev, ino })
 }
