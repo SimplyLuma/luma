@@ -244,6 +244,8 @@ impl Shared {
         let watched = self.watched.load(std::sync::atomic::Ordering::Relaxed);
         if watched { self.lists.lock().unwrap().names.insert(i, Default::default()); } // what appears while the list is on its way
         let l = Arc::new(self.link.list(path).await.inspect_err(|_| { self.lists.lock().unwrap().names.remove(&i); })?);
+        // Somebody looks at the device's page: how much room its drives have, as it is now.
+        if i == 1 { let link = self.link.clone(); tokio::spawn(async move { if let Ok(d) = link.drives().await { link.drives_now.send_if_modified(|had| { let new = *had != d; *had = d; new }); } }); }
         let mut k = self.lists.lock().unwrap();
         k.last.retain(|(d, _)| *d != i);
         k.last.push_back((i, l.clone()));

@@ -250,7 +250,7 @@ impl Link {
         let (what, name) = match e {
             libc::EPERM if crate::jail::fixed(path) => ("starts-programs", part(parts(), true)),
             libc::EPERM => ("many-changes", String::new()),
-            libc::ENOSPC | libc::EDQUOT => ("full", part(parts(), true)),
+            libc::ENOSPC | libc::EDQUOT => ("full", String::from_utf8_lossy(path).into_owned()), // whole: a drive may be what is full
             libc::ENODEV => ("unplugged", part(parts(), false)),
             libc::EROFS => ("read-only", part(parts(), false)),
             _ => return,

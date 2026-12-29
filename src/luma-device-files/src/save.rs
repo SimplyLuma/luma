@@ -659,7 +659,13 @@ impl Save {
         })
     }
 
-    pub fn deleted(&mut self) { self.gone = true; if self.part { let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty()); self.part = false; } self.vol.no_note(self.id); }
+    /// What was written so far goes. Its room is free at once, also while the app keeps the file open.
+    fn no_part(&mut self) {
+        if !std::mem::take(&mut self.part) { return; }
+        let _ = rfs::ftruncate(&self.file, 0);
+        let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty());
+    }
+    pub fn deleted(&mut self) { self.gone = true; self.no_part(); self.vol.no_note(self.id); }
 
     /// Nobody waits for it any more: the empty name goes, an edit in place goes back.
     pub fn let_go(&mut self) {
@@ -681,7 +687,7 @@ impl Save {
     pub fn drop_all(&mut self) {
         let stuck = self.undo.is_some();
         self.let_go();
-        if self.part { let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty()); self.part = false; }
+        self.no_part();
         if !stuck { self.vol.rm(&at_name(self.id)); self.vol.no_note(self.id); }
     }
     pub fn waiting(&self) -> bool { self.part }

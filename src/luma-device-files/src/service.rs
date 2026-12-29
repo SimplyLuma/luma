@@ -146,6 +146,8 @@ impl Service {
         let there = r.is_ok() || r == Err(libc::EACCES) && needs != Door::Open;
         let conn = if r.is_ok() { link.conn().await.ok() } else { None };
         let way = conn.as_ref().and_then(|c| c.route()).map_or("", |r| if r.route == luma_hop_net::RouteKind::Lan || self.near(id) { "near" } else { "internet" });
+        #[cfg(feature = "faults")]
+        let way = if std::env::var_os("LUMA_FILES_FAR").is_some() && !way.is_empty() { "internet" } else { way };
         self.set(id, |d| { d.state = if there { State::Here } else { State::Away }; d.needs = if there { needs } else { Door::Open }; d.way = way; if let Ok(all) = r.clone() { d.drives = all; } });
         if r.is_ok() { self.show(id, &link)?; }
         if !there { self.seek(id, &link); }

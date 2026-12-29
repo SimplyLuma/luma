@@ -128,7 +128,6 @@ impl Server {
     }
     fn at<'a>(&self, path: &'a [u8]) -> Result<(Arc<Volume>, &'a [u8]), Errno> {
         let v = self.vols.read().unwrap();
-        if let [one] = &v[..] { if one.name.is_empty() { return Ok((one.clone(), path)); } }
         let (first, rest) = match path.iter().position(|b| *b == b'/') { Some(i) => (&path[..i], &path[i + 1..]), None => (path, &b""[..]) };
         let named = v.iter().find(|v| !v.name.is_empty() && v.name.as_bytes() == first).cloned();
         // The person's own folder has no name: what isn't a disk is in it.
@@ -563,7 +562,9 @@ impl Server {
             Some(s) => { s.lock().await.resumed(fin); s }
             None => {
                 let (s, run) = (self.clone(), self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0));
-                match block(move || { let begin = || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from) }; begin().map_err(|e| s.why(&path, e)) }).await {
+                match block(move || { let begin = || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from)
+                    // A disk that is being pulled out says first that there is no such file: the news of it comes a moment later.
+                    .map_err(|e| if e == Errno::NOENT && !v.name.is_empty() && v.gone_soon() { Errno::NODEV } else { e }) }; begin().map_err(|e| s.why(&path, e)) }).await {
                     Ok(s) => { let s = Arc::new(tokio::sync::Mutex::new(s)); self.saves.lock().unwrap().insert((peer, id), s.clone()); self.work.notify_one(); s }
                     Err(e) => return send(&mut tx, &Rsp::Err(e)).await,
                 }
@@ -653,9 +654,10 @@ async fn events(self: Arc<Self>, mut tx: SendStream, watch: Watch) -> io::Result
             let s = self.clone();
             let now = block(move || s.disks()).await;
             if of(&now) == of(&had) { continue; }
-            // Each is a folder of this computer's page, so it comes and goes like one.
+            // Each is a folder of this computer's page, so it appears like one. It doesn't go like one: what is being
+            // saved in it goes on when it is plugged in again.
             let here = |all: &[DriveInfo]| all.iter().filter(|d| d.here).map(|d| d.name.clone()).collect::<std::collections::BTreeSet<_>>();
-            for name in here(&now).symmetric_difference(&here(&had)) {
+            for name in here(&now).difference(&here(&had)) {
                 let (s, n) = (self.clone(), name.clone());
                 let a = block(move || s.at(n.as_bytes()).and_then(|(v, p)| v.jail.stat(p)).ok()).await;
                 send(&mut tx, &Rsp::Changed { dir: vec![], name: name.clone().into_bytes(), now: a }).await?;
