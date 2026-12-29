@@ -1,0 +1,320 @@
+The icon of the calendar shows today's date
+
+The date in it was painted: the icon said "SUN 27" on every day. The icon theme
+shows a month without a date now and names the places of the weekday and the day
+in its drawing, and the Shell writes today's there. The application shows the result (shell_app_set_live_icon), so
+the Dock, the app grid, the switchers and notifications follow. With an icon
+theme that doesn't name them nothing changes.
+
+The top bar's GnomeDesktop.WallClock renews it: every minute, when the clock is
+set, when the computer wakes and when the time zone changes.
+
+Snapshots of a session keep the application's own icon, as they are shown on
+other devices.
+
+Two more places had a date of before: the calendar menu when it is open at
+midnight, and the clock of the lock screen for up to a minute after the time
+zone changes.
+
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 6dd0a7e..f697a7b 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -130,6 +130,7 @@
+     <file>ui/liveActivity.js</file>
+     <file>ui/lumaPopoverPlacement.js</file>
+     <file>ui/lumaGlidePointer.js</file>
++    <file>ui/lumaCalendarIcon.js</file>
+     <file>ui/lumaCapture.js</file>
+     <file>ui/lumaSealAuth.js</file>
+     <file>ui/lumaSealCopy.js</file>
+diff --git a/js/ui/dateMenu.js b/js/ui/dateMenu.js
+index ad84698..a122b81 100644
+--- a/js/ui/dateMenu.js
++++ b/js/ui/dateMenu.js
+@@ -1238,6 +1238,17 @@ class DateMenuButton extends PanelMenu.Button {
+         this._timeDisplay.text = formatDateWithCFormatString(
+             now, T_(timeFormat)).trimStart();
+ 
++        // Midnight, or the clock was set, while the menu shows today.
++        const lastDay = this._today;
++        this._today = _addDays(now, 0);
++        if (this.menu.isOpen && lastDay && lastDay.getTime() !== this._today.getTime()) {
++            this._date.setDate(now);
++            if (this._calendar._selectedDate.toDateString() === lastDay.toDateString())
++                this._calendar.setDate(now);
++            else
++                this._calendar.updateTimeZone();
++        }
++
+         const showWeekday = this._clockSettings.get_boolean('clock-show-weekday');
+         const showDate = this._clockSettings.get_boolean('clock-show-date');
+         let dateFormat = null;
+diff --git a/js/ui/lumaCalendarIcon.js b/js/ui/lumaCalendarIcon.js
+new file mode 100644
+index 0000000..988ce6c
+--- /dev/null
++++ b/js/ui/lumaCalendarIcon.js
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// The Calendar's icon shows today. The icon theme's drawing shows the days of a
++// month and no date, and names the places for one; the Shell writes today's
++// there and gives the result to the application (ShellApp:icon), so the Dock,
++// the app grid, the switchers and every other place that shows the application
++// follow. Elsewhere the icon has no date, rather than a wrong one.
++//
++// The clock of the top bar renews it: GnomeDesktop.WallClock tells every
++// minute, when the clock is set, when the computer wakes and when the time zone
++// changes. A clock of its own would be one more timer for one change a day.
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GnomeDesktop from 'gi://GnomeDesktop';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++const APP_IDS = ['org.projectluma.Calendar.desktop', 'org.gnome.Calendar.desktop'];
++// Longer names of a weekday are written smaller, to keep the width.
++const WEEKDAY_LETTERS = 4;
++
++const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
++
++/**
++ * Writes a date in the drawing of a calendar.
++ *
++ * @param {string} svg the icon theme's drawing
++ * @param {string} weekday the short name of the day of the week
++ * @param {string} day the day of the month
++ * @returns {string|null} the drawing for that day, or null when it has no
++ *   named places for them, as in another icon theme
++ */
++export function drawDate(svg, weekday, day) {
++    const letters = [...weekday.replace(/\.$/, '').toLocaleUpperCase()];
++    const missing = new Set(['weekday', 'day']);
++    const drawn = svg.replace(/(<g\b[^>]*\sclass="calendar-(weekday|day)"[^>]*>)[\s\S]*?<\/g>/g,
++        (_match, group, name) => {
++            const number = key => Number(group.match(new RegExp(`\\s${key}="(-?[\\d.]+)"`))?.[1]);
++            const [x, y, size] = [number('data-x'), number('data-y'), number('font-size')];
++            missing.delete(name);
++            if (name === 'day')
++                return `${group}<text x="${x}" y="${y}">${escape(day)}</text></g>`;
++            const fit = size * Math.min(1, WEEKDAY_LETTERS / letters.length);
++            return `${group}<text x="${x}" y="${y}" font-size="${fit.toFixed(1)}">${escape(letters.join(''))}</text></g>`;
++        });
++    return missing.size ? null : drawn;
++}
++
++export class CalendarIcon {
++    /**
++     * @param {GnomeDesktop.WallClock} [clock] a clock that runs already
++     */
++    constructor(clock) {
++        this._shown = null;
++        this._files = [];
++        this._directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'gnome-shell']);
++        this._iconTheme = new St.IconTheme();
++        this._iconTheme.connectObject('changed', () => this._update(true), this);
++        Shell.AppSystem.get_default().connectObject('installed-changed',
++            () => this._update(true), this);
++        this._clock = clock ?? new GnomeDesktop.WallClock();
++        this._clock.connectObject(
++            'notify::timezone', () => this._update(),
++            'notify::clock', () => this._update(), this);
++        this._update();
++    }
++
++    _update(again = false) {
++        const now = GLib.DateTime.new_now_local();
++        const today = now.format('%F');
++        if (today === this._shown && !again)
++            return;
++        this._shown = today;
++
++        for (const id of APP_IDS) {
++            const app = Shell.AppSystem.get_default().lookup_app(id);
++            try {
++                app?.set_live_icon(this._draw(app, now));
++            } catch (e) {
++                logError(e, 'Failed to draw the date in the icon of the calendar');
++                app.set_live_icon(null);
++            }
++        }
++    }
++
++    _draw(app, now) {
++        const themed = app.app_info?.get_icon();
++        const path = themed
++            ? this._iconTheme.lookup_by_gicon(themed, 1024, 0)?.get_filename() : null;
++        if (!path?.endsWith('.svg'))
++            return null;
++        const [, bytes] = GLib.file_get_contents(path);
++        const svg = drawDate(new TextDecoder().decode(bytes), now.format('%a'), now.format('%-d'));
++        if (!svg)
++            return null;
++
++        // Named by what is in it: icons are kept in memory by their name.
++        const name = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, svg, -1).slice(0, 16);
++        const file = GLib.build_filenamev([this._directory, `calendar-${name}.svg`]);
++        if (!GLib.file_test(file, GLib.FileTest.EXISTS)) {
++            GLib.mkdir_with_parents(this._directory, 0o700);
++            GLib.file_set_contents(file, svg);
++        }
++        this._keep(file);
++        return Gio.FileIcon.new(Gio.File.new_for_path(file));
++    }
++
++    // The one before may still be on its way to the screen.
++    _keep(file) {
++        this._files = [...this._files.filter(other => other !== file), file];
++        while (this._files.length > 2)
++            GLib.unlink(this._files.shift());
++    }
++}
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+index 2e4e799..f06c890 100644
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -605,7 +605,7 @@ export class LumaSession extends Signals.EventEmitter {
+             // the app can still show which app it is.
+             const app = Shell.AppSystem.get_default().lookup_app(w.app);
+             apps.set(w.app, {app: w.app, windows: 0, state: null,
+-                name: app?.get_name() ?? null, icon: app?.get_icon()?.to_string() ?? null});
++                name: app?.get_name() ?? null, icon: app?.app_info?.get_icon()?.to_string() ?? null});
+         }
+         for (const w of windows) {
+             if (w.app)
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 622c52c..bd156e4 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -45,6 +45,7 @@ import * as LumaNearby from './lumaNearby.js';
+ import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
++import {CalendarIcon} from './lumaCalendarIcon.js';
+ import * as LumaConnectSync from './lumaConnectSync.js';
+ import * as LumaGlide from './lumaGlide.js';
+ import * as LumaBeam from './lumaBeamApproval.js';
+@@ -81,6 +82,7 @@ export let stickyDock = null;
+ export let stickyDockManager = null;
+ export let overview = null;
+ export let lumaHop = null;
++export let lumaCalendarIcon = null;
+ export let lumaSearch = null;
+ export let lumaWindowCorners = null;
+ export let lumaWindowWatch = null;
+@@ -355,6 +357,15 @@ async function _initializeUI() {
+         loop.run();
+     });
+ 
++    // The Calendar's icon shows today's date.
++    if (!sessionMode.isGreeter) {
++        try {
++            lumaCalendarIcon = new CalendarIcon(panel.statusArea.dateMenu?._clock);
++        } catch (error) {
++            logError(error, 'Failed to put the date in the icon of the calendar');
++        }
++    }
++
+     layoutManager.init();
+     if (!sessionMode.isGreeter)
+         LumaLayerShell.init();
+diff --git a/js/ui/prairieLogin.js b/js/ui/prairieLogin.js
+index 12f788c..fc68462 100644
+--- a/js/ui/prairieLogin.js
++++ b/js/ui/prairieLogin.js
+@@ -9,7 +9,7 @@ import Pango from 'gi://Pango';
+ import Shell from 'gi://Shell';
+ import St from 'gi://St';
+ 
+-import {formatDateWithCFormatString} from '../misc/dateUtils.js';
++import {clearCachedLocalTimeZone, formatDateWithCFormatString} from '../misc/dateUtils.js';
+ import {BaselineClockRow} from './lumaClockLayout.js';
+ import * as Main from './main.js';
+ import {allowOverShield} from './lumaShield.js';
+@@ -39,7 +39,10 @@ class PrairieLoginClock extends St.Widget {
+         this._clockSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+         this._clockSettings.connectObject('changed::clock-format', this._updateClock.bind(this), this);
+         this._wallClock = new GnomeDesktop.WallClock({time_only: true});
+-        this._wallClock.connectObject('notify::clock', this._updateClock.bind(this), this);
++        // Dates keep the time zone they were first asked for until told.
++        this._wallClock.connectObject(
++            'notify::timezone', () => clearCachedLocalTimeZone(),
++            'notify::clock', this._updateClock.bind(this), this);
+         this._updateClock();
+         this.connect('destroy', () => {
+             this._wallClock.disconnectObject(this);
+diff --git a/src/shell-app.c b/src/shell-app.c
+index 5864a6c..e2d325f 100644
+--- a/src/shell-app.c
++++ b/src/shell-app.c
+@@ -80,6 +80,7 @@ struct _ShellApp
+                           * the way shell-window-tracker.c works).
+                           */
+   GIcon *fallback_icon;
++  GIcon *live_icon;
+ 
+   ShellAppRunningState *running_state;
+ 
+@@ -201,6 +202,9 @@ shell_app_get_icon (ShellApp *app)
+ {
+   g_return_val_if_fail (SHELL_IS_APP (app), NULL);
+ 
++  if (app->live_icon)
++    return app->live_icon;
++
+   if (app->info)
+     return g_app_info_get_icon (G_APP_INFO (app->info));
+ 
+@@ -225,6 +229,31 @@ shell_app_get_action_group (ShellApp *app)
+   return NULL;
+ }
+ 
++/**
++ * shell_app_set_live_icon:
++ * @app: a #ShellApp
++ * @icon: (nullable): the icon to show, or %NULL for the application's own
++ *
++ * Shows another icon for the application than the one it is installed with,
++ * for an icon that tells something, such as the date. Everything that shows
++ * the application follows. The application's own icon is that of its
++ * #GDesktopAppInfo.
++ */
++void
++shell_app_set_live_icon (ShellApp *app,
++                         GIcon    *icon)
++{
++  g_return_if_fail (SHELL_IS_APP (app));
++  g_return_if_fail (!icon || G_IS_ICON (icon));
++
++  if (app->live_icon == icon ||
++      (app->live_icon && icon && g_icon_equal (app->live_icon, icon)))
++    return;
++
++  g_set_object (&app->live_icon, icon);
++  g_object_notify_by_pspec (G_OBJECT (app), props[PROP_ICON]);
++}
++
+ /**
+  * shell_app_create_icon_texture:
+  *
+@@ -1768,6 +1797,7 @@ shell_app_dispose (GObject *object)
+ 
+   g_clear_object (&app->info);
+   g_clear_object (&app->fallback_icon);
++  g_clear_object (&app->live_icon);
+ 
+   while (app->running_state)
+     _shell_app_remove_window (app, app->running_state->windows->data);
+diff --git a/src/shell-app.h b/src/shell-app.h
+index 91cf45d..1b3a388 100644
+--- a/src/shell-app.h
++++ b/src/shell-app.h
+@@ -29,6 +29,7 @@ GDesktopAppInfo *shell_app_get_app_info (ShellApp *app);
+ 
+ ClutterActor *shell_app_create_icon_texture (ShellApp *app, int size);
+ GIcon *shell_app_get_icon (ShellApp *app);
++void shell_app_set_live_icon (ShellApp *app, GIcon *icon);
+ const char *shell_app_get_name (ShellApp *app);
+ const char *shell_app_get_description (ShellApp *app);
+ gboolean shell_app_is_window_backed (ShellApp *app);

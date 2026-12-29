@@ -29,7 +29,7 @@ if [ ! -s "$list" ]; then
 fi
 mapfile -t owned <"$list"
 missing=
-for name in gnome-shell mutter gtk3 gtk4 libadwaita gnome-control-center nautilus; do
+for name in gnome-shell mutter gtk3 gtk4 libadwaita gnome-control-center nautilus sqlite-libs; do
   grep -qx "$name" "$list" || missing="$missing $name"
 done
 if [ -z "$missing" ]; then emit owned-list pass "${#owned[@]} Luma-owned packages, including the forked desktop core"
@@ -92,14 +92,14 @@ if [ $? = 0 ]; then emit repositories-exclude-owned pass "$out"; else emit repos
 # offer none of the owned names.
 cache=$(mktemp -d /var/tmp/luma-gate-repoquery.XXXXXX)
 offered=$(dnf5 --quiet --setopt=cachedir="$cache" --setopt=system_cachedir="$cache" --refresh \
-  repoquery --available --queryformat '%{name} %{repoid}\n' gnome-shell mutter gtk4 libadwaita gnome-control-center nautilus 2>"$cache/err")
+  repoquery --available --queryformat '%{name} %{repoid}\n' gnome-shell mutter gtk4 libadwaita gnome-control-center nautilus sqlite-libs 2>"$cache/err")
 code=$?
 if [ "$code" != 0 ]; then
   emit fedora-offers-no-owned-package fail "dnf5 repoquery failed (exit $code): $(tail -n 3 "$cache/err")"
 elif [ -n "$offered" ]; then
   emit fedora-offers-no-owned-package fail "still offered: $(tr '\n' ';' <<<"$offered")"
 else
-  emit fedora-offers-no-owned-package pass "no enabled repository offers gnome-shell, mutter, gtk4, libadwaita, gnome-control-center or nautilus"
+  emit fedora-offers-no-owned-package pass "no enabled repository offers gnome-shell, mutter, gtk4, libadwaita, gnome-control-center, nautilus or sqlite-libs"
 fi
 # And a control: the same query does resolve an ordinary Fedora package, so an
 # empty answer above is the exclusion, not a broken repository.

@@ -18,7 +18,10 @@ class EngineLifecycleTest(unittest.TestCase):
     def test_packaged_desktop_transport_profile_is_explicit_and_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'native-engine-profile.json'
-            self.assertEqual(native_frame_profile_flags(path), [])
+            self.assertEqual(native_frame_profile_flags(path, gpu_available=lambda: True), [])
+            # No GPU to hold a frame: shared memory, or every page stays blank.
+            self.assertEqual(native_frame_profile_flags(path, gpu_available=lambda: False),
+                             ['--viola-native-shm-frame-probe'])
             approved = Path(directory) / 'approved.json'
             approved.write_text(json.dumps({
                 'schema': 'org.projectluma.viola.native-engine-profile/v1',
@@ -79,6 +82,30 @@ class EngineLifecycleTest(unittest.TestCase):
             def get_dmabuf_formats(self):
                 raise AttributeError('get_dmabuf_formats')
         self.assertFalse(dmabuf_frames_available(OldGdk(), adreno))
+
+    def test_a_virtual_gpu_holds_frames_only_when_it_can_allocate(self):
+        from engine_pipe import gpu_can_hold_frames
+        with tempfile.TemporaryDirectory() as directory:
+            root, sysfs = Path(directory) / 'dri', Path(directory) / 'drm'
+            root.mkdir()
+            def node(name, driver):
+                (root / name).touch()
+                (sysfs / name / 'device').mkdir(parents=True)
+                (Path(directory) / driver).mkdir(exist_ok=True)
+                (sysfs / name / 'device/driver').symlink_to(Path(directory) / driver)
+            holds = lambda allocates: gpu_can_hold_frames(root, sysfs, lambda _node: allocates)
+            self.assertFalse(holds(True))            # no render node at all
+            node('renderD128', 'virtio-pci')
+            self.assertFalse(holds(False))
+            self.assertTrue(holds(True))
+            node('renderD129', 'i915')               # a passed-through GPU beside it
+            self.assertTrue(holds(False))
+
+    def test_allocation_fails_quietly_without_a_node_or_the_library(self):
+        from engine_pipe import can_allocate
+        self.assertFalse(can_allocate('/dev/null'))
+        self.assertFalse(can_allocate('/nowhere/renderD128'))
+        self.assertFalse(can_allocate('/dev/null', library='libgbm-that-is-not-here.so'))
 
     def test_render_node_drivers_reads_sysfs(self):
         from engine_pipe import render_node_drivers

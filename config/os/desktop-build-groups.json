@@ -62,6 +62,12 @@
         "patches/wpa_supplicant/"
       ]
     },
+    "sqlite": {
+      "recipe": "scripts/packages/build-sqlite.sh",
+      "paths": [
+        "patches/sqlite/"
+      ]
+    },
     "pygobject3": {
       "recipe": "scripts/packages/build-pygobject3.sh",
       "paths": [
@@ -170,6 +176,8 @@
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [
         "src/luma-nearby-hand/",
+        "src/luma-shell-presentation/nearbyModel.js",
+        "tests/gnome-shell/nearby-who-can-send.js",
         "packaging/rpm/luma-nearby-hand.spec"
       ]
     },
@@ -202,6 +210,16 @@
         "src/luma-glide/",
         "packaging/rpm/luma-glide.spec",
         "scripts/packages/build-luma-glide-source.sh"
+      ]
+    },
+    "guards": {
+      "recipe": "scripts/packages/build-luma-guards.sh",
+      "paths": [
+        "src/luma-guards/",
+        "packaging/rpm/luma-guards.spec",
+        "scripts/packages/build-luma-guards-source.sh",
+        "tests/luma-vitals/fake_power_bus.py",
+        "tests/luma-vitals/test_power_guard.py"
       ]
     },
     "beam": {

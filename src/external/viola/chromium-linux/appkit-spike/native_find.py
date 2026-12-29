@@ -159,6 +159,9 @@ class NativeFind:
         self.active = True
         self.result = None
         self.view.show()
+        layout = getattr(getattr(self.host, 'responsive', None), 'layout', None)
+        if layout is not None:
+            layout.schedule()   # fits the row for as long as find is open
         if self.query:
             self.search(forward=True)
 

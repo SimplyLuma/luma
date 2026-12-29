@@ -119,7 +119,7 @@ SHAPES = {
  'Lifecycle': {'event':str,'detail':str,'seconds':float,'window':str},
  'Catalogue': {'refresh':bool}, 'Installed': {'refresh':bool},
  'Permissions': {'app_id':str}, 'FreeBytes': {}, 'Launch': {'app_id':str},
- 'ReviewRemoval': {'app_id':str}, 'Install': {'app_id':str},
+ 'ReviewRemoval': {'app_id':str}, 'RemovalQuestion': {'app_id':str}, 'Install': {'app_id':str},
  'Update': {'app_id':str,'commit':str,'baseline':str,'approve':bool},
  'ReviewChannel': {'app_id':str,'branch':str},
  'SwitchChannel': {'app_id':str,'review':str},

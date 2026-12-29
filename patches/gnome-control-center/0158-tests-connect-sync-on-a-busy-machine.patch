@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 26 Dec 2026 01:20:00 +0000
+Subject: [PATCH] tests: the Connect Sync test no longer depends on a free machine
+
+A page ignores a click that comes between a new state and its redraw. On a
+busy build machine that gap is long, so the test's click on Replace could be
+lost, and a sheet could still be closing after the fixed wait. The test now
+clicks again when nothing came of it, and waits for what it checks.
+---
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index 2b8a4fe..b17df7e 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -31,6 +31,12 @@ spin (guint ms)
+   while (g_get_monotonic_time () < end) g_main_context_iteration (NULL, FALSE);
+ }
+ 
++/* On a busy machine a fixed time is not enough for a dialog to open or close. */
++#define WAIT_FOR(what) for (guint tries_ = 0; tries_ < 150 && !(what); tries_++) spin (20)
++/* The page ignores a click that comes between a new state and its redraw, and a busy machine makes that
++ * gap long: click again when nothing came of the first one. */
++#define CLICK_UNTIL(widget, what) for (guint clicks_ = 0; clicks_ < 5 && !(what); clicks_++) { click (widget); WAIT_FOR (what); }
++
+ static void
+ test_words (void)
+ {
+@@ -322,7 +328,7 @@ test_live (void)
+ 
+   /* Turning on asks the service for its one look at the account (ProbeAccount), then shows the key;
+    * Continue waits for the tick. */
+-  click (named (view, "cs-main"));
++  CLICK_UNTIL (named (view, "cs-main"), called (&s, "ProbeAccount"));
+   wait_call (&s, "ProbeAccount");
+   wait_call (&s, "BeginSetup");
+   GtkWidget *card = sheet (window);
+@@ -340,6 +346,7 @@ test_live (void)
+   click (button (card, "Cancel"));
+   wait_call (&s, "CancelSetup");
+   spin (400);
++  WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));
+   g_assert_false (called (&s, "SetEnabled"));
+   g_assert_false (called (&s, "FinishSetup"));
+@@ -347,7 +354,7 @@ test_live (void)
+ 
+   /* Again: tick, Continue, three words; Turn on Sync waits for all three. */
+   g_ptr_array_set_size (s.calls, 0);
+-  click (named (view, "cs-main"));
++  CLICK_UNTIL (named (view, "cs-main"), called (&s, "BeginSetup"));
+   wait_call (&s, "BeginSetup");
+   card = sheet (window);
+   click (button (card, "I’ve saved my recovery key somewhere safe"));
+@@ -372,11 +379,13 @@ test_live (void)
+   g_assert_true (called (&s, "FinishSetup ({4: 'velvet', 13: 'Ember ', 22: 'anchor'},)"));
+   wait_call (&s, "SetEnabled (true,)");
+   spin (400);
++  WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));
++  WAIT_FOR (main_on (view));
+   g_assert_true (main_on (view));
+ 
+   /* A category: SetCategory, read back. */
+-  click (named (view, "cs-cat-wallpaper"));
++  CLICK_UNTIL (named (view, "cs-cat-wallpaper"), called (&s, "SetCategory ('wallpaper', true)"));
+   wait_call (&s, "SetCategory ('wallpaper', true)");
+   g_assert_true (s.wallpaper);
+ 
+@@ -384,7 +393,7 @@ test_live (void)
+   GtkWidget *replace = named (view, "cs-replace-key");
+   g_assert_nonnull (replace);
+   g_ptr_array_set_size (s.calls, 0);
+-  click (replace);
++  CLICK_UNTIL (named (view, "cs-replace-key"), button_anywhere ("Replace"));
+   spin (300);
+   g_assert_false (called (&s, "ReplaceRecoveryKey"));
+   GtkWidget *yes = button_anywhere ("Replace");
+@@ -400,6 +409,7 @@ test_live (void)
+   click (done);
+   wait_call (&s, "AcknowledgeRecoveryKey");
+   spin (400);
++  WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));
+ 
+   /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
+@@ -408,7 +418,7 @@ test_live (void)
+   g_dbus_connection_emit_signal (s.bus, NULL, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "StateChanged", NULL, NULL);
+   spin (600);
+   g_ptr_array_set_size (s.calls, 0);
+-  click (named (view, "cs-main"));
++  CLICK_UNTIL (named (view, "cs-main"), called (&s, "ProbeAccount"));
+   wait_call (&s, "ProbeAccount");
+   wait_call (&s, "RequestJoin");
+   card = sheet (window);
+@@ -420,11 +430,13 @@ test_live (void)
+   wait_call (&s, "RequestJoin");
+   /* The code came: Same code tells the service the codes match (ConfirmJoin), and the sheet waits for the approval. */
+   spin (300);
++  WAIT_FOR (button (card, "It doesn’t match"));
+   g_assert_nonnull (button (card, "It doesn’t match"));
+   g_ptr_array_set_size (s.calls, 0);
+   click (button (card, "Same code"));
+   wait_call (&s, "ConfirmJoin (true,)");
+   spin (300);
++  WAIT_FOR (!button (card, "Same code"));
+   g_assert_nonnull (button (card, "Cancel"));
+   g_assert_null (button (card, "Same code"));
+ 

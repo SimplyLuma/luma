@@ -104,7 +104,9 @@ luma_grubenv_get() {
 }
 
 # luma_grubenv_set FILE KEY=VALUE...: rewrite a GRUB environment block (1024
-# bytes, '#' padding) with the given keys replaced.
+# bytes, '#' padding) with the given keys replaced. On the disk when this
+# returns: a deployment that crashes at once restarts before the file system
+# writes by itself, and a lost count would start it again forever.
 luma_grubenv_set() {
 	local file body kv content pad tmp
 	file="$1"; shift
@@ -125,7 +127,8 @@ $(printf '%s\n' "$body" | sed '/^$/d')
 		cat "$tmp" >"$file" && rm -f "$tmp"
 	else
 		mv -f "$tmp" "$file"
-	fi
+	fi || return 1
+	sync
 }
 
 # Apply greenboot's boot counting. Sets LUMA_OSTREE_START to the entry index

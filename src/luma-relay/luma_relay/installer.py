@@ -100,9 +100,9 @@ class InstallerWindow(AppWindow):
         self.add_row("Size", human_size(package.byte_size))
         self.add_row("Processor", f"{package.processor} · {processor_note}")
         identity = (
-            "A Windows Authenticode signature is embedded; Windows will perform final validation"
+            "The file has a Windows signature. Relay doesn’t check it; install it only if you trust the source"
             if package.authenticode_present
-            else "No embedded Authenticode record was found; install only if you trust the source"
+            else "The file has no Windows signature; install it only if you trust the source"
         )
         self.add_row("Publisher identity", identity)
         if package.dotnet_metadata_present:

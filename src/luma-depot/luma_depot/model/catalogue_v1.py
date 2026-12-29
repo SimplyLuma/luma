@@ -192,8 +192,25 @@ def _shot(value) -> str:
     return _text(value)
 
 
+#: What a Look's and a Tweak's own details may add to their listing. A developer writes them, so nothing else
+#: is read from there: not who made it, not what it is.
+_DETAILS = {"look": ("look_kind", "kind_detail", "type", "line", "about", "art", "theme", "swatch", "ink"),
+            "tweak": ("tweak_kind", "type", "glyph", "icon_name", "line", "about", "off", "onTxt", "on_text",
+                      "changes", "restart")}
+
+
+def seal_of_entry(entry: dict) -> str:
+    """luma · verified · community, for an app, a Look or a Tweak, from the fields only Luma's Hub sets: the
+    listing is marked as Luma's own and belongs to Luma's account. The developer's name proves nothing."""
+    developer = entry.get("developer")
+    developer = developer if isinstance(developer, dict) else {}
+    if entry.get("first_party") is True and developer.get("id") == "luma":
+        return "luma"
+    return "verified" if developer.get("verified") is True or entry.get("verified") is True else "community"
+
+
 def _app(entry: dict) -> App:
-    developer = entry.get("developer") or {}
+    developer, seal = entry.get("developer") or {}, seal_of_entry(entry)
     releases = [r for r in entry.get("releases") or [] if isinstance(r, dict)]
     latest = releases[0] if releases else {}
     news = entry.get("news") or {}
@@ -209,8 +226,7 @@ def _app(entry: dict) -> App:
         description="\n\n".join(p for p in (entry.get("description") or entry.get("desc") or []) if isinstance(p, str))
         if isinstance(entry.get("description") or entry.get("desc"), list) else _text(entry.get("description")),
         developer=_text(developer.get("name") if isinstance(developer, dict) else developer) or _text(entry.get("dev")),
-        developer_verified="organization" if ((developer.get("verified") if isinstance(developer, dict) and developer else None)
-                                              or entry.get("verified") or entry.get("first_party")) else "",
+        developer_verified="" if seal == "community" else "organization",
         # The listing's own category, or none: an app nobody filed is left out of category shelves.
         categories=tuple(c for c in (_text(_get(entry, "category", "cat", default="")).casefold(),) if c),
         category_key=_text(_get(entry, "category", "cat", default="")).casefold(),
@@ -223,7 +239,7 @@ def _app(entry: dict) -> App:
         homepage=_text(_get(developer if isinstance(developer, dict) else {}, "site", default="") or entry.get("site", "")),
         flatpak_id=_text(entry["id"]), slug=_text(entry.get("slug")) or _text(entry["id"]),
         featured=entry.get("featured") is True,
-        tier="luma" if entry.get("first_party") or _text(developer.get("name") if isinstance(developer, dict) else entry.get("dev")) == "Luma" else "listed",
+        tier="luma" if seal == "luma" else "listed",
         runs=tuple(entry.get("runs") or ()), mark=_media(mark.get("file") if isinstance(mark, dict) else ""),
         mark_colour=_text(mark.get("bg") if isinstance(mark, dict) else ""),
         package_kind=_text(_get(entry, "format", "pk", default="flatpak")).casefold(), size_label=_size(entry.get("size")),
@@ -237,8 +253,7 @@ def _look(entry: dict) -> Look:
     developer = entry.get("developer") or {}
     return Look(id=_text(entry["id"]), name=_text(entry.get("name")),
                 by=_text(developer.get("name") if isinstance(developer, dict) else entry.get("by")),
-                seal="luma" if (developer.get("name") if isinstance(developer, dict) else "") == "Luma"
-                else "verified" if (developer.get("verified") if isinstance(developer, dict) else False) else "community",
+                seal=seal_of_entry(entry),
                 kind=_text(entry.get("look_kind") or entry.get("kind_detail") or entry.get("type") or "Theme"),
                 line=_text(entry.get("summary") or entry.get("line")), about=_text(entry.get("about") or entry.get("description")),
                 users=int(entry.get("downloads", 0) or entry.get("n", 0) or 0), runs=tuple(entry.get("runs") or ()),
@@ -250,8 +265,7 @@ def _tweak(entry: dict) -> Tweak:
     developer = entry.get("developer") or {}
     return Tweak(id=_text(entry["id"]), name=_text(entry.get("name")),
                  by=_text(developer.get("name") if isinstance(developer, dict) else entry.get("by")),
-                 seal="luma" if (developer.get("name") if isinstance(developer, dict) else "") == "Luma"
-                 else "verified" if (developer.get("verified") if isinstance(developer, dict) else False) else "community",
+                 seal=seal_of_entry(entry),
                  kind=_text(entry.get("tweak_kind") or entry.get("type") or "System"),
                  icon=_text(entry.get("glyph") or entry.get("icon_name") or "sliders-horizontal"),
                  line=_text(entry.get("summary") or entry.get("line")), about=_text(entry.get("about") or entry.get("description")),
@@ -270,11 +284,11 @@ def parse(document: dict) -> tuple[list[App], list[Look], list[Tweak], dict]:
             + [dict(x, kind="tweak") for x in document.get("tweaks") or [] if isinstance(x, dict)]:
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             continue
-        for extra in ("look", "tweak"):  # a Look's or a Tweak's own fields ride in the listing (§13.2, §13.3)
-            if isinstance(entry.get(extra), dict):
-                entry = {**entry, **entry[extra]}
+        kind = entry.get("kind", "app")
+        if kind in ("look", "tweak") and isinstance(entry.get(kind), dict):
+            # a Look's or a Tweak's own fields ride in the listing (§13.2, §13.3)
+            entry = {**entry, **{key: entry[kind][key] for key in _DETAILS[kind] if key in entry[kind]}}
         try:
-            kind = entry.get("kind", "app")
             if kind == "look":
                 looks.append(_look(entry))
             elif kind == "tweak":
