@@ -25,10 +25,10 @@ index 19da9e9..4844676 100644
    'nautilus-file-private.h',
 diff --git a/src/nautilus-file-face.c b/src/nautilus-file-face.c
 new file mode 100644
-index 0000000..ac44d8d
+index 0000000..d1cbb40
 --- /dev/null
 +++ b/src/nautilus-file-face.c
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,107 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +#include "nautilus-file-face.h"
 +
@@ -40,6 +40,7 @@ index 0000000..ac44d8d
 +    NautilusFile *file;
 +    GdkPaintable *shown;
 +    int size;
++    int scale;
 +};
 +
 +static void
@@ -86,7 +87,7 @@ index 0000000..ac44d8d
 +static void
 +nautilus_file_face_update (NautilusFileFace *self)
 +{
-+    g_autoptr (GdkPaintable) face = nautilus_file_get_icon_paintable (self->file, self->size, 1,
++    g_autoptr (GdkPaintable) face = nautilus_file_get_icon_paintable (self->file, self->size, self->scale,
 +                                                                      NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
 +
 +    if (g_set_object (&self->shown, face))
@@ -120,7 +121,8 @@ index 0000000..ac44d8d
 +
 +GdkPaintable *
 +nautilus_file_face_new (NautilusFile *file,
-+                        int           size)
++                        int           size,
++                        int           scale)
 +{
 +    g_return_val_if_fail (NAUTILUS_IS_FILE (file), NULL);
 +
@@ -128,6 +130,7 @@ index 0000000..ac44d8d
 +
 +    self->file = nautilus_file_ref (file);
 +    self->size = size;
++    self->scale = scale;
 +    g_signal_connect_object (file, "changed", G_CALLBACK (nautilus_file_face_update), self, G_CONNECT_SWAPPED);
 +    nautilus_file_monitor_add (file, self, NAUTILUS_FILE_ATTRIBUTES_FOR_ICON);
 +    nautilus_file_face_update (self);
@@ -135,10 +138,10 @@ index 0000000..ac44d8d
 +}
 diff --git a/src/nautilus-file-face.h b/src/nautilus-file-face.h
 new file mode 100644
-index 0000000..95c7cd4
+index 0000000..1e3948a
 --- /dev/null
 +++ b/src/nautilus-file-face.h
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,14 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +#pragma once
 +
@@ -148,12 +151,13 @@ index 0000000..95c7cd4
 +#define NAUTILUS_TYPE_FILE_FACE (nautilus_file_face_get_type ())
 +G_DECLARE_FINAL_TYPE (NautilusFileFace, nautilus_file_face, NAUTILUS, FILE_FACE, GObject)
 +
-+/* The file's thumbnail or icon, @size pixels at its longer side. It changes by itself when the thumbnail comes, and
++/* The file's thumbnail or icon, @size pixels at its longer side, sharp at @scale. It changes by itself when the thumbnail comes, and
 + * never reads the file: that can take long and is the thumbnailer's work. */
 +GdkPaintable *nautilus_file_face_new (NautilusFile *file,
-+                                      int           size);
++                                      int           size,
++                                      int           scale);
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index bb862a7..a436680 100644
+index bb862a7..cfdfe86 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
 @@ -54,6 +54,7 @@
@@ -187,11 +191,20 @@ index bb862a7..a436680 100644
 -                luma_bar_item_chip_set_paintable (chip, preview);
 +            /* The chip wears the file's own face (v71 .who .th). The picture itself is never read here: it can be
 +             * big, or on a slow drive. Its thumbnail comes by itself. */
-+            g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42);
++            g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42, gtk_widget_get_scale_factor (GTK_WIDGET (window)));
 +            luma_bar_item_chip_set_paintable (chip, face);
              g_signal_connect (chip, "dismissed", G_CALLBACK (on_bar_selection_dismissed), window);
              LumaBarItem *open = nautilus_file_is_directory (file)
                                  ? luma_bar_item_new_action ("folder-open", _("Open"), "view.open-with-default-application")
+@@ -3753,6 +3741,8 @@ nautilus_window_init (NautilusWindow *window)
+     gtk_widget_set_visible (GTK_WIDGET (window->title_island), FALSE);
+     g_signal_connect_object (luma_width_watch_get (GTK_WIDGET (window)), "tier-changed",
+                              G_CALLBACK (on_window_tier_changed), window, 0);
++    /* The selected file's picture is made for one scale. */
++    g_signal_connect (window, "notify::scale-factor", G_CALLBACK (update_action_center), NULL);
+     update_action_center (window);
+ 
+     /* Tasks' sidebar: one-line icon and label rows, always shown beside the content. */
 diff --git a/test/automated/display/meson.build b/test/automated/display/meson.build
 index af3f99e..bca5f66 100644
 --- a/test/automated/display/meson.build
@@ -208,7 +221,7 @@ index af3f99e..bca5f66 100644
    },
 diff --git a/test/automated/display/test-filer-selected-photo.c b/test/automated/display/test-filer-selected-photo.c
 new file mode 100644
-index 0000000..473e9b7
+index 0000000..bab8254
 --- /dev/null
 +++ b/test/automated/display/test-filer-selected-photo.c
 @@ -0,0 +1,223 @@
@@ -396,7 +409,7 @@ index 0000000..473e9b7
 +    g_autofree char *path = save_photo (folder);
 +    g_autoptr (GFile) photo = g_file_new_for_path (path);
 +    g_autoptr (NautilusFile) file = nautilus_file_get (photo);
-+    g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42);
++    g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42, 2);
 +    g_autoptr (GdkPixbuf) thumbnail = new_photo (120, 40);
 +    guint changes = 0;
 +
