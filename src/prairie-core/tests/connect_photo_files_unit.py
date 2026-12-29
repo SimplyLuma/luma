@@ -407,6 +407,16 @@ class PhotoFiles(unittest.TestCase):
         self.assertIn("Your photos are locked", cpf.notice(self.a.shown(), "computer")["text"])
         self.assertEqual(self.a.here(), {sha(png(0)), sha(png(1)), sha(png(7))})
 
+    def test_offline_says_nothing_new(self):
+        self.begin(range(2), readable=(7,))
+        self.rounds()
+        self.a.shown().update(moving=[3, 9], more=True)
+        with mock.patch.object(self.a.files, "status", side_effect=cpl.ZoneUnavailable(cpl.UNAVAILABLE["Offline"])):
+            self.assertIn("offline", self.a.sync())
+        self.assertEqual({name: value for name, value in self.a.shown().items() if name != "at"}, {"moving": [3, 9]})
+        self.assertFalse(cpf.goes_on(self.a.state, self.a.scope))
+        self.assertNotIn("Add", cpf.notice({"waits": "no-service"}, "computer")["text"])
+
     def test_full(self):
         self.begin(range(3))
         big = png(9) + bytes(3_000_000)

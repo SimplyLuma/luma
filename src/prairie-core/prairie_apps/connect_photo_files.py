@@ -107,6 +107,10 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
         except ImportError:                     # no D-Bus here
             status, why = {}, "no-service"
         except ZoneUnavailable as error:
+            if "be reached" in str(error):          # offline: what was said stays true
+                before_this = state.get(key(scope, "shown"), {})
+                shown.update({name: value for name, value in before_this.items() if name not in ("at", "more", "sent", "got", "deleted")})
+                return "photos: not synced (offline)"
             status, why = {}, "off" if "turned off" in str(error) else "no-service"
         except FileError as error:
             if error.code not in ("NotMember", "Failed", "SignedOut"):
@@ -584,7 +588,9 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
         return {"text": f"{_count(number, 'photo is', 'photos are')} about to be deleted for good.", "ask": {
             "id": "delete", "title": f"Delete {_count(number, 'photo', 'photos')} for good?",
             "body": "They leave Luma Connect and all your devices. It can’t be undone.", "yes": "Delete", "no": "Keep Them"}}
-    if shown.get("waits") in ("off", "not-member", "no-service"):
+    if shown.get("waits") == "no-service":
+        return {"text": f"Photos aren’t syncing right now. They stay on this {device}."}
+    if shown.get("waits") in ("off", "not-member"):
         off = shown["waits"] == "off"
         return {"text": f"Your photos are locked. {'Turn on Sync on' if off else 'Add'} this {device}{'' if off else ' to Sync'} to see them here.",
                 "act": {"id": "sync", "label": "Turn On Sync" if off else f"Add This {device if device == 'TV' else device.capitalize()}"}}
