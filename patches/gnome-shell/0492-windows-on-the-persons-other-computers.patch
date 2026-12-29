@@ -35,7 +35,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/dash.js                        |   4 +-
  js/ui/lumaBorrow.js                  | 935 +++++++++++++++++++++++++++++++++
  js/ui/lumaBorrowDoor.js              |  93 ++++
- js/ui/lumaBorrowEdge.js              | 740 ++++++++++++++++++++++++++
+ js/ui/lumaBorrowEdge.js              | 743 ++++++++++++++++++++++++++
  js/ui/lumaBorrowStrings.js           |  67 +++
  js/ui/lumaGrid.js                    |   9 +
  js/ui/lumaShare.js                   |   1 +
@@ -44,7 +44,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/main.js                        |  12 +
  js/ui/status/location.js             |   1 +
  js/ui/windowMenu.js                  |   2 +
- 19 files changed, 2140 insertions(+), 5 deletions(-)
+ 19 files changed, 2143 insertions(+), 5 deletions(-)
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
 index be3a069a61..248e152cd5 100644
@@ -1304,10 +1304,10 @@ index 0000000000..62c7f23b47
 +}
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
 new file mode 100644
-index 0000000000..23c7f66932
+index 0000000000..09af80e1e1
 --- /dev/null
 +++ b/js/ui/lumaBorrowEdge.js
-@@ -0,0 +1,740 @@
+@@ -0,0 +1,743 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// What the Shell draws on a window that comes from another computer: the
 +// orange edge with its glow, the tab "From <device>" with Give back, and the
@@ -1460,6 +1460,9 @@ index 0000000000..23c7f66932
 +            this.add_style_class_name('luma-borrow-tab-quiet');
 +        // The tab is a piece of the window's frame: it moves the window.
 +        this.connect('button-press-event', (_a, event) => {
++            // A press on Give back comes by here too.
++            if (this._button.contains(global.stage.get_event_actor(event)))
++                return Clutter.EVENT_PROPAGATE;
 +            if (event.get_button() === Clutter.BUTTON_PRIMARY)
 +                this.emit('drag', event);
 +            return Clutter.EVENT_STOP;
