@@ -1,7 +1,7 @@
 """The text of Windows programs: the desktop's typeface, and smooth.
 
 Programs ask for "Segoe UI", "Tahoma" or the "MS Shell Dlg" of their dialogs
-and get Figtree, in four files made for them (fonts/windows-faces.py). Letters
+and get Figtree, in files made for them (fonts/windows-faces.py). Letters
 Figtree doesn't have come from Wine's Tahoma, which goes by another name here
 so that Figtree can have its own.
 
@@ -84,7 +84,7 @@ def renamed(font: bytes, old: str, new: str) -> bytes:
 
 
 def link_faces(prefix: Path) -> None:
-    """The four faces are in the program's own font folder, as links."""
+    """The faces are in the program's own font folder, as links."""
     if not FACES.is_dir():
         return
     with inside.enter(prefix, "drive_c/windows/Fonts", make=True) as folder:
@@ -93,10 +93,15 @@ def link_faces(prefix: Path) -> None:
                 folder.link(face.name, face)
 
 
+#: Families made from Figtree -> how their files are called.
+FAMILIES = {TYPEFACE: "FigtreeUI", "Segoe UI": "LumaSegoeUI"}
+
+
 def installed() -> dict[str, str]:
     """The registry's list of the faces: DirectWrite knows no font that isn't in it."""
-    return {f"{TYPEFACE}{style} (TrueType)": f'"FigtreeUI-{style.replace(" ", "") or "Regular"}.ttf"'
-            for style in ("", " Bold", " Italic", " Bold Italic")} if FACES.is_dir() else {}
+    return {f"{family}{style} (TrueType)": f'"{file_name}-{style.strip().replace(" ", "") or "Regular"}.ttf"'
+            for family, file_name in FAMILIES.items() for style in ("", " Bold", " Italic", " Bold Italic")
+            } if FACES.is_dir() else {}
 
 
 #: Where to look for a letter or sign that a typeface doesn't have, in this order.
@@ -112,7 +117,7 @@ def links() -> dict[str, str]:
     """The registry's lists for the typefaces programs get."""
     data = "".join(f"{font}\0" for font in LINKED) + "\0"
     value = "hex(7):" + ",".join(f"{byte:02x}" for byte in data.encode("utf-16-le"))
-    return dict.fromkeys((TYPEFACE, "Liberation Sans", "Liberation Serif", "Liberation Mono"), value)
+    return dict.fromkeys((*FAMILIES, "Liberation Sans", "Liberation Serif", "Liberation Mono"), value)
 
 
 def _wanted() -> list[Path]:
