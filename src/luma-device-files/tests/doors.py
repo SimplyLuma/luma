@@ -48,4 +48,14 @@ time.sleep(1.2); is_("and then it works", err(lambda: os.listdir(g.at)) == 0)
 subprocess.run([BIN, "revoke", "--grants", G, "--key-of", key], check=True)
 is_("five wrong ones: wait", [knock("2", "wrong") for _ in range(5)][-1] == "Wait" and knock("2", "right") == "Wait")
 time.sleep(11); is_("nothing half stays", not g.left(), str(g.left()))
+# Taken back in the first moment of the first connection after a start: before the server ever saw it open.
+went = []; g.server.kill(); g.server.wait()  # and with it what it counted
+for i in range(-1, 12):
+    i < 0 or knock("2", "right"); g.unmount(); g.server.kill(); g.server.wait()
+    g.server = subprocess.Popen([BIN, "serve", "--key", g.d + "/a.key", "--root", g.home, "--name", "a", "--port", str(g.port), "--members", g.d + "/sm/m.json", "--brake", "0", "--grants", G, "--test-password", "right", "--reflector", "127.0.0.1:9"], stderr=g.log)
+    if i < 0: continue
+    n = open(g.d + "/log").read().count("was let out"); mount("2"); first = err(lambda: os.listdir(g.at)); time.sleep(max(i, 0) * 0.02)
+    subprocess.run([BIN, "revoke", "--grants", G, "--key-of", key], check=True); time.sleep(0.8)
+    went.append((first, open(g.d + "/log").read().count("was let out") - n))
+is_("taken back in the first moment: the connection ends every time", went == [(0, 1)] * 12, str(went))
 g.end(); print(len(bad), "bad"); sys.exit(bool(bad))

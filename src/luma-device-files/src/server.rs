@@ -164,15 +164,16 @@ impl Server {
 
     async fn connection(self: Arc<Self>, conn: Conn) {
         let watch: Watch = Default::default();
+        // Set by the greeting itself: taken back a moment later is taken back, too.
+        let let_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let guard = { // taken back while it is connected
-            let (s, c) = (self.clone(), conn.clone());
+            let (s, c, was) = (self.clone(), conn.clone(), let_in.clone());
             tokio::spawn(async move {
-                let (mut n, mut was) = (0, false);
+                let mut n = 0;
                 while (s.allowed)(&c.peer) {
                     // Taken back or stopped while it's in use: everything under way ends. It may come back and ask.
                     let open = s.door(&c.peer) == Door::Open;
-                    if was && !open { log::info!("{} was let out", c.peer); c.conn.close(2u32.into(), b"taken back"); return; }
-                    was = open;
+                    if was.load(std::sync::atomic::Ordering::Relaxed) && !open { log::info!("{} was let out", c.peer); c.conn.close(2u32.into(), b"taken back"); return; }
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     n += 1;
                     if n % 8 == 0 && log::log_enabled!(log::Level::Trace) { let p = c.conn.stats().path; log::trace!("rtt {:?} window {} sent {} lost {} setbacks {} mtu {}", p.rtt, p.cwnd, p.sent_packets, p.lost_packets, p.congestion_events, p.current_mtu); }
@@ -182,14 +183,14 @@ impl Server {
             })
         };
         while let Ok((tx, rx)) = conn.conn.accept_bi().await {
-            let (s, peer, watch) = (self.clone(), conn.peer, watch.clone());
-            tokio::spawn(async move { if let Err(e) = s.stream(peer, tx, rx, watch).await { log::debug!("{peer}: {e}"); } });
+            let (s, peer, watch, let_in) = (self.clone(), conn.peer, watch.clone(), let_in.clone());
+            tokio::spawn(async move { if let Err(e) = s.stream(peer, tx, rx, watch, &let_in).await { log::debug!("{peer}: {e}"); } });
         }
         guard.abort();
         log::info!("{} disconnected", conn.peer);
     }
 
-    async fn stream(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, mut rx: RecvStream, watch: Watch) -> io::Result<()> {
+    async fn stream(self: Arc<Self>, peer: PeerKey, mut tx: SendStream, mut rx: RecvStream, watch: Watch, let_in: &std::sync::atomic::AtomicBool) -> io::Result<()> {
         let Some(req) = recv::<Req>(&mut rx).await? else { return Ok(()) };
         if !(self.allowed)(&peer) { return send(&mut tx, &Rsp::Err(libc::EACCES)).await; }
         let req = match req {
@@ -209,6 +210,7 @@ impl Server {
         match req {
             Req::Read { path, dev, ino, save, off, len } => self.read(peer, tx, path, (dev, ino), save, off, len).await,
             Req::Hello { run, open, .. } => {
+                let_in.store(true, std::sync::atomic::Ordering::Relaxed);
                 self.runs.lock().unwrap().insert(peer, run);
                 self.forget(peer, |s| s.run != run || !open.contains(&s.id)).await;
                 send(&mut tx, &Rsp::Hello { v: VERSION, name: self.name.clone() }).await
