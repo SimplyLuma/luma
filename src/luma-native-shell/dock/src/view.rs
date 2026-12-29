@@ -33,6 +33,8 @@ pub struct View {
     pub scroll: f32,
     /// From the island's edge to the tiles: what the island's thickness leaves on both sides.
     pub pad: f32,
+    /// Room at the end of the island that is the shell's: the folders.
+    pub tail: f32,
     pub hover: Option<String>,
     pub pressed: Option<String>,
     pub focus: Option<String>,
@@ -53,7 +55,7 @@ pub const CARRY_ROOM: f32 = 12.;
 impl View {
     pub fn new() -> View {
         View {
-            edge: Edge::Bottom, k: 1., rtl: false, motion: true, look: treatment("dark"), island: true, radii: [DOCK_RADIUS; 4], scroll: 0., pad: DOCK_PADDING, hover: None, pressed: None, focus: None,
+            edge: Edge::Bottom, k: 1., rtl: false, motion: true, look: treatment("dark"), island: true, radii: [DOCK_RADIUS; 4], scroll: 0., tail: 0., pad: DOCK_PADDING, hover: None, pressed: None, focus: None,
             items: vec![], divider: Tween::at(0.), divider_shown: false, lead: None, text: None, counts: HashMap::new(),
         }
     }
@@ -147,7 +149,7 @@ impl View {
     /// An app's tile in logical pixels, relative to the island. `length`: the island's inner length.
     fn tile_box(&self, at: f32, size: f32, length: f32) -> Rect {
         let along = at - self.scroll;
-        let along = if self.rtl && !self.edge.vertical() { length - along - DOCK_TILE } else { along } + self.pad;
+        let along = if self.rtl && !self.edge.vertical() { length - along - DOCK_TILE + self.tail } else { along } + self.pad;
         let shrink = DOCK_TILE * (1. - size) / 2.;
         let side = DOCK_TILE * size;
         if self.edge.vertical() { Rect::new(self.pad + shrink, along + shrink, side, side) } else { Rect::new(along + shrink, self.pad + shrink, side, side) }
@@ -159,7 +161,7 @@ impl View {
 
     /// Where along the contents a point on the island lies.
     pub fn along(&self, x: f32, y: f32, length: f32) -> f32 {
-        let at = if self.edge.vertical() { y } else if self.rtl { length + 2. * self.pad - x } else { x };
+        let at = if self.edge.vertical() { y } else if self.rtl { length + self.tail + 2. * self.pad - x } else { x };
         at - self.pad + self.scroll
     }
 
@@ -184,7 +186,7 @@ impl View {
         c.clear();
         let k = self.k;
         let vertical = self.edge.vertical();
-        let length = (if vertical { b.h } else { b.w }) / k - 2. * self.pad;
+        let length = (if vertical { b.h } else { b.w }) / k - 2. * self.pad - self.tail;
         let thickness = if vertical { b.w } else { b.h };
         let rim = k.round().max(1.);
         // The rim answers the pointer: brighter under it, brighter still under a press.
@@ -198,7 +200,7 @@ impl View {
         let running = self.divider_shown.then(|| (self.divider.get(now), self.look.divider));
         for (at, ink) in running.into_iter().chain(self.lead.map(|at| (at, self.look.lead_divider))) {
             let at = at - self.scroll;
-            let at = if self.rtl && !vertical { length - at - DOCK_DIVIDER_WIDTH } else { at } + self.pad;
+            let at = if self.rtl && !vertical { length - at - DOCK_DIVIDER_WIDTH + self.tail } else { at } + self.pad;
             let across = (self.pad * 2. + DOCK_TILE - DOCK_DIVIDER_LENGTH) / 2.;
             let line = if vertical { Rect::new(across, at, DOCK_DIVIDER_LENGTH, DOCK_DIVIDER_WIDTH) } else { Rect::new(at, across, DOCK_DIVIDER_WIDTH, DOCK_DIVIDER_LENGTH) };
             c.fill(line.scale(k).shift(b.x, b.y).round(), [0.; 4], ink);
@@ -228,6 +230,9 @@ impl View {
             }
         }
         if overflow {
+            // The folders at the end stay whole.
+            let tail = self.tail * k;
+            let b = if vertical { Rect::new(b.x, b.y, b.w, b.h - tail) } else { Rect::new(b.x + if self.rtl { tail } else { 0. }, b.y, b.w - tail, b.h) };
             c.fade_ends(b, vertical, if self.scroll > 0. { DOCK_TILE * k } else { 0. }, DOCK_TILE * k);
         }
     }
@@ -342,5 +347,9 @@ mod tests {
         v.rtl = true;
         assert_eq!(v.tile_box(0., 1., 136.).x, 106.);
         assert_eq!(v.along(106. + 40., 0., 136.), 0.);
+        // The folders stand at the far end: on the left then.
+        v.tail = 50.;
+        assert_eq!(v.tile_box(0., 1., 136.).x, 156.);
+        assert_eq!(v.along(156. + 40., 0., 136.), 0.);
     }
 }

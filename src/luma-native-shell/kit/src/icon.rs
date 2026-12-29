@@ -102,13 +102,13 @@ pub fn render_main() {
     if let Some(dir) = cache_dir() {
         let _ = fs::create_dir_all(&dir);
     }
-    let lines = std::sync::Mutex::new(std::io::stdin().lines());
-    let next = || lines.lock().ok()?.next()?.ok();
+    let lines: Vec<String> = std::io::stdin().lock().lines().map_while(Result::ok).collect();
+    let turn = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) {
             scope.spawn(|| {
-                while let Some(line) = next() {
-                    render_line(&line);
+                while let Some(line) = lines.get(turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    render_line(line);
                 }
             });
         }

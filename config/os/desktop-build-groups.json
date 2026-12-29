@@ -198,6 +198,14 @@
         "scripts/packages/build-luma-hop-net-source.sh"
       ]
     },
+    "native-shell": {
+      "recipe": "scripts/packages/build-luma-native-shell.sh",
+      "paths": [
+        "src/luma-native-shell/",
+        "packaging/rpm/luma-native-shell.spec",
+        "scripts/packages/build-luma-native-shell-source.sh"
+      ]
+    },
     "glide": {
       "recipe": "scripts/packages/build-luma-glide.sh",
       "paths": [

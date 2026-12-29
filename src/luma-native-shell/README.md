@@ -12,10 +12,10 @@ The shell starts a piece and holds its standard input and output: one JSON objec
 |---|---|
 | `look` | `scale` of the Dock's monitor, `treatment`, `rtl`, `motion`, `unpin` (the words on the unpin target, translated) |
 | `items` | `apps`: `id`, `name`, `icon` (a file), `plate`, `pinned`, `movable`, `windows` (`focused`, `minimized`), `badge` (text, `true` for a dot, `null`) |
-| `place` | `edge`, `anchor`, `output`, `screen` (its size), `x` `y` `w` `h` of the island on that monitor, `island` (draw it), `radii`, `animate`; `fit`: from an earlier day, the length is the Dock's own |
+| `place` | `edge`, `anchor`, `output`, `screen` (its size), `x` `y` `w` `h` of the island on that monitor, `island` (draw it), `tail` (its end that is the shell's: the folders), `radii`, `animate`; `fit`: from an earlier day, the length is the Dock's own |
 | `shown` | `shown` |
 | `over` | something of the shell's is dragged over the Dock: `id`, `at` along it, `drop` |
-| `focus` | take the keyboard |
+| `focus` | `id`: the app the keys are on; keys and the screen reader are the shell's |
 | `label` | `id`, `now`: no preview for this app, its label may come |
 | `quiet` | a preview is up: no label |
 | `launch` | `id`: its icon grows and fades |
@@ -25,7 +25,8 @@ The shell starts a piece and holds its standard input and output: one JSON objec
 | `size` | `length` it would like, `thickness` |
 | `boxes` | `boxes`: each app's place on the island |
 | `ready` | the first picture is up |
-| `open`, `menu`, `hover`, `focused` | `id`, `box`, `how` (`click`, `middle`, `touch`, `key`) |
+| `open`, `menu`, `hover` | `id`, `box`, `how` (`click`, `middle`, `touch`; `warm`: a label was up a moment ago) |
+| `hold` | a finger rested on the island beside the apps |
 | `pin`, `unpin` | `id`, `pos` among the pinned apps |
 
 Tests: `cargo test` (no display needed).

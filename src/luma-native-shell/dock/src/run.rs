@@ -11,13 +11,13 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::sync::atomic::Ordering;
 use luma_piece::wl::wayland_client::globals::{registry_queue_init, GlobalListContents};
 use luma_piece::wl::wayland_client::protocol::{
-    wl_buffer::{self, WlBuffer}, wl_callback::{self, WlCallback}, wl_compositor::WlCompositor, wl_display::WlDisplay, wl_keyboard::{self, WlKeyboard}, wl_output::{self, WlOutput}, wl_pointer::{self, WlPointer},
+    wl_buffer::{self, WlBuffer}, wl_callback::{self, WlCallback}, wl_compositor::WlCompositor, wl_display::WlDisplay, wl_output::{self, WlOutput}, wl_pointer::{self, WlPointer},
     wl_region::WlRegion, wl_registry, wl_seat::{self, WlSeat}, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface, wl_surface::WlSurface, wl_touch::{self, WlTouch},
 };
 use luma_piece::wl::wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
 use luma_piece::wl::wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self, WpFractionalScaleV1}};
 use luma_piece::wl::wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
-use luma_piece::wl::wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1}, zwlr_layer_surface_v1::{self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1}};
+use luma_piece::wl::wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1}, zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1}};
 
 const DRAG_START: f32 = 8.;
 const LONG_PRESS: f64 = 500.;
@@ -51,7 +51,6 @@ struct Dock {
     hand_place: WlSubsurface,
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
-    keyboard: Option<WlKeyboard>,
 
     model: Model,
     view: View,
@@ -73,6 +72,8 @@ struct Dock {
 
     at: Option<(f32, f32)>,
     press: Option<Press>,
+    /// A finger rests on the island beside the apps: until when before it is asked to be arranged.
+    held: Option<f64>,
     label_due: Option<f64>,
     label_of: Option<String>,
     /// The label's picture and how much of it is seen; the shell shows a preview in its stead (`quiet`).
@@ -141,10 +142,10 @@ pub fn run() {
     apps_place.set_position(inner, inner);
 
     let mut dock = Dock {
-        qh, display: connection.display(), compositor, shm, shell, outputs, root, layer: None, apps, label, label_place, hand, hand_place, pointer: None, touch: None, keyboard: None,
+        qh, display: connection.display(), compositor, shm, shell, outputs, root, layer: None, apps, label, label_place, hand, hand_place, pointer: None, touch: None,
         model: Model::default(), view: View::new(), unpin: "Unpin".into(), output: String::new(),
         from: Rect::default(), goal: Rect::default(), way: Tween::at(1.), outside: Rect::default(), shown: true, placed: false, configured: false, drawn: false, waiting: false, dirty: false, dirty_island: true,
-        at: None, press: None, label_due: None, label_of: None, label_art: None, label_seen: Tween::at(0.), label_warm: 0., zoom: None, screen: (0., 0.), floating: false, told_length: -1., debug,
+        at: None, press: None, held: None, label_due: None, label_of: None, label_art: None, label_seen: Tween::at(0.), label_warm: 0., zoom: None, screen: (0., 0.), floating: false, told_length: -1., debug,
     };
     // The monitors' names take another round trip: only worth it when there is a choice.
     if dock.outputs.len() > 1 {
@@ -192,7 +193,7 @@ impl Dock {
         if self.view.edge.vertical() { r.h } else { r.w }
     }
     fn inner(&self) -> f32 {
-        self.along_of(self.goal) - 2. * self.view.pad
+        self.along_of(self.goal) - 2. * self.view.pad - self.view.tail
     }
     fn overflow(&self) -> f32 {
         (self.model.layout().length - self.inner()).max(0.)
@@ -261,8 +262,9 @@ impl Dock {
             Some("quiet") => self.hide_label(),
             Some("launch") => self.launch(m["id"].as_str().unwrap_or_default(), now),
             Some("focus") => {
-                let first = self.model.apps.first().map(|a| a.id.clone());
-                self.focus(first);
+                // The keys stay the shell's; the Dock shows where they are.
+                self.view.focus = m["id"].as_str().map(str::to_string);
+                self.dirty = true;
             }
             _ => {}
         }
@@ -286,11 +288,8 @@ impl Dock {
         let edge = Edge::read(m["edge"].as_str().unwrap_or("bottom"));
         if m["fit"] == true {
             // The place of an earlier day: as long as today's apps need, held where it was anchored.
-            let length = self.model.layout().length + 2. * DOCK_PADDING + 2.;
-            let share = match m["anchor"].as_str() { Some("start") => 0., Some("end") => 1., _ => 0.5 };
-            let (at, had) = if edge.vertical() { (&mut goal.y, &mut goal.h) } else { (&mut goal.x, &mut goal.w) };
-            *at = (*at + (*had - length) * share).round();
-            *had = length;
+            let length = self.model.layout().length + 2. * DOCK_PADDING + 2. + n("tail");
+            goal = fitted(goal, m["anchor"].as_str().unwrap_or("center"), length, edge.vertical());
         }
         let output = m["output"].as_str().unwrap_or_default().to_string();
         if let Some(s) = m["screen"].as_array().filter(|s| s.len() == 2) {
@@ -298,6 +297,7 @@ impl Dock {
         }
         let turned = edge != self.view.edge || output != self.output;
         self.view.edge = edge;
+        self.view.tail = n("tail");
         self.view.island = m["island"] != false;
         if let Some(r) = m["radii"].as_array().filter(|r| r.len() == 4) {
             self.view.radii = std::array::from_fn(|i| r[i].as_f64().unwrap_or(0.) as f32);
@@ -650,10 +650,13 @@ impl Dock {
             self.view.pressed = Some(id.clone());
             self.press = Some(Press { id, at, since: now_ms(), touch, carrying: false });
             self.dirty = true;
+        } else if touch {
+            self.held = Some(now_ms() + LONG_PRESS);
         }
     }
 
     fn released(&mut self, how: &str) {
+        self.held = None;
         let Some(p) = self.press.take() else { return };
         self.view.pressed = None;
         self.dirty = true;
@@ -715,57 +718,11 @@ impl Dock {
         self.ask("menu", id, "");
     }
 
-    fn focus(&mut self, id: Option<String>) {
-        if let Some(layer) = &self.layer {
-            layer.set_keyboard_interactivity(if id.is_some() { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None });
-            self.root.surface.commit();
-        }
-        if let Some(id) = &id {
-            let name = self.model.apps.iter().find(|a| a.id == *id).map(|a| a.name.clone()).unwrap_or_default();
-            self.label_of = Some(id.clone());
-            self.show_label(&name, self.app_box(id));
-            self.ask("focused", id, "");
-        } else {
-            self.hide_label();
-        }
-        self.view.focus = id;
-        self.dirty = true;
-    }
-
-    fn key(&mut self, code: u32) {
-        const ESC: u32 = 1;
-        const ENTER: u32 = 28;
-        const SPACE: u32 = 57;
-        let Some(i) = self.view.focus.as_ref().and_then(|f| self.model.apps.iter().position(|a| a.id == *f)) else { return };
-        let last = self.model.apps.len() - 1;
-        let step = |by: isize| Some((i as isize + by).clamp(0, last as isize) as usize);
-        let mirrored = self.view.rtl && !self.view.edge.vertical();
-        let to = match code {
-            105 | 103 => step(if mirrored && code == 105 { 1 } else { -1 }),
-            106 | 108 => step(if mirrored && code == 106 { -1 } else { 1 }),
-            102 => Some(0),
-            107 => Some(last),
-            _ => None,
-        };
-        let id = self.model.apps[i].id.clone();
-        if let Some(to) = to {
-            self.focus(Some(self.model.apps[to].id.clone()));
-        } else if code == ENTER || code == SPACE {
-            self.focus(None);
-            self.ask("open", &id, "key");
-        } else if code == 127 {
-            self.focus(None);
-            self.menu(&id);
-        } else if code == ESC {
-            self.focus(None);
-        }
-    }
-
     // ---- time
 
     fn next_due(&self) -> Option<f64> {
         let hold = self.press.as_ref().filter(|p| p.touch && !p.carrying).map(|p| p.since + LONG_PRESS);
-        [self.label_due, hold].into_iter().flatten().reduce(f64::min)
+        [self.label_due, self.held, hold].into_iter().flatten().reduce(f64::min)
     }
 
     fn on_time(&mut self) {
@@ -776,6 +733,10 @@ impl Dock {
                 self.label_of = Some(app.id.clone());
                 self.show_label(&app.name, self.app_box(&app.id));
             }
+        }
+        if self.held.is_some_and(|t| now >= t) {
+            self.held = None;
+            Link::send(json!({"t": "hold"}));
         }
         if let Some(id) = self.press.as_ref().filter(|p| p.touch && !p.carrying && now >= p.since + LONG_PRESS).map(|p| p.id.clone()) {
             self.menu(&id);
@@ -864,9 +825,6 @@ impl Dispatch<WlSeat, ()> for Dock {
             if has.contains(wl_seat::Capability::Touch) && d.touch.is_none() {
                 d.touch = Some(seat.get_touch(qh, ()));
             }
-            if has.contains(wl_seat::Capability::Keyboard) && d.keyboard.is_none() {
-                d.keyboard = Some(seat.get_keyboard(qh, ()));
-            }
         }
     }
 }
@@ -922,16 +880,6 @@ impl Dispatch<WlTouch, ()> for Dock {
                 d.at = None;
             }
             Cancel => d.let_go(),
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<WlKeyboard, ()> for Dock {
-    fn event(d: &mut Self, _: &WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        match e {
-            wl_keyboard::Event::Key { key, state: WEnum::Value(wl_keyboard::KeyState::Pressed), .. } => d.key(key),
-            wl_keyboard::Event::Leave { .. } if d.view.focus.is_some() => d.focus(None),
             _ => {}
         }
     }

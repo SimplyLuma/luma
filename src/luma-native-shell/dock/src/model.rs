@@ -35,6 +35,19 @@ impl Edge {
     }
 }
 
+/// `place` at another length, held where it is anchored along its edge.
+pub fn fitted(mut place: Rect, anchor: &str, length: f32, vertical: bool) -> Rect {
+    let share = match anchor {
+        "start" => 0.,
+        "end" => 1.,
+        _ => 0.5,
+    };
+    let (at, had) = if vertical { (&mut place.y, &mut place.h) } else { (&mut place.x, &mut place.w) };
+    *at = (*at + (*had - length) * share).round();
+    *had = length;
+    place
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Focused,
@@ -292,5 +305,14 @@ mod tests {
         assert_eq!(dock(2, 0).hit(43.), Some(0));
         assert_eq!(dock(2, 0).hit(45.), Some(1));
         assert_eq!(dock(2, 0).hit(93.), None);
+    }
+
+    #[test]
+    fn yesterdays_place_fits_todays_apps() {
+        let place = |x, w| Rect::new(x, 1002., w, 62.);
+        assert_eq!(fitted(place(626., 505.), "center", 457., false).x, 650.);
+        assert_eq!(fitted(place(16., 505.), "start", 457., false).x, 16.);
+        assert_eq!(fitted(place(1399., 505.), "end", 457., false).x + 457., 1904.);
+        assert_eq!(fitted(Rect::new(16., 100., 62., 500.), "center", 400., true).y, 150.);
     }
 }
