@@ -1,0 +1,7 @@
+#!/bin/bash
+# ready once the bar is there. Hidden, Hyprland does not come to its own "start" step, which opens bar and wallpaper: it is asked for them here
+( for i in $(seq 400); do s=$(ls -td $XDG_RUNTIME_DIR/hypr/*/ 2>/dev/null | head -1); [ -n "$s" ] && [ -S "$s/.socket.sock" ] && [ "$s" -nt /run/luma-swap/ask ] && pgrep -u $UID -x hypridle >/dev/null && break; sleep 0.02; done
+  export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$s")
+  pgrep -u $UID -x waybar >/dev/null || hyprctl eval 'hl.exec_cmd("/usr/libexec/luma-mod-hyprland/waybar"); hl.exec_cmd("hyprpaper")'
+  for i in $(seq 400); do pgrep -u $UID -x waybar >/dev/null && { sleep 0.25; echo LUMA-READY; break; }; sleep 0.01; done ) &
+exec /usr/libexec/luma-mod-hyprland/hyprland-session bash -c 'env | grep -E "^XDG_CONFIG_DIRS=" > $XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env; unset DISPLAY; export WAYLAND_DISPLAY=none; LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so exec /usr/bin/start-hyprland'

@@ -1,0 +1,2 @@
+#!/bin/bash
+exec systemctl --user start plasma-workspace-wayland.target

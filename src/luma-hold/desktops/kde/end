@@ -1,0 +1,4 @@
+#!/bin/bash
+rm -f $XDG_RUNTIME_DIR/dbus-1/services/org.kde.Shutdown.service
+systemctl --user stop plasma-workspace-wayland.target plasma-workspace.target plasma-core.target
+exec $LUMA_SWAP_LIB/end-mod kde-plasma

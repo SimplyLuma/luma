@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Settings lists these under Windows, next to Mutter's own. -->
+<KeyListEntries schema="org.projectluma.tiling.keybindings"
+                group="windows"
+                name="Windows"
+                wm_name="GNOME Shell"
+                package="gnome-shell-extension-tiling-shell">
+  <KeyListEntry name="swap-window-left" description="Swap places with the window on the left"/>
+  <KeyListEntry name="swap-window-right" description="Swap places with the window on the right"/>
+  <KeyListEntry name="swap-window-up" description="Swap places with the window above"/>
+  <KeyListEntry name="swap-window-down" description="Swap places with the window below"/>
+</KeyListEntries>

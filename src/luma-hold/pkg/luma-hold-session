@@ -1,0 +1,13 @@
+#!/bin/bash
+# The session program: the desktop this person used last, on the hold. If that does not come up, Prairie on the hold; if that does not either, the usual
+# Prairie, all in the same sign-in. With no other desktop on this computer there is nothing to change to: the usual Prairie, without the hold.
+f=${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed; usual=${LUMA_USUAL_SESSION:-/usr/bin/gnome-session}
+l=${LUMA_SWAP_LIB:-/usr/libexec/luma-swap}; k=${LUMA_HOLD_ROOT:-}/var/lib/luma-hold/$(id -u).desktop; c=${LUMA_HOLD_ROOT:-}/usr/share/luma/desktops
+here() { [ -x "$(sed -n 's/^compositor //p' "$c/$1/conf" 2>/dev/null)" ]; }
+others=; for d in "$c"/*/; do d=$(basename "$d"); [ "$d" = prairie ] || ! here "$d" || others=1; done
+if [ -z "$others" ] || [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || [ "$(cat "$f" 2>/dev/null | wc -l)" -ge 2 ]; then exec "$usual"; fi # twice in a row is enough
+try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
+n=$(cat "$k" 2>/dev/null); here "$n" || n=prairie
+try "$n" && exit 0
+[ "$n" = prairie ] || try prairie && exit 0
+mkdir -p "$(dirname "$f")"; date >> "$f"; echo "luma-hold did not start: the usual session" >&2; exec "$usual"

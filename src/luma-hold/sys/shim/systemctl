@@ -1,0 +1,4 @@
+#!/bin/bash
+# the GNOME Mod's script restarts the portal and waits; the portal waits for a desktop. TODO: --no-block in the Mod itself
+[[ " $* " == *" try-restart "* ]] && exec /usr/bin/systemctl --no-block "$@"
+exec /usr/bin/systemctl "$@"

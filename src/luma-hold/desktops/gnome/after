@@ -1,0 +1,3 @@
+#!/bin/bash
+# the services that belong to the desktop: settings daemons, session manager
+exec systemctl --user start gnome-session@luma-gnome.target

@@ -1,0 +1,7 @@
+# Luma: ends GNOME's or Prairie's parts only; the graphical session belongs to luma-session.target
+[Unit]
+Description=Shutdown running GNOME Session
+DefaultDependencies=no
+Conflicts=gnome-session.target gnome-session-manager.target gnome-session-pre.target gnome-session-initialized.target
+After=gnome-session.target gnome-session-manager.target gnome-session-pre.target gnome-session-initialized.target
+StopWhenUnneeded=true
