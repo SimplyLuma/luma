@@ -432,7 +432,7 @@ impl Save {
             let r = v.room(0, || if free { rfs::renameat_with(from, &part, &self.dir, &name, RenameFlags::NOREPLACE).or_else(|e| if e == Errno::INVAL { rfs::renameat(from, &part, &self.dir, &name) } else { Err(e) }) }
                                  else { rfs::renameat(from, &part, &self.dir, &name) });
             if let Err(e) = r { if free { v.keep.restore(&v.root, &self.dir, &name, &self.path); } return Err(e); }
-            if free { rfs::fsync(&self.dir)?; v.keep.moved_on(&self.path); }
+            if free { if v.jail.loose { rfs::fsync(&*self.file)?; } rfs::fsync(&self.dir)?; v.keep.moved_on(&self.path); }
         } else if now.is_some_and(|a| a.kind == Kind::File && a.size == jail::stat_fd(&*self.file).map_or(0, |p| p.size)) && self.already(&name) {
             // The very same content: this save, finished before a power cut that lost only its note, or an equal copy.
             let _ = rfs::unlinkat(from, &part, AtFlags::empty());
