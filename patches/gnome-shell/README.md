@@ -1587,3 +1587,11 @@ OpenConnect, Luma Connect's page). While this computer doesn't let the person's
 other devices in (HopAuth1 `Enabled` false) a line over the list says it; Turn
 On is `SetEnabled`, with its password question. Close is kept in
 `~/.local/state/luma-off-here.json`, the file of LumaUI's OffHere.
+
+`0486-seal-says-what-luma-connect-asks-for.patch`: Seal's table (0146) has the
+three questions of Luma Connect: letting the person's other devices use this
+computer (`org.projectluma.hop.enable`), showing the recovery key and changing
+which devices sync (`org.projectluma.connect-sync.*`). They asked for
+"administrator access". Asked by the Shell (Quick Options, Approve on a new
+device's card) nobody is named: it is no app. A sentence of one line stands in
+the middle, not at the left edge. Test: `tests/gnome-shell/seal-conversations.js`.

@@ -3191,3 +3191,35 @@ msgstr "Inne Twoje urządzenia nie mogą go jeszcze używać"
 #: js/ui/lumaHop.js
 msgid "Close"
 msgstr "Zamknij"
+
+#: js/ui/lumaSealCopy.js
+msgid "Let your other devices use this computer?"
+msgstr "Pozwolić innym Twoim urządzeniom używać tego komputera?"
+
+#: js/ui/lumaSealCopy.js
+msgid "to let your other devices use this computer"
+msgstr "pozwolić innym Twoim urządzeniom używać tego komputera"
+
+#: js/ui/lumaSealCopy.js
+msgid "They can then see its screen and control it."
+msgstr "Będą wtedy mogły pokazywać jego ekran i nim sterować."
+
+#: js/ui/lumaSealCopy.js
+msgid "to show your recovery key"
+msgstr "pokazać Twój klucz odzyskiwania"
+
+#: js/ui/lumaSealCopy.js
+msgid "Anyone who sees its 24 words can read what you sync."
+msgstr "Kto zobaczy jego 24 słowa, może odczytać to, co synchronizujesz."
+
+#: js/ui/lumaSealCopy.js
+msgid "Let the new device sync with yours?"
+msgstr "Pozwolić nowemu urządzeniu na synchronizację z Twoimi?"
+
+#: js/ui/lumaSealCopy.js
+msgid "to change which devices sync"
+msgstr "zmienić, które urządzenia się synchronizują"
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr "Hasło potwierdza, że to Ty."

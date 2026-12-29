@@ -3139,3 +3139,35 @@ msgstr ""
 #: js/ui/lumaHop.js
 msgid "Close"
 msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Let your other devices use this computer?"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to let your other devices use this computer"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "They can then see its screen and control it."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to show your recovery key"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Anyone who sees its 24 words can read what you sync."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Let the new device sync with yours?"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to change which devices sync"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr ""
