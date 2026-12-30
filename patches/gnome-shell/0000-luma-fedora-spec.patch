@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.272%{?dist}
++Release:        1.luma.273%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -560,7 +560,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +# Older ones loop with uresourced once the Shell answers them (0431).
 +Conflicts:      luma-vitals < 0.1.0-1.luma.21
-+Requires:       mutter >= 50.6-@RELEASE:mutter@
++Requires:       mutter >= 50.6-1.luma.50
 +Requires:       libtinysparql%{?_isa}
 +Recommends:     localsearch
 +# On-screen keyboard words: spelling and frequency ranking.
