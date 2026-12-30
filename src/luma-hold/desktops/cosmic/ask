@@ -1,0 +1,3 @@
+#!/bin/bash
+# one that started hidden found the place taken; cosmic-session starts it again
+pkill -u $UID -x cosmic-osd; true

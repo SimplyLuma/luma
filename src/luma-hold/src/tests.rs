@@ -264,9 +264,37 @@ fn what_an_input_method_has_written_does_not_come_again_as_letters() {
 fn the_right_x11_window_is_ended() {
     let w = |t: &str, c: &str| (t.to_string(), c.to_string());
     let l = [w("a", "xterm\0XTerm\0"), w("b", "xterm\0XTerm\0"), w("b", "steam\0Steam\0"), w("c", "gimp\0Gimp\0")];
-    assert_eq!(x11::pick(&l, "b", "Steam"), Some(2));
-    assert_eq!(x11::pick(&l, "a", "other"), Some(0));
-    assert_eq!(x11::pick(&l, "b", "other"), None, "one of two, nobody knows which");
-    assert_eq!(x11::pick(&l, "new title", "gimp"), Some(3));
-    assert_eq!(x11::pick(&l, "new title", "xterm"), None)
+    let pid = |k: usize| Some(k as i32 + 100);
+    assert_eq!(x11::pick(&l, "b", "Steam", pid), Some(2));
+    assert_eq!(x11::pick(&l, "a", "other", pid), Some(0));
+    assert_eq!(x11::pick(&l, "b", "other", pid), None, "one of two, nobody knows which");
+    assert_eq!(x11::pick(&l, "new title", "gimp", pid), Some(3));
+    assert_eq!(x11::pick(&l, "new title", "xterm", pid), None);
+    let l = [w("a", "xterm\0XTerm\0"), w("a", "xterm\0XTerm\0")];
+    assert_eq!(x11::pick(&l, "a", "xterm", pid), None, "two terminals that are called the same");
+    assert_eq!(x11::pick(&l, "a", "xterm", |_| None), None, "nobody knows whose they are");
+    assert_eq!(x11::pick(&l, "a", "xterm", |_| Some(7)), Some(0), "two windows of one app")
+}
+#[test]
+fn what_may_have_closed_a_prompt_keeps_all_of_it_from_the_app() {
+    let new = || {
+        let mut f = Feed::new(1000, 0, &VecDeque::new(), vec![], 1000);
+        f.agree();
+        assert!(f.take(), "a desktop that is waking up");
+        f
+    };
+    let (mut l, mut o) = ((0, 0), vec![]);
+    let mut f = new();
+    assert!(f.stream((1010, 30, 1), &mut l, &mut o).is_some() && f.stream((1020, 30, 0), &mut l, &mut o).is_some());
+    assert!(o.is_empty() && f.back().len() == 2);
+    for k in [1, 15, 28, 96, 29, 97, 56, 125] {
+        let mut f = new();
+        f.stream((1010, 30, 1), &mut l, &mut o);
+        assert!(f.stream((1020, k, 1), &mut l, &mut o).is_none(), "{k}");
+    }
+    let mut f = new();
+    assert!(!f.hand(272), "a click while the desktop has the keyboard");
+    let mut f = Feed::new(1000, 0, &VecDeque::new(), vec![], 1000);
+    f.agree();
+    assert!(f.hand(272) && !f.take(), "a menu opened with the mouse")
 }

@@ -902,7 +902,7 @@ impl Keeper {
                 }
                 match &mut self.feed {
                     Some(f) => {
-                        if n[2] < 2 {
+                        if n[2] < 2 && n[1] < keys::HAND {
                             f.last = n[0]
                         }
                         let f = f.id;
@@ -1156,7 +1156,7 @@ impl Keeper {
             log(format_args!("the keys go to [{f}], the desktop's last one was {} ms ago", now.wrapping_sub(mark) as i32));
             self.feed = Some(Feeding { id: f, last: mark, ends: None });
             for (t, k, v) in std::mem::take(&mut self.early) {
-                if let Some(f) = self.feed.as_mut().filter(|_| v < 2) {
+                if let Some(f) = self.feed.as_mut().filter(|_| v < 2 && k < keys::HAND) {
                     f.last = t
                 }
                 self.say(f, to::KEY, W::new().n(t as u64).n(k as u64).n(v as u64), None)
