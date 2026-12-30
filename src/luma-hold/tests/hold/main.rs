@@ -72,6 +72,7 @@ struct Seen {
 }
 enum Do {
     Focus(String),
+    Glance(String), // the keyboard for no time at all, as Alt+Tab in KWin gives it to the window before
     Blur,
     Key(u32, u32, u32),
     Mods(u32),
@@ -224,6 +225,12 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                     blur(&mut g);
                     enter(&mut g, &t);
                     focus = Some(t)
+                }
+                Ok(Do::Glance(t)) => {
+                    blur(&mut g);
+                    enter(&mut g, &t);
+                    blur(&mut g);
+                    focus = None
                 }
                 Ok(Do::Blur) => {
                     blur(&mut g);
@@ -1111,19 +1118,16 @@ fn a_desktop_that_changes_its_mind_costs_no_letter() {
 fn a_window_that_had_the_keyboard_for_no_time_at_all_was_not_the_last_one_used() {
     let (h, _d, e, _a, _b, _k) = typing("glance");
     nap(2200);
-    let mut last = String::new();
-    for _ in 0..8 {
-        e.say(Do::Focus("letter".into()));
-        nap(200);
-        e.say(Do::Focus("other".into()));
-        e.say(Do::Blur);
-        nap(200);
-        last = h.say("focus 1").lines().next().unwrap_or("").to_string();
-        if last == "letter\tletter" {
-            return; // a busy computer may make it longer than no time at all
-        }
-    }
-    panic!("{last}")
+    e.say(Do::Focus("letter".into()));
+    nap(300);
+    e.say(Do::Glance("other".into()));
+    nap(300);
+    assert_eq!(h.say("focus 1").lines().next(), Some("letter\tletter"));
+    e.say(Do::Focus("other".into()));
+    nap(300);
+    e.say(Do::Blur);
+    nap(100);
+    assert_eq!(h.say("focus 1").lines().next(), Some("other\tother"));
 }
 #[test]
 fn a_desktop_that_chooses_another_window_costs_no_letter() {
