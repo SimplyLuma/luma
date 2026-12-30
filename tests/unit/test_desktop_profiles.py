@@ -33,6 +33,11 @@ class DesktopProfiles(unittest.TestCase):
         self.assertTrue({'luma-wine', 'fex-emu-wine'}.issubset(names))
         x86 = {t.package_name(p) for p in t.packages(ROOT, 'x86_64')}
         self.assertFalse({'luma-wine', 'fex-emu-wine'} & x86)
+        # .NET for them: one package each, and Fedora's (config/os/fedora-packages.txt: wine) is replaced.
+        self.assertIn('luma-wine-mono', names)
+        self.assertNotIn('wine-mono', names)
+        self.assertIn('wine-mono', x86)
+        self.assertNotIn('luma-wine-mono', x86)
         # Casting is a preview capability on ARM too: every Luma Cast backend is selected.
         self.assertTrue({'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna',
                          'luma-cast-miracast'}.issubset(names))

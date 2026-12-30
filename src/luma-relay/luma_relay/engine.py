@@ -58,7 +58,8 @@ INSTALLED = {0, 3010 & 0xFF, 1641 & 0xFF}
 ENDING_SECONDS = 60
 # After an installer, inside its sandbox: $answer is the pipe to us. Some hand
 # over to a second part of themselves, from a temporary folder: that one is
-# waited for. What else is still open is told, and ended as at a sign-out.
+# waited for. What else is still open is told, and ended as at a sign-out;
+# after five seconds Wine would show a window about the ones that don't answer.
 AFTER_INSTALLER = r'''
 answer=$1; shift
 eval '"$@" '"$answer>&-"; status=$?
@@ -67,7 +68,7 @@ sleep 1
 for _ in $(seq 600); do programs | grep -qi '^[a-z]:.*temp\\' || break; sleep 1; done
 eval '{ echo $status; programs | grep -i "^[a-z]:"; } '">&$answer"
 eval "exec $answer>&-"
-timeout 15 /usr/bin/wine wineboot --end-session --force --shutdown
+timeout 5 /usr/bin/wine wineboot --end-session --force --shutdown
 /usr/bin/wineserver -k
 for each in /proc/[0-9]*; do
   head -zqn1 "$each/cmdline" 2>/dev/null | grep -qi '^[a-z]:' && kill -9 "${each#/proc/}"

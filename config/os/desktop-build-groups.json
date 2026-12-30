@@ -86,6 +86,16 @@
         "packaging/rpm/fex-emu-wine.spec"
       ]
     },
+    "wine-mono": {
+      "recipe": "scripts/packages/build-wine-mono.sh",
+      "architectures": [
+        "x86_64"
+      ],
+      "paths": [
+        "packaging/rpm/wine-mono.spec",
+        "packaging/wine-mono/"
+      ]
+    },
     "pygobject3": {
       "recipe": "scripts/packages/build-pygobject3.sh",
       "paths": [
