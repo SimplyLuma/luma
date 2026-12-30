@@ -156,6 +156,11 @@ fn shape(states: &[u8]) -> Vec<u8> {
     states.chunks_exact(4).filter(|c| matches!(u32::from_ne_bytes((*c).try_into().unwrap()), 1 | 2 | 5..=8)).flatten().copied().collect()
 }
 /// Nobody is told where the keyboard is: the desktops change and the window in use keeps it.
+/// Does this letter go down and up at once? While a change is about to begin; and when the desktop brings it a third of a second after it was
+/// typed or later: it is behind, its next word may take just as long, and the app would repeat the letter by itself until then.
+fn tapped(sh: &Shared, x: Ev) -> bool {
+    x.2 == 1 && modifier(x.1) == 0 && (sh.taps.is_some() || (300..5000).contains(&now().wrapping_sub(x.0)))
+}
 fn passing(sh: &Shared) -> bool {
     sh.passing.is_some()
 }
@@ -199,6 +204,7 @@ pub struct Client {
     pub close_at: Option<(ORef, Instant, u32)>, // the window it last wanted closed, and how often that had drawn by then
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
+    blink: Option<(Instant, Option<Instant>, Option<Instant>)>, // when a window was given it, and what the app's and the window's times were before
     pub t_swap: Option<Instant>,
     pub unmapped: u32,
     pub t_mapped: Option<Instant>,
@@ -343,6 +349,7 @@ impl Client {
             hit: None,
             close_at: None,
             focus_at: None,
+            blink: None,
             t_swap: None,
             unmapped: 0,
             t_mapped: None,
@@ -2188,6 +2195,7 @@ impl Client {
                 }
                 self.kb_client_focus = true;
                 sh.came = Some(now());
+                self.blink = x.as_ref().map(|x| (Instant::now(), self.focus_at, x.borrow().surf.as_ref().unwrap().focus_at));
                 // two seconds after a change it is the person who goes from window to window, also while the app isn't told yet: the next change
                 // and the gallery give the keyboard back to the last one
                 if let Some(x) = x.as_ref().filter(|_| self.t_swap.map(|t| t.elapsed().as_secs() > 1).unwrap_or(true)) {
@@ -2270,8 +2278,17 @@ impl Client {
             }
             ("wl_keyboard", "leave") => {
                 let x = obj(self, &a[1]);
+                // KWin's Alt+Tab gives the keyboard to the window before for no time at all, and then to the chosen one: another app, which may hear
+                // of it first. That was no use of the window.
+                let blink = self.blink.take().filter(|b| b.0.elapsed().as_millis() < 100);
                 if let Some(x) = &x {
-                    x.borrow_mut().surf.as_mut().unwrap().kb_focus = false
+                    let mut b = x.borrow_mut();
+                    let w = b.surf.as_mut().unwrap();
+                    w.kb_focus = false;
+                    if let Some((_, app, win)) = blink {
+                        self.focus_at = app;
+                        w.focus_at = win
+                    }
                 }
                 self.kb_client_focus = false;
                 sh.came = Some(now());
@@ -2799,7 +2816,7 @@ impl Client {
             return;
         }
         self.pressed.retain(|x| *x != k);
-        if v == 1 && (sh.taps.is_none() || modifier(k) != 0) {
+        if v == 1 && !tapped(sh, x) {
             self.pressed.push(k)
         }
         if let Some(t) = self.t_swap.filter(|_| !self.key_seen) {
@@ -2811,7 +2828,7 @@ impl Client {
         self.tap(sh, o, a, x)
     }
     fn tap(&mut self, sh: &Shared, o: &ORef, a: &[R], x: Ev) {
-        if sh.taps.is_some() && x.2 == 1 && modifier(x.1) == 0 {
+        if tapped(sh, x) {
             self.down_ev(o, "key", &[a[0].clone(), a[1].clone(), a[2].clone(), i(0)])
         }
     }
