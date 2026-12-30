@@ -66,9 +66,10 @@ def checked(address: str) -> str:
         kept = [part for part in parts.split("&")
                 if (name := unquote_to_bytes(part.partition("=")[0]).decode("utf-8", "replace").lower()) in _LETTER
                 and (name == "body" or _one_header(part))]
-        if not _one_header(to):
+        if not _one_header(to) or set(unquote_to_bytes(to)) & set(b"?&"):
             raise ValueError("more than an address")
-        return f"mailto:{to}" + ("?" + "&".join(kept) if kept else "")
+        # Some mail apps take ";" for the end of a part.
+        return (f"mailto:{to}" + ("?" + "&".join(kept) if kept else "")).replace(";", "%3B")
     raise ValueError("another kind of address")
 
 
@@ -81,11 +82,9 @@ class Few:
         self.stopped = False
 
     def allow(self, now: float) -> bool:
-        if self.stopped and now - self._last > QUIET_SECONDS:
-            self.stopped = False
-            self._recent.clear()
+        waits = self.stopped and now - self._last <= QUIET_SECONDS
         self._last = now
-        self.stopped = self.stopped or any(
+        self.stopped = waits or any(
             sum(now - each < seconds for each in self._recent) >= count for count, seconds in FEW)
         if not self.stopped:
             self._recent.append(now)
@@ -192,7 +191,7 @@ class Door:
         was_stopped = self._few.stopped
         if not self._few.allow(now):
             if not was_stopped:
-                self._say(_("It opened many links in a short time. Luma stopped the rest."))
+                self._say_once(_("It opened many links in a short time. Luma stopped the rest."), now)
             return
         try:
             address = checked(asked)

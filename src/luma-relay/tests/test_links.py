@@ -37,7 +37,7 @@ class Checked(unittest.TestCase):
                 "$(reboot)", "`reboot`", "; reboot", "http", "http:", "https:/a.example", "https:a.example", "https://", "http:///etc/passwd", "http://a;reboot", "http://$(id)/",
                 "https://a.example/\nfile:///x", "https://a.example/\0", "https://a.example/\x1b[2J", "https://a.example/ x",
                 "https://a.example/\ud800", "https://[::1", "https://a.example/" + "a" * 8000, "https://a.example/" + "ö" * 2000,
-                "mailto:ann@example.org%0D%0ABcc:all@example.org"):
+                "mailto:ann@example.org%0D%0ABcc:all@example.org", "mailto:ann@example.org%3Fattach=/etc/passwd"):
             with self.subTest(asked=asked[:60]), self.assertRaises(ValueError):
                 links.checked(asked)
 
@@ -51,6 +51,8 @@ class Checked(unittest.TestCase):
             self.assertRegex(opened, r"^[A-Za-z0-9\-._~%:/?#\[\]@!$&'()*+,;=]+$")
 
     def test_a_letter_never_brings_a_file(self):
+        self.assertEqual(links.checked("mailto:a@example.org;b@example.org?subject=x;attach=/etc/passwd"),
+                         "mailto:a@example.org%3Bb@example.org?subject=x%3Battach=/etc/passwd")
         for part in ("attach=/home/ann/.ssh/id_rsa", "attachment=x", "%61ttach=/x", "ATTACH=/x", "amp;attach=/x", "subject=x%0D%0AAttach:y",
                      "x-anything=1"):
             with self.subTest(part=part):
@@ -97,6 +99,14 @@ class Asking(Doors):
             self.now += 3
             self.door.ask(f"https://a.example/{number}")
         self.assertEqual((len(self.opened), len(self.said)), (30, 1))
+
+    def test_neither_does_one_with_pauses(self):
+        for _round in range(238):
+            for number in range(6):
+                self.door.ask(f"https://a.example/{number}")
+            self.now += 15.1
+        self.assertLessEqual(len(self.opened), 30 * 13)
+        self.assertLessEqual(len(self.said), 60)
 
     def test_a_person_isnt_stopped(self):
         for number in range(40):
