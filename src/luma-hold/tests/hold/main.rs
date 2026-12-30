@@ -432,6 +432,11 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
             }
             match i {
                 "wl_seat" => x.ev(n(1), "capabilities", &[R::I(3)]),
+                "wl_shm" => {
+                    for f in [0x3432_4241, 0, 1] {
+                        x.ev(n(1), "format", &[R::I(f)])
+                    }
+                }
                 "wl_output" => {
                     let v = [g, 0, 300, 200, 0].map(R::I);
                     x.ev(n(1), "geometry", &[&v[..], &[s("made"), s("up"), R::I(0)]].concat());
@@ -1718,4 +1723,19 @@ fn a_password_typed_into_the_desktop_before_the_change() {
         nap(300);
         assert_eq!(a.keys(), []);
     }
+}
+#[test]
+fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {
+    let (h, pr) = (Hold::new("formats"), protos());
+    let d = h.desk("d1");
+    h.swap(&d, "");
+    let mut a = App::new(&h.app(), &pr);
+    window(&mut a, "letter", 64);
+    assert!(d.shows("letter"));
+    wait(2000, || (a.heard("wl_shm", "format") >= 2).then_some(()));
+    let mut l: Vec<u32> =
+        a.log.iter().filter(|l| l.1 == "format").filter_map(|l| if let R::I(f) = l.2[0] { Some(f) } else { None }).collect();
+    l.sort();
+    l.dedup();
+    assert_eq!(l, [0, 1]);
 }
