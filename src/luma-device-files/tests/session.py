@@ -40,6 +40,9 @@ if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or po
             return GLib.Variant("(s)", ("published",))
     bus = Gio.DBusConnection.new_for_address_sync(sys.argv[6], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
     def on(c, sender, p, i, method, args, inv):
+        if method == "PublishFilesOffer" and os.path.exists(folder + "/offline"):  # Connect's server isn't in reach: its answer takes time
+            open(f"{folder}/trying.{who}", "w").close()
+            return GLib.timeout_add(12000, lambda: os.unlink(f"{folder}/trying.{who}") or inv.return_dbus_error(name + ".Error.Offline", "Can't reach Luma's server.") and False)
         inv.return_value(call(method, args.unpack()))
     bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>').interfaces[0], on, None, None)
     Gio.bus_own_name_on_connection(bus, name, 0, None, None)
@@ -283,6 +286,13 @@ is_("a removed device is out", until(lambda: "Documents" not in ls(), 8), f"afte
 until(lambda: maya.call("Users") == [], 8); members("maya", "sam"); sam.p.poll() is None or sam.service()  # it comes back to the account: a stranger's laptop, for all anybody knows
 is_("a device that had left must give the password again", until(lambda: sam.call("Do", "maya", "open") == ["password"], 30) and "Documents" not in ls(), str(sam.device("maya")))
 r = sam.call("Authenticate", "maya", "new horse"); is_("and with it, it is in", r == ["none"] and "Documents" in ls(), f"{r} {ls()} {sam.device('maya')}")
+# No internet, and the two are in one network: nothing here waits for Connect's server.
+trying = lambda: os.path.exists(T + "/net/trying.maya")
+open(T + "/net/offline", "w").close(); maya.stop(); maya.service(); was = until(trying); stick("Late", "9999-0000")
+here = until(lambda: "Late is here" in open(maya.run + "/log").read(), 5); is_("without internet a stick is there at once", was and here and trying(), f"{was} {here} {trying()}")
+until(lambda: not trying()); until(trying, 25); t = time.time(); let = [d["id"] for d in maya.call("Users")[0]]; r = maya.call("Stop", "sam"); t = time.time() - t
+is_("and Stop acts at once", let == ["sam"] and r == [] and maya.call("Users") == [[]] and t < 3 and trying(), f"{let} {r} {maya.call('Users')} after {t:.1f} s, {trying()}")
+os.unlink(T + "/net/offline"); pull("Late")
 # One computer in the account, and nothing shared: it answers and ends, also while somebody listens.
 maya.call("SetAllowed", False); sam.stop(); members("maya"); maya.stop(); maya.service()
 is_("one computer alone: nothing goes on running", until(lambda: maya.p.poll() == 0, 25), str(maya.p.poll()))

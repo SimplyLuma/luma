@@ -278,8 +278,9 @@ impl Files1 {
     async fn stop(&self, id: &str) -> zbus::fdo::Result<()> {
         let s = &self.0;
         s.asked();
-        s.take_back(&s.key_of(id).ok_or_else(|| failed("no such device"))?).await.map_err(failed)?;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let k = s.key_of(id).ok_or_else(|| failed("no such device"))?;
+        s.take_back(&k).await.map_err(failed)?;
+        s.is_out(&[k]).await;
         s.changed().await;
         Ok(())
     }
@@ -288,8 +289,9 @@ impl Files1 {
         let s = &self.0;
         s.asked();
         let Some(x) = &s.session else { return Ok(()) };
-        for (k, _) in crate::grants::Grants::open(x.state.join("grants.json")).all() { s.take_back(&k).await.map_err(failed)?; }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let all: Vec<String> = crate::grants::Grants::open(x.state.join("grants.json")).all().into_iter().map(|(k, _)| k).collect();
+        for k in &all { s.take_back(k).await.map_err(failed)?; }
+        s.is_out(&all).await;
         s.changed().await;
         Ok(())
     }
@@ -391,7 +393,7 @@ impl Files1 {
         let flag = x.state.join("on");
         if on { std::fs::write(&flag, b"").map_err(failed)?; } else if let Err(e) = std::fs::remove_file(&flag) { if e.kind() != io::ErrorKind::NotFound { return Err(failed(e)); } }
         x.on.store(on, Relaxed);
-        s.serve(bus).await.map_err(failed)?;
+        s.serve().await.map_err(failed)?;
         x.news.notify_one(); // the drives with it
         s.changed().await;
         Ok(())
@@ -406,7 +408,7 @@ impl Service {
     fn asked(&self) { if let Some(s) = &self.session { *s.used.lock().unwrap() = std::time::Instant::now(); } }
 
     /// `serve` runs exactly while the switch is on, and knows who may come. Told to the account's devices.
-    async fn serve(self: &Arc<Self>, bus: &zbus::Connection) -> io::Result<()> {
+    async fn serve(self: &Arc<Self>) -> io::Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let Some(x) = &self.session else { return Ok(()) };
         let mut now = x.serving.lock().await;
@@ -454,14 +456,20 @@ impl Service {
             now.as_mut().unwrap().feed.write_all(line.as_bytes()).await?;
             self.reach();
         }
-        let port = match &*now { Some(s) => Some((s.port, true)), None => { let n = self.node.lock().await; n.as_ref().map(|n| (n.local().port, false)) } };
+        Ok(())
+    }
+    /// Where this computer is, said to Connect. That takes as long as Connect's server does, without a network half a
+    /// minute: nothing else may wait for it, least of all "Stop".
+    async fn offer(&self, bus: &zbus::Connection) {
+        let Some(x) = &self.session else { return };
+        let port = x.serving.lock().await.as_ref().map(|s| (s.port, true));
+        let port = match port { None => self.node.lock().await.as_ref().map(|n| (n.local().port, false)), p => p };
         // Said again before it runs out, or when it is another one. Not at every news: each offer is news to the others.
         let mut last = x.offered.lock().await;
         match port {
             Some(p) => if !last.is_some_and(|(was, at)| was == p && at.elapsed() < Duration::from_secs(280)) { *last = account::publish(bus, p.0, &x.public, p.1).await.then(|| (p, std::time::Instant::now())); }
             None => if last.take().is_some() { account::withdraw(bus).await; }
         }
-        Ok(())
     }
     /// From now on also in other networks: this device's signals go to the process they are for.
     fn reach(self: &Arc<Self>) {
@@ -487,6 +495,14 @@ impl Service {
         match x.serving.lock().await.as_mut() {
             Some(p) => { use tokio::io::AsyncWriteExt; p.feed.write_all(format!("{}\n", serde_json::to_string(&crate::News { revoke: Some(key.into()), ..Default::default() })?).as_bytes()).await }
             None => crate::grants::Grants::open(x.state.join("grants.json")).revoke(key),
+        }
+    }
+    /// Until it is written down: whoever asks for the list next must not find them in it. A moment, on a busy computer more.
+    async fn is_out(&self, keys: &[String]) {
+        let Some(x) = &self.session else { return };
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            if !crate::grants::Grants::open(x.state.join("grants.json")).all().iter().any(|(k, _)| keys.contains(k)) { return; }
         }
     }
     /// A device that left the account, by itself or because it was lost, must give the password again should it ever come
@@ -533,9 +549,15 @@ impl Service {
                 let me = self.clone();
                 let (changed, tell, shut) = tokio::task::spawn_blocking(move || me.session.as_ref().unwrap().look()).await.unwrap_or_default();
                 for node in shut { if watch::open(&node).await { x.plugged.notify_one(); } }
-                if changed { if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); } self.changed().await; }
+                if changed {
+                    let port = async || x.serving.lock().await.as_ref().map(|s| s.port);
+                    let was = port().await;
+                    if let Err(e) = self.serve().await { log::error!("serving: {e}"); }
+                    if port().await != was { x.news.notify_one(); } // `keep_up` offers it
+                    self.changed().await;
+                }
                 if let Some(node) = x.hurt() {
-                    self.serve(&bus).await.inspect_err(|e| log::error!("serving: {e}")).ok(); // it lets go of it
+                    self.serve().await.inspect_err(|e| log::error!("serving: {e}")).ok(); // it lets go of it
                     match watch::mend(&node).await { Ok(true) => log::info!("{node} is repaired"), r => log::error!("{node} can't be repaired: {r:?}") }
                     x.plugged.notify_one();
                     x.drives.lock().unwrap().now.clear(); // whatever came of it is news
@@ -602,7 +624,8 @@ impl Service {
                 (false, Some(d)) => { d.abort(); drives = None; x.drives.lock().unwrap().now.clear(); }
                 _ => {}
             }
-            if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); }
+            if let Err(e) = self.serve().await { log::error!("serving: {e}"); }
+            self.offer(&bus).await;
             let mut busy = x.on.load(Relaxed) || !self.open.lock().unwrap().is_empty();
             // Nobody waits for the files of other devices who has none: said once, and over, whoever is listening.
             let alone = !busy && x.told.load(Relaxed) && self.members.lock().unwrap().is_empty();
