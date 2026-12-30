@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Desktop
-packages: [luma-borrow]
+packages: [luma-borrow, luma-hop-viewer]
 highlight: true
 ---
 Summary: Use a window from one of your computers on another

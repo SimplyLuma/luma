@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Settings
-packages: [gnome-control-center]
+packages: [gnome-control-center, luma-device-files]
 highlight: false
 ---
 Summary: Choose which files your other devices can open

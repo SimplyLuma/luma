@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Windows programs
-packages: [luma-relay, luma-application-installer, luma-terminal]
+packages: [luma-relay, luma-application-installer, luma-terminal, luma-desktop-launcher-policy]
 highlight: true
 ---
 Summary: Double-click a Windows program and it opens
