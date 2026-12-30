@@ -3220,7 +3220,7 @@ fn main() {
                                 say(&mut s, &format!("error {e}"));
                                 let _ = fs::remove_file(SEAT);
                                 if let Ok(n) = person(uid, s, &tx) {
-                                    close_seat(n)
+                                    sign_out(n)
                                 }
                             }
                         }

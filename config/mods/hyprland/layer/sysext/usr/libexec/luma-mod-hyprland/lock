@@ -5,20 +5,22 @@
 login=(org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager)
 locked() { HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(ls -td "$XDG_RUNTIME_DIR"/hypr/*/ | head -1)") hyprctl locked | grep -qi true; }
 sleeps() { [ "$(busctl get-property "${login[@]}" PreparingForSleep 2>/dev/null)" = "b true" ]; }
+there() { pgrep -u "$UID" -x hyprlock >/dev/null; } # one's own: another person's says nothing about this session
 case ${1:-} in
-guard) # hypridle lets a locked computer sleep at once. As long as the lock screen is there the sleep also waits for this: it goes on when the lock has stayed for a moment
-  while pidof -q hyprlock; do systemd-inhibit --what=sleep --mode=delay --who=hyprlock --why="A lock that is just being opened comes back first" "$0" watch; while sleeps; do sleep 0.3; done; done
+guard) # hypridle lets a locked computer sleep at once. As long as the lock screen is there the sleep also waits for this: it goes on when the lock has stayed for a moment, longer than one of a person's own that fades takes
+  while there; do systemd-inhibit --what=sleep --mode=delay --who=hyprlock --why="A lock that is just being opened comes back first" "$0" watch; while sleeps; do sleep 0.3; done; done
   exit ;;
 watch)
   busctl wait "${login[@]}" PrepareForSleep >/dev/null 2>&1 & pidwait -x -u "$UID" hyprlock & wait -n; kill %1 %2 2>/dev/null
-  for ((t = 0, n = 0; t < 40 && n < 6; t++)); do sleeps || exit 0; if pidof -q hyprlock && locked; then ((n++)); else n=0; fi; sleep 0.1; done
+  for ((t = 0, n = 0; t < 40 && n < 12; t++)); do sleeps || exit 0; if there && locked; then ((n++)); else n=0; fi; sleep 0.1; done
   exit ;;
 esac
 exec 9>"$XDG_RUNTIME_DIR/luma-hyprlock"
 for _ in {1..100}; do
-  # two that ask at the same moment: the one that gets the file starts it, and it is hyprlock's as long as that runs
-  if ! pidof -q hyprlock; then
-    flock -n 9 && { (sleep 0.5; exec "$0" guard) 9>&- >/dev/null 2>&1 & exec hyprlock; }
+  # two that ask at the same moment: the one that gets the file starts it, and holds it as long as hyprlock runs. hyprlock itself
+  # doesn't get it: a program begun from the lock screen would keep it, and nothing would lock any more
+  if ! there; then
+    flock -n 9 && { (sleep 0.5; exec "$0" guard) 9>&- >/dev/null 2>&1 & hyprlock 9>&-; exit; }
   elif locked && ! sleeps; then exit 0; fi
   sleep 0.05
 done
