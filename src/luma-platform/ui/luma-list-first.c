@@ -119,8 +119,20 @@ static void list_first_place(LumaListFirst *self, gboolean phone) {
   sync_back(self);
 }
 
+/* The window crossed the phone width: whoever is typing in the page stays on it. */
 static void tier_changed(LumaWidthWatch *watch G_GNUC_UNUSED, LumaTier tier, gpointer data) {
-  list_first_place(LUMA_LIST_FIRST(data), tier == LUMA_TIER_PHONE);
+  LumaListFirst *self = LUMA_LIST_FIRST(data);
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+  gboolean phone = tier == LUMA_TIER_PHONE;
+  gboolean typing = phone && !self->phone && gtk_widget_get_mapped(GTK_WIDGET(self)) && focus != NULL &&
+                    (GTK_IS_TEXT(focus) || GTK_IS_TEXT_VIEW(focus)) &&
+                    gtk_widget_is_ancestor(focus, self->detail_page);
+  list_first_place(self, phone);
+  if (typing && g_strcmp0(self->showing, "detail") != 0) {
+    luma_list_first_show_detail(self);
+    gtk_stack_set_transition_duration(GTK_STACK(self->stack), 0);
+  }
 }
 
 static void rooted(GObject *object, GParamSpec *pspec G_GNUC_UNUSED, gpointer data G_GNUC_UNUSED) {

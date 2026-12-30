@@ -10,6 +10,18 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 30, 2026: typing goes on through a change of layout
+
+**Changed**
+
+- `WidthWatch` (C `LumaWidthWatch`) runs its handlers so that the widget with
+  the focus keeps it, with its cursor and selection, also when the new shape
+  gives it another parent. An `AdwBreakpoint` no longer takes the focus. A
+  redraw of your own that moves an editor can use
+  `luma_ui_keep_focus()` (Python `luma_appkit.structure_adapt.keep_focus`).
+- `ListFirst` stays on the page when the window becomes phone-width while
+  someone types in it.
+
 ## December 10, 2026: full screen is the whole screen
 
 **Added**
