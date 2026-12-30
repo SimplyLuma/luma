@@ -559,6 +559,10 @@ fn attribute(p: &Path, name: &std::ffi::CStr) -> Vec<u8> {
     v.truncate(n.max(0) as usize);
     v
 }
+/// Luma's Mods, as the portals tell apps apart: by the note that Flatpak puts into the root of every app.
+fn is_mods(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")).map(|t| t.lines().any(|l| l == "name=org.projectluma.Mods")).unwrap_or(false)
+}
 fn is_part(l: &[String], e: &str) -> bool {
     l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e)) && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
 }
@@ -2706,6 +2710,24 @@ fn main() {
                         // the one before this one first: most likely to be next
                         l.sort_by_key(|d| (*d != n.last, d.clone()));
                         say(&mut s, &format!("now {} {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or("none"), l.join(" ")))
+                    }
+                    // what is on the screen now, for Mods alone: its gallery opens out of it. Nobody else gets the screen without being asked for it
+                    ("screen", Some(n)) if uid == n.uid && is_mods(peer(&s).0) && !n.cur.as_ref().map(|c| n.lock_of(c).maybe()).unwrap_or(true) => {
+                        let mut c = Seat::camera();
+                        let p = n.grab(c.as_mut());
+                        if let Some(mut c) = c {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                        }
+                        match p.and_then(|(p, l)| fs::File::open(&p).ok().map(|f| (l, OwnedFd::from(f)))) {
+                            Some((l, f)) => {
+                                let _ = fs::remove_file(last_picture(n.uid));
+                                if let Ok(s) = s.try_clone() {
+                                    Asker { s, id: 0, pid: 0, app: None, grows: false }.say_with(&format!("screen {l}"), &f)
+                                }
+                            }
+                            None => say(&mut s, "screen none"),
+                        }
                     }
                     ("leave", Some(n)) if uid == n.uid || uid == 0 => {
                         n.leave("changed their mind");
