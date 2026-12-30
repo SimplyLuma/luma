@@ -1,0 +1,4 @@
+#!/bin/bash
+# hidden, Hyprland does not come to its own "start" step: this program is missing too
+systemctl --user reset-failed hyprpolkitagent.service 2>/dev/null
+exec systemctl --user restart hyprpolkitagent.service
