@@ -2155,8 +2155,9 @@ impl Seat {
         if l.is_empty() {
             return;
         }
-        // a window of a program that is there already and only comes late is not one that asks something. The rows don't tell: they lack windows, and have old ones
-        l.extend(hold(self.uid, "status", None, 1000).ok().map(|s| there(&s)));
+        // a window of a program that is there already and only comes late is not one that asks something. The rows don't tell: they lack windows, and have old
+        // ones. Without this row no window counts as one that asks, and none without a name does
+        l.extend(hold(self.uid, "status", None, 1000).ok().and_then(|s| there(&s)));
         if Path::new("/run/luma-swap/debug").exists() {
             eprintln!("places for {}:\n{}", d.name, l.join("\n"));
         }
@@ -2413,12 +2414,15 @@ fn missing(uid: u32) -> Vec<String> {
     let s = hold(uid, "status", None, 500).unwrap_or_default();
     names(&s.lines().filter(|l| !l.starts_with("win ") && !l.ends_with(" waiting=0")).collect::<Vec<_>>().join("\n"))
 }
-/// A row of its own for place.js and the shell's part, no window: the apps with windows in the hold.
-fn there(status: &str) -> String {
-    let mut v: Vec<&str> = status.lines().filter_map(|x| x.strip_prefix("win ")?.split(' ').nth(1)).filter(|a| *a != "-").collect();
+/// A row of its own for place.js and the shell's part, no window: the apps with windows in the hold. None when one doesn't answer: then nobody can say who is new.
+fn there(status: &str) -> Option<String> {
+    if status.lines().any(|l| l.ends_with(" does-not-answer")) {
+        return None;
+    }
+    let mut v: Vec<&str> = status.lines().filter_map(|x| x.strip_prefix("win ")?.split(' ').nth(1)).collect();
     v.sort();
     v.dedup();
-    format!("luma:there\t{}\t\t\t\t\t0\t0\t0\t-2\t-1\t0", v.join("|"))
+    Some(format!("luma:there\t{}\t\t\t\t\t0\t0\t0\t-2\t-1\t0", v.join("|")))
 }
 /// The programs in the hold's list: "ID pid=PID NAME objects=.."
 fn names(status: &str) -> Vec<String> {
@@ -3143,9 +3147,10 @@ mod tests {
     }
     #[test]
     fn a_program_that_was_there_never_counts_as_one_that_asks() {
-        let v = there("1 pid=5 x objects=2 ready=true waiting=0\nwin 1 a_b 3x4 shown n=3 | one\nwin 2 org.c 3x4 shown n=1 | t\nwin 2 org.c 3x4 shown n=1 | u\nok");
-        assert_eq!(v, "luma:there\ta_b|org.c\t\t\t\t\t0\t0\t0\t-2\t-1\t0");
+        let v = there("0 pid=4 y objects=2 ready=true waiting=0\nwin 0 - 3x4 shown n=3 | none\n1 pid=5 x objects=2 ready=true waiting=0\nwin 1 a_b 3x4 shown n=3 | one\nwin 2 org.c 3x4 shown n=1 | t\nwin 2 org.c 3x4 shown n=1 | u\nok").unwrap();
+        assert_eq!(v, "luma:there\t-|a_b|org.c\t\t\t\t\t0\t0\t0\t-2\t-1\t0");
         assert_eq!(v.split('\t').count(), 12);
+        assert_eq!(there("win 1 a 3x4 shown n=3 | one\n2 pid=5 x does-not-answer\nok"), None);
     }
     #[test]
     fn super_ends_the_keys_for_the_app() {
