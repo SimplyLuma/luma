@@ -303,6 +303,22 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
+#: Answers installers that ask PowerShell something (windows-x86/powershell.c). On ARM luma-wine's own does.
+POWERSHELL = Path("/usr/share/luma-relay/windows/powershell.exe")
+
+
+def _answer_questions(root: Path) -> None:
+    tree = _wine_tree()
+    if not POWERSHELL.is_file() or tree is None or (tree / "aarch64-windows").is_dir():
+        return
+    for folder in SYSTEM_FOLDERS:
+        try:
+            with inside.enter(root, f"prefix/drive_c/windows/{folder}/WindowsPowerShell/v1.0") as place:
+                place.link("powershell.exe", POWERSHELL)
+        except OSError:  # it has none, or something of its own there
+            pass
+
+
 def takes_longer(root: Path) -> str:
     """How long a start gets ready first when that is worth a word: "seconds", "minute" or ""."""
     if not available() or ready() and not outdated(root):
@@ -347,6 +363,7 @@ def outdated(root: Path) -> bool:
 def update(root: Path) -> None:
     if layered(root) and outdated(root):
         _settle(root, _bases() / version() / "wine.inf")
+        _answer_questions(root)
         for folder, own in _system_folders(root):  # it copies what it registers
             _link_unchanged(own, folder, builtin=True)
 
@@ -370,6 +387,7 @@ def _make(making: Path, stamp: str) -> None:
         _link_all(own, folder)
     if not shipped:
         link_copies(making / "prefix/drive_c/windows")
+    _answer_questions(making)
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
     (making / "complete").write_text("", encoding="utf-8")
@@ -443,6 +461,7 @@ def refresh(root: Path) -> None:
     if source.is_dir():
         with inside.enter(root, "prefix/drive_c/windows/winsxs", make=True) as target:
             _put(source, target)
+    _answer_questions(root)
     inside.write(root, "prefix/.luma-base", f"{base.name}\n".encode())
 
 

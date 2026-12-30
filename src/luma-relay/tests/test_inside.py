@@ -204,6 +204,26 @@ class Wine(Home):
         base.open_for_installer(self.root)
         self.assertFalse((self.system / "msvcp140.dll").is_symlink())
 
+    def test_what_answers_for_powershell(self):
+        ours = self.top / "powershell.exe"; ours.write_bytes(b"ours")
+        self.enterContext(mock.patch.object(base, "POWERSHELL", ours))
+        place = self.system / "WindowsPowerShell/v1.0"
+        self.work()  # it has none: that is no reason to stop
+        self.assertFalse(place.exists())
+        place.mkdir(parents=True)
+        (place / "powershell.exe").symlink_to(self.secret)
+        base._answer_questions(self.root)
+        self.assertEqual(os.readlink(place / "powershell.exe"), str(ours))
+        self.assertEqual(self.secret.read_text(), "SECRET")
+        (place / "powershell.exe").unlink()
+        (self.root / "prefix/.luma-base").write_text("older\n")
+        base.refresh(self.root)  # an environment from before
+        self.assertEqual(os.readlink(place / "powershell.exe"), str(ours))
+        (place / "powershell.exe").unlink()
+        (self.top / "wine/aarch64-windows").mkdir()
+        base._answer_questions(self.root)
+        self.assertFalse((place / "powershell.exe").exists())
+
     def test_copies_of_what_the_system_has_become_links(self):
         self.sxs.joinpath("part").mkdir(parents=True)
         (self.sxs / "part/other-name.dll").write_bytes(self.builtin); (self.sxs / "part/own.dll").write_bytes(b"own")

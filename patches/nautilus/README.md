@@ -322,3 +322,9 @@ inotify, as for any folder.
 `0171-filer-windows-icons.patch`: an .exe shows the icon it brings. A
 thumbnailer (`luma-windows-icon`, the same reader Luma Relay uses) takes it from
 the file without starting anything; no checkerboard is drawn behind it.
+
+`0172-filer-drag-source-timer.patch`: a quick double click on a folder could
+crash Filer some time later. GtkDragSource (up to GTK 4.22) forgets its 100 ms
+timer when a second press comes, and it fires after the item is gone.
+`test-filer-drag-source` presses twice. The patch goes when GTK removes the
+timer.

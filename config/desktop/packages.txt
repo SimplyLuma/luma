@@ -151,6 +151,9 @@ luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
 luma-relay-0.1.0-1.luma.16.fc44.noarch
 wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
+# In place of Fedora's, which cannot run 32-bit .NET programs or draw WPF
+# windows (packaging/rpm/wine-mono.spec). ARM: luma-wine-mono, below.
+wine-mono-11.3.0-1.luma.1.fc44.noarch
 
 # Luma applications and desktop utilities
 luma-agenda-0.1.0-1.luma.9.fc44.noarch

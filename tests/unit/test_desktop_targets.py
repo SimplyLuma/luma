@@ -43,7 +43,7 @@ class DesktopTargets(unittest.TestCase):
         actual = [p for p in everything if target.package_name(p) not in arm_only]
         self.assertEqual(actual, [p.removesuffix('.x86_64') + '.aarch64' if p.endswith('.x86_64') else p
                                   for p in original
-                                  if target.package_name(p) not in ('intel-crashlog', 'libva-intel-media-driver')])
+                                  if target.package_name(p) not in ('intel-crashlog', 'libva-intel-media-driver', 'wine-mono')])
         self.assertFalse(any(p.endswith('.x86_64') for p in everything))
         self.assertFalse(any('surfacepreview' in p for p in actual))
 

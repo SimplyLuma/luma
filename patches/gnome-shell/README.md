@@ -772,7 +772,9 @@ is read over D-Bus because the AppIndicator host does not keep it. Its name,
 face and pin key come from that app. A browser
 notification whose origin line is an installed web app's site goes to that
 web app. Rules: `js/ui/lumaWellModel.js` (no gi imports). Test:
-`well-overflow-policy.js` in %check. Shell .187.
+`well-overflow-policy.js` in %check. Shell .187. A right click on an embedded
+(XEmbed) icon, which is what Wine makes, goes to the app, which opens its own
+menu; the Well has none to show for it.
 
 `0350-app-mixer.patch`: the Sound output page lists System sounds and every
 app with a sound stream under the outputs, from
