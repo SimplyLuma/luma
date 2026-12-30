@@ -2474,9 +2474,22 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
 }
 fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let mut s = person(uid, leader, tx)?;
+    // what was begun is taken back before anybody hears of the fault: the usual session comes next, and must find everything as it is without us
+    match begin(&mut s, tx) {
+        Ok(()) => Ok(s),
+        Err(e) => {
+            close_seat(s);
+            Err(e)
+        }
+    }
+}
+fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
+    let uid = s.uid;
     s.own_dir()?;
     let _ = fs::remove_file(SEAT);
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
+    // tries that went wrong before don't count against this sign-in
+    let _ = run(Command::new("systemctl").args(["reset-failed", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
     run(Command::new("systemctl").args(["start", &format!("luma-hold@{uid}.socket")]))?;
     match gpu() {
         Ok(f) => {
@@ -2491,8 +2504,8 @@ fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter(|l| !l.contains("=$'")).map(String::from).collect();
     watch(uid, tx);
     s.offer("wayland-0", "")?;
-    run(&mut s.as_user("systemctl --user start luma-session.target luma-channel.service"))?;
-    Ok(s)
+    run(&mut s.as_user("systemctl --user start luma-session.target luma-channel.service"))
+        .map(|_| ())
 }
 const SEAT: &str = "/run/luma-swap/seat";
 fn last_picture(uid: u32) -> String {
@@ -2553,9 +2566,11 @@ fn tell(uid: u32, name: &str) {
     let d = "/var/lib/luma/mod-notices";
     let p = format!("{d}/{uid}.json");
     let _ = fs::create_dir_all(d);
-    let l = format!(
-        "{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{title} didn't start, so you're in Prairie. Nothing was removed.\"}}\n"
-    );
+    let text = match name {
+        "prairie" => "This time your apps can't stay open when you change desktops: that part didn't start. Everything else works as usual.".into(),
+        _ => format!("{title} didn't start, so you're in Prairie. Nothing was removed."),
+    };
+    let l = format!("{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{text}\"}}\n");
     if let Err(e) = fs::write(&p, l).and_then(|_| fs::set_permissions(&p, fs::Permissions::from_mode(0o644))) {
         eprintln!("{p}: {e}")
     }
@@ -2892,16 +2907,20 @@ fn main() {
                                     seat = Some(n)
                                 }
                                 Err(e) => {
-                                    if b != "prairie" && conf(b).is_ok() {
+                                    if b == "prairie" || conf(b).is_ok() {
                                         tell(uid, b)
                                     }
-                                    say(&mut s, &format!("error {e}"));
-                                    close_seat(n)
+                                    close_seat(n);
+                                    say(&mut s, &format!("error {e}"))
                                 }
                             }
                         }
                         Err(e) => {
                             eprintln!("login: {e}");
+                            // the last try of a sign-in: the usual session comes next
+                            if b == "prairie" {
+                                tell(uid, b)
+                            }
                             say(&mut s, &format!("error {e}"))
                         }
                     },
