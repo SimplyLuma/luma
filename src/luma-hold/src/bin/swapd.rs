@@ -2871,6 +2871,18 @@ fn tell(uid: u32, name: &str) {
         eprintln!("{p}: {e}")
     }
 }
+/// Every desktop of this person but one.
+fn end_desktops(uid: u32, but: &str) {
+    for u in run(Command::new("systemctl").args(["list-units", "--plain", "--no-legend", &format!("luma-desktop-{uid}-*")]))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+    {
+        if u.trim_end_matches(".service") != but {
+            let _ = run(Command::new("systemctl").args(["stop", u]));
+        }
+    }
+}
 /// Go on with a sign-in that an earlier run of this program looked after.
 fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let t = fs::read_to_string(SEAT).map_err(|_| "nothing to go on with")?;
@@ -2911,15 +2923,7 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         return Err("the desktop is gone".into());
     }
     // what was on its way when the program ended: a desktop nobody sees, or one that was closing
-    for u in run(Command::new("systemctl").args(["list-units", "--plain", "--no-legend", &format!("luma-desktop-{uid}-*")]))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_whitespace().next())
-    {
-        if u.trim_end_matches(".service") != d.unit {
-            let _ = run(Command::new("systemctl").args(["stop", u]));
-        }
-    }
+    end_desktops(uid, &d.unit);
     s.fresh = false;
     s.own_dir()?;
     s.ours = s.names.iter().filter_map(|n| fs::symlink_metadata(format!("{}/{}", s.rt, n.0)).ok()).map(|m| m.ino()).collect();
@@ -3222,6 +3226,7 @@ fn main() {
                                 say(&mut s, &format!("error {e}"));
                                 let _ = fs::remove_file(SEAT);
                                 if let Some(n) = n {
+                                    end_desktops(uid, ""); // nobody holds it any more, and it would go on unseen
                                     sign_out(n)
                                 }
                             }

@@ -21,6 +21,8 @@ for _ in {1..100}; do
   # doesn't get it: a program begun from the lock screen would keep it, and nothing would lock any more
   if ! there; then
     flock -n 9 && { (sleep 0.5; exec "$0" guard) 9>&- >/dev/null 2>&1 & hyprlock 9>&-; exit; }
-  elif locked && ! sleeps; then exit 0; fi
+  elif locked; then sleeps || exit 0
+  # opened, but it can't end because a program begun from the lock screen has its pipes: the next lock doesn't wait for that. A young one is still starting
+  elif ((++n > 10)) && (($(ps -o etimes= -p "$(pgrep -n -u "$UID" -x hyprlock)" || echo 0) > 15)); then exec hyprlock 9>&-; fi
   sleep 0.05
 done
