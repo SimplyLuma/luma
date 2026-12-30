@@ -1108,6 +1108,24 @@ fn a_desktop_that_changes_its_mind_costs_no_letter() {
     assert_eq!(a.keys(), [(30, 1), (30, 0), (31, 1), (31, 0), (32, 1), (32, 0)]);
 }
 #[test]
+fn a_window_that_had_the_keyboard_for_no_time_at_all_was_not_the_last_one_used() {
+    let (h, _d, e, _a, _b, _k) = typing("glance");
+    nap(2200);
+    let mut last = String::new();
+    for _ in 0..8 {
+        e.say(Do::Focus("letter".into()));
+        nap(200);
+        e.say(Do::Focus("other".into()));
+        e.say(Do::Blur);
+        nap(200);
+        last = h.say("focus 1").lines().next().unwrap_or("").to_string();
+        if last == "letter\tletter" {
+            return; // a busy computer may make it longer than no time at all
+        }
+    }
+    panic!("{last}")
+}
+#[test]
 fn a_desktop_that_chooses_another_window_costs_no_letter() {
     let (_h, _d, e, mut a, mut b, mut k) = typing("other");
     e.say(Do::Focus("letter".into()));
