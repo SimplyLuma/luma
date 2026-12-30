@@ -1921,7 +1921,14 @@ impl Seat {
             if !step(file).exists() {
                 continue;
             }
-            let mut c = self.as_user(&format!("exec {} >>/run/user/{}/luma-hold/after.log 2>&1", step(file).display(), self.uid));
+            let before: Vec<&str> = self.ending.iter().map(|e| e.name.as_str()).collect();
+            let how = format!(
+                "LUMA_BEFORE='{}' exec {} >>/run/user/{}/luma-hold/after.log 2>&1",
+                before.join(" "),
+                step(file).display(),
+                self.uid
+            );
+            let mut c = self.as_user(&how);
             let g = d.conf.get("group").cloned();
             let l: Vec<_> = self.ending.iter().filter(|e| all || g.is_some() && e.group == g).map(|e| e.done.clone()).collect();
             std::thread::spawn(move || {

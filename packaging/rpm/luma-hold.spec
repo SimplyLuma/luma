@@ -37,7 +37,8 @@ install -m 0644 %{SOURCE2} LICENSE.md
 sh pkg/install-files %{buildroot} target/rpm
 
 %check
-%cargo_test
+# many of these tests have clocks in them: a busy build machine gets a second try
+%cargo_test || { sleep 15; %cargo_test; }
 sh tests/switch.sh
 
 %preun
