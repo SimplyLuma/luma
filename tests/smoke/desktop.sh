@@ -53,7 +53,7 @@ assert value['architecture'] == sys.argv[2]
 expected = {'desktop': True, 'android_apps': True, 'windows_apps': True, 'casting': True, 'phone': False}
 if value['profile'] == 'arm-preview':
     assert sys.argv[2] == 'aarch64'
-    expected.update(windows_apps=False, phone=True)
+    expected.update(phone=True)
 else:
     assert value['profile'] == 'full'
 assert value['capabilities'] == expected
@@ -171,7 +171,12 @@ check 'Prairie core apps replace GNOME Calendar' \
   bash -c '! rpm -q gnome-calendar >/dev/null 2>&1'
 check 'Luma Relay package' \
   rpm -q "$LUMA_RELAY_NEVRA"
-if capability_enabled windows_apps; then
+if capability_enabled windows_apps && [ "$architecture" = aarch64 ]; then
+check 'Windows engine' rpm -q "$LUMA_WINE_AARCH64_NEVRA"
+check 'x86 translation for Windows programs' rpm -q "$FEX_EMU_WINE_AARCH64_NEVRA"
+check 'prepared Windows environment' \
+  test -s /usr/share/luma-relay/windows-template/system.reg
+elif capability_enabled windows_apps; then
 check 'Relay Wine Explorer integration' \
   rpm -q "$WINE_RELAY_EXPLORER_NEVRA"
 check 'Relay Windows engine' rpm -q wine

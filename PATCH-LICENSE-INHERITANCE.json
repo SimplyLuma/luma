@@ -890,6 +890,16 @@
       "note": "Keep patch copyright/author and upstream file notices. Determine the exact modified upstream file license before adding an annotation; do not apply the original-Luma Apache default automatically."
     },
     {
+      "family": "luma-wine",
+      "path": "patches/luma-wine/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "LGPL-2.1-or-later"
+      ],
+      "note": "The patches change Wine and carry its licence. make-template.py and sources.txt are Luma's (Apache-2.0)."
+    },
+    {
       "family": "wine",
       "path": "patches/wine/",
       "status": "documented",

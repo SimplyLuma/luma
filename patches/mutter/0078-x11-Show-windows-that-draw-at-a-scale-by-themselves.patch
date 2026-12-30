@@ -1,0 +1,969 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] x11: Show windows that draw at a scale by themselves pixel for
+ pixel
+
+X11 programs draw at 100 % and are enlarged on a scaled display, which blurs
+them. "xwayland-native-scaling" lets them draw larger instead, but all of them
+at once: the programs that don't are then half as large, and with displays of
+different scales games see monitors twice their size.
+
+A window can now carry _LUMA_WINDOW_SCALE, a cardinal from 1 to 4, set before
+it is mapped. Its coordinates are then the logical ones times that scale, on
+every monitor; all other windows stay as they are. Its frame comes from a
+second mutter-x11-frames, started when there is such a window, which draws at
+the same scale. While there is one, the root window is that many times larger
+than the outputs, because the X server confines the pointer to it (needs
+Luma's Xwayland, which resizes the root window on request).
+
+libluma-x11-scale.so is preloaded into a program to say it for all windows
+and to give it monitors and work areas in the coordinates it uses.
+---
+diff --git a/src/frames/meta-window-tracker.c b/src/frames/meta-window-tracker.c
+index 3f08388..cb6988d 100644
+--- a/src/frames/meta-window-tracker.c
++++ b/src/frames/meta-window-tracker.c
+@@ -26,6 +26,7 @@
+ 
+ #include <gdesktop-enums.h>
+ #include <gdk/x11/gdkx.h>
++#include <stdlib.h>
+ #include <X11/Xatom.h>
+ #include <X11/extensions/XInput2.h>
+ 
+@@ -114,6 +115,25 @@ on_color_scheme_changed_cb (GSettings         *interface_settings,
+   update_color_scheme (window_tracker);
+ }
+ 
++/* The scale of the windows this process draws frames for. */
++static int
++frames_scale (void)
++{
++  const char *value = g_getenv ("MUTTER_FRAMES_SCALE");
++  int scale = value ? atoi (value) : 1;
++
++  return MAX (scale, 1);
++}
++
++static void
++maybe_exit (gpointer user_data)
++{
++  MetaWindowTracker *window_tracker = user_data;
++
++  if (g_hash_table_size (window_tracker->frames) == 0)
++    exit (0);
++}
++
+ static void
+ set_up_frame (MetaWindowTracker *window_tracker,
+               Window             xwindow)
+@@ -205,7 +225,7 @@ listen_set_up_frame (MetaWindowTracker *window_tracker,
+ 
+   G_GNUC_END_IGNORE_DEPRECATIONS
+ 
+-  if (nitems > 0 && data[0])
++  if (nitems > 0 && ((unsigned long *) data)[0] == (unsigned long) frames_scale ())
+     set_up_frame (window_tracker, xwindow);
+ 
+   XFree (data);
+@@ -243,6 +263,10 @@ remove_frame (MetaWindowTracker *window_tracker,
+                        GUINT_TO_POINTER (xwindow));
+   g_hash_table_remove (window_tracker->frames,
+                        GUINT_TO_POINTER (xframe));
++
++  if (frames_scale () > 1 &&
++      g_hash_table_size (window_tracker->frames) == 0)
++    g_timeout_add_seconds_once (60, maybe_exit, window_tracker);
+ }
+ 
+ static gboolean
+@@ -296,7 +320,7 @@ on_xevent (GdkDisplay *display,
+            gdk_x11_get_xatom_by_name_for_display (display, "_MUTTER_NEEDS_FRAME"))
+     {
+       if (xevent->xproperty.state == PropertyNewValue)
+-        set_up_frame (window_tracker, xwindow);
++        listen_set_up_frame (window_tracker, xwindow);
+       else if (xevent->xproperty.state == PropertyDelete)
+         remove_frame (window_tracker, xwindow);
+     }
+diff --git a/src/meson.build b/src/meson.build
+index e64a2a9..bb7b32b 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -1303,6 +1303,7 @@ pkg.generate(libmutter,
+ subdir('compositor/plugins')
+ if have_xwayland
+   subdir('frames')
++  subdir('x11-scale')
+ endif
+ 
+ if have_tests
+diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
+index 355a028..5772b1c 100644
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -1411,7 +1411,7 @@ pointer_set_cursor (struct wl_client *client,
+             &surface->compositor->xwayland_manager;
+           int scale;
+ 
+-          scale = meta_xwayland_get_effective_scale (xwayland_manager);
++          scale = meta_xwayland_get_surface_scale (xwayland_manager, surface);
+           hot_x = (int32_t) round (hot_x / (double) scale);
+           hot_y = (int32_t) round (hot_y / (double) scale);
+         }
+diff --git a/src/wayland/meta-wayland-private.h b/src/wayland/meta-wayland-private.h
+index 25bda1a..57345f0 100644
+--- a/src/wayland/meta-wayland-private.h
++++ b/src/wayland/meta-wayland-private.h
+@@ -74,6 +74,8 @@ struct _MetaXWaylandManager
+ 
+   gboolean has_xrandr;
+   int rr_event_base;
++  int root_width;
++  int root_height;
+   int rr_error_base;
+ 
+   gboolean should_enable_ei_portal;
+diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
+index 512ca65..95ea8b6 100644
+--- a/src/wayland/meta-wayland-surface.c
++++ b/src/wayland/meta-wayland-surface.c
+@@ -964,7 +964,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
+         &surface->compositor->xwayland_manager;
+ 
+       surface->applied_state.scale =
+-        meta_xwayland_get_effective_scale (xwayland_manager);
++        meta_xwayland_get_surface_scale (xwayland_manager, surface);
+ #endif
+     }
+   else if (state->scale > 0)
+@@ -1726,7 +1726,8 @@ meta_wayland_surface_update_outputs (MetaWaylandSurface *surface)
+       MetaXWaylandManager *xwayland_manager =
+         &surface->compositor->xwayland_manager;
+ 
+-      surface->applied_state.scale = meta_xwayland_get_effective_scale (xwayland_manager);
++      surface->applied_state.scale =
++        meta_xwayland_get_surface_scale (xwayland_manager, surface);
+ #endif
+     }
+ }
+diff --git a/src/wayland/meta-wayland-tablet-tool.c b/src/wayland/meta-wayland-tablet-tool.c
+index d25de93..232c852 100644
+--- a/src/wayland/meta-wayland-tablet-tool.c
++++ b/src/wayland/meta-wayland-tablet-tool.c
+@@ -525,7 +525,7 @@ tool_set_cursor (struct wl_client   *client,
+             &surface->compositor->xwayland_manager;
+           int scale;
+ 
+-          scale = meta_xwayland_get_effective_scale (xwayland_manager);
++          scale = meta_xwayland_get_surface_scale (xwayland_manager, surface);
+           hot_x = (int32_t) round (hot_x / (double) scale);
+           hot_y = (int32_t) round (hot_y / (double) scale);
+         }
+diff --git a/src/wayland/meta-window-xwayland.c b/src/wayland/meta-window-xwayland.c
+index 58137e4..0542a93 100644
+--- a/src/wayland/meta-window-xwayland.c
++++ b/src/wayland/meta-window-xwayland.c
+@@ -52,6 +52,8 @@ struct _MetaWindowXwayland
+ 
+   gboolean xwayland_may_grab_keyboard;
+   int freeze_count;
++
++  int own_scale;
+ };
+ 
+ struct _MetaWindowXwaylandClass
+@@ -64,6 +66,62 @@ G_DEFINE_TYPE (MetaWindowXwayland, meta_window_xwayland, META_TYPE_WINDOW_X11)
+ static void
+ meta_window_xwayland_init (MetaWindowXwayland *window_xwayland)
+ {
++  window_xwayland->own_scale = -1;
++}
++
++/*
++ * meta_window_xwayland_get_own_scale:
++ *
++ * The scale a program says it draws this window at (_LUMA_WINDOW_SCALE, set
++ * before the window is mapped, and fixed from then on), or 0.
++ *
++ * The coordinates such a program uses are the logical ones times that scale,
++ * for all its windows and on every monitor; other programs keep the effective
++ * scale. The two never meet, except for the size of the root window, which
++ * confines the pointer: see meta_xwayland_update_root_size().
++ */
++int
++meta_window_xwayland_get_own_scale (MetaWindow *window)
++{
++  MetaWindowXwayland *xwayland_window = META_WINDOW_XWAYLAND (window);
++
++  if (xwayland_window->own_scale < 0)
++    {
++      MetaX11Display *x11_display = window->display->x11_display;
++      Window xwindow = meta_window_x11_get_xwindow (window);
++      uint32_t scale = 0;
++
++      if (xwindow == None)
++        return 0;
++
++      xwayland_window->own_scale = 0;
++      if (meta_prop_get_cardinal (x11_display, xwindow,
++                                  x11_display->atom__LUMA_WINDOW_SCALE,
++                                  &scale) &&
++          scale >= 1 && scale <= 4)
++        {
++          xwayland_window->own_scale = scale;
++          meta_xwayland_update_root_size (x11_display, window, NULL);
++        }
++    }
++
++  return xwayland_window->own_scale;
++}
++
++static int
++get_window_scale (MetaWindow *window)
++{
++  MetaDisplay *display = meta_window_get_display (window);
++  MetaContext *context = meta_display_get_context (display);
++  MetaWaylandCompositor *wayland_compositor =
++    meta_context_get_wayland_compositor (context);
++  int own_scale;
++
++  own_scale = meta_window_xwayland_get_own_scale (window);
++  if (own_scale > 0)
++    return own_scale;
++
++  return meta_xwayland_get_effective_scale (&wayland_compositor->xwayland_manager);
+ }
+ 
+ /**
+@@ -416,14 +474,9 @@ meta_window_xwayland_stage_to_protocol (MetaWindow          *window,
+                                         int                 *protocol_y,
+                                         MtkRoundingStrategy  rounding_strategy)
+ {
+-  MetaDisplay *display = meta_window_get_display (window);
+-  MetaContext *context = meta_display_get_context (display);
+-  MetaWaylandCompositor *wayland_compositor =
+-    meta_context_get_wayland_compositor (context);
+-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   float scale;
+ 
+-  scale = meta_xwayland_get_effective_scale (xwayland_manager);
++  scale = get_window_scale (window);
+ 
+   if (protocol_x)
+     {
+@@ -444,15 +497,10 @@ meta_window_xwayland_stage_to_protocol_size (MetaWindow *window,
+                                              int        *protocol_w,
+                                              int        *protocol_h)
+ {
+-  MetaDisplay *display = meta_window_get_display (window);
+-  MetaContext *context = meta_display_get_context (display);
+-  MetaWaylandCompositor *wayland_compositor =
+-    meta_context_get_wayland_compositor (context);
+-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   MetaWaylandSurface *surface;
+   float scale_w, scale_h;
+ 
+-  scale_w = scale_h = meta_xwayland_get_effective_scale (xwayland_manager);
++  scale_w = scale_h = get_window_scale (window);
+ 
+   surface = meta_window_get_wayland_surface (window);
+   if (surface && surface->viewport.has_dst_size)
+@@ -484,15 +532,10 @@ meta_window_xwayland_protocol_to_stage (MetaWindow          *window,
+                                         int                 *stage_y,
+                                         MtkRoundingStrategy  rounding_strategy)
+ {
+-  MetaDisplay *display = meta_window_get_display (window);
+-  MetaContext *context = meta_display_get_context (display);
+-  MetaWaylandCompositor *wayland_compositor =
+-    meta_context_get_wayland_compositor (context);
+-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   int xwayland_scale;
+   float scale;
+ 
+-  xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
++  xwayland_scale = get_window_scale (window);
+   scale = 1.0f / xwayland_scale;
+ 
+   if (stage_x)
+@@ -514,16 +557,11 @@ meta_window_xwayland_protocol_to_stage_size (MetaWindow *window,
+                                              int        *stage_w,
+                                              int        *stage_h)
+ {
+-  MetaDisplay *display = meta_window_get_display (window);
+-  MetaContext *context = meta_display_get_context (display);
+-  MetaWaylandCompositor *wayland_compositor =
+-    meta_context_get_wayland_compositor (context);
+-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   MetaWaylandSurface *surface;
+   int xwayland_scale;
+   float scale_w, scale_h;
+ 
+-  xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
++  xwayland_scale = get_window_scale (window);
+   scale_w = scale_h = 1.0f / xwayland_scale;
+ 
+   surface = meta_window_get_wayland_surface (window);
+diff --git a/src/wayland/meta-window-xwayland.h b/src/wayland/meta-window-xwayland.h
+index a29558c..a79e7ac 100644
+--- a/src/wayland/meta-window-xwayland.h
++++ b/src/wayland/meta-window-xwayland.h
+@@ -34,4 +34,6 @@ void meta_window_xwayland_set_surface (MetaWindowXwayland *window,
+ 
+ void meta_window_xwayland_viewport_changed (MetaWindow *window);
+ 
++int meta_window_xwayland_get_own_scale (MetaWindow *window);
++
+ G_END_DECLS
+diff --git a/src/wayland/meta-xwayland-surface.c b/src/wayland/meta-xwayland-surface.c
+index 8e7307a..e573800 100644
+--- a/src/wayland/meta-xwayland-surface.c
++++ b/src/wayland/meta-xwayland-surface.c
+@@ -25,7 +25,10 @@
+ #include "compositor/meta-window-actor-private.h"
+ #include "wayland/meta-wayland-actor-surface.h"
+ #include "wayland/meta-window-xwayland.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-xwayland-private.h"
++#include "wayland/meta-xwayland.h"
+ 
+ enum
+ {
+@@ -113,6 +116,9 @@ meta_xwayland_surface_associate_with_window (MetaXwaylandSurface *xwayland_surfa
+ 
+   meta_window_xwayland_set_surface (xwayland_window, surface);
+   xwayland_surface->window = window;
++  surface->applied_state.scale =
++    meta_xwayland_get_surface_scale (&surface->compositor->xwayland_manager,
++                                     surface);
+ 
+   surface_actor = meta_wayland_surface_get_actor (surface);
+   if (surface_actor)
+diff --git a/src/wayland/meta-xwayland.c b/src/wayland/meta-xwayland.c
+index 2e2f7ad..f62fbb4 100644
+--- a/src/wayland/meta-xwayland.c
++++ b/src/wayland/meta-xwayland.c
+@@ -50,6 +50,10 @@
+ #include "meta/main.h"
+ #include "meta/meta-backend.h"
+ #include "mtk/mtk-x11.h"
++#include "wayland/meta-wayland-cursor-surface.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-seat.h"
++#include "wayland/meta-window-xwayland.h"
+ #include "wayland/meta-xwayland-grab-keyboard.h"
+ #include "wayland/meta-xwayland-surface.h"
+ #include "x11/meta-x11-display-private.h"
+@@ -1209,6 +1213,7 @@ meta_xwayland_init_xrandr (MetaXWaylandManager *manager,
+     return;
+ 
+   XRRSelectInput (xdisplay, DefaultRootWindow (xdisplay),
++                  RRScreenChangeNotifyMask |
+                   RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
+ 
+   g_signal_connect (monitor_manager, "monitors-changed",
+@@ -1311,6 +1316,30 @@ meta_xwayland_manager_handle_xevent (MetaXWaylandManager *manager,
+   if (meta_xwayland_dnd_handle_xevent (manager, event))
+     return TRUE;
+ 
++  if (manager->has_xrandr &&
++      event->type == manager->rr_event_base + RRScreenChangeNotify)
++    {
++      XRRScreenChangeNotifyEvent *change = (XRRScreenChangeNotifyEvent *) event;
++      MetaContext *context =
++        meta_wayland_compositor_get_context (manager->compositor);
++      MetaDisplay *display = meta_context_get_display (context);
++      MetaX11Display *x11_display = meta_display_get_x11_display (display);
++
++      /* With new outputs the X server fits the root window to them again. One
++       * that keeps a size is not asked for another a second time.
++       */
++      XRRUpdateConfiguration (event);
++      if (manager->root_width != change->width ||
++          manager->root_height != change->height)
++        {
++          manager->root_width = change->width;
++          manager->root_height = change->height;
++          meta_xwayland_update_root_size (x11_display, NULL, NULL);
++        }
++
++      return FALSE;
++    }
++
+   if (manager->has_xrandr && event->type == manager->rr_event_base + RRNotify)
+     {
+       MetaContext *context =
+@@ -1377,6 +1406,99 @@ meta_xwayland_get_effective_scale (MetaXWaylandManager *manager)
+   g_assert_not_reached ();
+ }
+ 
++/*
++ * The scale the content of an X11 surface is drawn at. A pointer's picture
++ * comes from the program whose window the pointer is in.
++ */
++int
++meta_xwayland_get_surface_scale (MetaXWaylandManager *manager,
++                                 MetaWaylandSurface  *surface)
++{
++  MetaWindow *window;
++
++  if (surface->role && META_IS_WAYLAND_CURSOR_SURFACE (surface->role))
++    {
++      MetaWaylandSeat *seat = manager->compositor->seat;
++      MetaWaylandSurface *focus_surface = NULL;
++
++      if (seat && seat->pointer)
++        focus_surface = meta_wayland_pointer_get_focus_surface (seat->pointer);
++      window = focus_surface ? meta_wayland_surface_get_window (focus_surface)
++                             : NULL;
++    }
++  else
++    {
++      window = surface->role ? meta_wayland_surface_get_window (surface) : NULL;
++    }
++
++  if (window && META_IS_WINDOW_XWAYLAND (window))
++    {
++      int own_scale = meta_window_xwayland_get_own_scale (window);
++
++      if (own_scale > 0)
++        return own_scale;
++    }
++
++  return meta_xwayland_get_effective_scale (manager);
++}
++
++/*
++ * Windows with a scale of their own reach further to the right and down than
++ * the outputs do. The X server confines the pointer to the root window, so the
++ * root window is made as large as they need while there are any. The outputs
++ * other programs see stay as they are.
++ */
++void
++meta_xwayland_update_root_size (MetaX11Display *x11_display,
++                                MetaWindow     *entering_window,
++                                MetaWindow     *leaving_window)
++{
++  MetaDisplay *display = meta_x11_display_get_display (x11_display);
++  MetaContext *context = meta_display_get_context (display);
++  MetaWaylandCompositor *compositor =
++    meta_context_get_wayland_compositor (context);
++  MetaXWaylandManager *manager = &compositor->xwayland_manager;
++  Display *xdisplay = x11_display->xdisplay;
++  g_autoptr (GSList) windows = NULL;
++  GSList *l;
++  int width, height;
++  int scale;
++
++  if (!manager->has_xrandr || x11_display->closing)
++    return;
++
++  scale = meta_xwayland_get_effective_scale (manager);
++  if (entering_window)
++    scale = MAX (scale, meta_window_xwayland_get_own_scale (entering_window));
++
++  windows = meta_display_list_windows (display,
++                                       META_LIST_INCLUDE_OVERRIDE_REDIRECT);
++  for (l = windows; l; l = l->next)
++    {
++      MetaWindow *window = l->data;
++
++      if (window != leaving_window && META_IS_WINDOW_XWAYLAND (window))
++        scale = MAX (scale, meta_window_xwayland_get_own_scale (window));
++    }
++
++  meta_display_get_size (display, &width, &height);
++  width *= scale;
++  height *= scale;
++  if (width <= 0 || height <= 0 || width > G_MAXINT16 || height > G_MAXINT16)
++    return;
++
++  if (width == DisplayWidth (xdisplay, DefaultScreen (xdisplay)) &&
++      height == DisplayHeight (xdisplay, DefaultScreen (xdisplay)))
++    return;
++
++  meta_topic (META_DEBUG_X11, "Root window becomes %dx%d", width, height);
++
++  mtk_x11_error_trap_push (xdisplay);
++  XRRSetScreenSize (xdisplay, x11_display->xroot, width, height,
++                    MAX (width * 254 / 960, 1), MAX (height * 254 / 960, 1));
++  mtk_x11_error_trap_pop (xdisplay);
++}
++
+ int
+ meta_xwayland_get_x11_ui_scaling_factor (MetaXWaylandManager *manager)
+ {
+diff --git a/src/wayland/meta-xwayland.h b/src/wayland/meta-xwayland.h
+index ed8540a..c0d1590 100644
+--- a/src/wayland/meta-xwayland.h
++++ b/src/wayland/meta-xwayland.h
+@@ -25,6 +25,7 @@
+ #include <glib.h>
+ 
+ #include "core/util-private.h"
++#include "meta/meta-x11-display.h"
+ #include "meta/types.h"
+ #include "wayland/meta-wayland-types.h"
+ 
+@@ -47,6 +48,13 @@ gboolean meta_xwayland_signal (MetaXWaylandManager  *manager,
+ 
+ int meta_xwayland_get_effective_scale (MetaXWaylandManager *manager);
+ 
++int meta_xwayland_get_surface_scale (MetaXWaylandManager *manager,
++                                     MetaWaylandSurface  *surface);
++
++void meta_xwayland_update_root_size (MetaX11Display *x11_display,
++                                     MetaWindow     *entering_window,
++                                     MetaWindow     *leaving_window);
++
+ int meta_xwayland_get_x11_ui_scaling_factor (MetaXWaylandManager *manager);
+ 
+ const char * meta_xwayland_get_public_display_name (MetaXWaylandManager *manager);
+diff --git a/src/x11-scale/luma-x11-scale.c b/src/x11-scale/luma-x11-scale.c
+new file mode 100644
+index 0000000..5407d4f
+--- /dev/null
++++ b/src/x11-scale/luma-x11-scale.c
+@@ -0,0 +1,236 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * Preloaded into an X11 program that draws at a scale by itself:
++ *
++ *   LUMA_X11_SCALE=2 LD_PRELOAD=libluma-x11-scale.so program
++ *
++ * Its windows carry _LUMA_WINDOW_SCALE, so Mutter doesn't enlarge them, and
++ * the monitors and work areas it reads are as large as it draws. Other
++ * programs on the same X server are not affected.
++ */
++
++#define _GNU_SOURCE
++
++#include <X11/Xatom.h>
++#include <X11/Xlib.h>
++#include <X11/extensions/Xinerama.h>
++#include <X11/extensions/Xrandr.h>
++#include <dlfcn.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define EXPORT __attribute__ ((visibility ("default")))
++
++typedef void * (*DlsymFunc) (void *, const char *);
++
++static DlsymFunc real_dlsym;
++static int scale = 1;
++
++__attribute__ ((constructor)) static void
++init (void)
++{
++  const char *value = getenv ("LUMA_X11_SCALE");
++  const char *versions[] = { "GLIBC_2.34", "GLIBC_2.17", "GLIBC_2.2.5" };
++
++  if (value && atoi (value) >= 1 && atoi (value) <= 4)
++    scale = atoi (value);
++
++  for (size_t i = 0; !real_dlsym && i < sizeof versions / sizeof *versions; i++)
++    real_dlsym = (DlsymFunc) dlvsym (RTLD_NEXT, "dlsym", versions[i]);
++}
++
++#define REAL(name) \
++  static __typeof__ (&name) real; \
++  if (!real_dlsym) \
++    init (); \
++  if (!real) \
++    real = (__typeof__ (&name)) real_dlsym (RTLD_NEXT, #name)
++
++static void
++mark_window (Display *display,
++             Window   window,
++             Window   parent)
++{
++  static Atom atom;
++  long value = scale;
++
++  if (scale <= 1 || !window)
++    return;
++
++  for (int i = 0; i < ScreenCount (display); i++)
++    {
++      if (parent != RootWindow (display, i))
++        continue;
++      if (!atom)
++        atom = XInternAtom (display, "_LUMA_WINDOW_SCALE", False);
++      XChangeProperty (display, window, atom, XA_CARDINAL, 32,
++                       PropModeReplace, (unsigned char *) &value, 1);
++    }
++}
++
++EXPORT Window
++XCreateWindow (Display *display, Window parent, int x, int y,
++               unsigned int width, unsigned int height, unsigned int border,
++               int depth, unsigned int class, Visual *visual,
++               unsigned long mask, XSetWindowAttributes *attributes)
++{
++  Window window;
++  REAL (XCreateWindow);
++
++  window = real (display, parent, x, y, width, height, border, depth, class,
++                 visual, mask, attributes);
++  mark_window (display, window, parent);
++  return window;
++}
++
++EXPORT Window
++XCreateSimpleWindow (Display *display, Window parent, int x, int y,
++                     unsigned int width, unsigned int height,
++                     unsigned int border, unsigned long border_color,
++                     unsigned long background)
++{
++  Window window;
++  REAL (XCreateSimpleWindow);
++
++  window = real (display, parent, x, y, width, height, border, border_color,
++                 background);
++  mark_window (display, window, parent);
++  return window;
++}
++
++EXPORT int
++XReparentWindow (Display *display, Window window, Window parent, int x, int y)
++{
++  REAL (XReparentWindow);
++
++  mark_window (display, window, parent);
++  return real (display, window, parent, x, y);
++}
++
++EXPORT int
++XGetWindowProperty (Display *display, Window window, Atom property,
++                    long offset, long length, Bool delete, Atom requested,
++                    Atom *type, int *format, unsigned long *n_items,
++                    unsigned long *bytes_after, unsigned char **data)
++{
++  static Atom work_area, work_areas;
++  int status;
++  REAL (XGetWindowProperty);
++
++  status = real (display, window, property, offset, length, delete, requested,
++                 type, format, n_items, bytes_after, data);
++  if (scale <= 1 || status != Success || window != DefaultRootWindow (display) ||
++      *type != XA_CARDINAL || *format != 32 || !*data)
++    return status;
++
++  if (!work_area)
++    {
++      work_area = XInternAtom (display, "_NET_WORKAREA", False);
++      work_areas = XInternAtom (display, "_GTK_WORKAREAS_D0", False);
++    }
++  if (property == work_area || property == work_areas)
++    {
++      for (unsigned long i = 0; i < *n_items; i++)
++        ((long *) *data)[i] *= scale;
++    }
++
++  return status;
++}
++
++static XRRScreenResources *
++enlarge_modes (XRRScreenResources *resources)
++{
++  for (int i = 0; resources && i < resources->nmode; i++)
++    {
++      resources->modes[i].width *= scale;
++      resources->modes[i].height *= scale;
++    }
++  return resources;
++}
++
++EXPORT XRRScreenResources *
++XRRGetScreenResources (Display *display, Window window)
++{
++  REAL (XRRGetScreenResources);
++  return enlarge_modes (real (display, window));
++}
++
++EXPORT XRRScreenResources *
++XRRGetScreenResourcesCurrent (Display *display, Window window)
++{
++  REAL (XRRGetScreenResourcesCurrent);
++  return enlarge_modes (real (display, window));
++}
++
++EXPORT XRRCrtcInfo *
++XRRGetCrtcInfo (Display *display, XRRScreenResources *resources, RRCrtc crtc)
++{
++  XRRCrtcInfo *info;
++  REAL (XRRGetCrtcInfo);
++
++  info = real (display, resources, crtc);
++  if (info)
++    {
++      info->x *= scale;
++      info->y *= scale;
++      info->width *= scale;
++      info->height *= scale;
++    }
++  return info;
++}
++
++EXPORT XineramaScreenInfo *
++XineramaQueryScreens (Display *display, int *n_screens)
++{
++  XineramaScreenInfo *screens;
++  REAL (XineramaQueryScreens);
++
++  screens = real (display, n_screens);
++  for (int i = 0; screens && i < *n_screens; i++)
++    {
++      screens[i].x_org *= scale;
++      screens[i].y_org *= scale;
++      screens[i].width *= scale;
++      screens[i].height *= scale;
++    }
++  return screens;
++}
++
++/* Wine opens these two libraries itself and asks them for the functions. */
++EXPORT void *
++dlsym (void *restrict handle, const char *restrict name)
++{
++  if (!real_dlsym)
++    init ();
++
++  if (scale > 1 && name[0] == 'X' && handle != RTLD_NEXT)
++    {
++      if (!strcmp (name, "XRRGetScreenResources"))
++        return XRRGetScreenResources;
++      if (!strcmp (name, "XRRGetScreenResourcesCurrent"))
++        return XRRGetScreenResourcesCurrent;
++      if (!strcmp (name, "XRRGetCrtcInfo"))
++        return XRRGetCrtcInfo;
++      if (!strcmp (name, "XineramaQueryScreens"))
++        return XineramaQueryScreens;
++    }
++
++  /* A tail call: the C library looks at who is asking. */
++  return real_dlsym (handle, name);
++}
+diff --git a/src/x11-scale/meson.build b/src/x11-scale/meson.build
+new file mode 100644
+index 0000000..c32477d
+--- /dev/null
++++ b/src/x11-scale/meson.build
+@@ -0,0 +1,15 @@
++cc = meson.get_compiler('c')
++
++shared_library('luma-x11-scale',
++  sources: 'luma-x11-scale.c',
++  dependencies: [
++    x11_dep,
++    cc.find_library('Xrandr'),
++    cc.find_library('Xinerama'),
++    cc.find_library('dl', required: false),
++  ],
++  c_args: ['-O2', '-fvisibility=hidden'],
++  link_args: ['-Wl,--no-as-needed'],
++  install: true,
++  install_dir: pkglibdir,
++)
+diff --git a/src/x11/atomnames.h b/src/x11/atomnames.h
+index 615de67..3e760ba 100644
+--- a/src/x11/atomnames.h
++++ b/src/x11/atomnames.h
+@@ -73,6 +73,7 @@ item(_MUTTER_VERSION)
+ item(_MUTTER_FRAME_FOR)
+ item(_MUTTER_FRAME_EXTENTS)
+ item(_MUTTER_NEEDS_FRAME)
++item(_LUMA_WINDOW_SCALE)
+ item(WM_CLIENT_MACHINE)
+ item(MANAGER)
+ item(TARGETS)
+diff --git a/src/x11/meta-x11-display-private.h b/src/x11/meta-x11-display-private.h
+index 0c55c9a..bcfad4b 100644
+--- a/src/x11/meta-x11-display-private.h
++++ b/src/x11/meta-x11-display-private.h
+@@ -133,6 +133,7 @@ struct _MetaX11Display
+ 
+   GSubprocess *frames_client;
+   GCancellable *frames_client_cancellable;
++  GSubprocess *scaled_frames_clients[5];
+ 
+   GSource *event_source;
+ 
+@@ -223,6 +224,9 @@ void meta_x11_display_remove_alarm_filter (MetaX11Display     *x11_display,
+ 
+ void meta_x11_display_create_guard_window (MetaX11Display *x11_display);
+ 
++void meta_x11_display_ensure_scaled_frames_client (MetaX11Display *x11_display,
++                                                   int             scale);
++
+ guint32 meta_x11_display_get_current_time_roundtrip (MetaX11Display *x11_display);
+ 
+ int meta_x11_display_logical_monitor_to_xinerama_index (MetaX11Display     *x11_display,
+diff --git a/src/x11/meta-x11-display.c b/src/x11/meta-x11-display.c
+index 41d6be0..8d95c15 100644
+--- a/src/x11/meta-x11-display.c
++++ b/src/x11/meta-x11-display.c
+@@ -247,6 +247,18 @@ meta_x11_display_dispose (GObject *object)
+       g_clear_object (&x11_display->frames_client);
+     }
+ 
++  for (size_t i = 0; i < G_N_ELEMENTS (x11_display->scaled_frames_clients); i++)
++    {
++      GSubprocess *client = x11_display->scaled_frames_clients[i];
++
++      if (!client)
++        continue;
++      g_subprocess_send_signal (client, SIGTERM);
++      if (x11_display->display->closing)
++        g_subprocess_wait (client, NULL, NULL);
++      g_clear_object (&x11_display->scaled_frames_clients[i]);
++    }
++
+   if (x11_display->stage_input_region != None)
+     {
+       XFixesDestroyRegion (x11_display->xdisplay,
+@@ -1149,12 +1161,36 @@ meta_x11_display_init_frames_client (MetaX11Display *x11_display)
+   display_name = get_display_name (x11_display->display);
+   x11_display->frames_client_cancellable = g_cancellable_new ();
+   x11_display->frames_client = meta_frame_launch_client (x11_display,
+-                                                         display_name);
++                                                         display_name, 1);
+   g_subprocess_wait_async (x11_display->frames_client,
+                            x11_display->frames_client_cancellable,
+                            on_frames_client_died, x11_display);
+ }
+ 
++/*
++ * Windows drawn at a scale of their own get their frames from a second frames
++ * client, which draws at that scale. It is started for the first of them and
++ * goes a while after the last.
++ */
++void
++meta_x11_display_ensure_scaled_frames_client (MetaX11Display *x11_display,
++                                              int             scale)
++{
++  GSubprocess **client;
++
++  g_return_if_fail (scale > 1 &&
++                    scale < (int) G_N_ELEMENTS (x11_display->scaled_frames_clients));
++
++  client = &x11_display->scaled_frames_clients[scale];
++  if (*client && g_subprocess_get_identifier (*client))
++    return;
++
++  g_clear_object (client);
++  *client = meta_frame_launch_client (x11_display,
++                                      get_display_name (x11_display->display),
++                                      scale);
++}
++
+ static void
+ initialize_dbus_interface (MetaX11Display *x11_display)
+ {
+diff --git a/src/x11/meta-x11-frame.c b/src/x11/meta-x11-frame.c
+index 9e538a8..700da82 100644
+--- a/src/x11/meta-x11-frame.c
++++ b/src/x11/meta-x11-frame.c
+@@ -30,6 +30,7 @@
+ #include "x11/meta-x11-frame.h"
+ #include "x11/window-props.h"
+ #include "x11/window-x11-private.h"
++#include "wayland/meta-window-xwayland.h"
+ 
+ #include <X11/Xatom.h>
+ #include <X11/Xlib.h>
+@@ -54,6 +55,16 @@ meta_window_ensure_frame (MetaWindow *window)
+ {
+   MetaX11Display *x11_display = window->display->x11_display;
+   unsigned long data[1] = { 1 };
++  int own_scale = 0;
++
++  if (META_IS_WINDOW_XWAYLAND (window))
++    own_scale = meta_window_xwayland_get_own_scale (window);
++  if (own_scale > 1)
++    {
++      /* A frames client draws at one scale, for the windows that ask for it. */
++      data[0] = own_scale;
++      meta_x11_display_ensure_scaled_frames_client (x11_display, own_scale);
++    }
+ 
+   mtk_x11_error_trap_push (x11_display->xdisplay);
+ 
+@@ -555,7 +566,8 @@ meta_frame_handle_xevent (MetaFrame *frame,
+ 
+ GSubprocess *
+ meta_frame_launch_client (MetaX11Display *x11_display,
+-                          const char     *display_name)
++                          const char     *display_name,
++                          int             scale)
+ {
+   g_autoptr(GSubprocessLauncher) launcher = NULL;
+   g_autoptr (GError) error = NULL;
+@@ -567,6 +579,13 @@ meta_frame_launch_client (MetaX11Display *x11_display,
+ 
+   launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_NONE);
+   g_subprocess_launcher_setenv (launcher, "DISPLAY", display_name, TRUE);
++  if (scale > 1)
++    {
++      g_autofree char *value = g_strdup_printf ("%d", scale);
++
++      g_subprocess_launcher_setenv (launcher, "GDK_SCALE", value, TRUE);
++      g_subprocess_launcher_setenv (launcher, "MUTTER_FRAMES_SCALE", value, TRUE);
++    }
+ 
+   proc = g_subprocess_launcher_spawnv (launcher, args, &error);
+   if (error)
+diff --git a/src/x11/meta-x11-frame.h b/src/x11/meta-x11-frame.h
+index e25c860..3ef1db5 100644
+--- a/src/x11/meta-x11-frame.h
++++ b/src/x11/meta-x11-frame.h
+@@ -73,7 +73,8 @@ gboolean meta_frame_handle_xevent (MetaFrame *frame,
+                                    XEvent    *event);
+ 
+ GSubprocess * meta_frame_launch_client (MetaX11Display *x11_display,
+-                                        const char     *display_name);
++                                        const char     *display_name,
++                                       int             scale);
+ 
+ MetaSyncCounter * meta_frame_get_sync_counter (MetaFrame *frame);
+ 
+diff --git a/src/x11/window-x11.c b/src/x11/window-x11.c
+index 1c47196..6555c41 100644
+--- a/src/x11/window-x11.c
++++ b/src/x11/window-x11.c
+@@ -54,6 +54,7 @@
+ #include "x11/window-props.h"
+ #include "x11/xprops.h"
+ #include "wayland/meta-window-xwayland.h"
++#include "wayland/meta-xwayland.h"
+ 
+ #define TAKE_FOCUS_FALLBACK_DELAY_MS 150
+ 
+@@ -615,6 +616,10 @@ meta_window_x11_unmanage (MetaWindow *window)
+   MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
+   MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
+ 
++  if (META_IS_WINDOW_XWAYLAND (window) &&
++      meta_window_xwayland_get_own_scale (window) > 0)
++    meta_xwayland_update_root_size (x11_display, NULL, window);
++
+   mtk_x11_error_trap_push (x11_display->xdisplay);
+ 
+   meta_window_x11_destroy_sync_request_alarm (window);
