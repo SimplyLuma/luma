@@ -16,6 +16,11 @@ for devices with more than one built-in display, such as foldables:
 ]}
 ```
 
+A foldable's two panels also say which side of the hinge they are on:
+`"panel": "inner"` and `"panel": "outer"`. The Shell then lights the one that
+faces the person, following `/run/luma/posture` (`src/luma-fold-gate/`), in the
+login screen too. Both panels keep the way the phone is held.
+
 On every monitor change the Shell reads the primary display's connector and
 transform from Mutter and selects the matching profile (a schema 1 profile
 without a connector matches any built-in primary). A primary display with no
