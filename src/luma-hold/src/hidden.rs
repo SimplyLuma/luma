@@ -452,8 +452,17 @@ unsafe fn plain_open(p: *const c_char, flags: c_int, mode: libc::mode_t) -> c_in
         *libc::__errno_location() = libc::ENODEV;
         return -1;
     }
-    libc::syscall(libc::SYS_openat, libc::AT_FDCWD, p, flags, mode) as c_int
+    let f = libc::syscall(libc::SYS_openat, libc::AT_FDCWD, p, flags, mode) as c_int;
+    // Behind the lock nobody has the screen after a fall, and the kernel gives it to whoever opens it first: Hyprland's second way in, which never shows anything.
+    // The one the login service hands out then never got it, and the screen stayed black
+    if f >= 0 && std::ffi::CStr::from_ptr(p).to_bytes().starts_with(b"/dev/dri/card") {
+        let e = errno();
+        libc::syscall(libc::SYS_ioctl, f, DROP_MASTER, 0);
+        *libc::__errno_location() = e
+    }
+    f
 }
+const DROP_MASTER: u64 = 0x641F;
 #[no_mangle]
 #[allow(invalid_runtime_symbol_definitions)]
 pub unsafe extern "C" fn open(p: *const c_char, flags: c_int, mode: libc::mode_t) -> c_int {
