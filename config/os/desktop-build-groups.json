@@ -181,8 +181,8 @@
         "src/luma-hop-net/",
         "packaging/rpm/luma-hop.spec",
         "scripts/packages/build-luma-hop-source.sh"
-        ]
-      },
+      ]
+    },
     "hop-viewer": {
       "recipe": "scripts/packages/build-luma-hop-viewer.sh",
       "toolkit": true,
@@ -200,6 +200,17 @@
         "packaging/rpm/luma-device-files.spec",
         "scripts/packages/build-luma-device-files.sh",
         "scripts/packages/build-luma-device-files-source.sh"
+      ]
+    },
+    "borrow": {
+      "recipe": "scripts/packages/build-luma-borrow.sh",
+      "paths": [
+        "src/luma-borrow/",
+        "src/luma-hop-net/",
+        "docs/borrow/",
+        "packaging/rpm/luma-borrow.spec",
+        "scripts/packages/build-luma-borrow.sh",
+        "scripts/packages/build-luma-borrow-source.sh"
       ]
     },
     "approvals": {
