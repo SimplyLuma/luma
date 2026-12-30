@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -41,7 +42,7 @@ class Own(unittest.TestCase):
         self.prefix = registry.capsule_root(ID) / "prefix"
         self.prefix.mkdir(parents=True)
         self.taken = set()
-        self.enterContext(mock.patch.object(addresses, "_others", lambda scheme, _app: scheme in self.taken))
+        self.enterContext(mock.patch.object(addresses, "_taken", lambda scheme, _app: scheme in self.taken))
         self.told = self.enterContext(mock.patch.object(addresses, "tell_desktop"))
 
     def write(self, *pairs, name="user.reg"):
@@ -108,7 +109,36 @@ class Own(unittest.TestCase):
         self.assertNotIn("MimeType", text)
         self.assertNotIn("%u", text)
 
+    def test_one_opened_from_its_file_has_them_while_it_is_open(self):
+        self.enterContext(mock.patch.object(addresses, "others", return_value=[]))
+        self.write(("discord", DISCORD))
+        relay, _text = self.launcher()
+        registry.write_manifest(ID, {"name": "Discord", "executable": "C:\\Discord.exe", "kept": False})
+        lock = registry.lock(ID)
+        self.assertEqual(relay._hand_over(ID, "discord://a"), "discord://a")
+        relay.note_addresses(ID, ended=True)
+        self.assertEqual(addresses.of(ID), [])
+        addresses.write(ID, ["discord"])  # as after a crash
+        lock.close()
+        with self.assertRaises(RelayError):
+            relay.launch(ID, "discord://a")
+        self.assertEqual(addresses.of(ID), [])
+        addresses.write(ID, ["discord"])
+        with mock.patch.object(engine.base, "ensure", return_value=None):
+            relay.prepare_all()
+        self.assertEqual(addresses.of(ID), [])
+
+    def test_a_program_whose_file_is_gone_gets_none(self):
+        self.enterContext(mock.patch.object(addresses, "others", return_value=[]))
+        self.write(("discord", DISCORD))
+        relay, _text = self.launcher()
+        registry.write_manifest(ID, {"name": "Discord", "executable": "/home/ann/gone.exe", "kept": True})
+        with self.assertRaises(RelayError):
+            relay.launch(ID, "discord://a")
+        self.assertEqual(addresses.of(ID), [])
+
     def test_only_its_own_reach_it(self):
+        self.enterContext(mock.patch.object(addresses, "others", return_value=[]))
         self.write(("discord", DISCORD))
         self.launcher()
         self.assertEqual(addresses.answer(ID, "discord://-/login?code=a%20b&x=(1)'"), "discord://-/login?code=a%20b&x=(1)'")
@@ -136,13 +166,60 @@ class Own(unittest.TestCase):
         self.enterContext(mock.patch.multiple(addresses, SETTLE_SECONDS=0.05, REST_SECONDS=0.05))
         noticed = threading.Event()
         watch = addresses.Watch(self.prefix, noticed.set)
+        self.assertTrue(noticed.wait(3))
         threading.Event().wait(0.3)
+        noticed.clear()
         for name, seen in (("other", False), ("user.reg", True)):
             (self.prefix / "new").write_text("x")
             os.replace(self.prefix / "new", self.prefix / name)
             self.assertEqual(noticed.wait(3 if seen else 0.5), seen)
         watch.close()
         self.assertFalse(watch._thread.is_alive())
+
+
+@unittest.skipUnless(shutil.which("update-desktop-database"), "needs a Linux desktop's tools")
+class AnotherAppLater(unittest.TestCase):
+    """The desktop's app lies in a later folder, as one of the system or a Flatpak does: the person's own goes first."""
+
+    def test_it_gets_its_addresses_back(self):
+        folder = Path(tempfile.mkdtemp(dir="/tmp"))
+        self.addCleanup(shutil.rmtree, folder)
+        own, system = folder / "own", folder / "system"
+        (system / "applications").mkdir(parents=True)
+        environment = {**os.environ, "XDG_DATA_HOME": str(own), "XDG_DATA_DIRS": f"{system}:/usr/share", "XDG_CONFIG_HOME": str(folder / "config"),
+                       "XDG_CURRENT_DESKTOP": "GNOME", "HOME": str(folder), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
+        environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
+
+        def run(*words):
+            return subprocess.run(words, env=environment, capture_output=True, text=True, timeout=30)
+
+        with mock.patch.dict(os.environ, environment):
+            prefix = registry.capsule_root(ID) / "prefix"
+            prefix.mkdir(parents=True)
+            (prefix / "user.reg").write_text(entries(("discord", DISCORD), ("figma", DISCORD)))
+            registry.write_manifest(ID, {"name": "Discord", "executable": "C:\\Discord.exe"})
+        done = run(sys.executable, "-c", "from luma_relay import engine, config; "
+                   f"engine.WineEngine(config.load_config()).note_addresses({ID!r})")
+        self.assertEqual(done.stderr, "")
+        ours = f"org.projectluma.Relay.Windows.{ID}.desktop"
+        listed = own / "applications/mimeinfo.cache"
+        self.assertIn(f"x-scheme-handler/discord={ours}", listed.read_text())
+        script = folder / "app"
+        script.write_text(f'#!/bin/sh\nprintf "%s" "$1" > {folder}/got\n')
+        script.chmod(0o755)
+        (system / "applications/later.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Later\nExec={script} %u\nMimeType=x-scheme-handler/discord;\n")
+        run("update-desktop-database", str(system / "applications"))
+        done = run(sys.executable, "-m", "luma_relay.cli", "launch", ID, "discord://-/login?code=1")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        for _attempt in range(100):
+            if (folder / "got").exists() and (folder / "got").read_text():
+                break
+            time.sleep(0.05)
+        self.assertEqual((folder / "got").read_text(), "discord://-/login?code=1")
+        self.assertNotIn("x-scheme-handler/discord", listed.read_text())
+        self.assertIn(f"x-scheme-handler/figma={ours}", listed.read_text())
+        self.assertFalse((own / "luma-relay/windows/state" / ID / "run/open-discord").exists())
 
 
 if __name__ == "__main__":

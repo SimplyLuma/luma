@@ -226,6 +226,10 @@ class WineEngine:
         """Ahead of time: what the first program needs, and after an update of Wine every environment."""
         programs = list_manifests()
         for manifest in programs:
+            app_id = str(manifest["app_id"])
+            if not manifest.get("kept", True) and self._closed(app_id):
+                addresses.write(app_id, [])  # it was cut off, with the computer perhaps
+            addresses.give_back(app_id)
             self._write_launcher(manifest)  # as this version writes it
         if base.ensure() is None:
             return
@@ -426,10 +430,47 @@ class WineEngine:
             addresses.tell_desktop(path.parent)
         return path
 
-    def note_addresses(self, app_id: str) -> None:
-        """A program entered addresses of its own, or none any more: the desktop gets to know."""
-        if addresses.look(app_id, capsule_root(app_id) / "prefix"):
-            self._write_launcher(read_manifest(app_id))
+    def note_addresses(self, app_id: str, *, ended: bool = False) -> None:
+        """A program entered addresses of its own, or none any more: the desktop gets to know.
+
+        One that was only opened from its file has them for as long as it is open.
+        """
+        manifest = read_manifest(app_id)
+        if (addresses.write(app_id, []) if ended and not manifest.get("kept", True)
+                else addresses.look(app_id, capsule_root(app_id) / "prefix")):
+            self._write_launcher(manifest)
+
+    def _hand_over(self, app_id: str, address: str) -> str:
+        """The address if it is for this program now; "" when another app has it by right, and has got it.
+
+        An app of the desktop may have come after the program: a sign-in for it
+        must not end up in here.
+        """
+        try:
+            address = addresses.answer(app_id, address)
+            scheme = address.partition(":")[0]
+            for other in addresses.others(scheme, app_id):
+                addresses.give_back(app_id)
+                self._write_launcher(read_manifest(app_id))
+                other.launch_uris([address], None)
+                return ""
+            manifest = read_manifest(app_id)
+            place = program_place(manifest)
+            gone = place.startswith("/") and not place.startswith("/relay/") and not Path(place).is_file()
+            if gone or not manifest.get("kept", True) and self._closed(app_id):
+                if addresses.write(app_id, []):
+                    self._write_launcher(manifest)
+                raise ValueError("no longer there")
+        except (ImportError, RuntimeError, ValueError) as error:
+            raise RelayError("This address is not for this program.") from error
+        return address
+
+    @staticmethod
+    def _closed(app_id: str) -> bool:
+        lock = lock_program(app_id)
+        if lock is not None:
+            lock.close()
+        return lock is not None
 
     def install(
         self, package: WindowsPackage, *, launch_portable: bool = True, choose: bool = False,
@@ -594,14 +635,11 @@ class WineEngine:
         self._write_launcher(manifest)
         return manifest
 
-    def launch(self, app_id: str, address: str = "") -> subprocess.Popen[str]:
+    def launch(self, app_id: str, address: str = "") -> subprocess.Popen[str] | None:
         """Open a program, or hand one of its own addresses to it, open or not."""
         read_manifest(app_id)
-        if address:
-            try:
-                address = addresses.answer(app_id, address)
-            except ValueError as error:
-                raise RelayError("This address is not for this program.") from error
+        if address and not (address := self._hand_over(app_id, address)):
+            return None
         session = shutil.which("luma-relay-session")
         command = (
             [session, app_id]

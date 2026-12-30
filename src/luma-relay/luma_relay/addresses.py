@@ -15,7 +15,7 @@ import select
 import subprocess
 import threading
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import inside
 from .links import clean
@@ -83,13 +83,17 @@ def desktop_id(app_id: str) -> str:
     return f"org.projectluma.Relay.Windows.{app_id}.desktop"
 
 
-def _others(scheme: str, app_id: str) -> bool:
-    """Whether another app opens these addresses already; unknown counts as yes."""
+def others(scheme: str, app_id: str) -> list[Any]:
+    """The other apps that open these addresses, the desktop's first choice first."""
+    from gi.repository import Gio
+    return [app for app in Gio.AppInfo.get_all_for_type(f"x-scheme-handler/{scheme}") if app.get_id() != desktop_id(app_id)]
+
+
+def _taken(scheme: str, app_id: str) -> bool:
     try:
-        from gi.repository import Gio
-        return any(app.get_id() != desktop_id(app_id) for app in Gio.AppInfo.get_all_for_type(f"x-scheme-handler/{scheme}"))
+        return bool(others(scheme, app_id))
     except (ImportError, ValueError):
-        return True
+        return True  # unknown
 
 
 def of(app_id: str) -> list[str]:
@@ -103,7 +107,17 @@ def of(app_id: str) -> list[str]:
 
 def look(app_id: str, prefix: Path) -> bool:
     """Read them again; whether something changed."""
-    now = [scheme for scheme in registered(prefix) if not _others(scheme, app_id)]
+    now = [scheme for scheme in registered(prefix) if not _taken(scheme, app_id)]
+    return write(app_id, now)
+
+
+def give_back(app_id: str) -> bool:
+    """Those that another app opens meanwhile; whether there were any."""
+    return write(app_id, [scheme for scheme in of(app_id) if not _taken(scheme, app_id)])
+
+
+def write(app_id: str, now: list[str]) -> bool:
+    """Give these to the program and no others; whether something changed."""
     if now == of(app_id):
         return False
     path = state_root(app_id, make=True) / "addresses.json"
@@ -140,7 +154,7 @@ def prepare(app_id: str, prefix: Path, address: str, before: Callable[[str], lis
     address = answer(app_id, address)
     scheme = address.partition(":")[0]
     words = registered(prefix).get(scheme)
-    if not words:
+    if not words or _taken(scheme, app_id):
         raise ValueError("no longer an address of this program")
     folder = state_root(app_id, make=True) / "run"
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -158,7 +172,7 @@ def window_class(app_id: str, address: str) -> str:
 
 
 class Watch:
-    """Calls ``changed`` after Wine has written a registry: a program may enter its addresses at any time."""
+    """Calls ``changed`` at once, for what a program entered the last time, and whenever Wine has written a registry."""
 
     def __init__(self, prefix: Path, changed: Callable[[], object]) -> None:
         self._changed = changed
@@ -178,18 +192,21 @@ class Watch:
                 return
         except (OSError, AttributeError):
             return
+        self._tell()
         while not self._ends([events]):
             # Both registries come in one go; and a program that writes all the time is not read all the time.
             if self._ends([], SETTLE_SECONDS):
                 return
-            if not self._registry_in(events):
-                continue
-            try:
-                self._changed()
-            except Exception:  # noqa: BLE001 - what is in there never ends the program
-                pass
-            if self._ends([], REST_SECONDS):
-                return
+            if self._registry_in(events):
+                self._tell()
+                if self._ends([], REST_SECONDS):
+                    return
+
+    def _tell(self) -> None:
+        try:
+            self._changed()
+        except Exception:  # noqa: BLE001 - what is in there never ends the program
+            pass
 
     def _ends(self, others: list[int], seconds: float | None = None) -> bool:
         return self._stop[0] in select.select([self._stop[0], *others], [], [], seconds)[0]

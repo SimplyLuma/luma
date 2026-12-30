@@ -271,7 +271,7 @@ def _run(app_id: str, address: str = "") -> int:
         door.close()
         watch.close()
         try:  # what Wine wrote at its end
-            relay.note_addresses(app_id)
+            relay.note_addresses(app_id, ended=True)
         except (OSError, RelayError):
             pass
         stop.set()
