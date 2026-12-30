@@ -208,7 +208,8 @@ class Wine(Home):
         self.sxs.joinpath("part").mkdir(parents=True)
         (self.sxs / "part/other-name.dll").write_bytes(self.builtin); (self.sxs / "part/own.dll").write_bytes(b"own")
         base.link_copies(self.root / "prefix/drive_c/windows")
-        self.assertEqual(os.readlink(self.sxs / "part/other-name.dll"), str(self.top / "wine/x86_64-windows/a.dll"))
+        # Two of the system's files have these contents; either will do.
+        self.assertEqual(Path(os.readlink(self.sxs / "part/other-name.dll")).parent, self.top / "wine/x86_64-windows")
         self.assertFalse((self.sxs / "part/own.dll").is_symlink())
 
     def test_a_copy_that_was_cut_short_is_made_again(self):
@@ -508,6 +509,15 @@ class Really(Home):
         thread.join()
         self.assertEqual(answers, [194])
         self.assertNotIn("lock", (self.root / "prefix/open").read_text())
+        registry.lock(ID).close()
+
+    def test_what_an_installer_leaves_open_is_ended(self):
+        source = self.home / "Downloads/setup.exe"; source.write_text("x")
+        script = ("(exec -a 'C:\\Ink\\ink.exe' sleep 300) & "
+                  "(exec -a 'C:\\Temp\\part 2.exe' sh -c 'sleep 3; echo x >/relay/prefix/late') & exit 0")
+        self.assertEqual(self.relay._run_installer(ID, ["/bin/bash", "-c", script], source, False), 0)
+        self.assertTrue((self.root / "prefix/late").exists())
+        self.assertEqual(self.relay.left_open, ["C:\\Ink\\ink.exe"])
         registry.lock(ID).close()
 
 

@@ -55,7 +55,24 @@ IGNORED_PROGRAMS = {
 }
 #: What an installer ends with when it worked; 3010 and 1641 ("restart to finish") keep their last eight bits.
 INSTALLED = {0, 3010 & 0xFF, 1641 & 0xFF}
-REGISTRY_SECONDS = 35
+ENDING_SECONDS = 60
+# After an installer, inside its sandbox: $answer is the pipe to us. Some hand
+# over to a second part of themselves, from a temporary folder: that one is
+# waited for. What else is still open is told, and ended as at a sign-out.
+AFTER_INSTALLER = r'''
+answer=$1; shift
+eval '"$@" '"$answer>&-"; status=$?
+programs() { for each in /proc/[0-9]*/cmdline; do head -zqn1 "$each"; done 2>/dev/null | tr '\0' '\n'; }
+sleep 1
+for _ in $(seq 600); do programs | grep -qi '^[a-z]:.*temp\\' || break; sleep 1; done
+eval '{ echo $status; programs | grep -i "^[a-z]:"; } '">&$answer"
+eval "exec $answer>&-"
+timeout 15 /usr/bin/wine wineboot --end-session --force --shutdown
+/usr/bin/wineserver -k
+for each in /proc/[0-9]*; do
+  head -zqn1 "$each/cmdline" 2>/dev/null | grep -qi '^[a-z]:' && kill -9 "${each#/proc/}"
+done
+'''
 WINE_FOLDERS = {"internet explorer", "windows media player", "windows nt", "common files"}
 
 
@@ -109,6 +126,7 @@ def _desktop_escape(value: str) -> str:
 class WineEngine:
     def __init__(self, config: RelayConfig) -> None:
         self.config = config
+        self.left_open: list[str] = []  # what the last installer had started when it was done
 
     @property
     def available(self) -> bool:
@@ -229,16 +247,17 @@ class WineEngine:
     def _run_installer(self, app_id: str, command: list[str], source: Path, network: bool) -> int:
         """Run an installer; its answer once it is done and what it wrote is on disk.
 
-        Some start the program at their end, or leave a helper behind. That
-        goes on by itself; it holds the environment like any open program.
+        Many start the program at their end. It would run without the person's
+        folders and hold the environment, so nothing opened it again: it is
+        ended, and ``left_open`` says that it was there.
         """
+        self.left_open = []
         lock = lock_program(app_id, wait=True)
         reader, writer = os.pipe()
         try:
             argv, environment = sandbox_command(
                 capsule_root(app_id), [
-                    "/bin/sh", "-c", f'"$@" {writer}>&-; echo $? >&{writer}; exec {writer}>&-; exec /usr/bin/wineserver -w',
-                    "installer", *command], source=source, network=network)
+                    "/bin/sh", "-c", AFTER_INSTALLER, "installer", str(writer), *command], source=source, network=network)
             argv.remove("--die-with-parent")
             # This shell stays outside and holds the lock for as long as the sandbox is there.
             argv = ["/bin/sh", "-c", f'"$@" {lock.fileno()}>&-; exit $?', "installer", *argv]
@@ -247,22 +266,24 @@ class WineEngine:
                                            start_new_session=True, pass_fds=(lock.fileno(), writer))
             os.close(writer)
             writer = -1
-            while process.poll() is None and not select.select([reader], [], [], 0.2)[0]:
-                pass
-            answer = os.read(reader, 16) if select.select([reader], [], [], 0)[0] else b""
+            answer = b""
+            while len(answer) < 1 << 20:
+                running = process.poll() is None
+                if select.select([reader], [], [], 0.2)[0]:
+                    if not (part := os.read(reader, 65536)):
+                        break
+                    answer += part
+                elif not running:
+                    break
         finally:
             lock.close()
             os.close(reader)
             if writer >= 0:
                 os.close(writer)
-        try:
-            process.wait(timeout=REGISTRY_SECONDS)  # Wine writes its registry when it ends, or in that time
-        except subprocess.TimeoutExpired:
-            pass
-        try:
-            return int(answer)
-        except ValueError:
-            return process.returncode or 1
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=ENDING_SECONDS)  # Wine writes its registry when it ends
+        status, *self.left_open = answer.decode("utf-8", "replace").splitlines() or [""]
+        return int(status) if status.isdecimal() else process.returncode or 1
 
     def prepare(self, app_id: str, *, held: bool = False) -> None:
         """Make the environment of one program, or bring it up to date with this Wine.
@@ -469,7 +490,10 @@ class WineEngine:
         }
         write_manifest(app_id, manifest)
         self._write_launcher(manifest)
-        if package.suggested_action == "open" and launch_portable:
+        folder = executable.rpartition("\\")[0].lower() + "\\"
+        if (launch_portable if package.suggested_action == "open"
+                else any(program.lower().startswith(folder) and not program.lower().startswith("c:\\windows\\")
+                         for program in self.left_open)):
             self.launch(app_id)
         return manifest
 

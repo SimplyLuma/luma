@@ -38,7 +38,7 @@ while read -r sha256 name url; do
   }
   install -m 0644 "$cache_dir/$name" "$work_dir/SOURCES/$name"
 done <"$repo_root/patches/luma-wine/sources.txt"
-install -m 0644 "$repo_root"/patches/luma-wine/*.patch "$repo_root/patches/luma-wine/make-template.py" \
+install -m 0644 "$repo_root"/patches/luma-wine/*.patch "$repo_root"/patches/luma-wine/{make-template.py,varargs-exit-thunk.S} \
   "$repo_root/src/luma-relay/windows/luma-start.c" "$work_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/fex-emu-wine.spec" "$repo_root/packaging/rpm/luma-wine.spec" \
   "$work_dir/SPECS/"

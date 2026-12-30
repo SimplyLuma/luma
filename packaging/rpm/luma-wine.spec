@@ -23,7 +23,7 @@
 
 Name:           luma-wine
 Version:        12.0~rc3
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Windows programs on ARM computers
 License:        LGPL-2.1-or-later
 URL:            https://www.winehq.org/
@@ -34,6 +34,7 @@ Source1:        make-template.py
 # The same file luma-relay builds for x86_64.
 Source2:        luma-start.c
 Source3:        https://dl.winehq.org/wine/wine-mono/%{monover}/wine-mono-%{monover}-x86.tar.xz
+Source4:        varargs-exit-thunk.S
 
 Patch1:         0001-luma-relay-native-notifications.patch
 Patch2:         0002-arm64ec-fex-support.patch
@@ -44,6 +45,7 @@ Patch6:         0006-appwiz-fetch-the-web-part-without-asking.patch
 Patch7:         0007-ntdll-let-chromium-find-the-syscall-functions-on-arm64.patch
 Patch8:         0008-powershell-answer-a-question-with-no.patch
 Patch9:         0009-win32u-no-border-around-own-title-bars.patch
+Patch10:        0010-server-survive-the-end-of-a-console.patch
 
 BuildRequires:  autoconf
 BuildRequires:  bison
@@ -162,7 +164,10 @@ autoreconf -f
   --with-sdl --with-udev --with-v4l2 --with-vulkan --with-wayland --with-x \
   --without-capi --without-ffmpeg --without-gphoto --without-opencl \
   --without-oss --without-pcap --without-sane --without-usb
-%make_build
+# In place of clang's, in every ARM64EC library; "make" is told because
+# configure's own tests couldn't link it.
+clang --target=arm64ec-windows -c -o varargs-exit-thunk.o %{SOURCE4}
+%make_build arm64ec_LDFLAGS="$(sed -n 's/^arm64ec_LDFLAGS = //p' Makefile) $PWD/varargs-exit-thunk.o"
 # Starts a program as an ordinary user instead of as an administrator.
 clang --target=aarch64-windows -Os -Wall -Werror -DUNICODE -fuse-ld=lld -nostdlib \
   -fshort-wchar -Iinclude/msvcrt -Iinclude %{SOURCE2} -o luma-start.exe \
@@ -217,6 +222,11 @@ test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
 %{_datadir}/wine/mono/
 
 %changelog
+* Wed Dec 30 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.4
+- A second program in the same session opens: the first call of a function with
+  any number of arguments passes them on correctly to x86-64 code
+- The Wine server no longer crashes when a program ends its own console
+
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.3
 - Installers of Electron programs get past asking PowerShell
 - No white edge around windows with their own title bar

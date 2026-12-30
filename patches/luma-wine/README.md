@@ -21,6 +21,12 @@ Wine for ARM computers. Fedora builds none for aarch64 (rhbz#2339001).
 | `0007` | Luma | Chromium's sandbox finds the ARM64 syscall functions it expects; Electron programs need no `--no-sandbox` |
 | `0008` | Luma | installers of Electron programs ask PowerShell whether the program is running; the answer is no |
 | `0009` | Luma | no white edge around windows with their own title bar |
+| `0010` | Luma | the server survives a program that ends its own console |
+
+`varargs-exit-thunk.S` is linked into every ARM64EC library in place of what
+clang 22 makes for calls of functions with any number of arguments: those lost
+every argument after the fourth when the function was imported delayed. Without
+it a second Discord in one session never opened. It goes when clang is right.
 
 `make-template.py` runs `wineboot` once at build time and turns its copies of
 Wine's libraries into links. luma-relay copies that environment for each program.
