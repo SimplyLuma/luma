@@ -226,7 +226,11 @@ impl App {
         let (c, sh) = (&self.c, &self.sh);
         if self.path.is_some() || c.dismiss_at.is_some() || c.keeps {
             5
-        } else if self.since.is_some() || c.replay_at.is_some() || c.maps_at.is_some() {
+        } else if sh.feed.as_ref().map(|f| f.taken.is_some()).unwrap_or(false)
+            || self.since.is_some()
+            || c.replay_at.is_some()
+            || c.maps_at.is_some()
+        {
             20
         } else if sh.passing.is_some() || sh.feed.is_some() {
             500
