@@ -132,10 +132,11 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let (me_tx, me) = watch::channel(Default::default());
     let (env_tx, env) = watch::channel(environment(system.as_ref()).await);
     let (said_tx, mut said) = mpsc::unbounded_channel();
-    let around = Arc::new(view::Around { node: node.clone(), me: me.clone(), env, said: said_tx });
+    let (woke_tx, woke) = watch::channel(0);
+    let around = Arc::new(view::Around { node: node.clone(), me: me.clone(), env, said: said_tx, woke: woke.clone() });
     let (invites_tx, mut invites) = mpsc::channel(4);
     let shared = Arc::new(serve::Shared { grants: grants.clone(), host: to_host.clone(), me: me.clone(), invites: invites_tx, shell: shell::Shell { bus: session.clone() }, lent: lent.clone() });
-    tokio::spawn(sleep(system.clone(), to_host.clone()));
+    tokio::spawn(sleep(system.clone(), to_host.clone(), woke_tx));
     tokio::spawn(accept(node.clone(), shared));
 
     let (ask_tx, mut ask) = mpsc::channel(64);
@@ -144,7 +145,7 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
 
     // Everything slow or outside goes on beside the loop and arrives as news.
     let (news_tx, mut news) = mpsc::channel(4);
-    tokio::spawn(watch_account(session.clone(), node.clone(), port, news_tx));
+    tokio::spawn(watch_account(session.clone(), node.clone(), port, news_tx, woke));
     tokio::spawn(watch_environment(session.clone(), system, env_tx));
 
     let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), members: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
@@ -234,8 +235,8 @@ async fn watch_environment(session: zbus::Connection, system: Option<zbus::Conne
     }
 }
 
-/// Tells the viewers that this computer goes to sleep, while the line is still there.
-async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost>) -> Option<()> {
+/// Tells the viewers that this computer goes to sleep, while the line is still there, and everybody here that it woke up.
+async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost>, woke: watch::Sender<u32>) -> Option<()> {
     use futures_util::StreamExt;
     const LOGIN: (&str, &str, &str) = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager");
     let bus = system?;
@@ -247,7 +248,7 @@ async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost
     };
     let mut held = delay().await;
     while let Some(Ok(m)) = signals.next().await {
-        if !m.body().deserialize::<bool>().unwrap_or(false) { held = delay().await; let _ = host.send(host::ToHost::Sleep(None)).await; continue; }
+        if !m.body().deserialize::<bool>().unwrap_or(false) { woke.send_modify(|n| *n += 1); held = delay().await; let _ = host.send(host::ToHost::Sleep(None)).await; continue; }
         let (told, rx) = tokio::sync::oneshot::channel();
         let _ = host.send(host::ToHost::Sleep(Some(told))).await;
         // Said, and a moment for it to leave this computer.
@@ -257,8 +258,9 @@ async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost
     Some(())
 }
 
-/// Reads the account every five minutes, when Connect Sync says something changed, and offers this device.
-async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::Sender<account::News>) {
+/// Reads the account every two minutes, when Connect Sync says something changed and after a sleep (who is in it counts for
+/// an hour), and offers this device.
+async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::Sender<account::News>, mut woke: watch::Receiver<u32>) {
     use futures_util::StreamExt;
     let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1").unwrap().build();
     let mut signals = zbus::MessageStream::for_match_rule(rule, &bus, None).await.ok();
@@ -269,7 +271,8 @@ async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::S
         if offered.as_ref().map_or(true, |(t, a)| t.elapsed() > Duration::from_secs(290) || *a != at) { account::publish(&bus, port, &node.key()).await; offered = Some((Instant::now(), at)); }
         if tx.send(account::read(&bus).await).await.is_err() { return; }
         let wait = tokio::time::sleep(Duration::from_secs(if quick { 1 } else { 120 }));
-        match &mut signals { Some(s) => { tokio::select! { _ = wait => {} _ = s.next() => tokio::time::sleep(Duration::from_millis(200)).await } } None => wait.await }
+        let signal = async { match &mut signals { Some(s) => { s.next().await; tokio::time::sleep(Duration::from_millis(200)).await } None => std::future::pending().await } };
+        tokio::select! { _ = wait => {} _ = signal => {} Ok(()) = woke.changed() => offered = None }
     }
 }
 

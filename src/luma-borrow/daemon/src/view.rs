@@ -57,6 +57,8 @@ pub struct Around {
     pub me: watch::Receiver<(String, String)>,
     pub env: watch::Receiver<wire::Environment>,
     pub said: mpsc::UnboundedSender<Said>,
+    /// Counts how often this computer woke up.
+    pub woke: watch::Receiver<u32>,
 }
 
 #[derive(Clone)]
@@ -270,6 +272,8 @@ struct Remote {
     hands: In,
     /// Which session each resume asked for.
     resumes: HashMap<u32, SessionId>,
+    /// Of these, the ones the host refused because this screen is locked: asked for again when it isn't.
+    locked: Vec<u32>,
     around: Arc<Around>,
     device: String,
     views: HashMap<SessionId, View>,
@@ -296,10 +300,14 @@ struct Remote {
 pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx: mpsc::Receiver<Do>) {
     let (tx, mut views) = mpsc::channel(256);
     let device = to.borrow().device.clone();
-    let mut r = Remote { hands: In::default(), resumes: HashMap::new(), around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
+    let mut r = Remote { hands: In::default(), resumes: HashMap::new(), locked: vec![], around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
                          input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good", held: Held::default(), lists: HashMap::new(), looks: HashMap::new(), first: vec![], asked: 0, used: None };
     let mut pause = Duration::from_millis(500);
     let mut waited = false;
+    let mut woke = r.around.woke.clone();
+    woke.mark_unchanged();
+    // Until then every second or two is worth a try: the network takes its time after a sleep.
+    let mut eager = Instant::now();
     loop {
         if r.idle() {
             waited = false;
@@ -327,10 +335,16 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
             }
         }
         r.lost().await;
+        if woke.has_changed().unwrap_or(false) { woke.mark_unchanged(); (pause, eager) = (Duration::from_millis(500), Instant::now() + Duration::from_secs(120)); }
         let next = tokio::time::Instant::now() + pause;
+        let here = r.around.node.local().candidates;
+        let mut look = tokio::time::interval(Duration::from_secs(1));
         loop {
             tokio::select! {
-                _ = tokio::time::sleep_until(next) => { pause = (pause * 2).min(Duration::from_secs(15)); break }
+                _ = tokio::time::sleep_until(next) => { pause = (pause * 2).min(Duration::from_secs(if Instant::now() < eager { 2 } else { 15 })); break }
+                Ok(()) = woke.changed() => { (pause, eager) = (Duration::from_millis(500), Instant::now() + Duration::from_secs(120)); break }
+                // Another network, or one again.
+                _ = look.tick() => if r.around.node.local().candidates != here { pause = Duration::from_millis(500); break },
                 _ = to.changed() => break,
                 m = rx.recv() => { match m { Some(m) => r.offline(m), None => return } break }
                 Some((id, m)) = views.recv() => match m {
@@ -399,6 +413,8 @@ impl Remote {
         let mut lane = greet(conn, &me, &self.device).await?;
         let mut env = self.around.env.clone();
         env.mark_unchanged();
+        let mut woke = self.around.woke.clone();
+        woke.mark_unchanged();
         self.input = InputTx::default();
         let (pics_tx, mut pics) = mpsc::channel(8);
         for m in std::mem::take(&mut self.first) { self.pull(&mut lane, m).await?; }
@@ -410,10 +426,16 @@ impl Remote {
             let due = self.input.due(conn.conn.rtt());
             tokio::select! {
                 biased;
+                // The clocks of a connection stand still in a sleep, the other computer's don't: it may have given this one
+                // up long ago. A new one costs a moment.
+                Ok(()) = woke.changed() => return Err(Problem::HostFailed),
                 m = views.recv() => { let (id, m) = m.unwrap(); self.from_view(&mut lane, conn, id, m).await?; }
                 m = lane.next(false) => match m? {
                     Control::Failed(f) if f.request == 0 || !self.granted => {
                         if f.problem == Problem::NeedPassword || f.problem == Problem::WrongPassword || f.problem == Problem::LockedOut { asked_password = true; }
+                        // It took the permission back meanwhile, and its windows with it. Nobody asked for anything here, so
+                        // nobody would hear it: what is left of them goes.
+                        if self.wants.is_empty() && !self.views.is_empty() && self.held.answer.is_none() { return Err(f.problem); }
                         self.wants.keys().for_each(|id| self.failed(*id, f.problem));
                     }
                     Control::Goodbye(g) => return Err(g.problem),
@@ -422,8 +444,9 @@ impl Remote {
                         let e = env.borrow_and_update().clone();
                         lane.say(&Control::Environment(e)).await?;
                         // What was here comes back; what was asked for meanwhile comes now.
+                        self.locked.clear();
                         self.resumes = self.views.keys().enumerate().map(|(n, id)| (RESUME + n as u32, *id)).collect();
-                        for (request, id) in self.resumes.clone() { self.take(&mut lane, request, Some(id), 0, false, (0, 0)).await?; }
+                        for request in self.resumes.keys().copied().collect::<Vec<_>>() { self.resume(&mut lane, request).await?; }
                         self.wants(&mut lane).await?;
                     }
                     // Before Granted too: Hop shows that screen already.
@@ -453,7 +476,11 @@ impl Remote {
                     Some(Do::GiveBack(id)) => { if self.granted { lane.say(&Control::GiveBack(wire::GiveBack { session: id })).await?; } else { self.close(&id); } }
                     Some(Do::PutAway(id)) => { if self.granted { lane.say(&Control::PutAway(wire::PutAway { session: id })).await?; } self.close(&id); }
                 },
-                _ = env.changed() => { let e = env.borrow_and_update().clone(); if self.granted { lane.say(&Control::Environment(e)).await?; } }
+                _ = env.changed() => { let e = env.borrow_and_update().clone(); if self.granted {
+                    let free = e.lock == wire::ScreenLock::Unlocked;
+                    lane.say(&Control::Environment(e)).await?;
+                    if free { for request in std::mem::take(&mut self.locked) { self.resume(&mut lane, request).await?; } }
+                } }
                 _ = async { match due { Some(t) => tokio::time::sleep_until(t.into()).await, None => std::future::pending().await } } => { let p = self.input.packet(true); let _ = conn.send_datagram(p); }
                 _ = tick.tick() => {
                     let l = if line.lost() { "lost" } else if line.slow() { "slow" } else { "good" };
@@ -466,6 +493,11 @@ impl Remote {
                 }
             }
         }
+    }
+
+    /// The window of a session that was here before this connection.
+    async fn resume(&mut self, lane: &mut Lane, request: u32) -> Result<(), Problem> {
+        match self.resumes.get(&request).copied().filter(|id| self.views.contains_key(id)) { Some(id) => self.take(lane, request, Some(id), 0, false, (0, 0)).await, None => Ok(()) }
     }
 
     /// The session with the keys is awake again: the host hears where they are.
@@ -563,8 +595,11 @@ impl Remote {
                 self.lists.remove(&f.request);
                 if self.wants.remove(&f.request).is_some() { self.failed(f.request, f.problem); }
                 // A session of before that is gone there: its program ended, or luma-borrowd did and the window went home.
-                // Locked: it comes with the next Environment.
-                else if let Some(id) = self.resumes.remove(&f.request).filter(|_| f.problem != Problem::ViewerLocked) { self.close(&id); }
+                else if f.problem == Problem::ViewerLocked && self.resumes.contains_key(&f.request) {
+                    // Unlocked meanwhile: the host has read that by now.
+                    if self.around.env.borrow().lock == wire::ScreenLock::Unlocked { self.resume(lane, f.request).await?; } else { self.locked.push(f.request); }
+                }
+                else if let Some(id) = self.resumes.remove(&f.request) { self.close(&id); }
             }
             Control::SessionState(s) => match s.state {
                 wire::State::Waiting => if let Some(v) = self.views.get_mut(&s.session) { (v.info.state, v.info.why) = (s.state, s.why); v.control(&Control::SessionState(s)).await; self.tell(); },
