@@ -17,7 +17,9 @@ for (const [w, r] of pairs) {
 }
 }
 put(true);
-const mine = () => { if (focus && workspace.activeWindow !== focus && workspace.stackingOrder.includes(focus)) workspace.activeWindow = focus; };
+// a window nobody knew before the change asks something, for a password maybe: it keeps the keyboard; not the desktop's own that only come up now
+const asks = w => w && (w.normalWindow || w.dialog) && !w.specialWindow && w.desktopFileName !== 'org.kde.plasmashell' && w.resourceClass !== 'plasmashell' && rows.every(r => r[2] !== '') && !rows.some(r => r[0] === w.desktopFileName);
+const mine = () => { if (focus && workspace.activeWindow !== focus && !asks(workspace.activeWindow) && workspace.stackingOrder.includes(focus)) workspace.activeWindow = focus; };
 mine();
 // a window that came late, or left its maximized state only now
 let turns = 0; const again = new QTimer(); again.interval = 70; again.timeout.connect(() => { if (++turns < 7) put(false); mine(); if (turns > 40) again.stop(); }); again.start();
