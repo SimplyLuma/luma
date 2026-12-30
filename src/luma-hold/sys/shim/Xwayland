@@ -1,3 +1,0 @@
-#!/bin/bash
-# COSMIC's own X server, told to ask the portal when an X program wants to press keys. While COSMIC is hidden that question would come up in the desktop in use and take its keyboard
-a=(); for x in "$@"; do [ "$x" = -enable-ei-portal ] || a+=("$x"); done; exec /usr/bin/Xwayland "${a[@]}"
