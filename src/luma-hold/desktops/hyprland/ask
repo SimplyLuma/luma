@@ -1,4 +1,5 @@
 #!/bin/bash
-# hidden, Hyprland does not come to its own "start" step: this program is missing too
+# hidden, Hyprland does not come to its own "start" step: this program is missing too; one that runs may be asking for a password just now
+systemctl --user is-active -q hyprpolkitagent.service && exit
 systemctl --user reset-failed hyprpolkitagent.service 2>/dev/null
-exec systemctl --user restart hyprpolkitagent.service
+exec systemctl --user start hyprpolkitagent.service

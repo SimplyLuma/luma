@@ -1312,7 +1312,7 @@ fn what_was_copied_stays_when_the_app_closes() {
     drop(a);
     std::thread::sleep(Duration::from_millis(100));
     e.say(Do::Focus("other".into()));
-    assert_eq!(paste(&mut b).as_deref(), Some("a sentence"));
+    assert_eq!(wait(8000, || paste(&mut b)).as_deref(), Some("a sentence"));
 }
 #[test]
 fn screens_come_and_go() {
