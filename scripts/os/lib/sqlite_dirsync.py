@@ -44,8 +44,10 @@ def judge(data):
 
 
 def files_below(root):
+    here = os.lstat(root).st_dev
     for folder, folders, names in os.walk(root):
-        folders.sort()
+        # An install root still has the builder's /proc, /sys and /dev bound into it: they are no files of its own.
+        folders[:] = sorted(name for name in folders if os.lstat(os.path.join(folder, name)).st_dev == here)
         for name in sorted(names):
             path = os.path.join(folder, name)
             info = os.lstat(path)

@@ -1,0 +1,748 @@
+From: Project Luma
+Subject: [PATCH] luma: Super held while dragging swaps two windows
+
+Hold Super while a window is dragged over another one and let go: the two
+take each other's place, size and tile. components/lumaSwap/dragSwap.js
+hears Super through an event filter (Mutter's drag holds a grab), looks up
+the front window under the pointer once per picture while Super is held, and
+is connected before the tiling managers, which clear a window's tile as soon
+as it is dragged. Super+Ctrl+arrow swaps with the neighbour. The rules
+without a Shell are in swapModel.js.
+
+diff --git a/components/lumaSwap/dragSwap.js b/components/lumaSwap/dragSwap.js
+new file mode 100644
+index 0000000..e1c0d36
+--- /dev/null
++++ b/components/lumaSwap/dragSwap.js
+@@ -0,0 +1,505 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Hold Super while dragging a window over another one and let go: the two
++// swap places. Also by keyboard, with the neighbour on one side.
++//
++// One object for all monitors. Its grab handlers are connected before the
++// tiling managers', which clear a window's tile as soon as it is dragged.
++import { Clutter, Gio, GLib, Meta, Shell, St } from "../../gi/ext.js";
++import * as Main from "resource:///org/gnome/shell/ui/main.js";
++import Settings, { ActivationKey } from "../../settings/settings.js";
++import GlobalState from "../../utils/globalState.js";
++import Tile from "../layout/Tile.js";
++import { buildRectangle } from "../../utils/ui.js";
++import { maximizeWindow, unmaximizeWindow } from "../../utils/gnomesupport.js";
++import { registerGObjectClass } from "../../utils/gjs.js";
++import { HeldSuper, Visit, centredIn, contains, near, neighbour, rectOf } from "./swapModel.js";
++
++const SUPER = Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK;
++const KEYS = "org.projectluma.tiling.keybindings";
++const SIDES = ["left", "right", "up", "down"];
++const GLIDE = 250;
++const FADE = 150;
++// Between two windows there is a gap: the zones wait this long before they
++// come back, or they would blink on the way from one window to the next.
++const BETWEEN = 150;
++const VISIT = Symbol("luma-swap-visit");
++const SWAPPED = Symbol("luma-swapped-at");
++
++const now = () => GLib.get_monotonic_time() / 1000;
++const isMaximized = (window) => window.maximizedHorizontally && window.maximizedVertically;
++
++// Tiling a window that lost its maximized state by a swap would move it on.
++export const swappedJustNow = (window) => now() - (window[SWAPPED] ?? -1e4) < 1000;
++
++const _Outline = class _Outline extends St.Widget {
++  constructor(fill, border, edge) {
++    super({ style_class: "tile-preview", reactive: false, visible: false });
++    global.windowGroup.add_child(this);
++    const paint = () => {
++      this.set_style(null);
++      const { red, green, blue } = this.get_theme_node().get_background_color();
++      const accent = (alpha) => `rgba(${red}, ${green}, ${blue}, ${alpha})`;
++      this.set_style(`background-color: ${accent(fill)}; border: ${border}px solid ${accent(edge)}; border-radius: 15px;`);
++    };
++    paint();
++    const theme = St.ThemeContext.get_for_stage(global.stage), id = theme.connect("changed", paint);
++    this.connect("destroy", () => theme.disconnect(id));
++  }
++
++  // At `rect` in this picture, or gliding there from `from` or from where it
++  // is; right below `above`.
++  place(rect, above, { from = null, time = 0 } = {}) {
++    const goal = `${rect.x},${rect.y},${rect.width},${rect.height}`;
++    if (above?.get_parent() === this.get_parent() && this.get_next_sibling() !== above)
++      this.get_parent().set_child_below_sibling(this, above);
++    if (this.visible && !this._leaving && this._goal === goal) return;
++    this._goal = goal;
++    this.remove_all_transitions();
++    if (!this.visible || this._leaving) {
++      const start = from ?? rect;
++      this.set({ x: start.x, y: start.y, width: start.width, height: start.height });
++    }
++    this._leaving = false;
++    this.set({ opacity: 255, visible: true });
++    this.ease({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, duration: time, mode: Clutter.AnimationMode.EASE_OUT_QUAD });
++  }
++
++  leave(time) {
++    if (!this.visible || this._leaving) return;
++    this._leaving = true;
++    this.ease({ opacity: 0, duration: time, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: () => this.hide() });
++  }
++};
++registerGObjectClass(_Outline, { GTypeName: "LumaSwapOutline" });
++
++export default class LumaDragSwap {
++  static current = null;
++
++  constructor({ managers, memory }) {
++    LumaDragSwap.current = this;
++    this._managers = managers;
++    this._memory = memory;
++    this._drag = null;
++    this._ids = [
++      global.display.connect("grab-op-begin", (_d, window, op) => this._begin(window, op)),
++      global.display.connect("grab-op-end", (_d, window) => this._end(window))
++    ];
++    this._addKeys();
++  }
++
++  destroy() {
++    LumaDragSwap.current = null;
++    this._removeKeys();
++    this._ids.splice(0).forEach((id) => global.display.disconnect(id));
++    this._finish();
++    if (this._dropId) GLib.source_remove(this._dropId);
++    this._dropId = 0;
++    if (this._filterId) Clutter.Event.remove_filter(this._filterId);
++    this._filterId = 0;
++    for (const actor of global.get_window_actors()) delete actor.metaWindow?.[VISIT];
++  }
++
++  // The zones stay closed while two windows are about to swap.
++  get showing() {
++    return !!this._drag?.target;
++  }
++
++  // The drop that just ended was a swap (or was called off): nothing to tile.
++  tookDrop(window) {
++    return this._took === window;
++  }
++
++  _begin(window, op) {
++    this._took = null;
++    this._finish();
++    if ((op & Meta.GrabOp.MOVING) === 0) delete window[VISIT];
++    if ((op & ~Meta.GrabOp.MOVING_UNCONSTRAINED | Meta.GrabOp.MOVING) !== Meta.GrabOp.MOVING) return;
++    if ((Main.presentation?.mode ?? "desktop") !== "desktop" || !this._ordinary(window) || this._superIsTaken()) return;
++    const [x, y, state] = global.get_pointer();
++    this._drag = {
++      window,
++      ...this._stateOf(window),
++      key: new HeldSuper((state & SUPER) !== 0),
++      at: { x, y },
++      target: null,
++      lost: 0,
++      escaped: false
++    };
++    this._filterId ||= Clutter.Event.add_filter(null, (event) => this._onEvent(event));
++  }
++
++  // A person who gave Super another job in Tiling Shell's own settings keeps it.
++  _superIsTaken() {
++    return Settings.SPAN_MULTIPLE_TILES && Settings.SPAN_MULTIPLE_TILES_ACTIVATION_KEY === ActivationKey.SUPER ||
++      Settings.TILING_SYSTEM_DEACTIVATION_KEY === ActivationKey.SUPER ||
++      !Settings.SHOW_LAYOUT_WHILE_DRAGGING && Settings.TILING_SYSTEM_ACTIVATION_KEY === ActivationKey.SUPER;
++  }
++
++  // Mutter's drag holds a grab, so nothing on the stage hears a key. The
++  // filter runs before every grab and takes nothing away from it.
++  _onEvent(event) {
++    const drag = this._drag;
++    if (!drag) return Clutter.EVENT_PROPAGATE;
++    const type = event.type();
++    if (type === Clutter.EventType.KEY_PRESS || type === Clutter.EventType.KEY_RELEASE) {
++      const symbol = event.get_key_symbol(), press = type === Clutter.EventType.KEY_PRESS;
++      if (symbol === Clutter.KEY_Super_L || symbol === Clutter.KEY_Super_R) {
++        drag.down ??= new Set();
++        if (press) {
++          drag.down.add(symbol);
++          drag.key.press();
++        } else {
++          drag.down.delete(symbol);
++          drag.key.release(drag.down.size > 0);
++        }
++        this._follow();
++      } else if (press && symbol === Clutter.KEY_Escape) {
++        drag.escaped = true;
++      }
++    } else if (type === Clutter.EventType.MOTION || type === Clutter.EventType.TOUCH_UPDATE) {
++      const [x, y] = event.get_coords();
++      drag.at = { x, y };
++      if (type === Clutter.EventType.MOTION) {
++        const held = drag.key.held;
++        drag.key.sync((event.get_state() & SUPER) !== 0);
++        if (held !== drag.key.held) this._follow();
++      }
++    }
++    return Clutter.EVENT_PROPAGATE;
++  }
++
++  // Once per picture while Super is held, and at once when it goes down or up.
++  // Windows open, close, move and change desktop meanwhile: looked up anew.
++  _follow() {
++    const drag = this._drag;
++    if (drag.key.held && !drag.timeline) {
++      drag.timeline = new Clutter.Timeline({ actor: global.stage, duration: 1000, repeat_count: -1 });
++      drag.timeline.connect("new-frame", () => this._look());
++      drag.timeline.start();
++    } else if (!drag.key.held) {
++      drag.timeline?.stop();
++      drag.timeline = null;
++    }
++    this._look();
++  }
++
++  _look() {
++    const drag = this._drag;
++    if (!drag) return;
++    const wasShowing = this.showing;
++    let target = this._targetNow();
++    if (target) {
++      drag.lost = 0;
++    } else if (drag.target && drag.key.held && this._ordinary(drag.target) && !Main.wm.windowCarry?.restsTiling) {
++      drag.lost ||= now();
++      if (now() - drag.lost < BETWEEN) target = drag.target;
++    }
++    drag.target = target;
++    if (target) this._show(target);
++    else this._hide();
++    // The zones go, and come back, with this picture and not with the next tick.
++    if (wasShowing !== this.showing)
++      for (const manager of this._managers())
++        if (manager._isGrabbingWindow) manager._onMovingWindow(drag.window, Meta.GrabOp.MOVING);
++  }
++
++  _targetNow() {
++    const drag = this._drag;
++    if (!drag?.key.held || !drag.window.get_workspace() || Main.wm.windowCarry?.restsTiling) return null;
++    return this._windowAt(drag.at.x, drag.at.y, drag.window);
++  }
++
++  _show(target) {
++    const drag = this._drag, time = GlobalState.get().tilePreviewAnimationTime;
++    const frame = target.get_frame_rect(), first = !drag.outline;
++    drag.outline ??= new _Outline(0.2, 3, 1);
++    drag.goes ??= new _Outline(0.12, 2, 0.6);
++    drag.goes.place(this._rectFor(target, drag.place), drag.window.get_compositor_private(), { from: rectOf(frame), time: time * 2 });
++    drag.outline.place(frame, drag.goes, { time: first ? 0 : time });
++  }
++
++  _hide() {
++    const time = GlobalState.get().tilePreviewAnimationTime;
++    this._drag.outline?.leave(time);
++    this._drag.goes?.leave(time);
++  }
++
++  _finish() {
++    const drag = this._drag;
++    this._drag = null;
++    if (!drag) return;
++    drag.timeline?.stop();
++    for (const outline of [drag.outline, drag.goes]) {
++      if (!outline) continue;
++      if (!outline.visible) {
++        outline.destroy();
++        continue;
++      }
++      outline.ease({ opacity: 0, duration: GlobalState.get().tilePreviewAnimationTime, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => outline.destroy() });
++    }
++    // Never removed from inside the filter.
++    this._dropId ||= GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
++      this._dropId = 0;
++      if (!this._drag && this._filterId) {
++        Clutter.Event.remove_filter(this._filterId);
++        this._filterId = 0;
++      }
++      return GLib.SOURCE_REMOVE;
++    });
++  }
++
++  _end(window) {
++    const drag = this._drag;
++    if (!drag) return;
++    // The dragged window may have closed: it has no workspace any more.
++    const alive = window === drag.window && !!window.get_compositor_private() && !!window.get_workspace();
++    const target = alive ? this._targetNow() : null, held = drag.key.held;
++    this._finish();
++    if (!alive) return;
++    if (drag.escaped && held) {
++      this._took = window;
++      this._putBack(window, drag);
++      return;
++    }
++    // Not a swap: the managers drop it as always, wherever the pointer is now.
++    if (!target || drag.escaped) {
++      delete window[VISIT];
++      if (held)
++        for (const manager of this._managers())
++          if (manager._isGrabbingWindow) manager._onMovingWindow(window, Meta.GrabOp.MOVING);
++      return;
++    }
++    this._took = window;
++    this._exchange(window, drag, target, "drag");
++  }
++
++  // Escape: Mutter has put the window back where it was, but not its tile.
++  _putBack(window, drag) {
++    if (drag.place.kind === "max") {
++      if (!isMaximized(window)) maximizeWindow(window);
++      return;
++    }
++    const { x, y, width, height } = drag.frame, is = window.get_frame_rect();
++    const tile = drag.place.tile ? new Tile({ ...drag.place.tile, groups: [] }) : void 0;
++    this._put(window, { x, y, width, height }, tile, is.width !== width || is.height !== height);
++    window.originalSize = drag.originalSize;
++    if (window[VISIT]) window[VISIT].tile = tile;
++  }
++
++  // Into a rectangle and a tile. A new size tells the client at once that it
++  // is tiled, or no longer. Where only the position changes that has to come
++  // after it: the client would answer for the old position and undo the move.
++  _put(window, rect, tile, resized) {
++    // A floating place may reach over the edge of the screen, as the person
++    // left it; as a move of theirs it is not pulled back inside.
++    if (resized) {
++      window.assignedTile = tile;
++      window.move_resize_frame(!tile, rect.x, rect.y, rect.width, rect.height);
++    } else {
++      window.move_frame(!tile, rect.x, rect.y);
++      window.assignedTile = tile;
++    }
++  }
++
++  // ---- which window -----------------------------------------------------
++
++  // A window that has a place of its own.
++  _ordinary(window) {
++    return !!window && window.get_window_type() === Meta.WindowType.NORMAL && !window.is_override_redirect() &&
++      window.get_transient_for() === null && !window.is_attached_dialog() && !window.minimized && !window.is_above() &&
++      !window.is_fullscreen() && window.allows_move() && !!window.get_compositor_private();
++  }
++
++  // The front window at a point, other than `dragged`. A dialog counts as the
++  // window it belongs to. Under something full screen there is nothing.
++  _windowAt(x, y, dragged) {
++    const workspace = dragged.get_workspace();
++    for (const window of this._frontToBack()) {
++      if (window === dragged || !window.located_on_workspace(workspace) || !contains(window.get_frame_rect(), x, y)) continue;
++      if (window.is_fullscreen()) return null;
++      let owner = window;
++      while (owner.get_transient_for()) owner = owner.get_transient_for();
++      if (owner === dragged) continue;
++      if (this._ordinary(owner)) return owner;
++    }
++    return null;
++  }
++
++  _frontToBack() {
++    return global.get_window_actors().map((actor) => actor.metaWindow)
++      .filter((window) => window && !window.minimized && !window.is_override_redirect()).reverse();
++  }
++
++  // ---- places -----------------------------------------------------------
++
++  _placeOf(window) {
++    const frame = rectOf(window.get_frame_rect()), maximized = isMaximized(window), monitor = window.get_monitor();
++    const visit = window[VISIT];
++    const manager = this._managers()[monitor];
++    const cellOf = (tile) => manager?.lumaRectOfTile(tile, window.get_workspace()) ?? null;
++    if (visit?.place.monitor === monitor && visit.holds(frame, window.assignedTile, maximized)) {
++      // The Dash or the gaps may have changed the zone since.
++      const cell = visit.place.kind === "tile" ? cellOf(visit.place.tile) : null;
++      if (!cell || near(cell, visit.place.rect, 2)) return visit.place;
++    }
++    if (maximized) return { monitor, kind: "max", rect: frame, tile: null };
++    // Half a screen by Mutter's own tiling is a tile like any other.
++    let tile = window.assignedTile ?? (window.maximizedHorizontally || window.maximizedVertically ? manager?._lumaCellTile(buildRectangle(frame)) : null);
++    if (!tile) return { monitor, kind: "float", rect: frame, tile: null };
++    tile = { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
++    // The very pixels the window has, where it fills its tile.
++    const cell = cellOf(tile);
++    return { monitor, kind: "tile", rect: cell && !near(cell, frame, 2) ? rectOf(cell) : frame, tile };
++  }
++
++  // All that a window leaves behind, to give it back later.
++  _stateOf(window, place = this._placeOf(window)) {
++    return { place, frame: rectOf(window.get_frame_rect()), originalSize: window.originalSize, tile: window.assignedTile };
++  }
++
++  _areaOf(monitor) {
++    return Main.layoutManager.getWorkAreaForMonitor(monitor);
++  }
++
++  _rectFor(window, place) {
++    const back = window[VISIT]?.back(place);
++    if (back) return back.frame;
++    const zone = buildRectangle(place.rect);
++    if (place.kind === "max" && window.can_maximize()) return place.rect;
++    let size;
++    // A maximized window says it can't be resized; it can once it is not.
++    if (window.allows_resize() || isMaximized(window)) {
++      try {
++        size = window.get_frame_rect_in_tile?.(zone) ?? zone;
++      } catch {
++        size = zone;
++      }
++    } else {
++      size = window.get_frame_rect();
++    }
++    return near(size, zone) ? place.rect : centredIn(size, place.rect, this._areaOf(place.monitor));
++  }
++
++  // ---- the swap ---------------------------------------------------------
++
++  _exchange(window, before, other, why) {
++    const places = [before.place, this._placeOf(other)];
++    const others = this._stateOf(other, places[1]);
++    if (places.some((place) => !this._managers()[place.monitor])) return;
++    // The other window comes to the front of the place it goes to, right
++    // behind the one in hand; whatever else lies there stays.
++    other.raise();
++    window.raise();
++    this._give(other, places[0], others);
++    this._give(window, places[1], before);
++    for (const each of [window, other]) this._memory()?.touch(each, "swap");
++    window.focus(global.get_current_time());
++    console.log(`[luma-tiling] swapped by ${why}: ${places[0].kind} on ${places[0].monitor} and ${places[1].kind} on ${places[1].monitor}`);
++  }
++
++  // `had`: the place, frame and floating size the window leaves.
++  _give(window, place, had) {
++    const manager = this._managers()[place.monitor], visit = window[VISIT];
++    const shown = window.get_frame_rect().copy();
++    const back = visit?.back(place), rect = this._rectFor(window, place);
++    this._managers().forEach((each) => each._lumaReleaseTile(window));
++    window[SWAPPED] = now();
++    // The size it floats at: what it had before it was first tiled.
++    // A window given a floating place by a swap still has its own.
++    const shaken = had.place.kind === "max" && !isMaximized(window);
++    const floating = shaken ? had.originalSize ?? buildRectangle(shown) : had.place.kind === "float" ? visit?.place === had.place && visit.home.originalSize || buildRectangle(had.frame) : had.originalSize;
++    const originalSize = back ? back.originalSize : place.kind === "float" ? void 0 : floating;
++    let tile;
++    if (place.kind === "max" && window.can_maximize()) {
++      window.assignedTile = back?.tile;
++      if (window.get_monitor() !== place.monitor) window.move_to_monitor(place.monitor);
++      if (!isMaximized(window)) maximizeWindow(window);
++    } else {
++      if (window.maximizedHorizontally || window.maximizedVertically) unmaximizeWindow(window);
++      tile = place.tile ? new Tile({ ...place.tile, groups: [] }) : void 0;
++      this._glide(window, shown, rect, tile, place.monitor);
++      if (tile) manager._lumaHoldTile(window, buildRectangle(rect), GLIDE + 350, "swap");
++    }
++    window.originalSize = originalSize;
++    window[VISIT] = new Visit(place, rect, tile, {
++      place: had.place,
++      frame: had.frame,
++      originalSize: had.originalSize,
++      tile: had.tile
++    });
++  }
++
++  // One glide of the window's own picture, as when tiles follow the Dash
++  // (Main.wm.lumaGlideFrame), also across monitors. With reduced motion
++  // nothing travels: the window fades in where it is.
++  _glide(window, from, rect, tile, monitor) {
++    const actor = window.get_compositor_private(), wm = Main.wm;
++    const animate = St.Settings.get().enable_animations && actor.visible && from.width > 0 && from.height > 0;
++    wm._clearAnimationInfo?.(actor);
++    actor.remove_all_transitions();
++    actor.set({ scale_x: 1, scale_y: 1, translation_x: 0, translation_y: 0, opacity: 255 });
++    const resized = from.width !== rect.width || from.height !== rect.height;
++    const place = () => {
++      if (window.get_monitor() !== monitor) window.move_to_monitor(monitor);
++      const is = window.get_frame_rect();
++      this._put(window, rect, tile, is.width !== rect.width || is.height !== rect.height);
++    };
++    if (near(from, rect)) {
++      window.assignedTile = tile;
++      return;
++    }
++    if (!animate) {
++      place();
++      actor.opacity = 0;
++      actor.ease({ opacity: 255, duration: FADE, animationRequired: true, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => actor.opacity = 255 });
++      return;
++    }
++    const mode = Clutter.AnimationMode.EASE_OUT_QUINT;
++    if (!resized || !wm.lumaGlideFrame) {
++      place();
++      actor.set({ translation_x: from.x - rect.x, translation_y: from.y - rect.y });
++      actor.ease({ translation_x: 0, translation_y: 0, duration: GLIDE, mode });
++      return;
++    }
++    // The old picture stays until the client has drawn the new size.
++    wm._prepareAnimationInfo(global.windowManager, actor, from, Meta.SizeChange.UNMAXIMIZE, { glide: { duration: GLIDE, mode } });
++    const info = actor.__animationInfo;
++    place();
++    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
++      if (window.get_compositor_private() === actor && actor.__animationInfo === info && info.frozen)
++        wm._sizeChangeWindowDone(global.windowManager, actor);
++      return GLib.SOURCE_REMOVE;
++    });
++  }
++
++  // ---- by keyboard ------------------------------------------------------
++
++  // In a schema of their own that the whole system can read, so Settings
++  // lists these shortcuts (gnome-control-center/keybindings/50-luma-tiling.xml).
++  _addKeys() {
++    if (!Gio.SettingsSchemaSource.get_default().lookup(KEYS, true)) return;
++    this._keySettings = new Gio.Settings({ schema_id: KEYS });
++    for (const side of SIDES) {
++      Main.wm.addKeybinding(`swap-window-${side}`, this._keySettings, Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
++        () => this.swapWithNeighbour(side));
++    }
++  }
++
++  _removeKeys() {
++    if (!this._keySettings) return;
++    for (const side of SIDES) Main.wm.removeKeybinding(`swap-window-${side}`);
++    this._keySettings = null;
++  }
++
++  swapWithNeighbour(side) {
++    const window = global.display.focus_window;
++    if (this._drag || !this._ordinary(window)) return false;
++    const workspace = window.get_workspace();
++    const windows = this._frontToBack().filter((each) => each !== window && this._ordinary(each) && each.located_on_workspace(workspace));
++    const index = neighbour(rectOf(window.get_frame_rect()), windows.map((each) => rectOf(each.get_frame_rect())), side);
++    if (index < 0) return false;
++    this._exchange(window, this._stateOf(window), windows[index], "keyboard");
++    return true;
++  }
++}
++
+diff --git a/components/lumaSwap/swapModel.js b/components/lumaSwap/swapModel.js
+new file mode 100644
+index 0000000..1c1a380
+--- /dev/null
++++ b/components/lumaSwap/swapModel.js
+@@ -0,0 +1,109 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Swapping two windows: what a place is, who gets which, and where a window
++// goes in it. No Shell here, so node can test it.
++//
++// A place is {monitor, kind, rect, tile}: kind is "tile", "max" or "float",
++// rect the rectangle it stands for, tile its share of the monitor.
++
++const EDGES = ["x", "y", "width", "height"];
++export const rectOf = (r) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
++export const near = (a, b, slack = 0) => EDGES.every((e) => Math.abs(a[e] - b[e]) <= slack);
++export const contains = (r, x, y) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
++
++export function samePlace(a, b) {
++  if (!a || !b || a.monitor !== b.monitor || a.kind !== b.kind) return false;
++  if (a.kind === "max") return true;
++  // The same share of a work area or gaps that changed is another rectangle.
++  if (a.kind === "tile") return near(a.tile, b.tile, 1e-4) && near(a.rect, b.rect, 2);
++  return near(a.rect, b.rect);
++}
++
++// A window of `size` in the middle of `zone`, inside `area`. Larger than the
++// area, it starts at the area's corner, so its title is always in reach.
++export function centredIn(size, zone, area) {
++  const along = (at, room, own, start, length) =>
++    Math.round(Math.max(start, Math.min(start + length - own, at + (room - own) / 2)));
++  return {
++    x: along(zone.x, zone.width, size.width, area.x, area.width),
++    y: along(zone.y, zone.height, size.height, area.y, area.height),
++    width: size.width,
++    height: size.height
++  };
++}
++
++// What a window remembers of its last swap.
++//   place, at: the place it was given, and the frame it took there. A window
++//     that can't fill its place still holds the whole place: the window it
++//     swaps with next gets all of it.
++//   home: where it was before, its frame there and its own floating size.
++// How far a frame may be from `at` and still be the same visit: a terminal
++// takes whole rows and columns.
++const STEP = 48;
++export class Visit {
++  constructor(place, at, tile, home) {
++    Object.assign(this, { place, at, tile, home });
++  }
++
++  // `tile` is the assignedTile object the window has now.
++  holds(frame, tile, maximized) {
++    if (maximized) return this.place.kind === "max";
++    return this.tile === tile && near(frame, this.at, STEP);
++  }
++
++  back(place) {
++    return samePlace(this.home?.place, place) ? this.home : null;
++  }
++}
++
++// The window to the `side` of `from`: the nearest one that lies beside it,
++// not only somewhere in that direction. `rects` are front to back; of several
++// in one zone the front one is taken.
++export function neighbour(from, rects, side) {
++  const across = side === "left" || side === "right";
++  const [start, length, crossStart, crossLength] = across ? ["x", "width", "y", "height"] : ["y", "height", "x", "width"];
++  const forward = side === "right" || side === "down";
++  let best = -1, bestScore = Infinity;
++  rects.forEach((r, index) => {
++    const middle = (q) => q[start] + q[length] / 2;
++    const ahead = forward ? middle(r) - middle(from) : middle(from) - middle(r);
++    if (ahead <= 0) return;
++    const shared = Math.min(from[crossStart] + from[crossLength], r[crossStart] + r[crossLength]) - Math.max(from[crossStart], r[crossStart]);
++    if (shared <= 0) return;
++    const gap = Math.max(0, forward ? r[start] - from[start] - from[length] : from[start] - r[start] - r[length]);
++    const offset = Math.abs(r[crossStart] + r[crossLength] / 2 - from[crossStart] - from[crossLength] / 2);
++    const score = gap + ahead / 10 + offset / 100;
++    // A window behind one that was already found in the same spot loses.
++    if (score < bestScore - 1) {
++      best = index;
++      bestScore = score;
++    }
++  });
++  return best;
++}
++
++// Whether Super asks for a swap: it does while it is down, if it went down
++// during the drag. Held since before the drag it only moves the window.
++export class HeldSuper {
++  constructor(downAtStart) {
++    this._ignored = downAtStart;
++    this.held = false;
++  }
++
++  press() {
++    this._ignored = false;
++    this.held = true;
++  }
++
++  // `stillDown`: the other Super key.
++  release(stillDown = false) {
++    this.held = this.held && stillDown;
++    if (!stillDown) this._ignored = false;
++  }
++
++  // A release that was never seen, told by the modifiers of a later event.
++  // A press that was never seen counts too, unless it is the one from before.
++  sync(down) {
++    if (!down) this.release();
++    else if (!this._ignored) this.held = true;
++  }
++}
+diff --git a/components/tilingsystem/tilingManager.js b/components/tilingsystem/tilingManager.js
+index 2abdc6c..c13dc81 100755
+--- a/components/tilingsystem/tilingManager.js
++++ b/components/tilingsystem/tilingManager.js
+@@ -25,6 +25,7 @@ import EdgeTilingManager from "./edgeTilingManager.js";
+ import TouchPointer from "./touchPointer.js";
+ import { KeyBindingsDirection } from "../../keybindings.js";
+ import TilingShellWindowManager from "../../components/windowManager/tilingShellWindowManager.js";
++import LumaDragSwap, { swappedJustNow } from "../lumaSwap/dragSwap.js";
+ import TilingLayoutWithSuggestions from "../windowsSuggestions/tilingLayoutWithSuggestions.js";
+ import { maximizeWindow, unmaximizeWindow } from "../../utils/gnomesupport.js";
+ const LUMA_REFLOW_SETTLE = 500;
+@@ -469,6 +470,12 @@ class TilingManager {
+     });
+   }
+ 
++  // The same on a workspace, at the scale of the layout drawn there.
++  lumaRectOfTile(tile, workspace) {
++    const layout = this._lumaLayoutFor(workspace);
++    return this._lumaWindowRect(tile, layout && this._enableScaling ? getScalingFactorOf(layout)[1] : void 0);
++  }
++
+   // Luma: when the Dash frees or takes an edge, the work area changes; the
+   // windows in tiles follow it, keeping their tile's share of the work area
+   // (a tile is stored relative to the work area it was made in), eased like
+@@ -861,7 +868,8 @@ class TilingManager {
+     // closes with it.
+     const lumaCarried = Main.wm.windowCarry?.restsTiling ?? false;
+     if (lumaCarried) this._workspaceTilingLayout.forEach((layout) => layout.close());
+-    if (this._lumaTilingSuspended || lumaCarried) {
++    // Over a window to swap with, the zones say nothing: they are closed.
++    if (this._lumaTilingSuspended || lumaCarried || LumaDragSwap.current?.showing) {
+       this._lumaSelection = null;
+       this._lumaSpanAnchor = null;
+       this._lastCursorPos = null;
+@@ -967,7 +975,7 @@ class TilingManager {
+     this._selectedTilesPreview.close(true);
+     this._snapAssist.close(true);
+     this._lumaResetDragState();
+-    if (this._lumaTilingSuspended || Main.wm.windowCarry?.restsTiling) {
++    if (this._lumaTilingSuspended || Main.wm.windowCarry?.restsTiling || LumaDragSwap.current?.tookDrop(window)) {
+       this._lumaTilingSuspended = false;
+       this._snapAssistingInfo.update(void 0);
+       this._edgeTilingManager.abortEdgeTiling();
+@@ -1244,7 +1252,7 @@ class TilingManager {
+   }
+ 
+   _autoTile(window, windowCreated) {
+-    if (window.get_monitor() !== this._monitor.index) return;
++    if (window.get_monitor() !== this._monitor.index || swappedJustNow(window)) return;
+     if (window === null || window.windowType !== Meta.WindowType.NORMAL || window.get_transient_for() !== null || window.is_attached_dialog() || window.minimized || window.maximizedHorizontally || window.maximizedVertically)
+       return;
+     window.assignedTile = void 0;
+diff --git a/components/windowManager/tilingShellWindowManager.js b/components/windowManager/tilingShellWindowManager.js
+index ce3b78d..3fd43a1 100755
+--- a/components/windowManager/tilingShellWindowManager.js
++++ b/components/windowManager/tilingShellWindowManager.js
+@@ -15,13 +15,16 @@ class CachedWindowProperties {
+ 
+   update(window, manager) {
+     const newMaximized = window.maximizedVertically && window.maximizedHorizontally;
++    const wasMaximized = this.maximized;
++    // Luma: known before it is told. Tiling the window in answer changes its
++    // size again and comes back here, and was told anew without end.
++    this.maximized = newMaximized;
+     if (this._is_initialized) {
+-      if (this.maximized && !newMaximized)
++      if (wasMaximized && !newMaximized)
+         manager.emit("unmaximized", window);
+-      else if (!this.maximized && newMaximized)
++      else if (!wasMaximized && newMaximized)
+         manager.emit("maximized", window);
+     }
+-    this.maximized = newMaximized;
+   }
+ }
+ 
+diff --git a/extension.js b/extension.js
+index 70fc253..c7383c1 100755
+--- a/extension.js
++++ b/extension.js
+@@ -80,6 +80,7 @@ import Settings from "./settings/settings.js";
+ import SignalHandling from "./utils/signalHandling.js";
+ import GlobalState from "./utils/globalState.js";
+ import * as LumaLayoutMemory from "./utils/lumaLayoutMemory.js";
++import LumaDragSwap from "./components/lumaSwap/dragSwap.js";
+ import LumaWindowMemory from "./components/lumaWindowMemory/windowMemory.js";
+ import Indicator from "./indicator/indicator.js";
+ import DBus from "./dbus.js";
+@@ -209,6 +210,12 @@ class TilingShellExtension extends Extension {
+         new GLib.Variant("b", false)
+       );
+     }
++    // Luma: before the tiling managers, which clear a dragged window's tile.
++    this._lumaDragSwap?.destroy();
++    this._lumaDragSwap = new LumaDragSwap({
++      managers: () => this._tilingManagers,
++      memory: () => this._lumaWindowMemory
++    });
+     if (Main.layoutManager._startingUp) {
+       this._signals.connect(
+         Main.layoutManager,
+@@ -759,6 +766,8 @@ class TilingShellExtension extends Extension {
+ 
+   disable() {
+     this._lumaPreviewDrag?.cancel();
++    this._lumaDragSwap?.destroy();
++    this._lumaDragSwap = null;
+     try {
+       this._lumaWindowMemory?.destroy();
+     } catch (e) {
