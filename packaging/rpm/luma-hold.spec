@@ -38,7 +38,10 @@ sh pkg/install-files %{buildroot} target/rpm
 
 %check
 # many of these tests have clocks in them: a busy build machine gets a second try
-%cargo_test || { sleep 15; %cargo_test; }
+suite() {
+%cargo_test
+}
+suite || { sleep 15; suite; }
 sh tests/switch.sh
 
 %preun
