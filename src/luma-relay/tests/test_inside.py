@@ -260,6 +260,37 @@ class Files(Home):
             self.relay.keep(ID)
         self.assertNotIn(b"SECRET", self.inside())
 
+    def test_an_installer_cannot_be_swapped_while_it_waits(self):
+        (self.home / "Downloads/setup.exe").write_bytes(program())
+        found = package.inspect_windows_package(self.home / "Downloads/setup.exe", 1 << 20)
+        self.root.rename(self.root.with_name(engine._app_id(found))); self.root = self.root.with_name(engine._app_id(found))
+        given = []
+
+        def prepared(*_arguments, **_more):  # something in the environment runs now
+            self.plant(f"payload/{found.filename}", self.home)
+
+        def run(_self, _app_id, _command, source, _network):
+            given.append((source.is_symlink(), source.read_bytes() == program()))
+            return 1
+        names = [name for name in ("prepare", "_initialize") if hasattr(engine.WineEngine, name)]
+        with mock.patch.object(engine.WineEngine, names[0], prepared), \
+                mock.patch.object(engine.WineEngine, "_run_installer", run), mock.patch.object(engine.WineEngine, "_supported", create=True), \
+                mock.patch.object(engine, "host_supports", return_value=(True, "")), \
+                mock.patch.object(engine.WineEngine, "version", return_value="x"), self.assertRaises(RelayError):
+            self.relay.install(found)
+        self.assertTrue(given); self.assertEqual(set(given), {(False, True)})
+        self.assertEqual(os.listdir(registry.state_root(self.root.name) / "setup"), [])
+
+    def test_a_program_that_is_open_is_closed_before_it_is_removed(self):
+        self.record()
+        lock = registry.lock(ID)
+        threading.Timer(0.5, lock.close).start()
+        began = time.monotonic()
+        with mock.patch.object(engine.WineEngine, "_run", return_value=subprocess.CompletedProcess([], 0)):
+            self.relay.remove(ID)
+        self.assertGreater(time.monotonic() - began, 0.4)
+        self.assertFalse(self.root.exists())
+
     def launcher(self):
         path = self.relay._write_launcher(registry.read_manifest(ID))
         return path.read_text().splitlines()
@@ -349,6 +380,26 @@ class TakeOver(Home):
         self.root.rename(self.root.with_name(name)); self.root = self.root.with_name(name)
         grants = [{"path": str(path), "mode": "read-write"} for path in (folder, self.home / "Documents")]
         self.old(app_id=name, executable="/shared/1/tool.exe", source_path=str(folder / "tool.exe"), grants=grants)
+        self.assertEqual(registry.read_manifest(name)["grants"], grants)
+
+    def test_a_program_that_changed_or_is_away_keeps_its_folder(self):
+        stick, folder = self.top / "stick/Tool", self.home / "Documents/Tool"
+        for place in (stick, folder):
+            place.mkdir(parents=True); (place / "tool.exe").write_bytes(program())
+        import hashlib
+        name = "tool-" + hashlib.sha256(program()).hexdigest()[:12]
+        self.root.rename(self.root.with_name(name)); self.root = self.root.with_name(name)
+        def old(place):
+            shutil.rmtree(registry.state_root(name), ignore_errors=True)
+            grants = [{"path": str(place), "mode": "read-write"}]
+            self.old(app_id=name, executable="/shared/1/tool.exe", source_path=str(place / "tool.exe"), grants=grants)
+            return grants
+        grants = old(folder); (folder / "tool.exe").write_bytes(program() + b"new version")
+        self.assertEqual(registry.read_manifest(name)["grants"], grants)
+        grants = old(stick); (stick / "tool.exe").rename(stick / "away")
+        self.assertEqual(registry.read_manifest(name)["grants"], [])
+        self.assertFalse(registry.manifest_path(name).exists())
+        (stick / "away").rename(stick / "tool.exe")
         self.assertEqual(registry.read_manifest(name)["grants"], grants)
 
     def test_odd_records_are_refused(self):

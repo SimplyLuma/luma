@@ -85,22 +85,25 @@ def _take_over(app_id: str) -> dict[str, Any]:
     """
     from . import base, icons
     old = _valid(app_id, inside.read(capsule_root(app_id), "manifest.json", LARGEST_RECORD))
-    own = None
+    own, away = None, False
     try:
         source = Path(str(old["source_path"]))
         with inside.plain(source) as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest()[:12] == app_id[-12:]:
-                own = source.parent if base.may_share_program_folder(source.parent) else None
-            else:
-                raise ValueError
+            same = hashlib.file_digest(stream, "sha256").hexdigest()[:12] == app_id[-12:]
+        # A program that updated itself keeps its folder where every program may look anyway.
+        if not same and not any(source.parent.resolve().is_relative_to(usual) for usual in base.usual_folders()):
+            raise ValueError
+        own = source.parent if base.may_share_program_folder(source.parent) else None
+    except FileNotFoundError:
+        away = True  # on a stick, perhaps
     except (KeyError, OSError, ValueError):
         source = None
     had = {str(grant.get("path")): grant.get("mode") for grant in old.get("grants") or [] if isinstance(grant, dict)}
     executable = str(old.get("executable", ""))
-    if executable.startswith("/shared/") and own is None:
+    if executable.startswith("/shared/") and own is None and not away:
         source = None  # opening the file again makes a new record
     elif not executable.startswith("/shared/"):
-        own = None
+        own, source = None, None if away else source
     record = {key: str(old[key])[:4096] for key in (
         "platform", "engine", "engine_version", "processor", "source_name", "source_sha256", "installed_at",
         "arguments") if key in old}
@@ -116,6 +119,9 @@ def _take_over(app_id: str) -> dict[str, Any]:
         icon=icons.icon_name(app_id) if old.get("icon") == icons.icon_name(app_id) else icons.GENERIC)
     if source is not None:
         record["source_path"] = str(source)
+    if away and executable.startswith("/shared/"):
+        # Not written down yet: its folder can only be known by the file.
+        return {**record, "schema": 1, "app_id": app_id, "name": label(record["name"])}
     write_manifest(app_id, record)
     return read_manifest(app_id)
 
