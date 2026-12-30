@@ -11,3 +11,5 @@ cp -r desktops/prairie "$R"/share/luma/desktops/; install -m644 shell/luma-swap.
 install -m755 "$B"/libluma_hidden.so sys/end-mod "$R"/libexec/luma-swap/; cp -r sys/shim "$R"/libexec/luma-swap/; for d in kde gnome hyprland cosmic; do cp -r desktops/$d "$R"/share/luma/desktops/; done
 for f in luma-mod-gnome-shell@user.service.d plasma-kwin_wayland.service.d plasma-plasmashell.service.d hyprland-session.target; do cp -r sys/$f "$R"/share/luma/hold/user/; done
 install -d "$R"/lib/luma-mod-gnome/share/gnome-shell/modes; install -m644 shell/luma-swap.json "$R"/lib/luma-mod-gnome/share/gnome-shell/modes/
+# the same rights for everybody, whatever the folder it was built in allows
+find "$1" -type d -exec chmod u=rwx,go=rx,g-s {} +; find "$1" -type f -exec chmod go=rX {} +

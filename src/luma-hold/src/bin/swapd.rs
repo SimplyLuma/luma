@@ -546,6 +546,41 @@ fn conf(name: &str) -> Res<BTreeMap<String, String>> {
         .map(|(a, b)| (a.into(), b.trim().into()))
         .collect())
 }
+fn attribute(p: &Path, name: &std::ffi::CStr) -> Vec<u8> {
+    let (Ok(c), mut v) = (std::ffi::CString::new(p.as_os_str().as_encoded_bytes()), vec![0u8; 512]) else { return vec![] };
+    let n = unsafe { libc::getxattr(c.as_ptr(), name.as_ptr(), v.as_mut_ptr().cast(), v.len()) };
+    v.truncate(n.max(0) as usize);
+    v
+}
+/// The compositor to start. One with rights of its own on its file (KWin has them, for its place before other programs) is started by the system without what is
+/// loaded into it (hidden.rs), and is blind while it is hidden: no screens, so no panels. A copy without those rights, only root's to change, takes its place.
+fn plain(exe: &str) -> String {
+    let (from, dir) = (Path::new(exe), Path::new("/run/luma-swap/bin"));
+    let (Some(name), Ok(m)) = (from.file_name(), fs::metadata(from)) else { return exe.into() };
+    if attribute(from, c"security.capability").is_empty() {
+        return exe.into();
+    }
+    let (to, note) = (dir.join(name), dir.join(format!(".{}", name.to_string_lossy())));
+    let is = format!("{}:{}:{}:{}.{}", m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+    let copy = || -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let new = dir.join(format!("{}.new", name.to_string_lossy()));
+        let _ = fs::remove_file(&new);
+        std::io::copy(&mut fs::File::open(from)?, &mut fs::File::create(&new)?)?;
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
+        let (l, c) = (attribute(from, c"security.selinux"), std::ffi::CString::new(new.as_os_str().as_encoded_bytes())?);
+        unsafe { libc::setxattr(c.as_ptr(), c"security.selinux".as_ptr(), l.as_ptr().cast(), l.len(), 0) };
+        fs::rename(&new, &to)?;
+        fs::write(&note, &is)
+    };
+    if !to.exists() || fs::read_to_string(&note).ok().as_deref() != Some(&is) {
+        if let Err(e) = copy() {
+            eprintln!("{exe}: {e}");
+            return exe.into();
+        }
+    }
+    to.to_string_lossy().into()
+}
 /// It is on this computer: known here, and its compositor is installed.
 fn here(name: &str) -> bool {
     !name.contains('/') && conf(name).ok().and_then(|c| c.get("compositor").map(|p| Path::new(p).exists())).unwrap_or(false)
@@ -584,7 +619,7 @@ fn weak() -> bool {
 }
 /// Reasons not to start a desktop before it is asked for. The change itself works all the same, it only takes longer.
 fn too_little() -> Option<String> {
-    if mem_free() < 1536 {
+    if mem_free() < 900 { // the change itself needs both at once too: this is only about somebody who then doesn't choose it
         Some("not enough free memory".into())
     } else if weak() {
         Some("low battery".into())
@@ -705,7 +740,7 @@ impl Who {
         let s = if d.session.is_empty() { self.scope(d) } else { d.session.clone() };
         // the desktop's own programs that placed themselves elsewhere (cosmic-session puts each into a scope of the person's)
         let mut l: Vec<String> = d.conf.get("shell").map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
-        l.extend(d.conf.get("compositor").cloned());
+        l.extend(d.conf.get("compositor").iter().flat_map(|c| [c.to_string(), plain(c)]));
         let own = |e: &str| {
             l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e))
                 && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
@@ -947,6 +982,7 @@ impl Seat {
             format!("XDG_CURRENT_DESKTOP={names}"),
             format!("LUMA_DESK={name}"),
             format!("LUMA_SWAP_LIB={LIB}"),
+            format!("LUMA_COMPOSITOR={}", plain(conf.get("compositor").map(|s| s.as_str()).unwrap_or(""))),
             "DISPLAY=:0".into(),
         ] {
             c.args(["-E", &e]);
@@ -1014,7 +1050,7 @@ impl Seat {
     }
     fn ready(&mut self, d: &mut Desk) -> bool {
         if d.public.is_none() {
-            d.public = self.adopt(d.conf.get("compositor").map(|s| s.as_str()).unwrap_or(""), &d.sock);
+            d.public = self.adopt(&plain(d.conf.get("compositor").map(|s| s.as_str()).unwrap_or("")), &d.sock);
             if d.public.is_none() {
                 return false;
             }
@@ -1586,7 +1622,7 @@ impl Seat {
             _ => None,
         };
         let uid = self.uid;
-        let agreed = move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n")).unwrap_or(true);
+        let agreed = move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
         // Hyprland and COSMIC run no script of ours: they are asked like a taskbar asks, when they have not done it by themselves
         let ask = used.filter(|_| !d.conf.contains_key("helper")).map(|(a, t)| (self.who.clone(), d.sock.clone(), a, t));
         if let Some(mut k) = keys {
@@ -2566,7 +2602,7 @@ fn main() {
                             },
                         )
                     }
-                    // the desktop in use, and those that are known here (Mods says which of them are installed)
+                    // the desktop in use, then those that are known here (Mods says which of them are installed)
                     ("now", Some(n)) if uid == n.uid || uid == 0 => {
                         let mut l: Vec<String> = fs::read_dir(desktops())
                             .into_iter()
@@ -2575,7 +2611,8 @@ fn main() {
                             .filter_map(|e| e.file_name().into_string().ok())
                             .filter(|d| conf(d).is_ok())
                             .collect();
-                        l.sort();
+                        // the one before this one first: most likely to be next
+                        l.sort_by_key(|d| (*d != n.last, d.clone()));
                         say(&mut s, &format!("now {} {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or("none"), l.join(" ")))
                     }
                     ("leave", Some(n)) if uid == n.uid || uid == 0 => {

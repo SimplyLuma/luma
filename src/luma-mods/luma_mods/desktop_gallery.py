@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
+import time
 from typing import Callable
 
 import gi
@@ -20,6 +21,7 @@ gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 READY, MISSING, BROKEN = "ready", "missing", "broken"
+AGAIN = 45.0  # seconds: what got ready is put away after a minute without a choice
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,10 @@ class DesktopGallery(Gtk.Widget):
         self.once = self.prepared = False
         self.progress: float | None = None
         self.trouble = ""
+        self.unsaved: list[str] = []  # apps with work that would be gone, where the next one signs out
         self._looking: str | None = None
+        self._looked = 0.0
+        self.likely: int | None = None  # what gets ready as soon as the gallery is open, before anything is pointed at
         self._ticking = 0
         self._drag = 0.0
         self.cards = [CardButton(item) for item in items]
@@ -197,6 +202,10 @@ class DesktopGallery(Gtk.Widget):
         for i, item in enumerate(items):
             pill = Gtk.Button(label=item.title, css_classes=["lg-pill"])
             pill.connect("clicked", lambda _b, i=i: self.choose(i))
+            hover = Gtk.EventControllerMotion()
+            hover.connect("enter", lambda _c, _x, _y, i=i: self.look_at(i))
+            hover.connect("leave", lambda _c, i=i: self.look_at(None))
+            pill.add_controller(hover)
             self.pills.append(pill)
         for child in (self.words, self.pills):
             child.set_parent(self)
@@ -241,11 +250,14 @@ class DesktopGallery(Gtk.Widget):
             return
         if index is None and self.front != self.here:
             index = self.front
-        name = self.items[index].name if index not in (None, self.here) and self.items[index].state == READY and self._keeps(index) else None
         for i, card in enumerate(self.cards):
             card.ring_goal = float(i == index and i != self.front)
-        if name != self._looking:
-            self._looking = name
+        if index in (None, self.here) or self.items[index].state != READY or not self._keeps(index):
+            index = self.likely
+        name = self.items[index].name if index is not None else None
+        now = time.monotonic()
+        if name != self._looking or name and now - self._looked > AGAIN:
+            self._looking, self._looked = name, now
             if self.live:
                 self._look(name)
         self._run()
@@ -288,6 +300,14 @@ class DesktopGallery(Gtk.Widget):
             self._keep()
         else:
             self.browse(self.here)
+
+    def not_saved(self, names: list[str]) -> None:
+        self.unsaved = names
+        self._say()
+
+    def _named(self) -> str:
+        names = self.unsaved if len(self.unsaved) < 4 else [*self.unsaved[:2], f"{len(self.unsaved) - 2} more"]
+        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
     def was_prepared(self, error: str = "") -> None:
         """From the next sign-in on the apps stay open; `error` where that can't be."""
@@ -427,6 +447,9 @@ class DesktopGallery(Gtk.Widget):
                 if self.once and not item.signs_out:
                     line = "From your next sign-in on, your apps stay open. To switch now they close: save your work first." \
                         if self.prepared else "Now, your apps close: save your work first. From your next sign-in on, they stay open."
+                if self.unsaved:
+                    line = f"Not saved yet: {self._named()}. Switching now closes your apps." \
+                        + (" From your next sign-in on, they stay open." if self.once and not item.signs_out else "")
         elif not self.live and len(self.items) > 1:
             line = f"{here.line} You’re using it now."
         self.title.set_label(title)
