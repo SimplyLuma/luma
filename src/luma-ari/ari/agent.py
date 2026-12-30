@@ -7,7 +7,8 @@ The contracts that make Ari the same on every model live here, in code:
 - tool results are wrapped as untrusted data, and text that tries to instruct
   Ari is reported to the person, never followed;
 - every tool call passes the policy engine and lands in the activity log;
-- reasoning traces never reach the person.
+- reasoning traces never reach the answer, the history or the activity log. While
+  a model thinks, one short line of it stands where "is thinking" does.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from typing import Callable
 
 from . import audit, intents, router
 from .mcp import Client, Tool, ToolError
-from .persona import PROFILES, Profile, system_prompt
+from .persona import PROFILES, RULES, Profile, system_prompt
 from .policy import ANSWER, PERSONAL_SETTINGS, READ_PERSONAL, CHANGE_FILES, OPEN_APPS, Policy, action_permission, ACTION_PERMISSIONS
 from .store import Store
 
@@ -495,6 +496,7 @@ class Agent:
             text_parts: list[str] = []
             calls: list[dict] = []
             streamer = _ThinkFilter(lambda piece: turn.emit({"type": "text", "text": piece}))
+            thought = _Thought(lambda line: turn.emit({"type": "working", "label": f"Thinking: {line}"}))
             for event in provider.chat(messages, schemas, max_tokens=profile.max_tokens, stop=turn.stop):
                 kind = event["type"]
                 if kind == "text":
@@ -506,11 +508,8 @@ class Agent:
                 elif kind == "working":
                     turn.emit(event)
                 elif kind == "reasoning":
-                    # OpenAI-compatible servers commonly call this
-                    # reasoning_content, reasoning, or thinking.  It is
-                    # already model-provided text, so expose it as a separate
-                    # stream from the user-facing answer.
-                    turn.emit({"type": "reasoning", "text": event.get("text", "")})
+                    if not text_parts:
+                        thought.feed(event["text"])
                 elif kind == "final_text":
                     text_parts = [event["text"]]
                 elif kind == "untrusted":
@@ -583,6 +582,28 @@ class _ThinkFilter:
                     self.sink(self.buffer[:start])
                 self.buffer = self.buffer[start + 7:]
                 self.inside = True
+
+
+class _Thought:
+    """The last whole sentence of what a model is thinking, at most one a second. Not Ari's instructions: they stay private."""
+
+    def __init__(self, sink: Callable[[str], None]) -> None:
+        self.sink = sink
+        self.buffer = ""
+        self.next = 0.0
+
+    def feed(self, piece: str) -> None:
+        *whole, self.buffer = re.split(r"(?<=[.!?])\s+|\n+", (self.buffer + piece)[-2000:])
+        now = time.monotonic()
+        if not whole or now < self.next:
+            return
+        for sentence in reversed(whole):
+            line = "".join(letter if letter.isprintable() else " " for letter in sentence)
+            line = " ".join(re.sub(r"[*_`#]+", "", line).split())[:160]
+            if line and not any(line in rule or rule[:40] in line for rule in RULES):
+                self.next = now + 1
+                self.sink(line)
+                return
 
 
 _OFFICE = re.compile(r"\b(president|prime minister|premier|chancellor|king|queen|governor|speaker)\b(?!\s+of\b)", re.I)
@@ -734,7 +755,6 @@ _PREAMBLE = re.compile(r"^(?:(?:sure|certainly|of course|okay|ok)[,.!]\s*)?(?:(?
 def _normalise(text: str, turn: Turn) -> str:
     text = _THINK.sub("", text).strip()
     # A small model asked "which model are you" may recite its instructions. They stay private.
-    from .persona import RULES
     if sum(1 for rule in RULES if rule[:40].lower() in text.lower()) >= 2:
         text = "I'm Ari, Luma's assistant. Ask me which model I'm running on and I'll tell you."
     text = _PREAMBLE.sub("", text, count=1) if _PREAMBLE.sub("", text, count=1).strip() else text

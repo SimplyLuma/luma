@@ -45,8 +45,10 @@ invents reasoning levels. Local models explicitly marked as supporting thinking
 have a separate on/off choice. Replies record the selected setting.
 
 When the ChatGPT connection supplies a public reasoning summary, its short
-heading appears as transient progress. Raw reasoning text and encrypted
-reasoning are never displayed or stored in the activity log. Ari requests
+heading appears as transient progress. ChatGPT's raw reasoning text and encrypted
+reasoning are never displayed. A model on another server or this computer that
+streams its reasoning (`reasoning_content`, `reasoning`) shows one short line of
+it while it thinks. No reasoning is kept in the answer, history or activity log. Ari requests
 `reasoning.summary=auto` with a supported effort setting; an explicit rejection
 of that optional field continues without summaries, preserving model, effort
 and tools. Support on a particular account/model remains provider-dependent.
