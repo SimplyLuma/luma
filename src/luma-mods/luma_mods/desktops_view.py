@@ -38,6 +38,11 @@ def _text(value: str, role: str, *, muted: bool = False) -> Gtk.Label:
     return apply_type(label, role, muted=muted)
 
 
+def has_gallery(shells: bool, held: str, desktops) -> bool:
+    """The gallery is for a system that can keep apps open while the desktop changes; an older one keeps its list."""
+    return not shells and (bool(held) or any(desktop.keeps_apps for desktop in desktops))
+
+
 class DesktopsSection:
     """Reads the desktops, switches one, follows the change. `changed()` asks the window to redraw the
     sections (build() again); `toast(text)` says how a change ended."""
@@ -233,7 +238,7 @@ class DesktopsSection:
                                   "Turn one on, then pick it when you sign in.") + " Prairie is always there.",
                                  "body", muted=True))
         if not only_on:
-            if not self.shells:
+            if has_gallery(self.shells, self.held, self.desktops):
                 section.append(self._gallery_button())
             section.append(self._prairie())
         for desktop in desktops:
