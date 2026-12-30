@@ -37,7 +37,8 @@ install -m 0644 %{SOURCE2} LICENSE.md
 sh pkg/install-files %{buildroot} target/rpm
 
 %check
-# many of these tests have clocks in them: a busy build machine gets a second try
+# many of these tests have clocks in them: few at a time, and a busy build machine gets a second try
+export RUST_TEST_THREADS=4
 suite() {
 %cargo_test
 }
