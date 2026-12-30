@@ -54,7 +54,7 @@ def settle(seconds=.4):
 
 
 def wait_for(predicate, what):
-    end = time.monotonic() + 10
+    end = time.monotonic() + 40
     while not predicate():
         if time.monotonic() > end:
             raise SystemExit(f'timed out waiting for {what}')

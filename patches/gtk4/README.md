@@ -91,4 +91,4 @@ own distro-wide window material at its canonical toolkit source.
 - `0020-dragsource-remove-the-older-timer-at-the-next-press.patch` removes the
   100 ms timer of the press before; it could write into a drag source already
   freed after a quick double click. Fixed on GTK's main branch, dropped with
-  the next rebase.
+  the next rebase. `tests/toolkit-native/drag-source-timer.py` runs in %check.

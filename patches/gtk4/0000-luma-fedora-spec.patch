@@ -15,7 +15,7 @@
  Summary:        GTK graphical user interface library
  
  # Most files are either LGPL-2.0-or-later or LGPL-2.1-or-later.
-@@ -85,6 +87,30 @@
+@@ -85,6 +87,31 @@
  
  # https://bugzilla.redhat.com/show_bug.cgi?id=2450986
  Patch:          0001-gtkapplication-wayland-null-check.patch
@@ -42,11 +42,12 @@
 +Source9000:     generic-client.py
 +Source9001:     maximized-shadow.py
 +Source9002:     edge-window-states.py
++Source9003:     drag-source-timer.py
 +BuildRequires:  python3-gobject xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon libXtst weston
  
  BuildRequires:  cups-devel
  BuildRequires:  desktop-file-utils
-@@ -171,6 +194,7 @@
+@@ -171,6 +195,7 @@
  This package contains the libraries and header files that are needed
  for writing applications with version 4 of the GTK widget toolkit.
  
@@ -54,7 +55,7 @@
  %package devel-docs
  Summary: Developer documentation for GTK
  BuildArch: noarch
-@@ -183,6 +207,8 @@
+@@ -183,6 +208,8 @@
  %description devel-docs
  This package contains developer documentation for version 4 of the GTK
  widget toolkit.
@@ -63,7 +64,7 @@
  
  %package devel-tools
  Summary: Developer tools for GTK
-@@ -203,7 +229,12 @@
+@@ -203,7 +230,12 @@
          -Dsysprof=enabled \
          -Dtracker=enabled \
          -Dcolord=enabled \
@@ -76,7 +77,7 @@
          -Dman-pages=true \
          -Dbuild-testsuite=false \
          -Dbuild-tests=false \
-@@ -226,6 +257,18 @@
+@@ -226,6 +258,21 @@
  %check
  appstream-util validate-relax --nonet $RPM_BUILD_ROOT%{_metainfodir}/*.xml
  desktop-file-validate $RPM_BUILD_ROOT%{_datadir}/applications/*.desktop
@@ -92,10 +93,13 @@
 +LD_LIBRARY_PATH=%{buildroot}%{_libdir} GI_TYPELIB_PATH=%{buildroot}%{_libdir}/girepository-1.0 \
 +  dbus-run-session -- \
 +  python3 %{SOURCE9002}
++GDK_BACKEND=x11 GSK_RENDERER=cairo LD_LIBRARY_PATH=%{buildroot}%{_libdir} GI_TYPELIB_PATH=%{buildroot}%{_libdir}/girepository-1.0 \
++  xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- \
++  python3 %{SOURCE9003}
  
  %files -f gtk40.lang
  %license COPYING
-@@ -269,12 +306,15 @@
+@@ -269,12 +310,15 @@
  %{_mandir}/man1/gtk4-path-tool.1*
  %{_mandir}/man1/gtk4-query-settings.1*
  
