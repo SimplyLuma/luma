@@ -151,3 +151,7 @@ button.viola-signin-action:hover { filter: brightness(1.08); }
 
 /* What a window or a page is waiting for (native_start.py). */
 .viola-wait { background: @luma_island; }
+
+/* A page's link to an app (native_link.py): the app's icon, then the question. */
+.viola-link-glyph { color: @luma_muted; background: @luma_fill; border-radius: 10px; }
+.viola-link-always { padding: 4px 0 2px 0; }

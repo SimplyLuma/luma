@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Signed Viola UI's fixed private-compositor owner; no host commands or paths."""
+"""Signed Viola UI's fixed private-compositor owner; no host commands or paths.
+
+It also names the app that opens a link type, which the sandbox cannot see.
+"""
 import json
 import os
 from pathlib import Path
@@ -8,6 +11,7 @@ import stat
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from gi.repository import Gio, GLib
+import link_handler
 from display_leases import DisplayLeases
 from engine_display import EngineDisplay
 from luma_installer.app_data_broker import authenticate
@@ -18,6 +22,9 @@ APP = 'com.rhyme.viola'
 XML = '''<node><interface name="org.projectluma.ViolaHost1">
 <method name="Acquire"><arg name="display" type="s" direction="out"/></method>
 <method name="Release"><arg name="handle" type="s" direction="in"/></method>
+<method name="LinkHandler"><arg name="scheme" type="s" direction="in"/>
+<arg name="found" type="b" direction="out"/><arg name="name" type="s" direction="out"/>
+<arg name="icon" type="ay" direction="out"/></method>
 </interface></node>'''
 
 
@@ -84,6 +91,11 @@ class Service:
                 if not re.fullmatch('[0-9a-f]{32}', handle):
                     raise ValueError('The display handle is invalid.')
                 task = lambda: self.leases.release(sender, handle)
+            elif method == 'LinkHandler':
+                scheme, = parameters.unpack()
+                if not link_handler.valid_scheme(scheme):
+                    raise ValueError('The link type is invalid.')
+                task = lambda: link_handler.find(scheme)
             else:
                 raise ValueError('The browser display operation is unavailable.')
             self.pending += 1
@@ -104,7 +116,8 @@ class Service:
         try:
             value = future.result()
             if invocation is not None:
-                invocation.return_value(GLib.Variant('(s)', (value,)) if method == 'Acquire' else None)
+                invocation.return_value(GLib.Variant('(s)', (value,)) if method == 'Acquire' else
+                                        GLib.Variant('(bsay)', value) if method == 'LinkHandler' else None)
         except Exception as error:
             if invocation is not None:
                 invocation.return_dbus_error(BUS + '.Refused', str(error)[:512])
