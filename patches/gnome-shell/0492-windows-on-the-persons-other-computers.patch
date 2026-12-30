@@ -33,7 +33,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/components/keyring.js          |   5 +-
  js/ui/components/polkitAgent.js      |   1 +
  js/ui/dash.js                        |   4 +-
- js/ui/lumaBorrow.js                  | 941 +++++++++++++++++++++++++++++++++
+ js/ui/lumaBorrow.js                  | 950 +++++++++++++++++++++++++++++++++
  js/ui/lumaBorrowDoor.js              |  99 ++++
  js/ui/lumaBorrowEdge.js              | 743 ++++++++++++++++++++++++++
  js/ui/lumaBorrowStrings.js           |  68 +++
@@ -44,7 +44,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/main.js                        |  12 +
  js/ui/status/location.js             |   1 +
  js/ui/windowMenu.js                  |   2 +
- 19 files changed, 2156 insertions(+), 5 deletions(-)
+ 19 files changed, 2165 insertions(+), 5 deletions(-)
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
 index be3a069a61..248e152cd5 100644
@@ -264,10 +264,10 @@ index 355502de1d..f4f5b3f39a 100644
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000000..9e322a7335
+index 0000000000..efaa686cd7
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,941 @@
+@@ -0,0 +1,950 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -983,6 +983,11 @@ index 0000000000..9e322a7335
 +            this._list.addMenuItem(item);
 +        }
 +        this.connect('notify::active', () => this._syncHover());
++        // What it is told of: another item of the first menu, or null.
++        menu.connectObject('active-changed', (_m, item) => {
++            this._other = item && item !== this ? item : null;
++            this._syncHover();
++        }, this);
 +        this.connect('notify::allocation', () => this.active && this._open());
 +        this._panel.connect('notify::hover', () => this._syncHover());
 +        this._panel.connect('key-press-event', (_a, event) => {
@@ -1009,7 +1014,9 @@ index 0000000000..9e322a7335
 +        return this._panel.hover || this._list._getMenuItems().some(i => i.active);
 +    }
 +
-+    // Moving across the gap, or along a corner, does not lose it.
++    // Moving across the gap, or along a corner, does not lose it. Nor does a
++    // pointer that has left both menus: only another item takes its place.
++    // While somebody views this screen in Hop, theirs moves it as well.
 +    _syncHover() {
 +        if (this.active || this._inside) {
 +            if (this._closeId)
@@ -1020,9 +1027,11 @@ index 0000000000..9e322a7335
 +            this.checked = true;
 +            return;
 +        }
++        if (!this._panel.visible)
++            return;
 +        this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
 +            this._closeId = 0;
-+            if (!this.active && !this._inside)
++            if (this._other && !this.active && !this._inside)
 +                this._shut();
 +            return GLib.SOURCE_REMOVE;
 +        });
