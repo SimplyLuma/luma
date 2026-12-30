@@ -1,0 +1,12 @@
+[Unit]
+Description=A Windows program in Downloads or Applications
+ConditionUser=!root
+ConditionPathExists=/usr/bin/wine
+
+[Path]
+# luma-windows-ready-downloads adds the folder's name in the account's language.
+PathExistsGlob=%h/Downloads/*.[eE][xX][eE]
+PathExistsGlob=%h/Downloads/*.[mM][sS][iI]
+# Programs that are there already follow an update of Wine before they are opened.
+PathExistsGlob=%h/.local/share/luma-relay/windows/apps/*/manifest.json
+PathExistsGlob=%h/.local/share/luma-relay/windows/state/*/manifest.json

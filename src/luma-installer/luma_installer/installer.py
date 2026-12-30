@@ -40,6 +40,13 @@ def human_size(size):
         value /= 1024
 
 
+#: The light behind a file that can't run here: the blue of its own tile, never a warning's red.
+REFUSAL_HUE = 230
+
+
+CHOOSE = 'valet:choose-options'
+
+
 def valet_menu(window, extra=()):
     """The ticket's application menu, using installed owner records."""
     records = [r for r in iter_records() if r.get('application_id')]
@@ -115,6 +122,7 @@ class InstallerWindow(AppWindow):
         # Keep the named actions for shortcuts and automation, while routing a
         # pointer click explicitly through the same action on this overlay.
         self.card.primary.connect('clicked', lambda *_: self.activate_action('win.transaction-confirm', None))
+        self.card.phase_label.connect('activate-link', self.link_opened)
         self.card.secondary.connect('clicked', lambda *_: self.activate_action('win.transaction-secondary', None))
         self.set_default_widget(self.card.primary)
         self.card.advanced.connect('toggled', self.advanced_changed)
@@ -207,7 +215,7 @@ class InstallerWindow(AppWindow):
         self.appeared = time.monotonic()
         self.path = self.install[self.install_at]
         self.report = self.record = None
-        self.eligible = self.done = False
+        self.eligible = self.done = self.closes_only = False
         self.inspecting = True
         self.card.advanced.set_active(False)
         self.card.phase_label.remove_css_class('error')
@@ -227,6 +235,7 @@ class InstallerWindow(AppWindow):
         self.card.set_phase('ready', 'Uninstall' if self.removing else 'Done' if self.review_key else 'Install',
                             'Reading application…')
         self.card.primary.set_sensitive(False)
+        self.card.advanced.set_visible(True)
         self.card.advanced.set_sensitive(False)
         self.offer_next()
 
@@ -397,11 +406,28 @@ class InstallerWindow(AppWindow):
             verb = self.install_verb() if self.report else 'Install'
             if advice:
                 self.card.set_phase('ready', verb, message or advice, warning=True)
+            elif self.report and self.report.terms and not message:
+                # Installed without its own questions: say what the person agrees to, and leave them the questions.
+                escape, maker = GLib.markup_escape_text, self.report.publisher or 'its maker'
+                before = 'By installing you accept the '
+                if self.report.terms_claimed and self.report.publisher:
+                    before = f'This file says it is from {maker}. {before}'
+                self.card.set_phase('ready', verb, f'{escape(before)}<a href="{escape(self.report.terms)}">terms of {escape(maker)}'
+                                    f'</a>.\n<a href="{CHOOSE}">Choose options</a>', links=True,
+                                    phone_text=f'{before}terms of {maker}.')
             else:
                 self.card.set_phase('ready', verb, message)
             self.card.primary.set_sensitive(self.report is not None and self.eligible)
         self.offer_next()
         self.update_foot()
+
+    def link_opened(self, _label, address):
+        if address != CHOOSE:
+            return False
+        if self.report is not None and not self.busy:
+            self.report = replace(self.report, choose=True)
+            self.primary_clicked()
+        return True
 
     def update_foot(self):
         if self.report is None or self.review_key: return
@@ -539,7 +565,7 @@ class InstallerWindow(AppWindow):
         if self.review_key:
             self.finish_review(); return
         if self.closes_only:
-            self.close(); return
+            self.next_install(); return
         if self.done:
             if self.more_to_install: self.next_install()
             elif (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
@@ -793,11 +819,33 @@ class InstallerWindow(AppWindow):
     def failed(self, message):
         self.inspecting = False
         if self.report is None:
+            from .model import kind_for_path
+            if self.path is not None and not self.removing and kind_for_path(self.path) == 'windows':
+                return self.cannot_open(message)
             self.card.name.set_label('Cannot read application')
             self.card.set_subtitle(self.place_in_line('Choose a valid application package'))
             self.card.set_permissions([])
         self.ready(message)
         self.card.phase_label.add_css_class('error')
+        return False
+
+    def cannot_open(self, message):
+        """A Windows file that can't run here: its first sentence is the heading, and there is only Close."""
+        heading, _dot, rest = message.partition('. ')
+        self.busy = self.done = self.eligible = False
+        self.card.name.set_label(heading.rstrip('.'))
+        self.card.name.set_tooltip_text(None)
+        self.card.set_subtitle(self.place_in_line(self.path.name))
+        self.card.lit.set_source(name='', hue=REFUSAL_HUE)
+        self.card.set_permissions([])
+        apply_view(self.card, unavailable_view(rest))
+        self.card.secondary.set_visible(False)
+        self.card.advanced.set_visible(False)
+        self.closes_only = True
+        self.card.primary.set_sensitive(True)
+        if self.more_to_install:
+            self.card.set_primary('Next')
+        self.set_title(self.place_in_line(self.path.name))
         return False
 
     def reveal(self):

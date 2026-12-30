@@ -15,7 +15,6 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::task::{ready, Context, Poll};
-use tokio::io::ReadBuf;
 use tokio::sync::mpsc;
 
 pub type Control = (SocketAddr, Vec<u8>);
@@ -70,6 +69,8 @@ pub fn normalize(a: SocketAddr) -> SocketAddr {
 
 pub struct Shared {
     pub io: tokio::net::UdpSocket,
+    /// Many packets per system call (GSO, GRO, ECN) where the kernel has them.
+    udp: quinn::udp::UdpSocketState,
     dual: bool,
     pub map: RwLock<PathMap>,
     ctl: mpsc::UnboundedSender<Control>,
@@ -91,8 +92,9 @@ impl Shared {
         let _ = sock.set_recv_buffer_size(4 << 20);
         let _ = sock.set_send_buffer_size(4 << 20);
         let io = tokio::net::UdpSocket::from_std(sock.into())?;
+        let udp = quinn::udp::UdpSocketState::new((&io).into())?;
         let (tx, rx) = mpsc::unbounded_channel();
-        Ok((Arc::new(Shared { io, dual, map: RwLock::new(PathMap::default()), ctl: tx }), rx))
+        Ok((Arc::new(Shared { io, udp, dual, map: RwLock::new(PathMap::default()), ctl: tx }), rx))
     }
 
     fn wire(&self, a: SocketAddr) -> Option<SocketAddr> {
@@ -166,37 +168,42 @@ impl quinn::AsyncUdpSocket for HopSocket {
             normalize(t.destination)
         };
         let Some(w) = self.0.wire(dest) else { return Ok(()) };
-        match self.0.io.try_send_to(t.contents, w) {
-            Ok(_) => Ok(()),
+        let t = quinn::udp::Transmit { destination: w, ecn: t.ecn, contents: t.contents, segment_size: t.segment_size, src_ip: None };
+        match self.0.io.try_io(tokio::io::Interest::WRITABLE, || self.0.udp.try_send((&self.0.io).into(), &t)) {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(e),
             // Unreachable networks during a switch are loss, not a fatal endpoint error.
-            Err(_) => Ok(()),
+            _ => Ok(()),
         }
     }
 
     fn poll_recv(&self, cx: &mut Context, bufs: &mut [io::IoSliceMut<'_>], meta: &mut [quinn::udp::RecvMeta]) -> Poll<io::Result<usize>> {
         loop {
-            let mut rb = ReadBuf::new(&mut bufs[0]);
-            let (raw, from) = match ready!(self.0.io.poll_recv_from(cx, &mut rb)) {
-                Ok(a) => (a, normalize(a)),
-                // ICMP errors surface as recv errors on Linux; they are not fatal to the endpoint.
-                Err(e) if e.kind() != io::ErrorKind::WouldBlock => continue,
-                Err(e) => return Poll::Ready(Err(e)),
+            ready!(self.0.io.poll_recv_ready(cx))?;
+            let n = match self.0.io.try_io(tokio::io::Interest::READABLE, || self.0.udp.recv((&self.0.io).into(), bufs, meta)) {
+                Ok(n) => n,
+                // Not ready after all, or an ICMP error, which is not fatal to the endpoint.
+                Err(_) => continue,
             };
-            let n = rb.filled().len();
-            if stun::is_stun(&bufs[0][..n]) {
-                let _ = self.0.ctl.send((from, bufs[0][..n].to_vec()));
-                continue;
+            let mut left = 0;
+            for (m, b) in meta[..n].iter_mut().zip(bufs.iter_mut()) {
+                let from = normalize(m.addr);
+                m.len = take_control(b, m.len, m.stride, |c| { let _ = self.0.ctl.send((from, c.to_vec())); });
+                left += m.len;
+                // quinn on a dual-stack socket keeps IPv4 peers as v4-mapped IPv6, so unmapped sources go up as received.
+                if let Some(v) = self.0.map.read().unwrap().real_to_virt.get(&from) { m.addr = *v; }
             }
-            // quinn on a dual-stack socket keeps IPv4 peers as v4-mapped IPv6, so unmapped sources go up as received.
-            let src = self.0.map.read().unwrap().real_to_virt.get(&from).copied().unwrap_or(raw);
-            let mut m = quinn::udp::RecvMeta::default();
-            m.addr = src;
-            m.len = n;
-            m.stride = n;
-            meta[0] = m;
-            return Poll::Ready(Ok(1));
+            if left > 0 { return Poll::Ready(Ok(n)); }
         }
+    }
+
+    fn max_transmit_segments(&self) -> usize {
+        self.0.udp.max_gso_segments()
+    }
+    fn max_receive_segments(&self) -> usize {
+        self.0.udp.gro_segments()
+    }
+    fn may_fragment(&self) -> bool {
+        self.0.udp.may_fragment()
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -204,9 +211,36 @@ impl quinn::AsyncUdpSocket for HopSocket {
     }
 }
 
+/// Hands the control packets among `len` bytes of `stride`-long packets to `f` and closes the gaps; what is left. The
+/// kernel may join a check to the QUIC packets before it, so each packet is looked at.
+fn take_control(buf: &mut [u8], len: usize, stride: usize, mut f: impl FnMut(&[u8])) -> usize {
+    let (mut at, mut out) = (0, 0);
+    while at < len {
+        let end = (at + stride.max(1)).min(len);
+        if stun::is_stun(&buf[at..end]) {
+            f(&buf[at..end]);
+        } else {
+            if out != at { buf.copy_within(at..end, out); }
+            out += end - at;
+        }
+        at = end;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn control_packets_leave_a_joined_read() {
+        let check = stun::binding_request([7; 12]);
+        let quic = vec![0x41u8; check.len()];
+        let mut buf = [&quic[..], &check, &quic, &check[..]].concat();
+        let (n, stride, mut seen) = (buf.len(), check.len(), 0);
+        assert_eq!(take_control(&mut buf, n, stride, |c| { assert_eq!(c, &check[..]); seen += 1; }), 2 * stride);
+        assert_eq!(seen, 2);
+        assert!(buf[..2 * stride].iter().all(|b| *b == 0x41));
+    }
     #[test]
     fn virtual_addresses() {
         let v = virtual_addr(7);

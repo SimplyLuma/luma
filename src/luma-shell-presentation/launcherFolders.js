@@ -17,9 +17,11 @@ import {folderWindow} from './launcherModel.js';
 
 const APPS = 'applications:///';
 // A folder and the launcher are dock tiles, the size every app tile is. The
-// stack is drawn on a 45 px grid; art() puts its parts on the tile.
+// stack is drawn on a 45 px grid; art() puts its parts on the tile. On a small
+// screen the dock's tiles are smaller (DockFolders.setTile), and the parts with
+// them.
 const TILE = DASH_TILE_SIZE;
-const art = n => Math.round(n * TILE / 45);
+const art = (n, tile = TILE) => Math.round(n * tile / 45);
 const PALETTES = {
     downloads: ['#294a77', '#233553', '#6aa5e9', '#3d78b4', 'lumaui-download-symbolic'],
     documents: ['#785234', '#573a29', '#e7ae77', '#b87843', 'lumaui-file-text-symbolic'],
@@ -49,13 +51,37 @@ class StackMark extends St.Widget {
         this._pocket.add_child(this._symbol);
         this.add_child(this._pocket);
         tile.connectObject('notify::hover', () => this._animate(), 'notify::pseudo-class', () => this._animate(), this);
-        this.setFolder(tile.model);
+        this.model = tile.model;
+        this.setSize(controller.tile);
+    }
+    setSize(size) {
+        if (size === this._size) return;
+        this._size = size;
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        this.set_size(size * scale, size * scale);
+        this._back.set_size(size * scale, size * scale);
+        this._pocket.set_size(size * scale, art(27, size) * scale);
+        this._pocket.set_position(0, art(18, size) * scale);
+        this._symbol.icon_size = Math.round(14 * size / TILE);
+        this.setFolder(this.model);
+        this._placeFiles();
+    }
+    _placeFiles() {
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const ratio = (this._size ?? TILE) / TILE, count = this._files.length;
+        this._files.forEach((face, i) => {
+            // It turns and gets smaller about the middle of its foot.
+            const x = (art(14) + (i - (count - 1) / 2) * art(8)) * scale, y = art(6) * scale;
+            face.set_position(ratio * x - (1 - ratio) * face.width / 2, ratio * y - (1 - ratio) * face.height);
+            face.set_scale(ratio, ratio);
+        });
     }
     setFolder(model) {
         this.model = model;
         const [back1, back2, front1, front2, icon] = folderPalette(model);
-        this._back.set_style(`background-gradient-direction: vertical; background-gradient-start: ${back1}; background-gradient-end: ${back2};`);
-        this._pocket.set_style(`background-gradient-direction: vertical; background-gradient-start: ${front1}; background-gradient-end: ${front2};`);
+        const round = (this._size ?? TILE) / 4;
+        this._back.set_style(`background-gradient-direction: vertical; background-gradient-start: ${back1}; background-gradient-end: ${back2}; border-radius: ${round}px;`);
+        this._pocket.set_style(`background-gradient-direction: vertical; background-gradient-start: ${front1}; background-gradient-end: ${front2}; border-radius: ${round / 2}px ${round / 2}px ${round}px ${round}px;`);
         this._symbol.icon_name = icon;
         const files = model.items.filter(item => !item.isDirectory).slice(0, 3);
         const signature = files.map(item => `${item.uri}:${item.modifiedUnix}`).join('|');
@@ -64,13 +90,12 @@ class StackMark extends St.Widget {
             this._files.forEach(file => file.destroy());
             this._files = files.map((item, i) => {
                 const face = new FileFace(item, {miniature: true});
-                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-                face.set_position((art(14) + (i - (files.length - 1) / 2) * art(8)) * scale, art(6) * scale);
                 face.set_pivot_point(.5, 1);
                 face.rotation_angle_z = (i - (files.length - 1) / 2) * 9;
                 this.insert_child_below(face, this._pocket);
                 return face;
             });
+            this._placeFiles();
         }
         for (const face of this._files) {
             const path = this._controller.previewFor?.(face._item, 32) ?? this._controller._thumbs.get(face._item.uri);
@@ -93,18 +118,23 @@ class StackMark extends St.Widget {
 });
 const StackTileLayout = GObject.registerClass({GTypeName: 'LumaUIFolderStackTileLayout'},
 class StackTileLayout extends Clutter.LayoutManager {
-    vfunc_get_preferred_width() { const n = TILE * St.ThemeContext.get_for_stage(global.stage).scale_factor; return [n, n]; }
+    vfunc_get_preferred_width() {
+        const n = this.tile._controller.tile * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        return [n, n];
+    }
     vfunc_get_preferred_height() { return this.vfunc_get_preferred_width(); }
     vfunc_allocate(_container, box) {
         const tile = this.tile;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        tile._mark.allocate(new Clutter.ActorBox({x1: 0, y1: 0, x2: box.get_width(), y2: box.get_height()}));
+        const size = tile._controller.tile * scale, ratio = tile._controller.tile / TILE;
+        const x = (box.get_width() - size) / 2, y = Math.round((box.get_height() - size) / 2);
+        tile._mark.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + size, y2: y + size}));
         // The dock's badge geometry: a single digit is a circle, longer counts a pill.
         const [, textWidth] = tile._badge.child.clutter_text.get_preferred_width(-1);
         const {width: bw, height: bh} = BadgeModel.badgeBox({kind: 'pill'},
-            {x: 0, y: 0, width: 0, height: 0}, textWidth, scale);
-        tile._badge.allocate(new Clutter.ActorBox({x1: box.get_width() - bw + 5 * scale,
-            y1: -4 * scale, x2: box.get_width() + 5 * scale, y2: bh - 4 * scale}));
+            {x: 0, y: 0, width: 0, height: 0}, textWidth, scale * ratio);
+        const right = Math.round(x + size + 5 * scale * ratio), top = Math.round(y - 4 * scale * ratio);
+        tile._badge.allocate(new Clutter.ActorBox({x1: right - bw, y1: top, x2: right, y2: top + bh}));
         const edge = tile._controller.edge;
         const vertical = edge === 'left' || edge === 'right';
         const center = (vertical ? box.get_height() : box.get_width()) / 2;
@@ -142,8 +172,8 @@ export class LauncherFolders {
         this._button.child.add_child(new St.Widget({style_class: 'lumaui-launcher-drop', x_expand: true, y_expand: true}));
         this._separator = new St.Widget({style_class: 'lumaui-launcher-divider',
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this._shelf._dockStrip.insert_child_at_index(this._button, 0);
-        this._shelf._dockStrip.insert_child_at_index(this._separator, 1);
+        // Before the apps, not among them: they can scroll, this stays.
+        this._shelf.setDockLauncher([this._button, this._separator], () => this.syncOrientation());
         const surface = controller._surface;
         this._surface = surface;
         this._nameStyle = surface._name.style;
@@ -206,8 +236,6 @@ export class LauncherFolders {
         this._signals.push([surface, surface.connect('notify::visible', () => {
             if (!surface.visible) { this._sortMenu.close(); this._notch.hide(); this._arrows.forEach(a => a.hide()); this.willClose(); }
         })]);
-        for (const property of ['width', 'height']) this._signals.push([this._shelf._dockStrip,
-            this._shelf._dockStrip.connect(`notify::${property}`, () => this._shelf._queueDockWidth())]);
         this.sync();
         this._shelf._queueDockWidth();
     }
@@ -237,7 +265,7 @@ export class LauncherFolders {
                 this._marks.set(tile, {original, layout, mark, destroyId, width: tile.width, height: tile.height, barOpacity: tile._bar.opacity});
             }
             tile._bar.opacity = 0;
-            tile.set_size(TILE * this._scale(), TILE * this._scale());
+            tile.syncSize();
             tile._mark.setFolder(tile.model);
         }
         this.syncOrientation();
@@ -245,9 +273,13 @@ export class LauncherFolders {
     syncOrientation() {
         const edge = this._shelf.edgeOfIsland?.('dock') ?? this._shelf._edge;
         const vertical = edge === 'left' || edge === 'right';
-        this._button.set_size(TILE * this._scale(), TILE * this._scale());
+        const {shelfTile: tile, shelfGap: gap} = this._shelf._dash;
+        this._button.set_size((vertical ? TILE : tile) * this._scale(), (vertical ? tile : TILE) * this._scale());
+        this._button.child.get_first_child().icon_size = Math.round(tile);
+        this._button.get_parent().queue_relayout();
         this._separator.set_size((vertical ? 24 : 1) * this._scale(), (vertical ? 1 : 24) * this._scale());
-        this._separator.set_style(vertical ? 'margin: 9px 0;' : 'margin: 0 9px;');
+        const margin = `${Math.round(gap) + 1}px`;
+        this._separator.set_style(`margin: ${vertical ? `${margin} 0` : `0 ${margin}`};`);
     }
     setEnabled(enabled) {
         if (enabled === this.enabled) return;
@@ -444,6 +476,7 @@ export class LauncherFolders {
         this._openChild.destroy();
         this._restoreMarks();
         this._controller._tiles.get(APPS)?.show();
+        this._shelf.setDockLauncher([], null);
         this._button.destroy(); this._separator.destroy(); this._surface.remove_style_class_name('lumaui-folder-panel');
         St.ThemeContext.get_for_stage(global.stage).get_theme().unload_stylesheet(this._stylesheet);
     }

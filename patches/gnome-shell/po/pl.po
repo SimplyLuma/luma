@@ -468,6 +468,7 @@ msgstr "Wpisz ten kod na swoim urządzeniu"
 #: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
 #: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
 #: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaDeviceFiles.js:39
 #: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
 #: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
 #: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
@@ -969,6 +970,25 @@ msgstr "Kod się nie zgadza. Spróbuj ponownie."
 #: js/ui/lumaConnectSync.js:708
 msgid "Not you? Remove it from the quick panel."
 msgstr "To nie Ty? Usuń je z szybkiego panelu."
+
+#: js/ui/lumaDeviceFiles.js:31
+#, javascript-format
+msgid "%s is using files here"
+msgstr "%s używa plików tutaj"
+
+#: js/ui/lumaDeviceFiles.js:33
+#, javascript-format
+msgid "%s and %s are using files here"
+msgstr "%s i %s używają plików tutaj"
+
+#: js/ui/lumaDeviceFiles.js:34
+#, javascript-format
+msgid "%d of your devices are using files here"
+msgstr "Twoje urządzenia używające plików tutaj: %d"
+
+#: js/ui/lumaDeviceFiles.js:40
+msgid "Stop using files here"
+msgstr "Zatrzymaj używanie plików tutaj"
 
 #: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
 #: js/ui/overview.js:535 js/ui/overview.js:669
@@ -3151,3 +3171,215 @@ msgstr "Nie udało się przypiąć do Docka"
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr "Nie udało się otworzyć upuszczonych plików"
+
+#: js/ui/lumaSealCopy.js
+msgid "to show this computer’s files on your other devices"
+msgstr "pokazywać pliki tego komputera na Twoich innych urządzeniach"
+
+#: js/ui/lumaSealCopy.js
+msgid "Only devices you have in Luma Connect can open them, with this computer’s password."
+msgstr "Otworzyć je mogą tylko Twoje urządzenia w Luma Connect, hasłem tego komputera."
+
+#: js/ui/lumaSealCopy.js
+msgid "to open files on your other device"
+msgstr "otworzyć pliki na Twoim innym urządzeniu"
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr "Hasło potwierdza, że to Ty."
+#: js/ui/lumaBorrowStrings.js:10
+#, javascript-format
+msgid "From %s"
+msgstr "Z: %s"
+
+#: js/ui/lumaBorrowStrings.js:11
+#, javascript-format
+msgid "From %s · slow connection"
+msgstr "Z: %s · wolne połączenie"
+
+#: js/ui/lumaBorrowStrings.js:13
+msgid "Your PC is asking you something. Look at its screen."
+msgstr "Tamten komputer o coś pyta. Spójrz na jego ekran."
+
+#: js/ui/lumaBorrowStrings.js:14
+msgid "Give back"
+msgstr "Oddaj"
+
+#: js/ui/lumaBorrowStrings.js:15
+#, javascript-format
+msgid "Give back to %s"
+msgstr "Oddaj: %s"
+
+#: js/ui/lumaBorrowStrings.js:16
+#, javascript-format
+msgid "Let go to borrow from %s"
+msgstr "Puść, aby pożyczyć z: %s"
+
+#: js/ui/lumaBorrowStrings.js:17
+#, javascript-format
+msgid "Let go to show it on %s"
+msgstr "Puść, aby pokazać na: %s"
+
+#: js/ui/lumaBorrowStrings.js:19
+msgid "Pull down to borrow"
+msgstr "Pociągnij w dół, aby pożyczyć"
+
+#: js/ui/lumaBorrowStrings.js:20
+#, javascript-format
+msgid "Coming from %s…"
+msgstr "W drodze z: %s…"
+
+#: js/ui/lumaBorrowStrings.js:23
+#, javascript-format
+msgid "Waiting for %s"
+msgstr "Oczekiwanie na: %s"
+
+#: js/ui/lumaBorrowStrings.js:24
+#, javascript-format
+msgid "%s is asleep"
+msgstr "%s śpi"
+
+#: js/ui/lumaBorrowStrings.js:25
+#, javascript-format
+msgid "Waking %s…"
+msgstr "Budzenie: %s…"
+
+#: js/ui/lumaBorrowStrings.js:26
+msgid "The window is safe there, just as you left it."
+msgstr "Okno jest tam bezpieczne, tak jak je zostawiono."
+
+#: js/ui/lumaBorrowStrings.js:27
+msgid "Wake it up"
+msgstr "Obudź"
+
+#: js/ui/lumaBorrowStrings.js:28
+msgid "Put away"
+msgstr "Odłóż"
+
+#: js/ui/lumaBorrowStrings.js:31
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is on %s"
+msgstr "%s jest na: %s"
+
+#: js/ui/lumaBorrowStrings.js:32
+msgid "It still runs here. Your work stays on this computer."
+msgstr "Nadal działa tutaj. Praca zostaje na tym komputerze."
+
+#: js/ui/lumaBorrowStrings.js:33
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is waiting for %s"
+msgstr "%s czeka na: %s"
+
+#: js/ui/lumaBorrowStrings.js:34
+msgid "Bring back"
+msgstr "Przywróć"
+
+#: js/ui/lumaBorrowStrings.js:35
+msgid "This window"
+msgstr "To okno"
+
+#: js/ui/lumaBorrowStrings.js:38
+msgid "Show on"
+msgstr "Pokaż na"
+
+#: js/ui/lumaBorrowStrings.js:40
+msgctxt "finding out whether a device can be reached"
+msgid "Looking…"
+msgstr "Szukanie…"
+
+#: js/ui/lumaBorrowStrings.js:41
+msgctxt "a device that cannot be reached"
+msgid "Away"
+msgstr "Niedostępny"
+
+#: js/ui/lumaBorrowStrings.js:44
+#, javascript-format
+msgid "Use windows from %s?"
+msgstr "Używać okien z: %s?"
+
+#: js/ui/lumaBorrowStrings.js:45
+#, javascript-format
+msgid "Enter the password of %s. You only do this once. Sound still plays there."
+msgstr "Podaj hasło komputera %s. Tylko ten jeden raz. Dźwięk nadal gra tam."
+
+#: js/ui/lumaBorrowStrings.js:46
+#, javascript-format
+msgid "Show windows on %s?"
+msgstr "Pokazywać okna na: %s?"
+
+#: js/ui/lumaBorrowStrings.js:47
+#, javascript-format
+msgid "Enter your password once. After that, %s can show windows of this computer. Sound still plays here."
+msgstr "Podaj swoje hasło jeden raz. Potem %s może pokazywać okna tego komputera. Dźwięk nadal gra tutaj."
+
+#: js/ui/lumaBorrowStrings.js:48
+msgid "Password"
+msgstr "Hasło"
+
+#: js/ui/lumaBorrowStrings.js:49
+msgid "That didn’t work. Try again."
+msgstr "Nie udało się. Spróbuj ponownie."
+
+#: js/ui/lumaBorrowStrings.js:50
+msgid "Too many tries. Wait a moment, then try again."
+msgstr "Za dużo prób. Poczekaj chwilę i spróbuj ponownie."
+
+#: js/ui/lumaBorrowStrings.js:51
+msgid "Checking…"
+msgstr "Sprawdzanie…"
+
+#: js/ui/lumaBorrowStrings.js:52
+msgid "Allow"
+msgstr "Zezwól"
+
+#: js/ui/lumaBorrowStrings.js:53
+msgid "Cancel"
+msgstr "Anuluj"
+
+#: js/ui/lumaBorrowStrings.js:57
+#, javascript-format
+msgid "Can’t show the window from %s"
+msgstr "Nie można pokazać okna z: %s"
+
+#: js/ui/lumaBorrowStrings.js:58
+#, javascript-format
+msgid "Can’t show the window on %s"
+msgstr "Nie można pokazać okna na: %s"
+
+#: js/ui/lumaBorrowStrings.js:59
+msgid "your other device"
+msgstr "inne urządzenie"
+
+#: js/ui/lumaBorrowStrings.js:61
+msgid "Set up a screen lock on this device first."
+msgstr "Najpierw włącz blokadę ekranu na tym urządzeniu."
+
+#: js/ui/lumaBorrowStrings.js:62
+msgid "Showing windows on other devices is switched off there."
+msgstr "Pokazywanie okien na innych urządzeniach jest tam wyłączone."
+
+#: js/ui/lumaBorrowStrings.js:63
+msgid "It can’t be reached right now."
+msgstr "Nie można się teraz z nim połączyć."
+
+#: js/ui/lumaBorrowStrings.js:64
+msgid "The window is no longer open."
+msgstr "To okno jest już zamknięte."
+
+#: js/ui/lumaBorrowStrings.js:65
+msgid "This app can’t be shown on another device yet."
+msgstr "Tej aplikacji nie można jeszcze pokazać na innym urządzeniu."
+
+#: js/ui/lumaBorrowStrings.js:66
+msgid "The window is already shown on another device."
+msgstr "To okno jest już pokazane na innym urządzeniu."
+
+#: js/ui/lumaBorrowStrings.js:67
+msgid "Too many windows are shown there already."
+msgstr "Za dużo okien jest już tam pokazanych."
+
+#: js/ui/lumaBorrowStrings.js:68
+msgid "Something went wrong. Try again."
+msgstr "Coś poszło nie tak. Spróbuj ponownie."

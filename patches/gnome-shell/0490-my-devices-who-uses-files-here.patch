@@ -1,0 +1,238 @@
+My devices: who uses files here, with Stop
+
+While another device of this person reads or writes files here, the lip says so
+("Laptop is using files here"), on the lock screen too, with a Stop that ends it
+at once; that device has to give the password again. The words come from
+luma-device-files (org.projectluma.Files1); without it nothing is drawn, and it
+is never started from here.
+
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index f697a7b..43e25ad 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -131,6 +131,7 @@
+     <file>ui/lumaPopoverPlacement.js</file>
+     <file>ui/lumaGlidePointer.js</file>
+     <file>ui/lumaCalendarIcon.js</file>
++    <file>ui/lumaDeviceFiles.js</file>
+     <file>ui/lumaCapture.js</file>
+     <file>ui/lumaSealAuth.js</file>
+     <file>ui/lumaSealCopy.js</file>
+diff --git a/js/ui/lumaDeviceFiles.js b/js/ui/lumaDeviceFiles.js
+new file mode 100644
+index 0000000..988ce6d
+--- /dev/null
++++ b/js/ui/lumaDeviceFiles.js
+@@ -0,0 +1,172 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// My devices: while another device of this person uses files here, the lip
++// says so, with Stop. luma-device-files (org.projectluma.Files1) knows who:
++// Users() lists the devices that were let in, `using` says which of them read
++// or write now (it goes a minute after the last file), and Changed says that
++// something of it is different. Stop ends it at once, and that device has to
++// ask for the password again. Without the service nothing is drawn, and it is
++// never started from here.
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import Pango from 'gi://Pango';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import {posture} from './lumaHop.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
++
++const NAME = 'org.projectluma.Files1';
++const PATH = '/org/projectluma/Files1';
++const OWNER = 'device-files';
++// Under Hop's "Being viewed" (10): who sees the screen matters more.
++const PRIORITY = 5;
++const CARD_MS = 6000;
++
++export function sentence(names) {
++    if (names.length === 1)
++        return _('%s is using files here').format(names[0]);
++    if (names.length === 2)
++        return _('%s and %s are using files here').format(...names);
++    return _('%d of your devices are using files here').format(names.length);
++}
++
++function stopButton(styleClass, stop) {
++    const button = new St.Button({
++        style_class: styleClass, label: _('Stop'), can_focus: true, reactive: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Stop using files here'),
++    });
++    button.connect('clicked', stop);
++    return button;
++}
++
++function row(kind, text, stop) {
++    const box = new St.BoxLayout({
++        style_class: `luma-glide-${kind} luma-device-files`, reactive: true,
++        accessible_role: Atk.Role.STATUSBAR, accessible_name: text,
++    });
++    const glyph = new St.Icon({icon_name: 'folder-symbolic', y_align: Clutter.ActorAlign.CENTER});
++    if (kind === 'pill') {
++        glyph.style_class = 'luma-glide-pill-glyph';
++        box.add_child(glyph);
++    } else {
++        box.add_child(new St.Bin({style_class: 'luma-glide-ban-tile', y_align: Clutter.ActorAlign.CENTER, child: glyph}));
++    }
++    const label = new St.Label({
++        style_class: `luma-glide-${kind}-text`, text, x_expand: kind !== 'pill',
++        y_align: Clutter.ActorAlign.CENTER,
++    });
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++    box.add_child(label);
++    box.add_child(stopButton(`luma-glide-${kind}-stop`, stop));
++    return box;
++}
++
++function tab(text, names, open) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-tab luma-device-files'});
++    box.add_child(new St.Icon({icon_name: 'folder-symbolic'}));
++    box.add_child(new St.Label({text: names.length === 1 ? names[0] : `${names.length}`, y_align: Clutter.ActorAlign.CENTER}));
++    const button = new St.Button({child: box, reactive: true, can_focus: true, accessible_name: text});
++    button.connect('clicked', open);
++    return button;
++}
++
++export class DeviceFiles {
++    constructor() {
++        this.using = [];
++        this._bus = Gio.DBus.session;
++        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
++            () => this._refresh(), () => this._show([]));
++        this._signal = this._bus.signal_subscribe(NAME, NAME, 'Changed', PATH, null,
++            Gio.DBusSignalFlags.NONE, () => this._refresh());
++        Main.sessionMode.connectObject('updated', () => this._sync(), this);
++    }
++
++    async _call(method, params, reply) {
++        const r = await this._bus.call(NAME, PATH, NAME, method, params, reply && new GLib.VariantType(reply),
++            Gio.DBusCallFlags.NO_AUTO_START, 5000, null);
++        return r?.recursiveUnpack() ?? [];
++    }
++
++    // One question at a time, and one more when something changed meanwhile.
++    async _refresh() {
++        if (this._asking) {
++            this._again = true;
++            return;
++        }
++        this._asking = true;
++        try {
++            do {
++                this._again = false;
++                const [users] = await this._call('Users', null, '(aa{sv})');
++                if (this._bus)
++                    this._show(users.filter(u => u.using));
++            } while (this._again && this._bus);
++        } catch {
++            this._show([]);
++        } finally {
++            this._asking = false;
++        }
++    }
++
++    _show(using) {
++        this.using = using;
++        this._sync();
++    }
++
++    stop() {
++        for (const u of this.using)
++            this._call('Stop', new GLib.Variant('(s)', [u.id]), null).catch(e => log(`Files1.Stop: ${e.message}`));
++    }
++
++    // On the lock screen too: nothing hides that files here are being used.
++    _sync() {
++        const small = ['phone', 'tablet'].includes(posture());
++        const key = this.using.length ? `${small}:${this.using.map(u => `${u.id} ${u.name}`).join('\n')}` : null;
++        const lip = peekNotificationLip();
++        if (key === this._key || !lip?.setStatus)
++            return;
++        this._key = key;
++        this._clearTimer();
++        if (!key) {
++            lip.setStatus(null, OWNER);
++            return;
++        }
++        const names = this.using.map(u => u.name);
++        const text = sentence(names);
++        const set = (className, build) => lip.setStatus({className, build, priority: PRIORITY}, OWNER);
++        const stop = () => this.stop();
++        if (!small) {
++            set('luma-glide-lip-pill', () => row('pill', text, stop));
++            return;
++        }
++        const card = () => {
++            set('luma-glide-lip-card', () => row('ban', text, stop));
++            this._clearTimer();
++            this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CARD_MS, () => {
++                this._timer = 0;
++                set('luma-glide-lip-tab', () => tab(text, names, card));
++                return GLib.SOURCE_REMOVE;
++            });
++        };
++        card();
++    }
++
++    _clearTimer() {
++        if (this._timer)
++            GLib.source_remove(this._timer);
++        this._timer = 0;
++    }
++
++    destroy() {
++        Gio.bus_unwatch_name(this._watch);
++        this._bus.signal_unsubscribe(this._signal);
++        this._bus = null;
++        this._clearTimer();
++        Main.sessionMode.disconnectObject(this);
++        peekNotificationLip()?.setStatus?.(null, OWNER);
++    }
++}
+diff --git a/js/ui/main.js b/js/ui/main.js
+index bd156e4..f981c86 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -36,6 +36,7 @@ import * as Layout from './layout.js';
+ import * as LoginManager from '../misc/loginManager.js';
+ import * as LookingGlass from './lookingGlass.js';
+ import * as LumaHop from './lumaHop.js';
++import {DeviceFiles} from './lumaDeviceFiles.js';
+ import * as LumaSearch from './lumaSearch.js';
+ import * as LumaWindowCorners from './lumaWindowCorners.js';
+ import * as LumaWindowWatch from './lumaWindowWatch.js';
+@@ -82,6 +83,7 @@ export let stickyDock = null;
+ export let stickyDockManager = null;
+ export let overview = null;
+ export let lumaHop = null;
++export let lumaDeviceFiles = null;
+ export let lumaCalendarIcon = null;
+ export let lumaSearch = null;
+ export let lumaWindowCorners = null;
+@@ -477,6 +479,15 @@ async function _initializeUI() {
+         }
+     }
+ 
++    // My devices: who uses files here, with Stop.
++    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
++        try {
++            lumaDeviceFiles = new DeviceFiles();
++        } catch (e) {
++            logError(e, 'The sign for My devices could not be started');
++        }
++    }
++
+     new PointerA11yTimeout.PointerA11yTimeout();
+ 
+     global.connect('locate-pointer', () => {
+-- 
+2.51.0
+

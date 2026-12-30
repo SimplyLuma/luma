@@ -33,9 +33,9 @@
       "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
       "version": "50.2.2.80",
       "pending": {
-        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168); the installed app works as before; rebuild and reseal with its next release",
+        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168), My devices (0169), Windows programs never go to Terminal (0170); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "7e34ad0e6da60b3a806d632f3b21e8f546c5de9001b1a5949e8bf5fa7f67d604"
+        "source_sha256": "450ffdead608657fa1d189d17a89bd491187b74fa147bfcd2883f1e6a0f5b2e2"
       }
     },
     "org.projectluma.Ari": {
@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "262ed78fc0bb2be5ab4aeb3855802b8aff43d01e62df7376197c7fca4ffde295"
+        "source_sha256": "4a8d5ead85c789f83d39ce4ed491e3774e1bca75b85472fc5c887670b5b06aa8"
       }
     },
     "org.projectluma.Imager": {
@@ -242,6 +242,11 @@
       "commits": {
         "aarch64": "715c043a84d22c162a8500661d0784efe045a011a503c117eb8c412da9e31c8a",
         "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
+      },
+      "pending": {
+        "expires": "2027-01-05",
+        "reason": "Opening one photo after another no longer stops the window; the installed app works as before; rebuild and reseal with its next release",
+        "source_sha256": "6430e2e63e481b21c77c4673efe963f3ab613d8bd810b5fcd852cb3698078a70"
       },
       "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
       "version": "0.1.5"

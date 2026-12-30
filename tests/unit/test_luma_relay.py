@@ -77,7 +77,7 @@ class PackageTests(unittest.TestCase):
             package = inspect_windows_package(path, 4096)
             supported, explanation = host_supports(package, "x86_64")
             self.assertFalse(supported)
-            self.assertIn("not available", explanation)
+            self.assertIn("for ARM computers", explanation)
 
 
 class RegistryTests(unittest.TestCase):
@@ -89,7 +89,7 @@ class RegistryTests(unittest.TestCase):
                 payload = read_manifest("sample-app-12345678")
                 self.assertEqual(payload["name"], "Sample")
                 self.assertEqual(len(list_manifests()), 1)
-                mode = (Path(temporary) / "luma-relay/windows/apps/sample-app-12345678/manifest.json").stat().st_mode
+                mode = (Path(temporary) / "luma-relay/windows/state/sample-app-12345678/manifest.json").stat().st_mode
                 self.assertEqual(mode & 0o777, 0o600)
 
     def test_folder_grant_can_be_revoked(self) -> None:
@@ -104,13 +104,21 @@ class RegistryTests(unittest.TestCase):
                 granted = engine.grant(app_id, shared, "read-write")
                 self.assertEqual(granted["grants"][0]["drive"], "D:")
                 drive = data / "luma-relay/windows/apps" / app_id / "prefix/dosdevices/d:"
-                self.assertEqual(str(drive.readlink()), "/shared/1")
+                self.assertEqual(drive.readlink(), shared.resolve())
                 revoked = engine.revoke(app_id, shared)
                 self.assertEqual(revoked["grants"], [])
                 self.assertFalse(drive.exists())
 
 
 class SandboxTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Wine's shared extra parts live in the cache; nothing else of the home is bound.
+        cache = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": temporary.name})
+        cache.start()
+        self.addCleanup(cache.stop)
+
     @mock.patch("luma_relay.sandbox.shutil.which", return_value="/usr/bin/bwrap")
     def test_home_is_not_exposed(self, _which: mock.Mock) -> None:
         with tempfile.TemporaryDirectory() as temporary:

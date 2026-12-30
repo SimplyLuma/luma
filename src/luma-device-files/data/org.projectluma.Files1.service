@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Files1
+Exec=/bin/false
+SystemdService=luma-device-files.service

@@ -14,6 +14,15 @@ class RefreshTests(unittest.TestCase):
             cached_forecast=Mock(return_value='cache'), needs_refresh=Mock(return_value=stale),
             fetch_forecast=Mock(), current_observation=Mock())
 
+    def test_the_unit_asks_for_the_two_places_a_city_is_saved_in(self):
+        here=Path(__file__).parents[1]
+        unit=(here/'luma-weather-refresh.service').read_text().splitlines()
+        asked=[line.split('|%h/')[1] for line in unit if line.startswith('ConditionFileNotEmpty=')]
+        self.assertEqual(asked,['.var/app/org.projectluma.Weather/data/prairie/weather/places.json',
+            '.local/share/prairie/weather/places.json'])
+        model=(here/'luma-widgets-model.c').read_text()
+        self.assertEqual(model.count('"prairie", "weather", "places.json"'),2)
+
     def test_no_city_means_no_request(self):
         backend=self.backend([])
         self.assertFalse(refresh.refresh_saved_city(backend))

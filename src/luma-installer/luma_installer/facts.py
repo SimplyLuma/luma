@@ -300,17 +300,21 @@ def compatibility_report(path, kind, size, digest):
                                  icon=icon, details=details, version=version, warnings=(notice,) if notice else ())
         from luma_relay.package import inspect_windows_package, host_supports
         from luma_relay.config import load_config
-        from luma_relay import fex
+        from luma_relay import fex, icons, known
         import platform
         value = inspect_windows_package(path, load_config().max_package_bytes)
         supported, message = host_supports(value, platform.machine().lower(), fex_available=fex.available())
         if not supported: raise InstallerError(message)
-        details = {"Metadata source": "Luma Relay PE/MSI inspector", "Processor": value.processor,
+        details = {"Metadata source": "The file itself", "Processor": value.processor,
                    "Signature": "Has one, not checked" if value.authenticode_present
                                 else "None",
                    "Permissions": "Not declared — Windows programs do not say",
                    "Updates": "Not declared — the program may have its own updater"}
-        return PackageReport(path, kind, path.stem, "Windows application", size, digest,
-                             "runtime-selected", destination="Private Relay application environment", details=details)
+        plan = known.plan(value)
+        return PackageReport(path, kind, value.name or path.stem, "Windows program", size, digest,
+                             "runtime-selected", destination="Applications", details=details,
+                             version=value.version, publisher=value.publisher,
+                             icon=icons.preview(path, digest), terms=plan.terms,
+                             terms_claimed=not plan.exact)
     except ImportError as error:
         raise InstallerError(f"The {kind.title()} runtime is not installed.") from error

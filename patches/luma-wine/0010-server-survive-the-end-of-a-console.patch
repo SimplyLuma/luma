@@ -1,0 +1,23 @@
+server: stay alive when a program ends the console it runs in
+
+Ending a conhost.exe ends the programs of its console. When the one that asked
+for it was among them, "current" was gone and the server crashed on it, before
+it had written the registry. "wineboot --kill" does that every time.
+
+--- a/server/process.c
++++ b/server/process.c
+@@ -1476,8 +1476,12 @@
+     }
+ 
+     terminate_process( process, current, exit_code );
+-    reply->self = (current->process == process);
+-    if (reply->self) reply->exit_code = current->exit_code;
++    /* The end of a console takes its programs along, this one too perhaps. */
++    if (current)
++    {
++        reply->self = (current->process == process);
++        if (reply->self) reply->exit_code = current->exit_code;
++    }
+     release_object( process );
+ }
+ 

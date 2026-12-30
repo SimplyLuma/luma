@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<policyconfig>
+  <vendor>Project Luma</vendor>
+  <action id="org.projectluma.files.open-device">
+    <description>Open files on my other device</description>
+    <description xml:lang="pl">Otwórz pliki na moim innym urządzeniu</description>
+    <message>Confirm that it's you to open files on your other device.</message>
+    <message xml:lang="pl">Potwierdź, że to Ty, aby otworzyć pliki na innym urządzeniu.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_self</allow_active></defaults>
+  </action>
+  <action id="org.projectluma.files.share">
+    <description>Open this computer's files from my other devices</description>
+    <description xml:lang="pl">Otwieraj pliki tego komputera z moich innych urządzeń</description>
+    <message>Confirm that it's you to open this computer's files from your other devices.</message>
+    <message xml:lang="pl">Potwierdź, że to Ty, aby otwierać pliki tego komputera z innych urządzeń.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_self</allow_active></defaults>
+  </action>
+</policyconfig>

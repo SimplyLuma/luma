@@ -45,6 +45,7 @@ application/vnd.snap=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.
 application/vnd.android.package-archive=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;
 application/vnd.projectluma.android-package-set=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;
 application/x-ms-dos-executable=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;
+application/x-bat=org.projectluma.Relay.Commands.desktop
 application/x-msdownload=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;
 application/x-msi=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;
 application/vnd.microsoft.portable-executable=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;

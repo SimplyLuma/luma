@@ -1177,10 +1177,10 @@ index 0000000..8dcf096
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..69ee804
+index 0000000..d62363c
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,609 @@
 +/* My devices: a client of org.projectluma.Files1.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -1410,7 +1410,10 @@ index 0000000..69ee804
 +{
 +    static FilerDevices *self;
 +    if (self == NULL)
++    {
 +        self = g_object_new (FILER_TYPE_DEVICES, NULL);
++        g_object_add_weak_pointer (G_OBJECT (self), (gpointer *) &self); /* a test lets go of it, and of its bus */
++    }
 +    return self;
 +}
 +
@@ -2752,3 +2755,31 @@ index a62af32..9f86c62 100644
 +.filer-field-label { font-size: 12.5px; font-weight: 600; }
 +/* What just happened is said above the action bar, not on it. */
 +.luma-files-window:not(.luma-native-file-chooser) toast { margin-bottom: 76px; }
+diff --git a/test/automated/displayless/test-filer-application-drop.c b/test/automated/displayless/test-filer-application-drop.c
+index d534f48..20df7a0 100644
+--- a/test/automated/displayless/test-filer-application-drop.c
++++ b/test/automated/displayless/test-filer-application-drop.c
+@@ -8,6 +8,7 @@
+ #include "nautilus-dnd.h"
+ #include "nautilus-file.h"
+ #include "nautilus-file-utilities.h"
++#include "nautilus-filer-devices.h"
+ 
+ #define INSTALLER "org.projectluma.ApplicationInstaller2"
+ 
+@@ -91,6 +92,7 @@ test_taken (void)
+     g_assert_true (taken ("applications:///", many));
+     many = g_slist_prepend (many, g_object_ref (all->data));
+     g_assert_false (taken ("applications:///", many));
++    g_object_unref (filer_devices_get ()); /* the next test has a bus of its own */
+ }
+ 
+ static void
+@@ -169,6 +171,7 @@ test_asked (void)
+         g_bus_unown_name (name);
+         g_application_set_default (NULL);
+     }
++    g_object_unref (filer_devices_get ());
+     g_test_dbus_down (bus);
+ }
+ 

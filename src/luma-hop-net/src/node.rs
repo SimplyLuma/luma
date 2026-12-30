@@ -280,7 +280,12 @@ fn route_info(inner: &Inner, peer: &PeerKey, conn: &quinn::Connection) -> RouteI
 impl Node {
     pub async fn bind(id: Identity, trust: Trust, cfg: Config) -> io::Result<Node> {
         let (shared, ctl_rx) = Shared::bind(cfg.port)?;
-        let mut ecfg = quinn::EndpointConfig::default();
+        // The same keys after a restart: a peer still talking to the program before is told at once that it is gone
+        // (stateless reset), instead of finding out by a timeout.
+        let secret = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &id.pkcs8());
+        let cid = u64::from_le_bytes(ring::hmac::sign(&secret, b"luma-hop-net connection ids").as_ref()[..8].try_into().unwrap());
+        let mut ecfg = quinn::EndpointConfig::new(Arc::new(secret));
+        ecfg.cid_generator(move || Box::new(quinn_proto::HashedConnectionIdGenerator::from_key(cid)));
         ecfg.grease_quic_bit(false);
         let endpoint = quinn::Endpoint::new_with_abstract_socket(
             ecfg,
@@ -308,6 +313,12 @@ impl Node {
         }
         register(&inner);
         Ok(Node { inner })
+    }
+
+    /// This device goes: every connection ends now, and the other side hears it instead of waiting for it in vain.
+    pub async fn close(&self) {
+        self.inner.endpoint.close(0u32.into(), b"gone");
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.inner.endpoint.wait_idle()).await;
     }
 
     pub fn key(&self) -> PeerKey {

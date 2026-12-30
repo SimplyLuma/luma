@@ -1,0 +1,14 @@
+Section alignment stays 64 KiB, so a library fits kernels with larger pages; in
+the file its sections follow each other at 4 KiB. A stub library goes from
+640 KiB to 60 KiB. With pages above 4 KiB Wine reads such a file instead of
+mapping it.
+
+--- a/tools/winegcc/winegcc.c
++++ b/tools/winegcc/winegcc.c
+@@ -2035,5 +2035,5 @@
+         section_align = (target.cpu == CPU_ARM64 || target.cpu == CPU_ARM64EC) ? "0x10000" : "0x1000";
+ 
+-    if (!file_align) file_align = section_align;
++    if (!file_align) file_align = "0x1000";
+ 
+     if (!is_pe && target.cpu != CPU_i386 && target.cpu != CPU_x86_64)

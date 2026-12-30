@@ -51,6 +51,7 @@ End
 Ended
 Escape
 Extend
+Failed
 Failed to match fingerprint
 Feb
 Filer
@@ -159,6 +160,7 @@ This device no longer syncs. Everything on it stays. Sign in to Luma Connect aga
 Unknown caller
 Up to date
 Update
+Users
 Values
 Verification timed out
 Voice overlay
@@ -200,6 +202,7 @@ left edge
 lets clearly more wallpaper through glass than frost
 login-dialog-message prairie-login-error
 luma-bm-ban-button luma-bm-round-stop
+luma-borrow-button luma-borrow-button-key
 luma-cast-dialog luma-cast-app-picker
 luma-cast-dialog luma-cast-code-dialog
 luma-cast-placeholder-chip luma-cast-placeholder-chip-quiet
