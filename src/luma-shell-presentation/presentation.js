@@ -556,7 +556,7 @@ export class Presentation {
             // Opening a phone is a wish to use it: light it if it was dark.
             // Closing one never wakes it.
             if (before === 'folded' && this._foldPosture === 'unfolded')
-                Main.screenShield?.emit('wake-up-screen');
+                Main.screenShield?._wakeUpScreen?.();
         });
         this._followFold();
     }
