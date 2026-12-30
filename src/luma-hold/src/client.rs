@@ -194,9 +194,9 @@ pub struct Client {
     pub copied: Option<(u32, Ev, bool)>, // an app may have two keyboards, and hears everything twice
     pub repeat: (u32, u32),
     pub waiting: Vec<(u32, u8)>,
-    pub many: bool,                        // these are the windows of many apps: xwayland-satellite
-    pub hit: Option<ORef>,                 // the window the desktop has ended this connection for
-    pub close_at: Option<(ORef, Instant)>, // the window it last wanted closed
+    pub many: bool,                             // these are the windows of many apps: xwayland-satellite
+    pub hit: Option<ORef>,                      // the window the desktop has ended this connection for
+    pub close_at: Option<(ORef, Instant, u32)>, // the window it last wanted closed, and how often that had drawn by then
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
     pub t_swap: Option<Instant>,
@@ -2200,8 +2200,8 @@ impl Client {
                             for k in all {
                                 self.feed(sh, k)
                             }
-                        } else if f.agreed && f.taken.is_none() {
-                            f.taken = Some(Instant::now())
+                        } else if f.agreed && !f.take() {
+                            self.end_feed(sh)
                         }
                     }
                     return;
@@ -2267,8 +2267,8 @@ impl Client {
                 self.kb_client_focus = false;
                 sh.came = Some(now());
                 if passing(sh) {
-                    if let Some(f) = sh.feed.as_mut().filter(|f| f.agreed && f.taken.is_none() && sh.arrived.is_some()) {
-                        f.taken = Some(Instant::now())
+                    if sh.arrived.is_some() && sh.feed.as_mut().map(|f| f.agreed && !f.take()).unwrap_or(false) {
+                        self.end_feed(sh)
                     }
                     return;
                 }
@@ -2283,7 +2283,7 @@ impl Client {
                     _ => {}
                 }
             }
-            ("xdg_toplevel", "close") if self.many => self.close_at = Some((o.clone(), Instant::now())),
+            ("xdg_toplevel", "close") if self.many => self.close_at = Some((o.clone(), Instant::now(), self.drawn(o))),
             ("wl_pointer", "button") => {
                 if let (R::I(t), R::I(1)) = (&a[1], &a[3]) {
                     self.elsewhere(sh, *t, |s| s.ptr_focus)
@@ -2841,14 +2841,36 @@ impl Client {
         let t = o.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         format!("{} {}", self.comm, t.map(|t| word(&t.borrow(), "set_title")).unwrap_or_default())
     }
-    /// The desktop has ended the connection of many apps because of one window: which it was, by name and class. It is asked to close, too.
+    fn drawn(&self, top: &ORef) -> u32 {
+        self.live
+            .values()
+            .find_map(|o| o.borrow().surf.as_ref().filter(|s| s.top.upgrade().is_some_and(|t| Rc::ptr_eq(&t, top))).map(|s| s.commits))
+            .unwrap_or(0)
+    }
+    /// The desktop has ended the connection of many apps because of one window. That window is asked to close. Its name and class, for ending the app,
+    /// only when it is certain which one it was: the desktop has said so; there is no other; or it was just asked to close and has not even drawn
+    /// since. The one with the keyboard is a guess: a desktop's kill cursor leaves the keyboard where it was.
     pub fn meant(&mut self) -> Option<(String, String)> {
         let of = |s: &ORef| s.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         let hit = self.hit.take().and_then(|o| if o.borrow().surf.is_some() { of(&o) } else { Some(o) });
-        let asked = self.close_at.take().filter(|c| c.1.elapsed().as_secs() < 90).map(|c| c.0);
-        let t = hit.or(asked).or_else(|| self.given().or_else(|| self.lately()).and_then(|s| of(&s)));
+        let mut tops = self.live.values().filter(|o| o.borrow().surf.as_ref().is_some_and(|s| s.mapped)).filter_map(of);
+        let only = tops.next().filter(|_| tops.next().is_none());
+        drop(tops);
+        let asked = self.close_at.take().filter(|c| c.1.elapsed().as_secs() < 90);
+        let hung = asked.as_ref().is_some_and(|c| c.1.elapsed().as_secs() < 15 && self.drawn(&c.0) == c.2);
+        let certain = hit.is_some() || only.is_some() || hung;
+        let t = hit.or(only).or(asked.map(|c| c.0)).or_else(|| self.given().or_else(|| self.lately()).and_then(|s| of(&s)));
         let t = t.filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel")?;
         self.down_ev(&t, "close", &[]);
+        if !certain {
+            log(format_args!(
+                "[{} {}] nobody knows which window's app was to end: {} is asked to close",
+                self.id,
+                self.comm,
+                word(&t.borrow(), "set_app_id")
+            ));
+            return None;
+        }
         let b = t.borrow();
         Some((word(&b, "set_title"), word(&b, "set_app_id")))
     }
@@ -2889,6 +2911,13 @@ impl Client {
     }
     fn feed(&mut self, sh: &mut Shared, x: Ev) {
         let Some(f) = &mut sh.feed else { return };
+        if x.1 >= HAND {
+            // before the new desktop is there it was for the one before
+            if x.2 == 1 && sh.arrived.is_some() && !f.hand(x.1) {
+                self.end_feed(sh)
+            }
+            return;
+        }
         if sh.until.map(|u| later(x.0, u.0)).unwrap_or(false) {
             return self.end_feed(sh);
         }
@@ -2908,8 +2937,16 @@ impl Client {
             self.end_feed(sh)
         }
     }
-    /// The stream ends here, and what waited from the desktop counts, but for what the app has had.
+    /// The stream ends here, and what waited from the desktop counts, but for what the app has had. What was typed while the desktop had taken the
+    /// keyboard is for nobody: it may have been typed into the desktop itself.
     pub fn end_feed(&mut self, sh: &mut Shared) {
+        if let Some(f) = &mut sh.feed {
+            f.kept.clear()
+        }
+        self.feed_ends(sh)
+    }
+    /// The same, but that goes to the window that has the keyboard now.
+    fn feed_ends(&mut self, sh: &mut Shared) {
         let Some(f) = sh.feed.take() else { return };
         log(format_args!("[{} {}] {} keys came past the desktops", self.id, self.comm, f.count));
         let end = f.end();
@@ -3006,9 +3043,14 @@ impl Client {
     pub fn overdue(&mut self, sh: &mut Shared) {
         self.proven(sh);
         let ms = |t: &Option<Instant>| t.map(|t| t.elapsed().as_millis()).unwrap_or(0);
-        if sh.feed.as_ref().map(|f| ms(&f.taken) > TAKEN).unwrap_or(false)
-            || sh.until.map(|u| u.1.elapsed().as_millis() > TAKEN).unwrap_or(false)
-        {
+        // the person sees the new desktop by now, and it has not given the keyboard to the window
+        if let Some(f) = sh.feed.as_mut().filter(|f| !f.agreed && f.taken.is_none() && ms(&sh.arrived) > CALM) {
+            f.take();
+        }
+        if sh.feed.as_ref().map(|f| ms(&f.taken) > TAKEN).unwrap_or(false) {
+            self.feed_ends(sh)
+        }
+        if sh.until.map(|u| u.1.elapsed().as_millis() > TAKEN).unwrap_or(false) {
             self.end_feed(sh)
         }
         if ms(&sh.arrived) > if sh.feed.is_some() { FEED } else { FEED + 3000 } || ms(&sh.passing) > PASSING {
