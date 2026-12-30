@@ -1135,6 +1135,7 @@ fn a_click_ends_the_feed() {
     assert_eq!(a.keys().len(), 2, "the person clicked elsewhere and the text went to the window before");
     e.say(Do::Focus("other".into()));
     e.say(Do::Key(now(), 44, 1));
+    wait(5000, || (!b.keys().is_empty()).then_some(()));
     assert_eq!(b.keys(), [(44, 1)])
 }
 #[test]
@@ -1153,6 +1154,7 @@ fn the_feed_ends_by_itself() {
     e.say(Do::Focus("letter".into()));
     std::thread::sleep(Duration::from_millis(9300));
     e.say(Do::Key(now(), 44, 1));
+    wait(5000, || (!a.keys().is_empty()).then_some(()));
     assert_eq!(a.keys(), [(44, 1)], "no app gets a key any more");
     drop(h)
 }
@@ -1738,4 +1740,12 @@ fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {
     l.sort();
     l.dedup();
     assert_eq!(l, [0, 1]);
+}
+#[test]
+fn apps_hear_of_the_seats_devices_only_once() {
+    let (_h, _d, e, mut a, _b, _k) = typing("seat");
+    e.say(Do::Focus("letter".into()));
+    nap(1500);
+    assert_eq!(a.heard("wl_seat", "capabilities"), 1, "Chromium takes a new keyboard each time");
+    assert_eq!((a.heard("wl_keyboard", "enter"), a.heard("wl_keyboard", "leave")), (1, 0));
 }
