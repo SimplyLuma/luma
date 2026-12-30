@@ -1,0 +1,31 @@
+From: Project Luma <builds@project-luma.local>
+Date: Wed, 30 Dec 2026 15:30:00 -0600
+Subject: [PATCH] main: A foldable lights the panel in use
+
+FoldScreens (ui/lumaPresentation/presentation.js) follows the hinge in every
+session mode. The presentation needs the Shelf, which the login screen has not:
+there both panels stayed lit and the login could be on the one facing away.
+
+diff --git a/js/ui/main.js b/js/ui/main.js
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -78,6 +78,7 @@
+ export let panel = null;
+ export let shelf = null;
+ export let presentation = null;
++export let foldScreens = null;
+ let powerButton = null;
+ let tvGreeter = null;
+ export let stickyDock = null;
+@@ -381,6 +382,11 @@
+     }
+ 
+     layoutManager.init();
++    try {
++        foldScreens = new Presentation.FoldScreens();
++    } catch (e) {
++        logError(e, 'the panels of a foldable are not followed');
++    }
+     if (!sessionMode.isGreeter)
+         LumaLayerShell.init();
+     overview.init();
