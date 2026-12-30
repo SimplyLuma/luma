@@ -36,6 +36,8 @@ struct Session { key: String, public: PeerKey, door: OwnedFdStd, home: PathBuf, 
                  offered: tokio::sync::Mutex<Option<((u16, bool), std::time::Instant)>>, on: std::sync::atomic::AtomicBool, news: tokio::sync::Notify, used: Mutex<std::time::Instant>,
                  /// Who has asked for the list and wants to hear of changes.
                  listeners: Mutex<std::collections::HashSet<String>>,
+                 /// Connect has said which devices there are. Until then nobody is alone.
+                 told: std::sync::atomic::AtomicBool,
                  /// Devices that have shared: off now, but not forgotten.
                  shared: Mutex<std::collections::BTreeSet<String>>,
                  plugged: Arc<tokio::sync::Notify>, drives: Mutex<Drives>,
@@ -549,6 +551,7 @@ impl Service {
     /// The list again, from Connect. A device that is no longer in the account is out at once.
     async fn refresh(self: &Arc<Self>, bus: &zbus::Connection) {
         let (Some(x), Some(mut new)) = (&self.session, account::read(bus).await) else { return };
+        x.told.store(true, Relaxed);
         {
             let mut seen = x.shared.lock().unwrap();
             let was = seen.clone();
@@ -602,7 +605,7 @@ impl Service {
             if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); }
             let mut busy = x.on.load(Relaxed) || !self.open.lock().unwrap().is_empty();
             // Nobody waits for the files of other devices who has none: said once, and over, whoever is listening.
-            let alone = !busy && self.members.lock().unwrap().is_empty();
+            let alone = !busy && x.told.load(Relaxed) && self.members.lock().unwrap().is_empty();
             if !busy && !alone {
                 let dbus = zbus::fdo::DBusProxy::new(&bus).await.map_err(io::Error::other)?;
                 let all: Vec<String> = x.listeners.lock().unwrap().iter().cloned().collect();
@@ -748,7 +751,7 @@ pub fn session() -> io::Result<()> {
         clear_dead(&place);
         let shared = std::fs::read(state.join("shared.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let book: Book = std::fs::read(state.join("drives.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared), far: Default::default() };
+        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), told: Default::default(), shared: Mutex::new(shared), far: Default::default() };
         let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default(), looks: Default::default() });
         let _ = s.bus.set(bus.clone());
         s.refresh(&bus).await; // before the name: the first list is a true one

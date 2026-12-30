@@ -362,6 +362,7 @@ if __name__ == "__main__":
             j, r, where, d = f.result()
             if r is None: continue
             seen[j[:2]] += 1; places.add(where)
+            if sum(seen.values()) % 25 == 0: print(f"{sum(seen.values())} failures made so far, {len(bad)} bad", flush=True)
             if r:
                 bad.append(j); print("BAD", j, r[-600:], d, flush=True)
                 if d and os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)
