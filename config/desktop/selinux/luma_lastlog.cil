@@ -1,0 +1,17 @@
+; SPDX-License-Identifier: Apache-2.0
+; Programs that sign people in may open the folder of the last sign-ins.
+;
+; pam_lastlog2 keeps them in SQLite, in /var/lib/lastlog. Luma's SQLite syncs
+; the folder of a journal (patches/sqlite), and for that it opens the folder.
+; Fedora's SQLite never does, so its policy lets these domains create, write
+; and delete files there but not read the folder itself: SQLite went on without
+; the sync, and every sign-in logged a denial.
+;
+; In selinux-policy 44.11 lastlog_t is the only type with this gap that a
+; service on Luma keeps a database in (every pair of domain and type with
+; add_name and write on a folder, create on its files, and no read).
+(optional luma_lastlog_local_login (allow local_login_t lastlog_t (dir (read))))
+(optional luma_lastlog_remote_login (allow remote_login_t lastlog_t (dir (read))))
+(optional luma_lastlog_sshd (allow sshd_t lastlog_t (dir (read))))
+(optional luma_lastlog_sshd_session (allow sshd_session_t lastlog_t (dir (read))))
+(optional luma_lastlog_xdm (allow xdm_t lastlog_t (dir (read))))
