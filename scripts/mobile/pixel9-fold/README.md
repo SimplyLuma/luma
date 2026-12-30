@@ -95,9 +95,9 @@ kmod, git, python3 3.11+, simg2img, lpunpack and erofs-utils.
    `out/` gets `boot.img`, the `.config`, the embedded DTB and `manifest.env`.
 
 The kernel tree is the pinned archive plus the series applied with `git am`;
-its tree matches the `luma/comet-fwhole` branch the phone's kernel was built
-from. Built with the `luma-daily-v8-fwhole1` inputs, this produces the same
-`.config` apart from `CONFIG_INITRAMFS_SOURCE` and kernel release
+its tree matches the `luma/comet-fdt-overwrite` branch (`luma/comet-fwhole`,
+the phone's kernel, plus `0092` and `0093`). Built with the
+`luma-daily-v8-fwhole1` inputs, this produces the same `.config` apart from `CONFIG_INITRAMFS_SOURCE` and kernel release
 `7.3.0-rc5-zumapro+`.
 
 ### Firmware memory
@@ -109,13 +109,19 @@ carve-outs were being used as RAM.
 - `0089` imports the bootloader's no-map carve-outs from its device tree.
 - `0090` reserves the firmware-owned ranges the stock device tree reserves
   (`zumapro-comet-stock-rmem.dtsi`).
-- `0091` keeps the bootloader write zone of the Image empty. After loading the
-  kernel and before jumping to it, the bootloader writes a 0xa00-byte table at
-  Image offset `0x1800000` (physical `0x81800000`). The linker leaves
-  `CONFIG_LUMA_FW_HOLE_START`..`END` (`0x17f0000`-`0x1840000`) empty; init
-  text, init data and the built-in initramfs start after it, and the link
-  fails if text or rodata reach it. The build checks `System.map` that no
-  symbol lies in the hole.
+- `0092`: the kernel no longer writes over itself at start. With its device
+  tree inside the Image, `map_fdt()` mapped 2 MiB from the tree on into page
+  tables that already had 2 MiB block entries for the Image, and so wrote page
+  entries over the next 2 MiB boundary: 0xa00 bytes at Image offset
+  `0x1800000` before `0091`, 0xc00 bytes of init data at `0x1a00000` with it.
+  This was taken for a write of the bootloader.
+- `0091`, `0093`: the linker leaves `CONFIG_LUMA_FW_HOLE_START`..`END`
+  (`0x17f0000`-`0x1840000`) of the Image empty. It did not help, because it
+  moved the device tree and so the damage. It stays for one release more as a
+  tripwire: `journalctl -k -g luma-image-guard` says untouched or CHANGED.
+
+`check-image-start.py` starts every built Image in an emulator, as it is, and
+fails the build if the kernel writes over itself.
 
 ## Test images
 

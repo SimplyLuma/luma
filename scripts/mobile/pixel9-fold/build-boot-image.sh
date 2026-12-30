@@ -18,7 +18,8 @@
 #   WORK                  scratch directory, removed afterwards (default: a mktemp dir)
 #   JOBS                  parallel jobs (default: nproc)
 #
-# Needs clang/lld (LLVM=1), lz4, dtc (fdtget), python3, git and modinfo.
+# Needs clang/lld (LLVM=1), lz4, dtc (fdtget), python3, git, modinfo and
+# qemu-system-aarch64.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 INITRAMFS=$(cd "$1" && pwd)
@@ -30,7 +31,7 @@ MODULES=$(cat "$ROOT/config/kernel/pixel9fold.modules")
 DTB=zumapro-comet-dual
 ROLLBACK=1791158400   # stock comet cp3a.261005.005 boot.img
 BOOT_BYTES=67108864
-FW_ZONE=0x1800000:0x1800a00   # the bootloader's write
+FW_ZONE=0x1800000:0x1800a00   # where the table used to appear
 : "${ROOT_UUID:?}" "${BOOT_UUID:?}" "${OSTREE_PATH:?}" "${MALI_FIRMWARE_DIR:?}" "${MKBOOTIMG:?}" "${AVBTOOL:?}" "${AVB_KEY:?}"
 CACHE=${CACHE:-$HOME/.cache/luma-kernel}
 JOBS=${JOBS:-$(nproc)}
@@ -82,9 +83,9 @@ $G init -q; $G add -A -f; $G commit -q -m base --date=@0
 xargs $G am -q --committer-date-is-author-date <"$W/patches.list"
 COMMIT=$($G rev-parse HEAD)
 
-# Initramfs: the given tree as is. The bootloader writes a 0xa00-byte table
-# at Image offset 0x1800000 after loading the kernel; the kernel keeps
-# CONFIG_LUMA_FW_HOLE_START..END of its Image empty for it (checked below).
+# Initramfs: the given tree as is. The kernel keeps
+# CONFIG_LUMA_FW_HOLE_START..END of its Image empty (checked below) and logs
+# "luma-image-guard" at start: a tripwire for one release more (patch 0093).
 cp -a "$INITRAMFS" "$W/initramfs-root"
 
 export SOURCE_DATE_EPOCH=$($G show -s --format=%ct HEAD)
@@ -139,8 +140,8 @@ echo "modules: $(tr '\n' ' ' <"$W/load-order")"
 $M -s -j"$JOBS" Image
 IMG=$W/build/arch/arm64/boot/Image
 
-# The bootloader write zone must sit inside the linker hole: nothing of the
-# kernel, its init data or the initramfs may start or end inside it.
+# The empty range must cover the zone: nothing of the kernel, its init data or
+# the initramfs may start or end inside it.
 python3 -I - "$IMG" "$W/build/System.map" "$FW_ZONE" <<'PY'
 import sys
 img_len = len(open(sys.argv[1], "rb").read())
@@ -162,14 +163,18 @@ img = pathlib.Path(sys.argv[1]).read_bytes()
 dtb = pathlib.Path(sys.argv[2]).read_bytes()
 if img.count(dtb) != 1: raise SystemExit("embedded DTB must appear exactly once")
 if img[:2] != b"MZ" or img[0x38:0x3c] != b"ARMd": raise SystemExit("arm64 PE/EFI header missing")
-# The embedded DTB must sit inside one 2 MiB block of the Image: images where
-# it straddled a 2 MiB boundary died in early boot before ramoops.
+# The embedded DTB sits inside one 2 MiB block of the Image. One that crossed
+# a 2 MiB boundary was overwritten by the kernel itself (before patch 0092) and
+# died in early boot before ramoops. Kept as a second safety.
 o = img.find(dtb)
 if len(dtb) > 0x40000: raise SystemExit(f"embedded DTB is {len(dtb):#x} bytes, over 256 KiB")
 if o // 0x200000 != (o + len(dtb) - 1) // 0x200000:
     raise SystemExit(f"embedded DTB at {o:#x}..{o + len(dtb):#x} straddles a 2 MiB boundary of the Image")
 print(f"embedded DTB at {o:#x}, {len(dtb):#x} bytes, inside one 2 MiB block")
 PY
+# The kernel must not write over its own Image at start: start this one in an
+# emulator, as it is, and compare the memory with the file.
+python3 -I "$ROOT/scripts/mobile/pixel9-fold/check-image-start.py" "$IMG"
 fdtget -t s "$W/build/luma/embedded.dtb" / model | grep -q '^Pixel 9 Pro Fold'
 
 mkdir -p "$W/pkg"

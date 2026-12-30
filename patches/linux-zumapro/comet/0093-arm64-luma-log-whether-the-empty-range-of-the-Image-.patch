@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Wed, 30 Dec 2026 18:34:13 -0500
+Subject: [PATCH] arm64: luma: log whether the empty range of the Image stays
+ empty
+
+The table at Image+0x1800000 came from map_fdt(), not from the bootloader.
+Keep the empty range for one more release, and check it at start: a line
+in the log says if anything still writes there.
+---
+ arch/arm64/Kconfig              | 17 ++++++++++-------
+ arch/arm64/kernel/luma_diag.c   | 26 ++++++++++++++++++++++++++
+ arch/arm64/kernel/vmlinux.lds.S |  7 +++----
+ 3 files changed, 39 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index 8e7cc387d..8bc165287 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -2529,18 +2529,21 @@ config LUMA_EMBEDDED_DTB
+ 	  bring-up kernels booted with fastboot boot only; not a release option.
+ 
+ config LUMA_FW_HOLE_START
+-	hex "Start of the Image range the bootloader writes before entry"
++	hex "Start of the empty range of the Image"
+ 	depends on LUMA_EMBEDDED_DTB
+ 	default 0x17f0000
+ 	help
+-	  The Pixel 9 / 9 Pro Fold bootloader writes a 0xa00-byte table at
+-	  Image offset 0x1800000 after it has loaded the kernel and before it
+-	  jumps to it.  The linker keeps [LUMA_FW_HOLE_START, LUMA_FW_HOLE_END)
+-	  of the Image empty: init text, init data and the built-in initramfs
+-	  start after it, and the link fails if text or rodata reach it.
++	  The linker keeps [LUMA_FW_HOLE_START, LUMA_FW_HOLE_END) of the
++	  Image empty: init text, init data and the built-in initramfs start
++	  after it, and the link fails if text or rodata reach it.
++
++	  It was made for a table that appeared at Image offset 0x1800000 at
++	  every start and was taken for a write of the bootloader. The kernel
++	  wrote it itself, in map_fdt(), which is fixed. The range stays for
++	  one release: luma_diag.c logs whether it is still empty.
+ 
+ config LUMA_FW_HOLE_END
+-	hex "End of the Image range the bootloader writes before entry"
++	hex "End of the empty range of the Image"
+ 	depends on LUMA_EMBEDDED_DTB
+ 	default 0x1840000
+ 
+diff --git a/arch/arm64/kernel/luma_diag.c b/arch/arm64/kernel/luma_diag.c
+index c8b0da51a..acde9823a 100644
+--- a/arch/arm64/kernel/luma_diag.c
++++ b/arch/arm64/kernel/luma_diag.c
+@@ -12,8 +12,11 @@
+ #include <linux/printk.h>
+ #include <linux/reboot.h>
+ #include <linux/regmap.h>
++#include <linux/string.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
+ 
++#include <asm/sections.h>
++
+ #define LUMA_PMU_SYSIP_DAT0	0x0810
+ #define LUMA_REBOOT_BOOTLOADER	0xfc
+ 
+@@ -60,3 +63,26 @@ static int __init luma_diag_init(void)
+ 	return 0;
+ }
+ early_initcall(luma_diag_init);
++
++/*
++ * Tripwire: the linker leaves [__luma_fw_hole_start, __luma_fw_hole_end) of
++ * the Image empty (vmlinux.lds.S). Say so if anything wrote there before
++ * init memory is freed.
++ */
++extern const u8 __luma_fw_hole_start[], __luma_fw_hole_end[];
++
++static int __init luma_fw_hole_check(void)
++{
++	size_t size = __luma_fw_hole_end - __luma_fw_hole_start;
++	const u8 *hit = memchr_inv(__luma_fw_hole_start, 0, size);
++
++	if (hit)
++		pr_err("luma-image-guard: CHANGED at start, Image+%#tx: %*ph\n",
++		       hit - (const u8 *)_text,
++		       (int)min_t(size_t, 16, __luma_fw_hole_end - hit), hit);
++	else
++		pr_info("luma-image-guard: untouched, %zu KiB at Image+%#tx\n",
++			size >> 10, __luma_fw_hole_start - (const u8 *)_text);
++	return 0;
++}
++early_initcall(luma_fw_hole_check);
+diff --git a/arch/arm64/kernel/vmlinux.lds.S b/arch/arm64/kernel/vmlinux.lds.S
+index 584192d7f..4e6b97f24 100644
+--- a/arch/arm64/kernel/vmlinux.lds.S
++++ b/arch/arm64/kernel/vmlinux.lds.S
+@@ -252,12 +252,11 @@ SECTIONS
+ 
+ #ifdef CONFIG_LUMA_EMBEDDED_DTB
+ 	/*
+-	 * The bootloader writes into the loaded Image at a fixed offset before
+-	 * it enters the kernel.  Leave that range empty and start init text
+-	 * there; it is freed with the rest of init memory.
++	 * Tripwire, see LUMA_FW_HOLE_START: this range stays empty and init
++	 * text starts after it. It is freed with the rest of init memory.
+ 	 */
+ 	ASSERT(. - KIMAGE_VADDR <= CONFIG_LUMA_FW_HOLE_START,
+-	       "text and rodata reach the bootloader write zone (LUMA_FW_HOLE_START)")
++	       "text and rodata reach the empty range (LUMA_FW_HOLE_START)")
+ 	__luma_fw_hole_start = .;
+ 	. = MAX(., KIMAGE_VADDR + CONFIG_LUMA_FW_HOLE_END);
+ 	__luma_fw_hole_end = .;
+-- 
+2.55.0
+
