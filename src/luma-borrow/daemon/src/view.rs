@@ -225,7 +225,7 @@ fn sealed(data: &[u8]) -> io::Result<OwnedFd> {
 /// for it once more would put the box over whatever the person does by then, and it could not work.
 fn over(p: Problem) -> Problem { if p == Problem::NeedPassword { Problem::HostFailed } else { p } }
 
-struct Want { session: Option<SessionId>, window: u64, force: bool, size: (u32, u32), sent: bool }
+struct Want { session: Option<SessionId>, window: u64, force: bool, size: (u32, u32), sent: bool, tries: u8 }
 
 /// A connection stays this long after a drag or a list: the next thing is likely to be the borrowing.
 const LINGER: Duration = Duration::from_secs(20);
@@ -384,7 +384,7 @@ impl Remote {
             Do::DragOut(_) | Do::Held(_) | Do::Windows(_) => self.first.push(m),
             // What was in the hand went back when the line ended. Dropped: no answer.
             Do::DragPicture { .. } | Do::DragBack { .. } | Do::Placed { .. } | Do::Wake => {}
-            Do::Borrow { request, session, window, force, size } => { self.wants.insert(request, Want { session, window, force, size, sent: false }); }
+            Do::Borrow { request, session, window, force, size } => { self.wants.insert(request, Want { session, window, force, size, sent: false, tries: 0 }); }
             Do::Cancel(request) => { self.wants.remove(&request); }
             Do::GiveBack(id) | Do::PutAway(id) => self.close(&id),
             Do::Password { request, .. } => self.failed(request, Problem::HostFailed),
@@ -400,6 +400,9 @@ impl Remote {
         self.lists.clear();
         self.looks.clear();
         self.used = None;
+        // Asked over a line that was dead already, as after a restart of the other computer: asked again over the next one.
+        // Had it arrived after all, the host gives the session it has.
+        self.wants.values_mut().for_each(|w| w.sent = false);
         for v in self.views.values_mut() {
             if v.info.why != wire::Why::Asleep { v.info.why = wire::Why::Line; }
             v.info.state = wire::State::Waiting;
@@ -466,7 +469,7 @@ impl Remote {
                     None => return Ok(()),
                     Some(m @ (Do::DragOut(_) | Do::Held(_) | Do::DragPicture { .. } | Do::DragBack { .. } | Do::Windows(_) | Do::Placed { .. } | Do::Wake)) => self.pull(&mut lane, m).await?,
                     Some(Do::Borrow { request, session, window, force, size }) => {
-                        self.wants.insert(request, Want { session, window, force, size, sent: false });
+                        self.wants.insert(request, Want { session, window, force, size, sent: false, tries: 0 });
                         if self.granted { self.wants(&mut lane).await?; } else if asked_password { self.failed(request, Problem::NeedPassword); }
                     }
                     Some(Do::Password { password, .. }) if !self.granted => lane.say(&Control::Prove(wire::Prove { password })).await?,
@@ -485,8 +488,9 @@ impl Remote {
                 _ = tick.tick() => {
                     let l = if line.lost() { "lost" } else if line.slow() { "slow" } else { "good" };
                     if l != self.line && self.granted { self.line = l; self.tell(); }
-                    // It started again and listens elsewhere: no use in waiting for this connection to run out.
-                    if line.quiet() && to.has_changed().unwrap_or(false) { return Err(Problem::HostFailed); }
+                    // It started again and listens elsewhere, or somebody waits for an answer: no use in waiting for this
+                    // connection to run out.
+                    if line.quiet() && (to.has_changed().unwrap_or(false) || self.wants.values().any(|w| w.sent)) { return Err(Problem::HostFailed); }
                     if self.input.stuck() { return Err(Problem::HostFailed); }
                     // Nothing borrowed and nothing asked for: no reason to stay.
                     if self.idle() && self.held.answer.is_none() && self.used.map_or(self.granted, |t| t.elapsed() > LINGER) { return Ok(()); }
@@ -512,7 +516,8 @@ impl Remote {
     async fn wants(&mut self, lane: &mut Lane) -> Result<(), Problem> {
         for id in self.wants.iter().filter(|(_, w)| !w.sent).map(|(id, _)| *id).collect::<Vec<_>>() {
             let w = self.wants.get_mut(&id).unwrap();
-            w.sent = true;
+            (w.sent, w.tries) = (true, w.tries + 1);
+            if w.tries > 3 { self.wants.remove(&id); self.failed(id, Problem::HostFailed); continue; }
             let (session, window, force, size) = (w.session, w.window, w.force, w.size);
             self.take(lane, id, session, window, force, size).await?;
         }
