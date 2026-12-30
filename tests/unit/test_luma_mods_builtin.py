@@ -385,9 +385,9 @@ class Caches(unittest.TestCase):
 
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
-    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=()):
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=(), runtime=()):
         self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
-        self.stoppable, self.jobs = stoppable, set(jobs)
+        self.stoppable, self.jobs, self.runtime = stoppable, set(jobs), set(runtime)
 
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
@@ -410,6 +410,9 @@ class Commands:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        elif words[1:4] == ["show", "-P", "FragmentPath"]:
+            out = "\n".join(f"/run/user/1000/systemd/user/{unit}" if unit in self.runtime
+                            else f"/usr/lib/systemd/user/{unit}" for unit in words[4:])
         elif words[1:2] == ["list-jobs"]:
             out = "\n".join(f"{number} {unit} start waiting" for number, unit in enumerate(sorted(self.jobs)))
         elif words[1:2] == ["stop"] and self.stoppable:
@@ -613,6 +616,14 @@ class Units(unittest.TestCase):
                                  [f"units still loaded: luma-mod-gnome-shell@wayland.service{suffix}"])
                 self.assertEqual(self.removal(units, loaded={"zz-after.service"}),
                                  [f"units still loaded: zz-after.service{suffix}"])
+
+    def test_removal_leaves_luma_holds_own_unit_of_the_same_name(self):
+        units = ["/usr/lib/systemd/user/hyprland-session.target", "/usr/lib/systemd/user/mako.service"]
+        both = {"hyprland-session.target", "mako.service"}
+        self.assertEqual(self.removal(units, loaded=both, runtime={"hyprland-session.target"}),
+                         ["units still loaded: mako.service (luma)"])
+        self.assertEqual(self.removal(units, loaded={"hyprland-session.target"}),
+                         ["units still loaded: hyprland-session.target (luma)"])
 
     def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
         units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]

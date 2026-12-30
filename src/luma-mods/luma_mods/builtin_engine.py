@@ -1287,8 +1287,12 @@ def removal_health(manifest: dict, name: str) -> list[str]:
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
+        # luma-hold puts units of its own into the person's runtime directory, one of them under a name the
+        # Hyprland Mod has too (hyprland-session.target): that one stays, and it is not the Mod's.
         loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
-                   if state != "not-found"]
+                   if state != "not-found" and not run(
+                       "systemctl", *_user(user), "show", "-P", "FragmentPath", unit,
+                       check=False).stdout.startswith("/run/user/")]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
     names = set(manifest.get("dbus_names", [])) - {
