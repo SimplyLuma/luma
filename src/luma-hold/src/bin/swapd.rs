@@ -1754,8 +1754,7 @@ impl Seat {
         }
         if ok {
             unhide();
-            // the lock is said to be there before its first picture is on the screen; a shell has waited for that itself
-            std::thread::sleep(Duration::from_millis(if shield { 20 } else { 250 }));
+            std::thread::sleep(Duration::from_millis(60)); // the last step of it is drawn
             self.near = None;
             self.awake = None
         } else {
@@ -1990,10 +1989,6 @@ impl Seat {
                 return Err(format!("{name}: the screen could not be locked"));
             }
             self.locked = false;
-            if old.is_none() || closed().hidden {
-                // nobody waits for it: a picture from before the lock would be the first one on the screen
-                std::thread::sleep(Duration::from_millis(250))
-            }
             unhide();
             mark!("locked")
         }
@@ -2023,9 +2018,6 @@ impl Seat {
             }
             if Instant::now() >= most {
                 eprintln!("{name}: not in their sizes yet: {}", q.replace('\n', " "))
-            } else if grows {
-                // where they stand now is drawn with the desktop's next picture, and that one is what the card should get first
-                std::thread::sleep(Duration::from_millis(40))
             }
             mark!("settled")
         }
@@ -2945,11 +2937,7 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     if vt_now() != d.vt && s.slots.contains(&vt_now()) {
         vt_to(d.vt)
     }
-    let name = d.name.clone();
     s.cur = Some(d);
-    // ended in the middle of a change, and the computer may be about to sleep
-    s.keep_awake(&name);
-    s.near = Some(Instant::now() + NEAR);
     // ended while nothing was shown: a lock comes first
     if vt_now() == EMPTY {
         hide(&mut closed());
