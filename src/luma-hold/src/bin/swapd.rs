@@ -1722,7 +1722,7 @@ impl Seat {
             } // one that took the screen late: the desktop before went on drawing until here
               // under the picture the windows draw themselves in their new sizes; one that takes too long is seen doing it
             let t = Instant::now();
-            let most = (from + if grows { CALM } else { SETTLE }).max(t + Duration::from_millis(120));
+            let most = (from + if grows { CALM } else { SETTLE }).max(t + Duration::from_millis(if grows { 800 } else { 120 }));
             let mut q = String::new();
             let mut calm: Option<Instant> = None;
             while Instant::now() < most {
@@ -1731,7 +1731,7 @@ impl Seat {
                 if v.len() != 2 || v[0] == 0 && v[1].min(t.elapsed().as_millis()) >= 45 {
                     // a window that Mutter has shown only now stands in the middle for a moment, before it is put into its place
                     let c = *calm.get_or_insert_with(Instant::now);
-                    if self.in_place(&d) || c.elapsed().as_millis() > 500 {
+                    if self.in_place(&d) || c.elapsed().as_millis() > 800 {
                         break;
                     }
                 }
