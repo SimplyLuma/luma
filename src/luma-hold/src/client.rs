@@ -199,7 +199,7 @@ pub struct Client {
     pub close_at: Option<(ORef, Instant, u32)>, // the window it last wanted closed, and how often that had drawn by then
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
-    blink: Option<(Instant, Option<Instant>, Option<Instant>)>, // when a window was given it, and what the app's and the window's times were before
+    blink: Option<(Instant, Option<Instant>)>, // when a window was given it, and what the app's time was before
     pub t_swap: Option<Instant>,
     pub unmapped: u32,
     pub t_mapped: Option<Instant>,
@@ -2190,7 +2190,7 @@ impl Client {
                 }
                 self.kb_client_focus = true;
                 sh.came = Some(now());
-                self.blink = x.as_ref().map(|x| (Instant::now(), self.focus_at, x.borrow().surf.as_ref().unwrap().focus_at));
+                self.blink = Some((Instant::now(), self.focus_at));
                 // two seconds after a change it is the person who goes from window to window, also while the app isn't told yet: the next change
                 // and the gallery give the keyboard back to the last one
                 if let Some(x) = x.as_ref().filter(|_| self.t_swap.map(|t| t.elapsed().as_secs() > 1).unwrap_or(true)) {
@@ -2275,15 +2275,11 @@ impl Client {
                 let x = obj(self, &a[1]);
                 // KWin's Alt+Tab gives the keyboard to the window before for no time at all, and then to the chosen one: another app, which may hear
                 // of it first. That was no use of the window.
-                let blink = self.blink.take().filter(|b| b.0.elapsed().as_millis() < 40);
+                if let Some((_, was)) = self.blink.take().filter(|b| b.0.elapsed().as_millis() < 40) {
+                    self.focus_at = was
+                }
                 if let Some(x) = &x {
-                    let mut b = x.borrow_mut();
-                    let w = b.surf.as_mut().unwrap();
-                    w.kb_focus = false;
-                    if let Some((_, app, win)) = blink {
-                        self.focus_at = app;
-                        w.focus_at = win
-                    }
+                    x.borrow_mut().surf.as_mut().unwrap().kb_focus = false
                 }
                 self.kb_client_focus = false;
                 sh.came = Some(now());
