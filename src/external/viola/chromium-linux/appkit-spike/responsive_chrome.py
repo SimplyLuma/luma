@@ -114,7 +114,8 @@ class ResponsiveChrome:
         clamp = host.address_field.get_parent()
         host.toolbar.remove(clamp)
         clamp.set_child(None)
-        host.address.set_width_chars(8 if host.mini else 36)
+        # The bar gets narrower with its window; at 36 it ran off a small one beside the sidebar.
+        host.address.set_width_chars(8 if host.mini else 20)
         host.address.set_max_width_chars(20 if host.mini else 36)
         host.address_field.set_sensitive(False)
         host.address_field.set_size_request(100 if host.mini else 180, 36)
