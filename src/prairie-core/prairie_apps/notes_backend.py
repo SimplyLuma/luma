@@ -585,10 +585,12 @@ class NotesStore:
 
         Sync can move or trash a parent independently. Its children remain
         visible at the scope root instead of disappearing with that parent.
+        CROSS JOIN keeps SQLite's order: from the few relationships, not from
+        every pair of notes (20 ms with 400).
         """
         return dict(self.connection.execute(
             """SELECT h.child_id,h.parent_id FROM note_hierarchy h
-               JOIN notes c ON c.id=h.child_id JOIN notes p ON p.id=h.parent_id
+               CROSS JOIN notes c ON c.id=h.child_id CROSS JOIN notes p ON p.id=h.parent_id
                WHERE c.deleted_at IS NULL AND p.deleted_at IS NULL
                  AND c.folder_id IS p.folder_id"""))
 
