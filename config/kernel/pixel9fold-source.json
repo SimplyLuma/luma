@@ -478,6 +478,16 @@
       "source": "repository",
       "path": "patches/linux-zumapro/comet/0091-arm64-luma-keep-the-bootloader-write-zone-of-the-Ima.patch",
       "sha256": "c9fdb2507e9396ea9f7249af9147a5a812e7a5f28e03fb600ce99ead132f1e1c"
+    },
+    {
+      "source": "repository",
+      "path": "patches/linux-zumapro/comet/0092-arm64-kernel-don-t-map-a-device-tree-inside-the-Imag.patch",
+      "sha256": "14945ec2718508de53381222bf697725319331304866156bbb1be84b2b77df0d"
+    },
+    {
+      "source": "repository",
+      "path": "patches/linux-zumapro/comet/0093-arm64-luma-log-whether-the-empty-range-of-the-Image-.patch",
+      "sha256": "909e7eea0d477f33d1f8cea81bcb3737caaded520d1ba5d566aa356f06fdd930"
     }
   ]
 }
