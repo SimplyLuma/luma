@@ -1085,6 +1085,7 @@ fn keys_go_on_through_a_change_and_none_when_the_keyboard_is_taken() {
     h.say(&format!("keys-over {}", now()));
     e.say(Do::Focus("other".into()));
     e.say(Do::Key(now(), 44, 1));
+    wait(5000, || (!b.keys().is_empty()).then_some(()));
     assert_eq!((a.keys().len(), b.keys()), (4, vec![(44, 1)]));
 }
 #[test]
