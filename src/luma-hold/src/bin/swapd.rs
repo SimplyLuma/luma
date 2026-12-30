@@ -1658,15 +1658,32 @@ impl Seat {
     fn shut(&mut self) {
         let Some(d) = &self.cur else { return };
         let l = self.lock_of(d);
-        let stands = |ms| l.on() && (l.locker.is_none() || l.there()) && self.covered(d, ms);
+        // a GNOME Shell says it is locked as soon as it begins: its shield, and our picture that dissolves over it, take half a second more
+        let shield = d.conf.get("helper").is_some_and(|h| h == "shell");
+        let stands = |ms| {
+            let t = Instant::now();
+            loop {
+                if l.on()
+                    && (l.locker.is_none() || l.there())
+                    && self.covered(d, 0)
+                    && (!shield || self.shell(&d.name, "Shut", &[]).is_some_and(|s| s == "yes"))
+                {
+                    return true;
+                }
+                if t.elapsed().as_millis() >= ms || closed().hidden {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(30))
+            }
+        };
+        // while its place is away no desktop draws, and its last picture would come back first: then only a new one, behind the lock
         let hidden = || closed().hidden;
-        let mut ok = stands(0);
+        let mut ok = !hidden() && stands(0);
         if !ok {
             let t = Instant::now();
-            // Hyprland's lock program needs the screen to come up
-            while !ok && t.elapsed().as_secs() < 8 && !(hidden() && l.locker.is_some()) {
+            while !ok && t.elapsed().as_secs() < 8 && !hidden() {
                 l.close_in(1);
-                ok = stands(500);
+                ok = stands(700);
                 closed().shut = ok;
                 eprintln!("lock seen: {ok}, {} ms", t.elapsed().as_millis());
                 // a lock program that ends again at once
@@ -1680,17 +1697,8 @@ impl Seat {
             eprintln!("nobody had locked: {} after {} ms", if ok { "locked" } else { "it does not lock" }, t.elapsed().as_millis())
         }
         if ok {
-            let was = hidden();
             unhide();
-            // a desktop may take its time to give the screen away: the way back is asked for in any case
-            let t = Instant::now();
-            while was {
-                vt_to(d.vt);
-                std::thread::sleep(Duration::from_millis(50));
-                if vt_now() == d.vt || t.elapsed().as_secs() >= 2 {
-                    break;
-                }
-            }
+            std::thread::sleep(Duration::from_millis(60)); // the last step of it is drawn
             self.near = None;
             self.awake = None
         } else {
@@ -2474,7 +2482,7 @@ impl Keys {
             if !e.file_name().to_string_lossy().starts_with("event") {
                 continue;
             }
-                    let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(e.path()) else { continue };
+            let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(e.path()) else { continue };
             let mut b = [0u8; 96];
             let mono: i32 = libc::CLOCK_MONOTONIC;
             unsafe {
