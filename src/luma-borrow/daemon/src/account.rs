@@ -15,7 +15,12 @@ const SYNC_PATH: &str = "/org/projectluma/ConnectSync1";
 const SYNC_UNIT: &str = "luma-connect-syncd.service";
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Offer { pub device: String, pub name: String, pub class: String, pub key: PeerKey, pub addrs: Vec<SocketAddr> }
+pub struct Offer { pub device: String, pub name: String, pub class: String, pub key: PeerKey, pub addrs: Vec<SocketAddr>, pub expires: u64 }
+
+impl Offer {
+    /// Nobody renewed it: the Hub is away, or the other computer. One that is gone before that was taken back.
+    pub fn ran_out(&self, now: u64) -> bool { self.expires <= now }
+}
 
 #[derive(Default, Debug)]
 pub struct News {
@@ -89,11 +94,11 @@ fn members(json: &str) -> Option<HashMap<String, (String, String)>> {
 
 fn offers(json: &str) -> Option<Vec<Offer>> {
     #[derive(Deserialize)]
-    struct P { device: String, name: String, #[serde(default)] class: String, addresses: Vec<String>, port: u16, key: String }
+    struct P { device: String, name: String, #[serde(default)] class: String, addresses: Vec<String>, port: u16, key: String, #[serde(default)] expires: u64 }
     let v: Vec<P> = serde_json::from_str(json).ok()?;
     Some(v.into_iter().filter_map(|p| Some(Offer {
         addrs: p.addresses.iter().filter_map(|a| Some(SocketAddr::new(a.parse().ok()?, p.port))).collect(),
-        key: PeerKey(base64(&p.key)?.try_into().ok()?), device: p.device, name: p.name, class: if p.class.is_empty() { "computer".into() } else { p.class },
+        key: PeerKey(base64(&p.key)?.try_into().ok()?), device: p.device, name: p.name, class: if p.class.is_empty() { "computer".into() } else { p.class }, expires: p.expires,
     })).collect())
 }
 
@@ -211,8 +216,9 @@ mod tests {
         let list = r#"[{"device":"pc","state":"member","this_device":true},{"device":"tv","state":"member","name":"Den","class":"tv"},{"device":"x","state":"pending"}]"#;
         assert_eq!(members(list).unwrap(), HashMap::from([("pc".to_owned(), (String::new(), "computer".to_owned())), ("tv".to_owned(), ("Den".to_owned(), "tv".to_owned()))]));
         assert!(members("[]").is_none() && members(r#"[{"device":"tv","state":"member"}]"#).is_none());
-        let o = offers(r#"[{"device":"d","name":"S","addresses":["10.0.0.2","x"],"port":4,"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},{"device":"e","name":"","addresses":[],"port":1,"key":"AA=="}]"#).unwrap();
+        let o = offers(r#"[{"device":"d","name":"S","addresses":["10.0.0.2","x"],"port":4,"expires":600,"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},{"device":"e","name":"","addresses":[],"port":1,"key":"AA=="}]"#).unwrap();
         assert_eq!((o.len(), o[0].key.0[31], o[0].addrs[0].to_string()), (1, 31, "10.0.0.2:4".into()));
+        assert!(!o[0].ran_out(599) && o[0].ran_out(600), "taken back at 599");
     }
     #[test]
     fn settings_that_count() {
