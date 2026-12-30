@@ -2986,6 +2986,28 @@ fn own_units(w: &Who, on: bool) {
         eprintln!("units: {e}")
     }
 }
+/// The sign-in itself opened the passwords, outside the person's own services. A desktop's session manager tells that program to end; on the hold there is
+/// none, and as long as it runs the passwords stay open and all of the person's services go on behind the login screen.
+fn close_passwords(login: &str, uid: u32) {
+    if login.is_empty() {
+        return;
+    }
+    for p in fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok()) {
+        let Ok(e) = fs::read_link(format!("/proc/{p}/exe")) else { continue };
+        let keeps = e.to_str().is_some_and(|e| PASSWORDS.contains(&e));
+        if keeps && fs::metadata(format!("/proc/{p}")).map(|m| m.uid()).ok() == Some(uid) && session_of(p) == login {
+            eprintln!("the passwords are closed");
+            unsafe { libc::kill(p, libc::SIGTERM) };
+        }
+    }
+}
+const PASSWORDS: [&str; 3] = ["/usr/bin/gnome-keyring-daemon", "/usr/bin/ksecretd", "/usr/bin/kwalletd6"];
+/// The end of a sign-in that had come about; one that didn't goes on with the usual session and needs its passwords.
+fn sign_out(s: Seat) {
+    let (login, uid) = (s.login.clone(), s.uid);
+    close_seat(s);
+    close_passwords(&login, uid)
+}
 fn close_seat(mut s: Seat) {
     s.awake = None;
     s.screens.clear();
@@ -3173,7 +3195,7 @@ fn main() {
                             if r.is_err() {
                                 let mut n = seat.take().unwrap();
                                 n.over();
-                                close_seat(n)
+                                sign_out(n)
                             }
                         }
                     }
@@ -3337,7 +3359,7 @@ fn main() {
                         let mut n = seat.take().unwrap();
                         eprintln!("the person signs out");
                         n.over();
-                        close_seat(n)
+                        sign_out(n)
                     }
                     ("renew", Some(n)) if uid == 0 => {
                         // only if the program installed now can read what this one writes; otherwise it counts from the next sign-in
@@ -3374,7 +3396,7 @@ fn main() {
             Some(Msg::LeaderGone(id)) => {
                 if let Some(n) = seat.take_if(|n| n.leader_id == id) {
                     eprintln!("signed out");
-                    close_seat(n)
+                    sign_out(n)
                 }
             }
             Some(Msg::DesktopGone(u, how)) => {
@@ -3409,7 +3431,7 @@ fn main() {
                         if r.is_err() {
                             let mut n = seat.take().unwrap();
                             n.over();
-                            close_seat(n)
+                            sign_out(n)
                         }
                     }
                 }
