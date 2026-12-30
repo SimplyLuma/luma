@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "hop-window.h"
+#include "hop-pull.h"
 #include "hop-inhibit.h"
 #include "hop-session.h"
 #include "luma-hop-remote-view.h"
@@ -1288,6 +1289,7 @@ static const char *glyph_for_class(const char *klass) {
   if (g_strcmp0(klass, "handheld") == 0) return "smartphone";
   if (g_strcmp0(klass, "tv") == 0) return "tv";
   if (g_strcmp0(klass, "tablet") == 0) return "tablet";
+  if (g_strcmp0(klass, "computer") == 0) return "monitor"; /* Connect Sync's word for a desktop and a laptop */
   return "laptop";
 }
 
@@ -1492,6 +1494,7 @@ static void peers_done(GObject *source, GAsyncResult *res, gpointer data) {
 GtkWindow *hop_window_new_for_device(GtkApplication *app, const char *device) {
   HopWin *w = build(app, device, "laptop", FALSE);
   w->device = g_strdup(device);
+  hop_pull_watch(LUMA_HOP_REMOTE_VIEW(w->remote), device);
   build_menus(w);
   update_shape(w, TRUE);
   if (w->windowed) gtk_window_set_default_size(w->win, 1048, 742);
@@ -1583,6 +1586,7 @@ GtkWindow *hop_window_attach_client(GtkApplication *app, GtkWindow *window, cons
       }
     }
   }
+  if (args->device != NULL && *args->device) hop_pull_watch(LUMA_HOP_REMOTE_VIEW(w->remote), args->device);
   w->state = HOP_UI_CONNECTING;
   g_set_object(&w->cmdline, cmdline);
   /* through the action, so the bar's clipboard button shows it too */
