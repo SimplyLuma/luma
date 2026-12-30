@@ -22,7 +22,7 @@ BOOT_BYTES=67108864
 CMDLINE=${PROBE_CMDLINE:-'reboot=warm panic=10 rdinit=/init loglevel=7 printk.time=1 clk_ignore_unused pd_ignore_unused'}
 
 [ ! -e "$OUT" ] || { echo "refusing to replace $OUT"; exit 1; }
-for f in "$BB" "$MKBOOTIMG" "$AVBTOOL" "$KEY" "$PROBE/init"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
+for f in "$BB" "$MKBOOTIMG" "$AVBTOOL" "$KEY" "$PROBE/init" "$PROBE/check-image-start.py" "$PROBE/11-luma-image-guard.sh"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
 
 rm -rf "$W"; mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
@@ -34,16 +34,20 @@ clang --target=aarch64-linux-gnu -O2 -nostdlib -static -ffreestanding -fno-stack
 if [ -n "${PROBE_INITRAMFS_DIR:-}" ]; then
   # Luma boot: an existing initramfs tree (e.g. the FP6 pmOS initramfs) as is
   cp -a "$PROBE_INITRAMFS_DIR" "$W/initramfs-root"
-  # Something overwrites RAM around Image offset 0x1800000 before the kernel
-  # unpacks its initramfs (seen as "broken padding" when it hits a cpio header;
-  # silent file corruption otherwise). A patterned file that sorts first in the
-  # archive takes the hit; the check after the Image build makes sure it covers
-  # that zone.
+  # Tripwire, for one release more: a patterned file that sorts first in the
+  # archive and lies over Image offset 0x1800000. Up to arm10 the kernel wrote
+  # page-table entries there at every start (map_fdt() with a device tree inside
+  # the Image, patch 0023) and hit whatever start-up file it held. The hook
+  # checksums it on the phone and logs "luma-image-guard: untouched" or CHANGED.
   python3 -I - "$W/initramfs-root/.luma-clobber-guard" "${PROBE_GUARD_BYTES:-2097152}" <<'PY'
-import sys
+import hashlib, sys
 n = int(sys.argv[2])
-open(sys.argv[1], "wb").write(bytes((i ^ (i >> 8) ^ (i >> 16) ^ 0x5a) & 0xff for i in range(n)))
+data = bytes((i ^ (i >> 8) ^ (i >> 16) ^ 0x5a) & 0xff for i in range(n))
+open(sys.argv[1], "wb").write(data)
+open(sys.argv[1] + ".sums", "w").write("".join(
+    hashlib.sha256(data[o:o + 0x10000]).hexdigest() + "\n" for o in range(0, n, 0x10000)))
 PY
+  install -m 755 "$PROBE/11-luma-image-guard.sh" "$W/initramfs-root/hooks/"
   echo "$W/initramfs-root" >"$W/initramfs.src"
 else
   echo "$W/initramfs.list" >"$W/initramfs.src"
@@ -157,8 +161,9 @@ for p in sys.argv[2:]:
     n = img.count(pathlib.Path(p).read_bytes())
     if n != 1: raise SystemExit(f"{p}: embedded {n} times, want 1")
 if img[:2] != b"MZ" or img[0x38:0x3c] != b"ARMd": raise SystemExit("arm64 PE/EFI header missing")
-# The embedded DTB must sit inside one 2 MiB block of the Image: images where
-# it straddled a 2 MiB boundary died in early boot before ramoops.
+# The embedded DTB sits inside one 2 MiB block of the Image. One that crossed
+# a 2 MiB boundary was overwritten by the kernel itself (before patch 0023) and
+# died in early boot before ramoops. Kept as a second safety.
 dtb = pathlib.Path(sys.argv[2]).read_bytes(); o = img.find(dtb)
 if len(dtb) > 0x40000: raise SystemExit(f"embedded DTB is {len(dtb):#x} bytes, over 256 KiB")
 if o // 0x200000 != (o + len(dtb) - 1) // 0x200000:
@@ -166,6 +171,9 @@ if o // 0x200000 != (o + len(dtb) - 1) // 0x200000:
 print(f"embedded DTB at {o:#x}, {len(dtb):#x} bytes, inside one 2 MiB block")
 print("image checks ok")
 PY
+# The kernel must not write over its own Image at start: start this one in an
+# emulator, as it is, and compare the memory with the file.
+python3 -I "$PROBE/check-image-start.py" "$IMG"
 fdtget -t s "$W/build/luma/embedded.dtb" / model | grep -q '^Pixel 9$'
 
 mkdir -p "$W/pkg"

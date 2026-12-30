@@ -51,7 +51,7 @@ opens once frames stop). The Mobile Data toggle is GNOME Shell patch 0303 on mai
 `build-tokay-v22.sh` adds `ANDROID_BINDER_IPC`, `ANDROID_BINDERFS`, `DMABUF_HEAPS`/`DMABUF_HEAPS_SYSTEM`
 (Codec2 allocates from /dev/dma_heap; without it media playback fails with NO_MEMORY) and the container netfilter set in
 `kernel/android-netfilter.list` (nf_tables, iptables-nft compat, NAT/masquerade v4/v6, bridge netfilter,
-UNIX/PACKET/NETLINK_DIAG) with `DYNAMIC_DEBUG` off; the clobber guard still covers the zone.
+UNIX/PACKET/NETLINK_DIAG) with `DYNAMIC_DEBUG` off; the image guard still covers its place.
 Images: the Mesa 26.3 pair (luma-android-images 1.luma.11 payload) at `/usr/share/waydroid-extra/images`
 with `luma-images.json`; `luma-android-initialize` selects renderD129 (panthor) over renderD128
 (exynos-drm). Waydroid and luma-android-runtime need their SELinux modules (`waydroid.pp`,
@@ -190,6 +190,11 @@ without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup
 - `luma-tokay-usb-power.sh`: the USB-C port powers accessories it can see on the bus, not a switched-off laptop.
 - A panic restarts the installed OS (`luma.diag_panic=0`) and a hard hang is ended by the 60 s watchdog; both used to wait
   in fastboot or forever.
+
+- Start-up reliability (patch 0023): with its device tree inside the Image, the kernel wrote page-table entries over
+  itself at every start: 0xa00 bytes at Image+0x1800000. It was not the bootloader. `.luma-clobber-guard` stays in the
+  initramfs for one release more, as a tripwire: `journalctl -k -g luma-image-guard` says untouched or CHANGED.
+  `probe/check-image-start.py` starts every built Image in an emulator and fails the build if it writes over itself.
 
 ### Slots
 
