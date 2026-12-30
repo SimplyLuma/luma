@@ -1,6 +1,11 @@
 #!/bin/bash
 # ready once the bar is there. Hidden, Hyprland does not come to its own "start" step, which opens bar and wallpaper: it is asked for them here
-( for i in $(seq 400); do s=$(ls -td $XDG_RUNTIME_DIR/hypr/*/ 2>/dev/null | head -1); [ -n "$s" ] && [ -S "$s/.socket.sock" ] && [ "$s" -nt /run/luma-swap/ask ] && pgrep -u $UID -x hypridle >/dev/null && break; sleep 0.02; done
+( # signed in straight, nobody has named a display yet when Hyprland starts its services, and those that need one (lock and idle, password agent, notices) are left out: once more, now with it
+  systemctl --user show-environment | grep -q ^WAYLAND_DISPLAY= || {
+    for i in $(seq 400); do s=$(ls -td $XDG_RUNTIME_DIR/hypr/*/ 2>/dev/null | head -1); [ -n "$s" ] && [ -S "$s/.socket.sock" ] && [ "$s" -nt /run/luma-swap/ask ] && w=$(hyprctl instances -j | sed -n 's/.*"wl_socket": *"\([^"]*\)".*/\1/p' | tail -1) && [ -n "$w" ] && [ -S "$XDG_RUNTIME_DIR/$w" ] && break; sleep 0.02; done
+    systemctl --user set-environment WAYLAND_DISPLAY=$w; systemctl --user start $(systemctl --user show hyprland-session.target -p Wants --value | grep -o '[^ ]*\.service')
+    systemctl --user unset-environment WAYLAND_DISPLAY; } # everything else hears of its display from the controller
+  for i in $(seq 400); do s=$(ls -td $XDG_RUNTIME_DIR/hypr/*/ 2>/dev/null | head -1); [ -n "$s" ] && [ -S "$s/.socket.sock" ] && [ "$s" -nt /run/luma-swap/ask ] && pgrep -u $UID -x hypridle >/dev/null && break; sleep 0.02; done
   export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$s")
   # the gallery of the desktops fills the screen at once: no place among the tiles first, and they stay where they are
   hyprctl eval 'hl.window_rule({ name = "luma-desktops", match = { class = "^org\\.projectluma\\.Mods.*", title = "^Desktops$" }, float = true, no_anim = true, border_size = 0, no_shadow = true })' >/dev/null
