@@ -69,8 +69,11 @@ export function foldMonitors(state, panels, posture) {
     const wanted = preferred > 1 ? preferred : Math.min(width, height) / (posture === 'folded' ? 360 : 780);
     const scale = supported.length
         ? supported.reduce((best, s) => Math.abs(s - wanted) < Math.abs(best - wanted) ? s : best) : 1;
-    const result = [[0, 0, scale, 0, true, [[facing, mode[0], {}]]]];
-    let x = Math.round(width / scale);
+    // Both panels are upright the same way, so a phone held sideways stays so.
+    const own = lit.find(entry => entry[5].some(spec => spec[0] === facing));
+    const turned = (own ?? lit[0])?.[3] ?? 0;
+    const result = [[0, 0, scale, turned, true, [[facing, mode[0], {}]]]];
+    let x = Math.round((turned % 2 ? height : width) / scale);
     for (const [, , otherScale, transform, , specs] of state[2]) {
         const others = specs.filter(spec => !built.includes(spec[0]));
         const modes = others.map(spec => pick(state[1].find(entry => entry[0][0] === spec[0])[1]));

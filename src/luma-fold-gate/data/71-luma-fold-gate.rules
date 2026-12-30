@@ -1,0 +1,3 @@
+# The device's own rules name its hinge (LUMA_FOLD_HINGE=1) before this file.
+# A foldable's hinge reports as a lid; only there does the gate run.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{LUMA_FOLD_HINGE}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="luma-fold-gate.service"
