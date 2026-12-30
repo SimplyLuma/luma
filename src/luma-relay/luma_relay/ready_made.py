@@ -107,6 +107,7 @@ def make(destination: Path | None = None) -> bool:
                 raise RelayError(f"{path.name} names the folder it was made in.")
         (prefix / PERSON).write_text(person_name() + "\n", encoding="utf-8")
         (prefix / base.MADE_FOR).write_text(stamp + "\n", encoding="utf-8")
+        shutil.copyfile(work / "wine.inf", prefix / base.SHORT_INF)
         for path in (prefix, *prefix.rglob("*")):
             if not path.is_symlink():
                 path.chmod(0o755 if path.is_dir() else 0o644)

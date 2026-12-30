@@ -57,6 +57,23 @@ SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
 #: An environment that came with the system: luma-wine brings one, on x86 it is made with the image (ready_made.py).
 SHIPPED = Path("/usr/share/luma-relay/windows-template")
 MADE_FOR = ".luma-wine-version"
+#: Its short inf. Without it every library of Wine is read once more to write that: 3000 files, slow from a cold disk.
+SHORT_INF = ".luma-wine.inf"
+INITIALIZED = ".luma-initialized"
+_digests: dict[tuple[str, int, int, int], bytes] = {}
+
+
+def _digest(path: Path) -> bytes:
+    """Of the system's files, each read once by one process however often it is asked."""
+    try:
+        status = path.stat()
+        key = str(path), status.st_ino, status.st_size, status.st_mtime_ns
+        if key not in _digests:
+            with path.open("rb") as stream:
+                _digests[key] = hashlib.file_digest(stream, "sha256").digest()
+        return _digests[key]
+    except OSError:
+        return b"-"
 
 
 def _wine_tree() -> Path | None:
@@ -69,11 +86,7 @@ def version() -> str:
     digest = hashlib.sha256(BASE_FORMAT.encode())
     for path in (WINE_DATA / "wine.inf", *((tree / "x86_64-windows/ntdll.dll", tree / "aarch64-windows/ntdll.dll",
                                             tree / "i386-windows/ntdll.dll") if tree else ())):
-        try:
-            with path.open("rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
-        except OSError:
-            digest.update(b"-")
+        digest.update(_digest(path))
     return digest.hexdigest()[:20]
 
 
@@ -221,10 +234,14 @@ def _short_inf(destination: Path, stamp: str, copied: list[str]) -> None:
         elif match.group(1) is None and line.startswith("11"):
             lines.extend(f"11,,{name}" for name in copied)
     destination.write_text("\n".join(lines) + "\n", encoding="utf-8", errors="surrogateescape")
+    _date(destination, stamp)
+
+
+def _date(inf: Path, stamp: str) -> None:
     # Wine brings an environment up to date when the inf's time changed. In an
     # image every file has the same time, so the time is made from the content.
     moment = 1_000_000_000 + int(stamp[:7], 16)
-    os.utime(destination, (moment, moment))
+    os.utime(inf, (moment, moment))
 
 
 @contextmanager
@@ -303,11 +320,16 @@ def _shipped() -> bool:
         return True
 
 
-def _take_shipped(making: Path) -> None:
+def _take_shipped(making: Path, stamp: str) -> None:
     from .prefix import give_to, person_name
     prefix = making / "prefix"
     shutil.copytree(SHIPPED, prefix, symlinks=True, dirs_exist_ok=True)
     give_to(prefix, person_name())
+    if inside.is_file(making, f"prefix/{SHORT_INF}"):
+        (prefix / SHORT_INF).rename(making / "wine.inf")
+        _date(making / "wine.inf", stamp)
+    else:
+        _short_inf(making / "wine.inf", stamp, _registered())
     (prefix / ".update-timestamp").write_text(f"{int((making / 'wine.inf').stat().st_mtime)}\n", encoding="ascii")
 
 
@@ -332,12 +354,12 @@ def update(root: Path) -> None:
 def _make(making: Path, stamp: str) -> None:
     for name in ("prefix", "run", "cache", "logs"):
         (making / name).mkdir(mode=0o700)
-    copied = _registered()
-    _short_inf(making / "wine.inf", stamp, copied)
     shipped = _shipped()
     if shipped:
-        _take_shipped(making)
+        _take_shipped(making, stamp)
     else:
+        copied = _registered()
+        _short_inf(making / "wine.inf", stamp, copied)
         for folder, own in _system_folders(making, make=True):
             _link_all(own, folder, leave=copied)
         result = _settle(making, making / "wine.inf")
@@ -457,6 +479,7 @@ def create(root: Path) -> bool:
     prefix.mkdir(mode=0o700, exist_ok=True)
     inside.write(root, f"prefix/{copying}", b"")
     shutil.copytree(base / "prefix", prefix, symlinks=True, dirs_exist_ok=True)
+    inside.write(root, f"prefix/{INITIALIZED}", b"schema=1\n")  # before it: complete, whatever ends us now
     (prefix / copying).unlink()
     return True
 

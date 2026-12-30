@@ -197,8 +197,8 @@ callaudiod-0.1.99-3.luma.1.fc44.aarch64
 
 # Windows programs on ARM (config/os/desktop-targets.json hardware_packages):
 # Fedora has no aarch64 Wine. x86_64 takes Fedora's (config/os/fedora-packages.txt).
-luma-wine-12.0~rc3-1.luma.1.fc44.aarch64
-luma-wine-mono-12.0~rc3-1.luma.1.fc44.noarch
+luma-wine-12.0~rc3-1.luma.3.fc44.aarch64
+luma-wine-mono-12.0~rc3-1.luma.3.fc44.noarch
 fex-emu-wine-2612.1-1.luma.1.fc44.aarch64
 
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json

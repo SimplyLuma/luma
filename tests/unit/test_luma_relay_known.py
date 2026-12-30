@@ -76,7 +76,7 @@ class KnownTest(unittest.TestCase):
         self.path = self.folder / "known.db"
 
     def make(self, made: int = 5, path: Path | None = None, verdicts: dict[str, str] | None = None) -> dict[str, int]:
-        source = self.folder / "installers.tsv.xz"
+        source = self.folder / "installers.tsv"
         builder.write_list(builder.gather(archive(FILES), verdicts or {}), source, made)
         return builder.make_database(source, path or self.path)
 

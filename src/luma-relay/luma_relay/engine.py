@@ -14,7 +14,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Callable, TextIO
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
@@ -306,7 +306,7 @@ class WineEngine:
 
     def _fill(self, root: Path) -> None:
         inside.check(root)
-        made = inside.is_file(root, "prefix/.luma-initialized")
+        made = inside.is_file(root, f"prefix/{base.INITIALIZED}")
         if made:
             base.refresh(root)
             base.update(root)
@@ -317,8 +317,7 @@ class WineEngine:
             assert isinstance(result, subprocess.CompletedProcess)
             if result.returncode != 0:
                 raise RelayError("This program's own space could not be prepared.", "prepare-failed")
-        if not made:
-            inside.write(root, "prefix/.luma-initialized", b"schema=1\n")
+            inside.write(root, f"prefix/{base.INITIALIZED}", b"schema=1\n")
         sync_relay_bridge(root)
 
     def _stage(self, package: WindowsPackage, root: Path, folder: str = "payload") -> Path:
@@ -498,7 +497,9 @@ class WineEngine:
             self.launch(app_id)
         return manifest
 
-    def open_program(self, package: WindowsPackage) -> tuple[dict[str, Any], subprocess.Popen[str]]:
+    def open_program(
+        self, package: WindowsPackage, start: Callable[[str], subprocess.Popen[str]] | None = None,
+    ) -> tuple[dict[str, Any], subprocess.Popen[str]]:
         """Open a program that needs no installation where it lies, beside its own files.
 
         It is not in Applications until ``keep`` puts it there. The same file
@@ -512,11 +513,14 @@ class WineEngine:
         except RelayError:
             manifest = {}
         if manifest.get("kept") and str(manifest.get("executable", "")).startswith("/relay/"):
-            return manifest, self.launch(app_id)
+            return manifest, (start or self.launch)(app_id)
         root = self._prepare_capsule(app_id)
         self.prepare(app_id)
-        if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
-            if base.may_share_program_folder(path.parent):
+        shares = base.may_share_program_folder(path.parent)
+        sees = str(manifest.get("executable", "")).startswith("/relay/") or not shares or any(
+            grant.get("path") == str(path.parent.resolve()) for grant in manifest.get("grants", []))
+        if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest) or not sees:
+            if shares:
                 grants, executable = base.person_grants(path.parent), str(path.parent.resolve() / path.name)
             else:
                 # It lies loose in the home folder, on a stick or among hidden
@@ -540,7 +544,7 @@ class WineEngine:
             self._sync_grant_drives(app_id, grants)
             write_manifest(app_id, manifest)
             self._write_launcher(manifest)
-        return manifest, self.launch(app_id)
+        return manifest, (start or self.launch)(app_id)
 
     def note_offered(self, app_id: str) -> None:
         """The offer to keep it was made; it is made once for each file."""

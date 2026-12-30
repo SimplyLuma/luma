@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -137,17 +138,23 @@ def run(app_id: str) -> int:
         lock.close()
 
 
+def _end_session() -> None:
+    """At once, with everything it started, when it has a process group of its own (``launch`` gives it one)."""
+    if os.getpgrp() == os.getpid():
+        os.killpg(0, signal.SIGKILL)
+
+
 def _run(app_id: str) -> int:
     """One session, for the owner of the environment."""
     manifest = read_manifest(app_id)
     root = capsule_root(app_id)
     inside.check(root)
     ours = registry.state_root(app_id) / "run"
-    waiting = 0
+    waiting = None
     longer = base.takes_longer(root)
     if longer:
         from .open import say_it_takes_longer
-        waiting = say_it_takes_longer(str(manifest["name"]), longer)
+        waiting = say_it_takes_longer(str(manifest["name"]), longer, _end_session)
     try:
         WineEngine(load_config()).prepare(app_id, held=True)
     except BaseException:

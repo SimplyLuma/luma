@@ -216,8 +216,26 @@ class Wine(Home):
         new = self.top / "data/new"; (new / "prefix").mkdir(parents=True)
         (new / "prefix/.luma-copying").write_bytes(b""); (new / "prefix/half").write_bytes(b"")
         self.assertTrue(base.create(new))
-        self.assertEqual([path.name for path in (new / "prefix").iterdir()], ["drive_c"])
+        self.assertEqual({path.name for path in (new / "prefix").iterdir()}, {"drive_c", base.INITIALIZED})
         self.assertFalse(base.create(new))
+
+    def test_the_one_that_came_with_the_system_needs_no_look_at_every_library(self):
+        shipped, making = self.top / "shipped", self.top / "making"
+        shipped.mkdir()
+        for name, text in (("system.reg", "x"), ("wine.inf", "whole"), (base.SHORT_INF, "short")):
+            (shipped / name).write_text(text)
+        for first in (True, False):
+            making.mkdir()
+            with mock.patch.object(base, "SHIPPED", shipped), \
+                    mock.patch.object(base, "_registered", side_effect=AssertionError if first else None, return_value=[]), \
+                    mock.patch.object(base, "WINE_DATA", shipped):
+                (shipped / base.MADE_FOR).write_text(base.version())
+                base._make(making, base.version())
+            inf = making / "wine.inf"
+            self.assertEqual(inf.read_text().strip(), "short" if first else "whole")
+            self.assertEqual((making / "prefix/.update-timestamp").read_text().strip(), str(int(inf.stat().st_mtime)))
+            self.assertFalse((making / "prefix" / base.SHORT_INF).exists())
+            shutil.rmtree(making); (shipped / base.SHORT_INF).unlink(missing_ok=True)
 
     def test_links_to_files(self):
         (self.sxs / "part").mkdir(parents=True)
