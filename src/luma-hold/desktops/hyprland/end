@@ -1,2 +1,3 @@
 #!/bin/bash
+systemctl --user stop hyprpolkitagent.service 2>/dev/null
 exec $LUMA_SWAP_LIB/end-mod hyprland

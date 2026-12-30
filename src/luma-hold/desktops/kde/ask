@@ -1,0 +1,4 @@
+#!/bin/bash
+# one that started hidden found the place taken
+systemctl --user reset-failed plasma-polkit-agent.service 2>/dev/null
+exec systemctl --user restart plasma-polkit-agent.service

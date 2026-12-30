@@ -1,14 +1,17 @@
 // The part of a desktop change that only the shell itself can do. Asked over the session bus by the controller.
 //   Yield / Reclaim   two GNOME Shells can't own the same names: the one on screen lends them to the one that starts hidden, and takes them back if that fails
 //   Cover / Go        the last picture of the desktop before, over everything, then a dissolve from the top left
+//   Agent             ask for the administrator's password: see below
 //   Places / Place    where every window is; put them there (one line per window, tab separated)
 import Clutter from 'gi://Clutter'; import Cogl from 'gi://Cogl'; import Gio from 'gi://Gio'; import GLib from 'gi://GLib';
 import GObject from 'gi://GObject'; import Meta from 'gi://Meta'; import Mtk from 'gi://Mtk'; import Shell from 'gi://Shell'; import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const IFACE = `<node><interface name="org.simplyluma.Swap">
-<method name="State"><arg type="s" direction="out"/></method><method name="Yield"/><method name="Reclaim"/><method name="Cover"><arg type="s" direction="in"/><arg type="s" direction="in"/></method><method name="Go"/><method name="Settled"/>
+<method name="State"><arg type="s" direction="out"/></method><method name="Yield"/><method name="Reclaim"/><method name="Cover"><arg type="s" direction="in"/><arg type="s" direction="in"/></method><method name="Go"/><method name="Agent"><arg type="b" direction="in"/></method><method name="Settled"/>
 <method name="Places"><arg type="s" direction="out"/></method><method name="Place"><arg type="s" direction="in"/><arg type="i" direction="out"/></method></interface></node>`;
+const AGENT = `<node><interface name="org.freedesktop.PolicyKit1.AuthenticationAgent"><method name="BeginAuthentication"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a{ss}" direction="in"/><arg type="s" direction="in"/><arg type="a(sa{sv})" direction="in"/></method><method name="CancelAuthentication"><arg type="s" direction="in"/></method></interface></node>`;
 const DBUS = ['org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus'];
 const bus = (m, sig, ...a) => Gio.DBus.session.call_sync(...DBUS, m, sig ? new GLib.Variant(sig, a) : null, null, 0, 2000, null).deepUnpack()[0];
 
@@ -100,6 +103,40 @@ export default class {
         const id = global.display.connect('notify::focus-window', () => { GLib.idle_add(0, back); }), new_ = global.display.connect('window-created', () => { GLib.timeout_add(0, 60, back); }), click = global.stage.connect('captured-event', (a, e) => { if (e.type() === Clutter.EventType.BUTTON_PRESS || e.type() === Clutter.EventType.TOUCH_BEGIN) { this._keep?.(); this._keep = null; } return false; });
         this._keep = () => { global.display.disconnect(id); global.display.disconnect(new_); global.stage.disconnect(click); };
         focus?.get_workspace()?.activate(global.display.get_current_time_roundtrip()); back(); return n;
+    }
+    Agent(on) { this._agentOn = on; if (on) this._agent().catch(e => logError(e)); else this._agentBus?.close(null, null); }
+    // Apps belong to the person's first session, this shell to one of its own, so the system would never send their questions here. It takes an answer only from a
+    // program in the same session: the shell speaks to it through a small one that is there (systemd-stdio-bridge, as one of the person's services). The dialog is the shell's.
+    async _agent() {
+        if (this._agentRuns) return; this._agentRuns = true;
+        const { Component } = await import('resource:///org/gnome/shell/ui/components/polkitAgent.js'), PK = 'org.freedesktop.PolicyKit1', path = '/org/simplyluma/Agent';
+        const later = (o, f, end, ...a) => new Promise((ok, no) => o[f](...a, null, (q, r) => { try { ok(end(q ?? o, r)); } catch (e) { no(e); } })), wait = ms => new Promise(ok => GLib.timeout_add(0, ms, () => { ok(); return false; }));
+        let told = false;
+        while (this._agentOn) {
+            let bus = null, obj = null, a = null, watch = 0; const line = []; let now = null;
+            const next = () => { now = line.shift() ?? null; if (now) a._onInitiate({ get_request_detail: k => now.details[k] ?? null }, now.action, now.text, now.icon, now.cookie, now.names); };
+            const done = dismissed => { const n = now; now = null; if (n) try { if (dismissed) n.back.return_dbus_error(`${PK}.Error.Cancelled`, 'dismissed'); else n.back.return_value(null); } catch (e) { logError(e); } next(); };
+            try {
+                const p = Gio.Subprocess.new(['systemd-run', '--user', '--pipe', '--quiet', '--collect', '--description=Asks for the administrator password', 'systemd-stdio-bridge', '--system'], Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+                bus = await later(Gio.DBusConnection, 'new', (_, r) => Gio.DBusConnection.new_finish(r), new Gio.SimpleIOStream({ input_stream: p.get_stdout_pipe(), output_stream: p.get_stdin_pipe() }), null, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, null);
+                const call = (n, o, i, m, v) => later(bus, 'call', (q, r) => bus.call_finish(r).recursiveUnpack(), n, o, i, m, v, null, 0, 10000);
+                const over = new Promise(ok => { bus.connect('closed', () => ok()); watch = bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', null, PK, 0, () => bus.close(null, null)); });
+                const [[id]] = await call('org.freedesktop.login1', '/org/freedesktop/login1/user/self', 'org.freedesktop.DBus.Properties', 'Get', new GLib.Variant('(ss)', ['org.freedesktop.login1.User', 'Display']));
+                a = new Component(); a.complete = done;
+                obj = Gio.DBusExportedObject.wrapJSObject(AGENT, {
+                    BeginAuthenticationAsync: ([action, text, icon, details, cookie, who], back) => {
+                        const ids = who.filter(w => w[0] === 'unix-user').map(w => `${w[1].uid.recursiveUnpack?.() ?? w[1].uid}`), g = Gio.Subprocess.new(['getent', 'passwd', ...ids], Gio.SubprocessFlags.STDOUT_PIPE);
+                        g.communicate_utf8_async(null, null, (_, r) => { let names = []; try { names = g.communicate_utf8_finish(r)[1].split('\n').map(l => l.split(':')[0]).filter(n => n); } catch (e) { logError(e); } line.push({ action, text, icon, details, cookie, names, back }); if (!now) next(); });
+                    },
+                    CancelAuthentication: cookie => { const i = line.findIndex(n => n.cookie === cookie); if (i >= 0) line.splice(i, 1)[0].back.return_dbus_error(`${PK}.Error.Cancelled`, 'cancelled'); else if (now?.cookie === cookie) a._onCancel(null); },
+                }); obj.export(bus, path);
+                await call(PK, `/org/freedesktop/PolicyKit1/Authority`, `${PK}.Authority`, 'RegisterAuthenticationAgent', new GLib.Variant('((sa{sv})ss)', [['unix-session', { 'session-id': new GLib.Variant('s', id) }], GLib.get_language_names()[0], path]));
+                this._agentBus = bus; if (!this._agentOn) bus.close(null, null); await over;
+            } catch (e) { if (!told) console.log(`${this._desk}: not yet the one that asks for the password: ${e.message}`); told = true; }
+            this._agentBus = null; if (now) a._onCancel(null); obj?.unexport(); if (watch) bus.signal_unsubscribe(watch); if (bus && !bus.is_closed()) bus.close(null, null);
+            if (this._agentOn) await wait(1000);
+        }
+        this._agentRuns = false; if (this._agentOn) this._agent().catch(e => logError(e));
     }
     Settled() { this._keep?.(); this._keep = null; }
 }

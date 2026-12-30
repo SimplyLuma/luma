@@ -11,5 +11,7 @@ RuntimeDirectoryPreserve=yes
 ExecStart=/usr/libexec/luma-swap/swapd
 Restart=always
 KillMode=process
+# it has seen what was typed in the last seconds
+LimitCORE=0
 [Install]
 WantedBy=multi-user.target
