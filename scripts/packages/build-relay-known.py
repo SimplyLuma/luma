@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Luma Relay's list of known installers, from winget-pkgs (MIT).
 
-    build-relay-known.py list  src/luma-relay/known/installers.tsv.xz [ARCHIVE_URL_OR_FILE] [--verdicts lab.json]
-    build-relay-known.py database INSTALLERS.tsv.xz known.db
+    build-relay-known.py list  src/luma-relay/known/installers.tsv [ARCHIVE_URL_OR_FILE] [--verdicts lab.json]
+    build-relay-known.py database INSTALLERS.tsv known.db
 
 ``list`` streams the whole archive, nothing is unpacked, and keeps the newest
 version of each program: names, where its terms are, kinds, switches and
@@ -15,7 +15,6 @@ import argparse
 import csv
 import io
 import json
-import lzma
 import os
 import re
 import sqlite3
@@ -150,11 +149,11 @@ def write_list(rows: list[dict[str, str]], output: Path, made: int) -> None:
     writer = csv.DictWriter(text, FIELDS, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    output.write_bytes(lzma.compress(text.getvalue().encode("utf-8"), preset=9 | lzma.PRESET_EXTREME))
+    output.write_bytes(text.getvalue().encode("utf-8"))
 
 
 def make_database(source: Path, output: Path) -> dict[str, int]:
-    head, _, body = lzma.decompress(source.read_bytes()).decode("utf-8").partition("\n")
+    head, _, body = source.read_bytes().decode("utf-8").partition("\n")
     rows = list(csv.DictReader(io.StringIO(body), delimiter="\t"))
     partial = output.with_name(f".{output.name}.partial")
     partial.unlink(missing_ok=True)
