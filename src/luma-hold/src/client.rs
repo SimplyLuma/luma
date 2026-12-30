@@ -2877,9 +2877,9 @@ impl Client {
             .find_map(|o| o.borrow().surf.as_ref().filter(|s| s.top.upgrade().is_some_and(|t| Rc::ptr_eq(&t, top))).map(|s| s.commits))
             .unwrap_or(0)
     }
-    /// The desktop has ended the connection of many apps because of one window. That window is asked to close. Its name and class, for ending the app,
-    /// only when it is certain which one it was: the desktop has said so; there is no other; or it was just asked to close and has not even drawn
-    /// since. The one with the keyboard is a guess: a desktop's kill cursor leaves the keyboard where it was.
+    /// The desktop has ended the connection of many apps because of one window. That window is asked to close, and its name and class are told for ending
+    /// the app, but only when it is certain which one it was: the desktop has said so; there is no other; or it was just asked to close and has not even
+    /// drawn since. Else nothing happens to any window (a terminal closes at once when it is asked to), and the person hears of it: two empty words.
     pub fn meant(&mut self) -> Option<(String, String)> {
         let of = |s: &ORef| s.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         let hit = self.hit.take().and_then(|o| if o.borrow().surf.is_some() { of(&o) } else { Some(o) });
@@ -2888,19 +2888,12 @@ impl Client {
         drop(tops);
         let asked = self.close_at.take().filter(|c| c.1.elapsed().as_secs() < 90);
         let hung = asked.as_ref().is_some_and(|c| c.1.elapsed().as_secs() < 15 && self.drawn(&c.0) == c.2);
-        let certain = hit.is_some() || only.is_some() || hung;
-        let t = hit.or(only).or(asked.map(|c| c.0)).or_else(|| self.given().or_else(|| self.lately()).and_then(|s| of(&s)));
-        let t = t.filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel")?;
+        let t = hit.or(only).or(asked.filter(|_| hung).map(|c| c.0)).filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel");
+        let Some(t) = t else {
+            log(format_args!("[{} {}] nobody knows which window's app was to end: nothing is done", self.id, self.comm));
+            return Some(Default::default());
+        };
         self.down_ev(&t, "close", &[]);
-        if !certain {
-            log(format_args!(
-                "[{} {}] nobody knows which window's app was to end: {} is asked to close",
-                self.id,
-                self.comm,
-                word(&t.borrow(), "set_app_id")
-            ));
-            return None;
-        }
         let b = t.borrow();
         Some((word(&b, "set_title"), word(&b, "set_app_id")))
     }

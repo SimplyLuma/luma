@@ -1632,7 +1632,7 @@ fn force_quit_on_an_x11_app_that_is_not_in_use() {
     });
     let _ = p.kill();
     let _ = p.wait();
-    assert_eq!(said, None, "nobody knows that it was xb, so nothing is killed");
+    assert_eq!(said.as_deref(), Some("\t\n"), "nobody knows that it was xb: nothing is killed, and the person hears of it");
 }
 fn hand(k: &mut UnixStream) {
     let t = now();
