@@ -34,6 +34,8 @@ from luma_appkit import (
 from luma_appkit.action_bubble import MenuItem
 from luma_appkit.structure_adapt import WidthWatch, window_tier, window_width
 
+from .scroll_fill import ScrollFill
+
 #: v71 Notes folds its sidebar at 720 (@container win (max-width: 720px) { .nside { display: none } }).
 COMPACT_MAX = 720
 
@@ -112,10 +114,18 @@ class NotesPhone:
         self._sidebar_room()
         if not phone:
             self.phone_page = 'list'
+        elif self._typing():
+            self.phone_page = 'note'
         self._show_phone_page()
         self._render_tools()
         if self.current is not None:
             self._render_subject()
+
+    def _typing(self):
+        """Whether the caret is in the note: narrowing the window then stays on it."""
+        focus = self.get_focus()
+        return (self.get_mapped() and isinstance(focus, (Gtk.Text, Gtk.TextView))
+                and focus.is_ancestor(self.document_host))
 
     def _phone_fixture_state(self):
         """Fixture only (the gate's phone states): open the note page, then grow one thing."""
@@ -158,6 +168,7 @@ class NotesPhone:
         self.phone_cards.set_name('nt-phone-cards')
         self.phone_list.append(self.phone_cards)
         self.phone_list_scroll = ScrollView(self.phone_list, vexpand=True)
+        self._phone_fill = ScrollFill(self.phone_list_scroll)
         self.phone_list_scroll.set_name('nt-phone-scroll')
         self.phone_list_host = ToastHost(self.phone_list_scroll)
         self.phone_list_host.set_hexpand(True)
@@ -208,26 +219,35 @@ class NotesPhone:
         self._render_phone_cards()
 
     def _render_phone_cards(self):
+        self._phone_fill.clear()
         _clear(self.phone_cards)
         notes = self._phone_notes()
         pinned = [n for n in notes if n.favorite]
         rest = [n for n in notes if not n.favorite]
+        makers = []
+
+        def add(make, *args):
+            makers.append(lambda: self.phone_cards.append(make(*args)))
+
+        def rest_heading():
+            section = self._phone_section('Notes')
+            section.add_css_class('after-cards')
+            return section
+
         if pinned:
-            self.phone_cards.append(self._phone_section('Pinned', 'pin'))
+            add(self._phone_section, 'Pinned', 'pin')
             for note in pinned:
-                self.phone_cards.append(self._phone_card(note))
-        if rest:
-            if pinned:
-                section = self._phone_section('Notes')
-                section.add_css_class('after-cards')
-                self.phone_cards.append(section)
-            for note in rest:
-                self.phone_cards.append(self._phone_card(note))
+                add(self._phone_card, note)
+            if rest:
+                add(rest_heading)
+        for note in rest:
+            add(self._phone_card, note)
         if not notes:
             hint = apply_type(Gtk.Label(label='No notes match.' if self.phone_query else 'No notes here yet.',
                                         xalign=0), 'body', muted=True)
             hint.set_name('nt-phone-empty')
             self.phone_cards.append(hint)
+        self._phone_fill.start(makers)
 
     def _phone_section(self, label, icon=None):
         row = Gtk.Box()

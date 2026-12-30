@@ -68,9 +68,11 @@ from luma_appkit import (  # noqa: E402
 )
 from luma_appkit.action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from luma_appkit.bar_share import PANEL_TARGETS  # noqa: E402
+from . import faces  # noqa: E402
 from .contacts_data import ContactsSource, Me, source_from_environment  # noqa: E402
 from .contacts_import import MAX_VCARD_BYTES  # noqa: E402
 from .qr_code import QUIET_ZONE, matrix as qr_matrix  # noqa: E402
+from .scroll_fill import ScrollFill  # noqa: E402
 from .contacts_together import TogetherItem  # noqa: E402
 from .eds_backend import (  # noqa: E402
     FAVOURITE_CATEGORIES, LOCAL_ADDRESS_BOOK, AddressBookName, ContactRecord, _contact_vcard, import_contacts_vcard,
@@ -474,6 +476,10 @@ class ContactsWindow(AppWindow):
         self.sidebar.set_name("ct-sidebar")
         self.my_card: AccountCard | None = None
         self.rows = self.sidebar.list
+        # A phone's A to Z needs everybody; a computer's list is made as it is scrolled.
+        self._fill = ScrollFill(self.rows.get_ancestor(Gtk.ScrolledWindow), whole=lambda: self.phone)
+        self._rows_by_uid: dict[str, NavigationRow] = {}
+        self._selected_uid: str | None = None
         # The kit's sidebar draws no scrollbar over its rows (contacts-06, f70daffbf): rows are v71's 252.
         self.rows.connect("row-activated", self._row_activated)
         self.rows.connect("row-selected", self._row_selected)
@@ -627,6 +633,7 @@ class ContactsWindow(AppWindow):
         empty_holder = self.list_empty.get_parent()
         if isinstance(empty_holder, Gtk.ListBoxRow):
             empty_holder.set_child(None)
+        self._fill.clear()
         self.sidebar.clear()
         self._show_my_card()
         records = sorted(
@@ -634,17 +641,14 @@ class ContactsWindow(AppWindow):
              if in_list(record, self.list_key) and contact_matches(record, self.search_text)),
             key=lambda record: (record.name or "").strip().casefold())
         self.records = {record.uid: record for record in records}
-        current = ""
+        self._rows_by_uid = {}
+        makers, current = [], ""
         for record in records:
             if letter(record) != current:
                 current = letter(record)
-                self.sidebar.append_section(current)
-            row = NavigationRow(record.name, subtitle=row_subtitle(record),
-                                icon_widget=PersonAvatar(record.name, SIDEBAR["face"], picture=_picture(record.photo),
-                                                         hue=record.hue))
-            row.set_name("ct-row")
-            row.record = record
-            self.sidebar.append_row(row)
+                makers.append(lambda heading=current: self.sidebar.append_section(heading))
+            makers.append(lambda record=record: self._append_row(record))
+        self._fill.start(makers)
         if not records:
             self.list_empty.set_label(
                 f"No contacts match “{self.search_text}”.\nTry a name, a number or an email address."
@@ -665,6 +669,16 @@ class ContactsWindow(AppWindow):
         elif self.selected is None and not self.editing:
             self._show_empty()
         self._reloading = False
+
+    def _append_row(self, record) -> None:
+        row = NavigationRow(record.name, subtitle=row_subtitle(record),
+                            icon_widget=faces.avatar(record.name, SIDEBAR["face"], record.photo, hue=record.hue))
+        row.set_name("ct-row")
+        row.record = record
+        self._rows_by_uid[record.uid] = row
+        self.sidebar.append_row(row)
+        if self._selected_uid == record.uid:
+            self._select_uid(record.uid)
 
     def _show_my_card(self) -> None:
         """My card at the top of the list (v70 .cmecard), when there is a card for you."""
@@ -689,17 +703,19 @@ class ContactsWindow(AppWindow):
         self.rows.insert(holder, 0)
 
     def _open_me(self) -> None:
+        self._selected_uid = None
         self.rows.unselect_all()
         self._show_me()
         self._push()
 
     def _select_uid(self, uid: str) -> None:
-        child = self.rows.get_first_child()
-        while child is not None:
-            if getattr(child, "record", None) is not None and child.record.uid == uid:
-                self.rows.select_row(child)
-                return
-            child = child.get_next_sibling()
+        """Mark the row of the card on show, now or when the row is made (ScrollFill)."""
+        self._selected_uid = uid
+        row = self._rows_by_uid.get(uid)
+        if row is not None:
+            reloading, self._reloading = self._reloading, True
+            self.rows.select_row(row)
+            self._reloading = reloading
 
     def _search_changed(self, text: str) -> None:
         text = text.strip()
@@ -732,6 +748,7 @@ class ContactsWindow(AppWindow):
     def _row_selected(self, _list: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if self._reloading or row is None or getattr(row, "record", None) is None:
             return
+        self._selected_uid = row.record.uid
         if not (self.editing and self.selected is not None and self.selected.uid == row.record.uid):
             self._show_contact(row.record)
 
@@ -1198,6 +1215,7 @@ class ContactsWindow(AppWindow):
     def _new_contact(self, fields: dict[str, str] | None = None) -> None:
         """The new card, ready to edit; `fields` fills what Add a person was given (a phone or an email)."""
         self._flush_delete()
+        self._selected_uid = None
         self.rows.unselect_all()
         self._show_contact(None, edit=True)
         for key, value in (fields or {}).items():
@@ -1408,7 +1426,7 @@ class ContactsWindow(AppWindow):
         elif kind == "handle":
             found = add_matches(self.all_records.values(), value)
             for record in found:
-                face = PersonAvatar(record.name, 28, picture=_picture(record.photo), hue=record.hue)
+                face = faces.avatar(record.name, 28, record.photo, hue=record.hue)
                 results.append(PanelRow(record.name, lead=face, note=f"@{record.handle}",
                                         on_activate=lambda record=record: self._add_open(record)))
             if not found:

@@ -11,7 +11,15 @@
   <url type="homepage">https://simplyluma.com</url>
   <screenshots><screenshot type="default"><caption>Write and collaborate in Notes</caption><image width="592" height="370">https://dl.simplyluma.com/media/org.projectluma.Notes/9e33144fcc137fa18dee7c5de0ec0fbaebc00a639952e02619e13cbd8f0a5dd2.png</image></screenshot></screenshots>
   <content_rating type="oars-1.1"/>
-  <releases><release version="0.1.13" date="2026-12-14">
+  <releases>
+    <release version="0.1.14" date="2027-01-02">
+      <description>
+        <p>A library with hundreds of notes opens in about a third of the time.</p>
+        <p>Ctrl+F searches again, and Ctrl+Shift+U with a character’s code types that character.</p>
+        <p>Narrowing the window while you write keeps the note open.</p>
+      </description>
+    </release>
+    <release version="0.1.13" date="2026-12-14">
       <description>
         <p>The pen writes over text, the note scrolls along as you type, and zooming stays where you point.</p>
         <p>Undo brings deleted pictures back, and Notes no longer fills the memory.</p>

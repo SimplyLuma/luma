@@ -1257,9 +1257,11 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         escape = escape or escapes(parser)
     if store is not None:
         try:
-            if control:
+            # Only a change: the store writes its file to the drive, and waits for it, at every call.
+            marked = store.store.lookup("luma", "full-control").get(app)
+            if control and marked != ["yes"]:
                 store.store.set("luma", "full-control", app, ["yes"])
-            else:
+            elif not control and marked is not None:
                 store.store.delete("luma", "full-control", app)
         except Exception:  # noqa: BLE001 - guarded all the same
             pass

@@ -60,6 +60,7 @@ AUTOSAVE_INK_HOLD_MS = 10000  # ...for at most this long
 # A change written to the library elsewhere (sync) is looked at this long
 # after the first sign of it, so one sync pass is one refresh.
 STORE_SETTLE_MS = 250
+SEMANTICS_DELAY_MS = 1500   # the assistant's list of notes follows a change this much later
 # Where the folder cannot be watched (no inotify instance left), the library
 # is asked this often instead; asking is one PRAGMA, and writes nothing.
 STORE_POLL_SECONDS = 2
@@ -257,8 +258,8 @@ class NotesWindow(AppWindow):
                       if getattr(application, 'notes_store_path', None) is not None
                       else source_from_environment())
         self.fixture = bool(getattr(self.store, "fixture", False))
-        self.semantic_root = None
         self.semantic_publisher = None
+        self._semantics_source = 0
         self.current: Note | None = None
         self.current_folder: str | None = None
         self.save_source = 0
@@ -322,11 +323,10 @@ class NotesWindow(AppWindow):
             self._open_note(first)
         else:
             self._show_empty()
-        self._refresh_semantics()
         if not self.fixture:
             self._watch_store()
             self._say_deleted_elsewhere()
-            self.semantic_publisher = self._create_semantic_publisher(application)
+            self._refresh_semantics()
         self.connect("close-request", self._close_notes)
         # Leaving the window writes what is pending, so another app (or a
         # sync) never reads a page that is a few keystrokes behind.
@@ -366,14 +366,14 @@ class NotesWindow(AppWindow):
         return root
 
     def _create_semantic_publisher(self, application: Adw.Application):
-        if SemanticPublisher is None or self.semantic_root is None:
+        if SemanticPublisher is None or LumaSemantics is None:
             return None
         try:
             return SemanticPublisher(
                 application,
                 APP_ID,
                 "notes",
-                lambda: self.semantic_root,
+                self._semantic_application,
                 {
                     "notes.create": self._semantic_create,
                     "notes.save": self._semantic_save,
@@ -384,11 +384,23 @@ class NotesWindow(AppWindow):
             return None
 
     def _refresh_semantics(self) -> None:
-        if self.fixture:
+        """Tell the assistant's broker about the library, once after a burst of
+        changes and never before the window shows: it takes every note."""
+        if self.fixture or self._semantics_source:
             return
-        self.semantic_root = self._semantic_application()
-        if self.semantic_publisher is not None:
-            GLib.idle_add(self.semantic_publisher.update)
+        self._semantics_source = GLib.timeout_add(
+            SEMANTICS_DELAY_MS, self._publish_semantics, priority=GLib.PRIORITY_LOW)
+
+    def _publish_semantics(self) -> bool:
+        self._semantics_source = 0
+        application = self.get_application()
+        if application is None:  # the window is gone
+            return GLib.SOURCE_REMOVE
+        if self.semantic_publisher is None:
+            self.semantic_publisher = self._create_semantic_publisher(application)
+        else:
+            self.semantic_publisher.update()
+        return GLib.SOURCE_REMOVE
 
     def _semantic_note(self, object_id: str) -> Note:
         if not object_id.startswith("note:"):
@@ -646,12 +658,20 @@ class NotesWindow(AppWindow):
     def save_state(self) -> dict:
         return {"note": self.current.id} if self.current is not None else {}
 
+    def _update_row(self, note: Note) -> bool:
+        """Show a saved note's title in its row; False when the list has none."""
+        row = self.note_rows.get(note.id)
+        if row is not None:
+            row.update(note)
+        return row is not None
+
     def _select_row_for(self, note_id: str) -> None:
-        row = self.note_rows.get(note_id)
+        notes, folders = self._rows_shown()
+        row = notes.get(note_id)
         if row is None:
             self._reload_sidebar(select_id=note_id)
             return
-        if not row.get_visible() and row.note.folder_id in self.folder_rows:
+        if not row.get_visible() and row.note.folder_id in folders:
             self._set_folder_expanded(row.note.folder_id, True)
         self.sidebar_list.select_row(row)
 
@@ -1155,10 +1175,7 @@ class NotesWindow(AppWindow):
         if removed is not None:
             removed.clear()
         self.save_status.saved()
-        row = self.note_rows.get(self.current.id)
-        if row is not None:
-            row.update(self.current)
-        else:
+        if not self._update_row(self.current):
             self._reload_sidebar_soon(select_id=self.current.id)
         self._refresh_semantics()
         return GLib.SOURCE_REMOVE
@@ -1407,9 +1424,14 @@ class NotesWindow(AppWindow):
         self._take_change_from_elsewhere()
         return GLib.SOURCE_REMOVE
 
+    def _rows_shown(self) -> tuple[dict, dict]:
+        """The notes' and the folders' rows there are."""
+        return self.note_rows, self.folder_rows
+
     def _rename_open(self) -> bool:
-        return (any(row.title_stack.get_visible_child_name() == "rename" for row in self.note_rows.values())
-                or any(row.is_renaming() for row in self.folder_rows.values()))
+        notes, folders = self._rows_shown()
+        return (any(row.title_stack.get_visible_child_name() == "rename" for row in notes.values())
+                or any(row.is_renaming() for row in folders.values()))
 
     def _take_change_from_elsewhere(self) -> None:
         """The list as the library now has it, and the open page too unless
@@ -2089,6 +2111,9 @@ class NotesWindow(AppWindow):
         if self._sidebar_reload_source:
             GLib.source_remove(self._sidebar_reload_source)
             self._sidebar_reload_source = 0
+        if self._semantics_source:
+            GLib.source_remove(self._semantics_source)
+            self._semantics_source = 0
         if self.semantic_publisher is not None:
             self.semantic_publisher.close()
             self.semantic_publisher = None

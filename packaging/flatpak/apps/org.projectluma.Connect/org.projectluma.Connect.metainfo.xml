@@ -15,6 +15,12 @@
   <url type="homepage">https://simplyluma.com/apps/connect</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.69.0" date="2027-01-02">
+      <description>
+        <p>Luma Connect says whether Sync is on, and opens the page in Settings that turns it on.</p>
+        <p>The Overview comes first after you sign in.</p>
+      </description>
+    </release>
     <release version="0.68.0" date="2026-12-14">
       <description>
         <p>Luma Connect says when something isn’t syncing because of its account, and asks before it adds things from this device.</p>

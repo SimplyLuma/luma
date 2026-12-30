@@ -10,6 +10,11 @@
   </description>
   <launchable type="desktop-id">org.projectluma.Contacts.desktop</launchable>
   <releases>
+    <release version="0.1.14" date="2027-01-02">
+      <description>
+        <p>A long address book opens sooner, and photos no longer hold up the list.</p>
+      </description>
+    </release>
     <release version="0.1.13" date="2026-12-14">
       <description>
         <p>Contacts added after signing in again sync, and contacts stay with the Luma account they belong to.</p>

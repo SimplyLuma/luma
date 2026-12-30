@@ -21,6 +21,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.5" date="2027-01-02">
+      <description>
+        <p>The window opens sooner, and the player is ready right after it.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-14">
       <description>
         <p>Songs on your device show their titles, artists and lengths.</p>
