@@ -246,7 +246,7 @@
       "pending": {
         "expires": "2027-01-05",
         "reason": "Opening one photo after another no longer stops the window; the installed app works as before; rebuild and reseal with its next release",
-        "source_sha256": "6430e2e63e481b21c77c4673efe963f3ab613d8bd810b5fcd852cb3698078a70"
+        "source_sha256": "833aa04f7b289bf55ae7b23e841527b2748a48a0df7165a4ad3c5fdf8fd445b1"
       },
       "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
       "version": "0.1.5"
