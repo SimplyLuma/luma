@@ -99,7 +99,9 @@ export default class {
         // windows that come late must not take the keyboard from the one in use, and that one may come late itself, until the change is over or somebody clicks
         const want = s.split('\n').map(l => l.split('\t')).find(r => r[11] === '1'); if (!want) return n;
         const find = () => { const l = wins(); return l.find(w => key(w)[0] === want[0] && key(w)[1] === want[1]) ?? l.find(w => key(w)[0] === want[0]); };
-        const back = () => { if (!this._keep) return false; if (!focus?.get_compositor_private()) focus = find(); const f = global.display.focus_window; if (focus && f !== focus && f?.get_transient_for() !== focus) focus.activate(global.display.get_current_time_roundtrip()); return false; };
+        // a window nobody knew before the change asks something, for a password maybe: it keeps the keyboard
+        const rows = s.split('\n').map(l => l.split('\t')), asks = f => f && rows.every(r => r[2] !== '') && !rows.some(r => r[0] === key(f)[0]);
+        const back = () => { if (!this._keep) return false; if (!focus?.get_compositor_private()) focus = find(); const f = global.display.focus_window; if (focus && f !== focus && f?.get_transient_for() !== focus && !asks(f)) focus.activate(global.display.get_current_time_roundtrip()); return false; };
         const id = global.display.connect('notify::focus-window', () => { GLib.idle_add(0, back); }), new_ = global.display.connect('window-created', () => { GLib.timeout_add(0, 60, back); }), click = global.stage.connect('captured-event', (a, e) => { if (e.type() === Clutter.EventType.BUTTON_PRESS || e.type() === Clutter.EventType.TOUCH_BEGIN) { this._keep?.(); this._keep = null; } return false; });
         this._keep = () => { global.display.disconnect(id); global.display.disconnect(new_); global.stage.disconnect(click); };
         focus?.get_workspace()?.activate(global.display.get_current_time_roundtrip()); back(); return n;
