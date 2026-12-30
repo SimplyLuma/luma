@@ -299,10 +299,15 @@ def start() -> None:
 def main() -> int:
     app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
 
+    opening = []
+
     def activate(_app) -> None:
         if app.get_active_window():
             app.get_active_window().present()
             return
+        if opening:
+            return  # asked for twice before the first window is there: one is enough
+        opening.append(True)
         load_css(Gdk.Display.get_default())
         client = model.DesktopsClient()
         app.hold()
