@@ -76,6 +76,21 @@ class Door:
         finally:
             self.socket.settimeout(None)
 
+    def screen(self) -> Gdk.Texture | None:
+        """What is on the screen now: the gallery opens out of it. Before its window is there, and not waited for long."""
+        self.say("screen")
+        self.socket.settimeout(0.7)
+        try:
+            data, files, _flags, _address = socket.recv_fds(self.socket, 4096, 1)
+            _screen, width, height, offset = (int(part) for part in data.decode().split()[1].split(":"))
+            return texture(files[0], width, height, offset)
+        except (OSError, ValueError, IndexError):
+            return None
+        finally:
+            for fd in locals().get("files") or ():
+                os.close(fd)
+            self.socket.settimeout(None)
+
     def say(self, line: str) -> None:
         try:
             self.socket.sendall(line.encode() + b"\n")
@@ -121,15 +136,27 @@ def items_of(found: tuple[model.Desktop, ...]) -> list[Item]:
     return items
 
 
+def knock(path: str = ASK):
+    """The controller, what it says about the desktops, and the screen as it is."""
+    door = Door.open(lambda *_words: None, path)
+    if door is None:
+        return None, [], None
+    return door, door.ask("now"), door.screen()
+
+
 class GalleryWindow(Gtk.ApplicationWindow):
+    early = None  # knocked already, while the list of the desktops was on its way
+
     def __init__(self, app: Gtk.Application, found: tuple[model.Desktop, ...], client, *, door: str = ASK) -> None:
         super().__init__(application=app, title="Desktops", decorated=False, default_width=1280, default_height=720)
         self.client = client
-        self.door = Door.open(self._heard, door)
+        early, GalleryWindow.early = GalleryWindow.early, None
+        self.door, answer, screen = early or knock(door)
+        if self.door is not None:
+            self.door.heard = self._heard
         current = next((desktop.name for desktop in found if desktop.current()), "prairie")
         items = items_of(found)
         if self.door is not None:
-            answer = self.door.ask("now")
             if answer[:1] == ["now"] and len(answer) > 1:
                 # asked, not read from the surroundings: those are of the desktop Mods was opened in
                 current = next((item.name for item in items if NAMES.get(item.name, item.name) == answer[1]), current)
@@ -147,6 +174,8 @@ class GalleryWindow(Gtk.ApplicationWindow):
         self.chosen = ""
         for item in self.view.items:
             self._stored(item.name)
+        if screen is not None:
+            self.view.set_picture(current, screen)
         self.set_child(self.view)
         self.asked_since = 0
         if any(item.signs_out for item in self.view.items) or self.view.once:
@@ -157,7 +186,8 @@ class GalleryWindow(Gtk.ApplicationWindow):
             # the desktop before this one, or the only other one: by the time it is chosen it stands ready
             others = [i for i, item in enumerate(items) if i != self.view.here and item.state == READY and not item.signs_out]
             self.view.likely = min(others, key=lambda i: answer.index(NAMES.get(items[i].name, items[i].name)), default=None)
-            self.view.connect("map", lambda _v: self.view.look_at(None))
+            # not while the gallery opens: both at once would make it stumble
+            self.view.connect("map", lambda _v: GLib.timeout_add(450, lambda: self.view.look_at(None)))
         self.fullscreen()
 
     def _size(self) -> None:
@@ -282,6 +312,7 @@ def main() -> int:
             app.release()
 
         client.list(listed)
+        GalleryWindow.early = knock()
 
     app.connect("activate", activate)
     return app.run([])

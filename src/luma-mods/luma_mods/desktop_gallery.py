@@ -531,7 +531,7 @@ class DesktopGallery(Gtk.Widget):
         alive = (crit(now - self.chosen_at - m.live, 8) if not still else float(waits)) if waits else 0.0
         t = now - self.ready_at if self.ready_at else -1.0
         grown = 0.0 if t < 0 else smooth(t / 0.18) if still else 1.0 if t >= m.done else min(1.0, crit(t, m.grow) * 1.004)
-        opened = 1.0 if still else crit(now - self.opened, m.open)
+        opened = 1.0 if still else crit(now - self.opened, m.open) if self.opened >= 0 else 0.0  # the first picture is the screen as it was
         size, ratio = 0.84 if self.narrow else 0.5, H / W if W > H else 0.62
         cy = H * (0.36 if self.narrow else 0.4426)
         at, count, frames = self._position(), len(self.items), []
