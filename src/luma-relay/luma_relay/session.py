@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import platform
-import re
 import signal
 import subprocess
 import sys
@@ -15,7 +14,7 @@ from pathlib import Path
 
 from . import dotnet
 from .config import load_config
-from . import base, inside, registry
+from . import addresses, base, inside, on_screen, registry
 from .look import set_up
 from .engine import WineEngine, program_place
 from .errors import RelayError
@@ -23,12 +22,33 @@ from .links import Door
 from .native_notifications import NotificationBroker
 from .registry import capsule_root, read_manifest
 from .sandbox import sandbox_command
-from .shortcuts import host_path, place
+from .shortcuts import host_path, place, split_arguments
 
 
 START = Path("/usr/share/luma-relay/windows") / (
     # luma-wine builds the same source for ARM.
     "luma-start.exe" if platform.machine() == "x86_64" else "luma-start-arm64.exe")
+#: How long a program that is open gets for an address before its window comes to the front.
+ANSWERS_SECONDS = 1.5
+# In the sandbox: opens the program, and again when it is started a second time.
+# An address of its own goes to what the program entered for it instead, as one
+# word: open-SCHEME has a word on each line, with %1 for the address.
+SESSION = r'''
+opens() {
+  if [ -z "$address" ]; then PROGRAM; return; fi
+  set --
+  while IFS= read -r word; do
+    case $word in *'%1'*) word=${word%%'%1'*}$address${word#*'%1'};; esac
+    set -- "$@" "$word"
+  done <"/relay-run/open-${address%%:*}"
+  /usr/bin/wine "$@"
+}
+cd "$1"; first=$2; shift 2
+while IFS= read -r address; do opens "$@" & done <>/relay-run/again &
+address=$first; opens "$@"; status=$?
+/usr/bin/wineserver -w
+exit "$status"
+'''
 
 
 def _create_notification_broker(
@@ -39,11 +59,6 @@ def _create_notification_broker(
         return NotificationBroker(socket_path, manifest)
     except (OSError, RelayError):
         return None
-
-
-def split_arguments(line: str) -> list[str]:
-    """The arguments of a shortcut, split where Windows splits them."""
-    return [part.replace('"', "") for part in re.findall(r'(?:[^\s"]|"[^"]*"?)+', line.split("\0", 1)[0])]
 
 
 def _to_read(root: Path, executable: str) -> Path | inside.File:
@@ -58,8 +73,9 @@ def _to_read(root: Path, executable: str) -> Path | inside.File:
     return inside.File(root / "prefix", found)
 
 
-def _claim(app_id: str) -> object | None:
-    """Own this environment for one session, or ask the session that does to open the program again.
+def _claim(app_id: str, address: str = "") -> object | None:
+    """Own this environment for one session, or ask the session that does to open the program again,
+    or the address for it.
 
     Two Wine servers must never share an environment: the second would write
     its registry over the first one's.
@@ -76,7 +92,7 @@ def _claim(app_id: str) -> object | None:
                 time.sleep(0.1)
                 continue
             try:
-                os.write(descriptor, b"\n")
+                os.write(descriptor, address.encode("ascii") + b"\n")  # in one piece
             except OSError:
                 pass  # it was asked often enough and has not answered yet
             finally:
@@ -126,13 +142,22 @@ def _console_script(folder: Path, executable: str, name: str) -> bool:
     return True
 
 
-def run(app_id: str) -> int:
+def run(app_id: str, address: str = "") -> int:
     read_manifest(app_id)
-    lock = _claim(app_id)
+    if address:
+        try:
+            address = addresses.prepare(app_id, capsule_root(app_id) / "prefix", address, ordinary_user)
+        except ValueError as error:
+            raise RelayError("This address is not for this program.") from error
+    lock = _claim(app_id, address)
     if lock is None:
+        if address:
+            # The browser is in front, and the program is what the person wants to see now.
+            time.sleep(ANSWERS_SECONDS)
+            on_screen.bring_forward(addresses.window_class(app_id, address))
         return 0
     try:
-        return _run(app_id)
+        return _run(app_id, address)
     except OSError as error:
         raise RelayError(f"This program's own space can't be used: {error.strerror or error}.") from error
     finally:
@@ -145,7 +170,7 @@ def _end_session() -> None:
         os.killpg(0, signal.SIGKILL)
 
 
-def _run(app_id: str) -> int:
+def _run(app_id: str, address: str = "") -> int:
     """One session, for the owner of the environment."""
     manifest = read_manifest(app_id)
     root = capsule_root(app_id)
@@ -156,8 +181,9 @@ def _run(app_id: str) -> int:
     if longer:
         from .open import say_it_takes_longer
         waiting = say_it_takes_longer(str(manifest["name"]), longer, _end_session)
+    relay = WineEngine(load_config())
     try:
-        WineEngine(load_config()).prepare(app_id, held=True)
+        relay.prepare(app_id, held=True)
     except BaseException:
         if waiting:
             from .open import close_note
@@ -208,12 +234,10 @@ def _run(app_id: str) -> int:
     command = [
         "/bin/sh",
         "-c",
-        # The loop opens the program again when it is started a second time.
-        'cd "$1"; shift; '
-        f'while read -r _ </relay-run/again; do {program} & done & '
-        f'{program}; status=$?; /usr/bin/wineserver -w; exit "$status"',
+        SESSION.replace("PROGRAM", program),
         "luma-relay-session",
         folder,
+        address,
         *before,
         executable,
         *split_arguments(str(manifest.get("arguments", ""))),
@@ -231,6 +255,7 @@ def _run(app_id: str) -> int:
         held=held,
         links=door.socket if has_door else None,
     )
+    watch = addresses.Watch(prefix, lambda: relay.note_addresses(app_id))
     started = time.monotonic()
     log = registry.state_root(app_id) / "last-start.log"
     try:
@@ -244,6 +269,11 @@ def _run(app_id: str) -> int:
         for descriptor in held:
             os.close(descriptor)
         door.close()
+        watch.close()
+        try:  # what Wine wrote at its end
+            relay.note_addresses(app_id)
+        except (OSError, RelayError):
+            pass
         stop.set()
         if thread is not None:
             thread.join(timeout=2)
@@ -257,11 +287,12 @@ def _run(app_id: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-relay-session")
     parser.add_argument("app_id")
+    parser.add_argument("address", nargs="?", default="")
     arguments = parser.parse_args(argv)
     try:
         if not WineEngine(load_config()).available:
             raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
-        return run(arguments.app_id)
+        return run(arguments.app_id, arguments.address)
     except RelayError as error:
         try:
             _note(arguments.app_id, error.code, 1)

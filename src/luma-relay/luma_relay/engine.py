@@ -18,7 +18,7 @@ from typing import Any, Callable, TextIO
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import base, fex, icons, identify, inside, known
+from . import addresses, base, fex, icons, identify, inside, known
 from .links import Door
 from .look import set_up
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
@@ -393,8 +393,8 @@ class WineEngine:
 
     def _write_launcher(self, manifest: dict[str, Any]) -> Path:
         app_id = manifest["app_id"]
-        desktop_id = f"org.projectluma.Relay.Windows.{app_id}.desktop"
-        path = applications_directory() / desktop_id
+        path = applications_directory() / addresses.desktop_id(app_id)
+        own = addresses.of(app_id)
         content = "\n".join(
             (
                 "[Desktop Entry]",
@@ -402,7 +402,8 @@ class WineEngine:
                 "Version=1.5",
                 f"Name={_desktop_escape(manifest['name'])}",
                 "Comment=Windows program",
-                f"Exec=/usr/bin/luma-relay launch {app_id}",
+                f"Exec=/usr/bin/luma-relay launch {app_id}" + (" %u" if own else ""),
+                *((f"MimeType={''.join(f'x-scheme-handler/{scheme};' for scheme in own)}",) if own else ()),
                 f"Icon={_desktop_escape(manifest.get('icon', 'application-x-executable'))}",
                 "Terminal=false",
                 "StartupNotify=true",
@@ -414,13 +415,21 @@ class WineEngine:
                 "",
             )
         )
-        if path.is_file() and path.read_text(encoding="utf-8", errors="replace") == content:
+        before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if before == content:
             return path
         temporary = path.with_name(f".{path.name}.partial")
         temporary.write_text(content, encoding="utf-8")
         temporary.chmod(0o644)
         os.replace(temporary, path)
+        if "\nMimeType=" in before + content:
+            addresses.tell_desktop(path.parent)
         return path
+
+    def note_addresses(self, app_id: str) -> None:
+        """A program entered addresses of its own, or none any more: the desktop gets to know."""
+        if addresses.look(app_id, capsule_root(app_id) / "prefix"):
+            self._write_launcher(read_manifest(app_id))
 
     def install(
         self, package: WindowsPackage, *, launch_portable: bool = True, choose: bool = False,
@@ -499,6 +508,7 @@ class WineEngine:
             "icon": icons.save(app_id, icons.behind(root, executable, staged if package.suggested_action != "open" else inside.File(root, f"payload/{staged.name}"))),
         }
         write_manifest(app_id, manifest)
+        addresses.look(app_id, root / "prefix")
         self._write_launcher(manifest)
         folder = executable.rpartition("\\")[0].lower() + "\\"
         if (launch_portable if package.suggested_action == "open"
@@ -584,14 +594,20 @@ class WineEngine:
         self._write_launcher(manifest)
         return manifest
 
-    def launch(self, app_id: str) -> subprocess.Popen[str]:
+    def launch(self, app_id: str, address: str = "") -> subprocess.Popen[str]:
+        """Open a program, or hand one of its own addresses to it, open or not."""
         read_manifest(app_id)
+        if address:
+            try:
+                address = addresses.answer(app_id, address)
+            except ValueError as error:
+                raise RelayError("This address is not for this program.") from error
         session = shutil.which("luma-relay-session")
         command = (
             [session, app_id]
             if session
             else [sys.executable, "-m", "luma_relay.session", app_id]
-        )
+        ) + ([address] if address else [])
         return subprocess.Popen(
             command,
             text=True,
@@ -705,7 +721,7 @@ class WineEngine:
             lock.close()
 
     def _remove(self, app_id: str, root: Path, target: Path | None, manifest: dict[str, Any]) -> str:
-        launcher = applications_directory() / f"org.projectluma.Relay.Windows.{app_id}.desktop"
+        launcher = applications_directory() / addresses.desktop_id(app_id)
         # The owning runtime stops Wine before preserving the environment.
         # Rename on the same filesystem avoids a live, partial copy and retains
         # unknown Windows settings alongside the application's private files.
@@ -714,6 +730,8 @@ class WineEngine:
         else:
             shutil.rmtree(root)
         launcher.unlink(missing_ok=True)
+        if addresses.of(app_id):
+            addresses.tell_desktop(launcher.parent)
         icons.remove(app_id)
         forget(app_id)
         return str(manifest.get("name", "Windows Application"))
