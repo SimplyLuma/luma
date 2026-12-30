@@ -774,10 +774,13 @@ fn sleeps() -> bool {
 /// Whoever finds `sleeps` sees to the lock and drops this; when that takes too long the screen shows nothing before the computer sleeps.
 struct Awake {
     turn: u64,
-    _hold: Inhibit,
+    _hold: Arc<std::sync::Mutex<Inhibit>>,
 }
 impl Awake {
-    fn new() -> Awake {
+    /// `desks`: the desktops that may be in use then. Who has turned locking off in them isn't locked by this either, and the sleep waits for nothing.
+    fn new(who: &Who, desks: &[&str]) -> Awake {
+        let who = who.clone();
+        let desks: Vec<String> = desks.iter().map(|d| d.to_string()).collect();
         empty_place();
         let turn = {
             let mut c = closed();
@@ -796,13 +799,20 @@ impl Awake {
         if let Some(c) = &mut c {
             line_of(c, 500);
         }
+        let held = Arc::new(std::sync::Mutex::new(Inhibit(c)));
+        let ours = held.clone();
         std::thread::spawn(move || {
             let (before, mut since) = (slept(), None);
             while closed().turn == turn {
                 let over = slept() > before + 300;
                 if over || since.is_none() && going_to_sleep() {
                     if since.is_none() {
-                        eprintln!("the computer {} in a change", if over { "slept" } else { "goes to sleep" })
+                        eprintln!("the computer {} in a change", if over { "slept" } else { "goes to sleep" });
+                        if !desks.iter().any(|d| who.locks(d)) {
+                            eprintln!("locking is turned off");
+                            ours.lock().unwrap_or_else(|e| e.into_inner()).stop();
+                            return;
+                        }
                     }
                     since.get_or_insert_with(Instant::now);
                     let c = closed();
@@ -818,7 +828,7 @@ impl Awake {
                 std::thread::sleep(Duration::from_millis(40))
             }
         });
-        Awake { turn, _hold: Inhibit(c) }
+        Awake { turn, _hold: held }
     }
 }
 impl Drop for Awake {
@@ -843,6 +853,11 @@ impl std::ops::Deref for Seat {
     }
 }
 impl Who {
+    /// Whether a sleep locks this desktop, as the person has set it.
+    fn locks(&self, desk: &str) -> bool {
+        let p = desktops().join(desk).join("locks");
+        !p.exists() || run(&mut self.as_user(&format!("exec {}", p.display()))).is_ok()
+    }
     fn as_user(&self, c: &str) -> Command {
         let mut x = Command::new("bash");
         x.args(["-c", c]).uid(self.uid).gid(self.gid).current_dir(&self.home).env_clear().envs([
@@ -1618,6 +1633,7 @@ impl Seat {
         self.afterwards(false);
         if let Some((name, by, at)) = self.want.clone() {
             if Instant::now() >= at && !self.in_the_way(&name) {
+                self.keep_awake(&name);
                 if let Err(e) = self.prepare(&name, by) {
                     eprintln!("ahead: {e}")
                 }
@@ -1637,7 +1653,9 @@ impl Seat {
             n.looked = Instant::now();
             let g = self.cur.as_ref().map(|o| self.lock_of(o).on()).unwrap_or(false);
             if g {
-                self.leave("the screen is locked")
+                self.leave("the screen is locked");
+                self.near = Some(Instant::now() + NEAR);
+                self.shut()
             } else if let Some(w) = too_little_left() {
                 self.leave(&w)
             }
@@ -1646,8 +1664,7 @@ impl Seat {
 
     /// The change, and once more when the new desktop ended while it started: the computer may have been short of something for a moment.
     fn swap(&mut self, name: &str) -> Res<String> {
-        self.awake = None;
-        self.awake = Some(Awake::new());
+        self.keep_awake(name);
         let r = match self.swap_once(name) {
             Err(e) if self.cur.is_some() && e.ends_with("ended by itself") => {
                 eprintln!("{e}: once more");
@@ -1664,13 +1681,22 @@ impl Seat {
     }
     /// The word that the computer goes to sleep may fall between two desktops: the one before no longer locks, the next one hasn't heard.
     fn after_a_sleep(&mut self) {
-        if self.near.is_some() && sleeps() {
+        if self.awake.is_some() && (sleeps() || closed().hidden) {
+            self.leave(LOCKED);
             self.shut()
         }
-        if self.near.is_some_and(|t| t < Instant::now()) {
+        // one that was only looked at has begun already: until it is gone or used
+        if self.next.is_none() && self.near.is_none_or(|t| t < Instant::now()) {
             self.near = None;
-            self.awake = None
+            self.awake = None;
+            if closed().hidden {
+                self.shut()
+            }
         }
+    }
+    fn keep_awake(&mut self, name: &str) {
+        let desks: Vec<&str> = self.cur.iter().map(|d| d.name.as_str()).chain([name]).collect();
+        self.awake = Some(Awake::new(&self.who, &desks))
     }
     /// Sees to it that the desktop in use is locked; the computer may sleep then. When that takes too long, or it has slept already, nothing is shown until the lock
     /// stands (`Awake`). A desktop that can't be locked is ended: the apps wait in the hold, and it comes back behind the lock, or another one does.
@@ -1701,6 +1727,11 @@ impl Seat {
         // while its place is away no desktop draws, and its last picture would come back first: then only a new one, behind the lock
         let hidden = || closed().hidden;
         let mut ok = !hidden() && stands(0);
+        if !ok && !hidden() && !self.locks(&d.name) {
+            self.near = None;
+            self.awake = None;
+            return;
+        }
         if !ok {
             let t = Instant::now();
             // the desktop has heard it too, and starts the lock program itself
@@ -1763,10 +1794,10 @@ impl Seat {
             self.leave(LOCKED);
             return Err(LOCKED.into());
         }
-        // power-off waits for the end of the change
+        // sleep and power-off wait for the end of the change
         let mut inh = Inhibit(
             Command::new("systemd-inhibit")
-                .args(["--what=shutdown", "--mode=delay", "--who=Luma", "--why=Changing the desktop", "sleep", "20"])
+                .args(["--what=sleep:shutdown", "--mode=delay", "--who=Luma", "--why=Changing the desktop", "sleep", "20"])
                 .stdin(Stdio::null())
                 .spawn()
                 .ok(),
@@ -1920,7 +1951,10 @@ impl Seat {
             if let Some(k) = &keys {
                 k.cut() // first: what is typed at a lock is for nobody else
             }
-            if !(self.lock_of(&d).close() && self.covered(&d, 5000)) {
+            let locks = self.lock_of(&d).close() && self.covered(&d, 5000);
+            // shown again now, a shell would have our picture of the apps over its lock
+            let late = old.is_some() && closed().hidden && d.conf.get("helper").is_some_and(|h| h == "shell");
+            if !locks || late {
                 // it does not lock: nobody may see it. Back, or, when there is nothing to go back to, out
                 eprintln!("{name} does not lock");
                 if let Some(mut c) = curtain {
@@ -3070,7 +3104,7 @@ fn main() {
             .unwrap_or(false);
         let msg = match rx.recv_timeout(Duration::from_millis(if busy {
             10
-        } else if seat.as_ref().map(|s| s.near.is_some()).unwrap_or(false) {
+        } else if seat.as_ref().map(|s| s.awake.is_some()).unwrap_or(false) {
             50
         } else if seat.as_ref().map(|s| s.next.is_some()).unwrap_or(false) {
             1000
