@@ -1,0 +1,1 @@
+{"uuid": "luma-swap@simplyluma.com", "name": "Desktop change", "description": "Hands the screen, the names on the bus and the window places from one desktop to the next.", "version": 1, "shell-version": ["50", "51"], "session-modes": ["user", "luma-swap", "unlock-dialog"]}

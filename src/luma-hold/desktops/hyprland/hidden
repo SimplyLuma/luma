@@ -1,0 +1,5 @@
+#!/bin/bash
+# nothing moves while nobody looks: the curtain and the windows are in place at once
+export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(ls -td $XDG_RUNTIME_DIR/hypr/*/ | head -1)")
+[ "$(hyprctl getoption animations:enabled -j | grep -o true)" ] && touch $XDG_RUNTIME_DIR/luma-hold/hypr-moves || rm -f $XDG_RUNTIME_DIR/luma-hold/hypr-moves
+hyprctl eval 'hl.config({animations={enabled=false}})'

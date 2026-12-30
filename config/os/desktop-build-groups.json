@@ -213,6 +213,14 @@
         "scripts/packages/build-luma-borrow-source.sh"
       ]
     },
+    "hold": {
+      "recipe": "scripts/packages/build-luma-hold.sh",
+      "paths": [
+        "src/luma-hold/",
+        "packaging/rpm/luma-hold.spec",
+        "scripts/packages/build-luma-hold.sh"
+      ]
+    },
     "approvals": {
       "recipe": "scripts/packages/build-luma-approvals.sh",
       "paths": [

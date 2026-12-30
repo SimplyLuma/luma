@@ -1,0 +1,6 @@
+#!/bin/bash
+# Prairie's shell in its own login session. The apps are open already: nothing to reopen.
+[ -n "$LUMA_FIRST" ] || for f in "$HOME"/.local/state/luma*/session/current.json "$HOME"/.local/share/luma*/session/current.json; do [ -f "$f" ] && mv -f "$f" "$f.kept"; done
+# awake before it is seen: see src/hidden.rs
+[ -n "$LUMA_FIRST" ] || export LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so
+exec gnome-shell --mode=luma-swap --no-x11 --wayland-display wayland-prairie

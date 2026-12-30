@@ -401,12 +401,18 @@ def kept_data(manifest: dict) -> bool:
     return False
 
 
+def keeps_apps(name: str) -> bool:
+    """luma-hold can change to that desktop while apps stay open."""
+    from . import sessions
+    return bool(sessions.held_name(name))
+
+
 def describe(name: str) -> dict:
     manifest = load_or_offer(name)
     if offered_only(manifest):
         return {"name": name, "id": manifest["id"], "title": manifest["title"], "kind": DESKTOP,
                 "summary": manifest["summary"], "state": "removed", "code_bytes": 0, "data_bytes": 0,
-                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False,
+                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False, "keeps_apps": keeps_apps(name),
                 "presentations": list(presentations(manifest))}
     merged = name in merged_extensions()
     is_enabled = enabled(manifest)
@@ -429,7 +435,7 @@ def describe(name: str) -> dict:
     }
     if is_desktop(manifest):
         desktop = manifest.get("desktop", {})
-        described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
+        described.update(keeps_apps=keeps_apps(name), sessions=[Path(path).stem for path in desktop.get("sessions", [])],
                          desktop_names=distinct_desktop_names(manifest),
                          in_use=state not in {"removed", "held", "paused"} and bool(desktop_sessions(manifest)),
                          download=bool(mod_refs.offer(name)), presentations=list(presentations(manifest)))
@@ -609,7 +615,9 @@ def session_desktops(scope_procs: Path) -> tuple[set[str], set[str]]:
             continue
         for entry in environment:
             key, _sep, value = entry.partition(b"=")
-            if key == b"XDG_SESSION_DESKTOP" and value:
+            if key == b"LUMA_DESK" and value:  # luma-hold runs it, under a name of its own
+                session.add("luma-hold/" + value.decode("utf-8", "replace").casefold())
+            elif key == b"XDG_SESSION_DESKTOP" and value:
                 session.add(value.decode("utf-8", "replace").casefold())
             elif key == b"XDG_CURRENT_DESKTOP" and value:
                 current |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
@@ -621,6 +629,8 @@ def desktop_sessions(manifest: dict) -> list[str]:
     stems, declared = desktop_keys(manifest)
     if not stems and not declared:
         return []
+    from . import sessions
+    stems = stems | {"luma-hold/" + sessions.HELD.get(str(manifest.get("name", "")), "-")}
     listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
     ids = [line.split()[0] for line in listed.splitlines() if line.split()]
     if not ids:

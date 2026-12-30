@@ -80,6 +80,9 @@ class Profiles:
             if request['presentation'] not in ('desktop', 'tablet', 'handheld'): raise LumaModsError('Unknown presentation.')
             return asdict(self.runtime.host_context(request['presentation']))
         if operation == 'recover' and set(request) == {'operation'}: return self.runtime.lifecycle.recover()
+        if operation == 'unsaved' and set(request) == {'operation'}:
+            from .unsaved import unsaved
+            return {'unsaved': unsaved()}
         if operation == 'catalog' and set(request) == {'operation'}:
             return self._snapshot(*self.catalog_loader())
         if operation == 'review' and set(request) == {'operation','identifier','presentation','snapshot'}:

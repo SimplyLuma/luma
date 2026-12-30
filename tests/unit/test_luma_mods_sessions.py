@@ -243,6 +243,37 @@ class Model(unittest.TestCase):
         self.assertEqual(desktops.use_words(desktops.PRAIRIE)[0], "Go back to Prairie?")
 
 
+class UnderLumaHold(unittest.TestCase):
+    """Desktops that change under open apps are sessions of their own, and nobody signs in to them."""
+
+    def test_a_desktop_started_ahead_is_not_a_sign_in(self):
+        from luma_mods import session_trial as trial
+        values = {"Class": "user", "Type": "wayland", "User": "1000", "Service": "gdm-password"}
+        self.assertTrue(trial.is_sign_in(values))
+        self.assertFalse(trial.is_sign_in({**values, "Service": "luma-desktop"}))
+
+    def test_only_the_persons_own_session_is_ended_there(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sessions, "HOLD_SEAT", Path(folder) / "seat"), \
+                mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0, stdout="")) as ran, \
+                mock.patch.object(engine, "run", return_value=mock.Mock(returncode=0)):
+            (Path(folder) / "seat").write_text("uid\t1000\ndesk\tkde\n")
+            sessions.end_session(os.getuid())
+            ran.assert_not_called()
+            (Path(folder) / "seat").write_text(f"uid\t{os.getuid()}\ndesk\tkde\n")
+            sessions.end_session(os.getuid())
+            ran.assert_called_once_with(sessions.HOLD_CONTROLLER, "signout", check=False)
+
+    def test_a_desktop_in_use_there_counts_as_in_use(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for desk, name, used in (("gnome", "gnome", True), ("prairie", "gnome", False), ("kde", "kde-plasma", True)):
+                with self.subTest(desk=desk):
+                    manifest = {"name": name, "kind": engine.DESKTOP, "desktop": {"sessions": ["/usr/share/wayland-sessions/x.desktop"]}}
+                    shown = "Id=7\nUser=1000\nScope=session-7.scope\nClass=user\nType=wayland\nState=active\nDesktop=\n"
+                    with mock.patch.object(engine, "run", side_effect=[mock.Mock(stdout="7 1000 ann seat0\n"), mock.Mock(stdout=shown)]), \
+                            mock.patch.object(engine, "session_desktops", return_value=({"luma-hold/" + desk, "gnome"}, set())):
+                        self.assertEqual(engine.desktop_sessions(manifest), ["7"] if used else [])
+
+
 class Trial(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

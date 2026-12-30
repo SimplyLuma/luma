@@ -1,0 +1,5 @@
+#!/bin/bash
+# end-mod MOD: stop what a desktop Mod started and nothing else stops (the Mod's own list)
+units=(); while read -r k n; do case $k in unit) units+=("$n") ;;
+ bus) u=$(busctl --user status "$n" 2>/dev/null | sed -n 's/^UserUnit=//p'); case $u in app-*|"") ;; *.service) units+=("$u") ;; esac ;; esac; done < /usr/share/luma/mods/$1/session-units
+[ ${#units[@]} = 0 ] || systemctl --user stop --no-block "${units[@]}" 2>/dev/null; exit 0

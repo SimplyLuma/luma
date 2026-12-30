@@ -1,0 +1,6 @@
+names GNOME
+compositor /usr/bin/gnome-shell
+ready log:GNOME Shell started
+group gnome-shell
+helper shell
+devices again

@@ -1,0 +1,3 @@
+#!/bin/bash
+# COSMIC would start an X server of its own and name it to every program it starts; an app that went there would end with COSMIC. Without one they get :0, the one that stays
+exec /usr/bin/cosmic-comp --no-xwayland "$@"

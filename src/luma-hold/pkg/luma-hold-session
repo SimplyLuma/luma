@@ -1,0 +1,19 @@
+#!/bin/bash
+# The session program: the desktop this person used last, on the hold. If that does not come up, Prairie on the hold; if that does not either, the usual
+# Prairie, all in the same sign-in. With no other desktop on this computer there is nothing to change to: the usual Prairie, without the hold.
+f=${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed; usual=${LUMA_USUAL_SESSION:-/usr/bin/gnome-session}
+l=${LUMA_SWAP_LIB:-/usr/libexec/luma-swap}; k=${LUMA_HOLD_ROOT:-}/var/lib/luma-hold/$(id -u).desktop; c=${LUMA_HOLD_ROOT:-}/usr/share/luma/desktops
+here() { [ -x "$(sed -n 's/^compositor //p' "$c/$1/conf" 2>/dev/null)" ]; }
+others=; for d in "$c"/*/; do d=$(basename "$d"); [ "$d" = prairie ] || ! here "$d" || others=1; done
+[ "$k" -nt "$f" ] && rm -f "$f" # chosen again in Mods since it failed: tried again
+if [ -z "$others" ] || [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || [ "$(cat "$f" 2>/dev/null | wc -l)" -ge 2 ]; then exec "$usual"; fi # twice in a row is enough
+try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; *"someone is signed in") : > "$f.other" ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
+n=$(cat "$k" 2>/dev/null); here "$n" || n=prairie
+mkdir -p "$(dirname "$f")"; date >> "$f" # before it is tried: a sign-in that hangs is counted too
+try "$n" && exit 0
+if [ "$n" != prairie ] && try prairie; then exit 0; fi
+if [ -e "$f.other" ]; then rm -f "$f.other"; sed -i '$d' "$f"; else echo "luma-hold did not start: the usual session" >&2; fi # beside another person: no fault, not counted
+# the controller takes back what it began; when it was ended by force in the middle, that is done here: the usual session needs its own units
+u=${LUMA_HOLD_ROOT:-}/usr/share/luma/hold/user; r=${XDG_RUNTIME_DIR:-/nowhere}/systemd/user
+if [ -d "$u" ] && [ -d "$r" ]; then (cd "$u" && find . -type f -printf '%P\0') | (cd "$r" && xargs -0r rm -f --); systemctl --user daemon-reload; fi
+exec "$usual"

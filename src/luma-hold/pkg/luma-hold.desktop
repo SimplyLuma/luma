@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Luma (apps stay open)
+Comment=Apps stay open when the desktop has a fault
+Exec=/usr/libexec/luma-swap/luma-hold-session
+TryExec=/usr/libexec/luma-swap/luma-hold-session
+DesktopNames=GNOME
+Type=Application

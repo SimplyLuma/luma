@@ -316,6 +316,13 @@ def title(mod: str) -> str:
         return mod
 
 
+def is_sign_in(values: dict[str, str]) -> bool:
+    """Somebody signed in to a desktop, by logind's words for the session. Not the ones luma-hold opens for a
+    desktop it starts ahead or changes to: it says itself when one fails, and one nobody chose ends early."""
+    return values.get("Class") == "user" and values.get("Type") in {"wayland", "x11"} \
+        and values.get("User", "").isdecimal() and values.get("Service") != "luma-desktop"
+
+
 def main() -> int:
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -357,10 +364,9 @@ def main() -> int:
                 trials.session_new(session, uid, mod_sessions().get(saved), saved, seen)
             trials.session_removed(session, time.monotonic())
             return
-        shown = run("loginctl", "show-session", session, "-p", "User", "-p", "Class", "-p", "Type").stdout
+        shown = run("loginctl", "show-session", session, "-p", "User", "-p", "Class", "-p", "Type", "-p", "Service").stdout
         values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
-        if values.get("Class") == "user" and values.get("Type") in {"wayland", "x11"} \
-                and values.get("User", "").isdecimal():
+        if is_sign_in(values):
             waiting[session] = (int(values["User"]), time.monotonic(), saved_session(int(values["User"])))
             if not quick:
                 quick = True

@@ -16,6 +16,7 @@ finish-args:
   - --device=dri
   - --talk-name=org.projectluma.ModProfiles1
   - --system-talk-name=org.projectluma.ModTransactions1
+  - --filesystem=/run/luma-swap:ro
 modules:
   - name: mods-ui
     buildsystem: simple

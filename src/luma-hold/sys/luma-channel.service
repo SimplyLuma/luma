@@ -1,0 +1,8 @@
+[Unit]
+Description=Apps that ask the desktop for a connection get one that is held
+PartOf=luma-session.target
+[Service]
+Type=dbus
+BusName=org.gnome.Mutter.ServiceChannel
+ExecStart=/usr/libexec/luma-swap/channel
+Restart=on-failure

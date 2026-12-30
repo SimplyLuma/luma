@@ -22,6 +22,11 @@ import sys
 from pathlib import Path
 
 PRAIRIE = "gnome"
+# luma-hold: desktops change under open apps. The Mod's name here, and the desktop's name there.
+HOLD = Path(os.environ.get("LUMA_HOLD_DESKTOPS", "/usr/share/luma/desktops"))
+HOLD_CONTROLLER = "/usr/libexec/luma-swap/swapd"
+HOLD_SEAT = Path("/run/luma-swap/seat")
+HELD = {"prairie": "prairie", "kde-plasma": "kde", "gnome": "gnome", "hyprland": "hyprland", "cosmic": "cosmic"}
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
 
@@ -117,10 +122,54 @@ def log_out(user: str | None) -> None:
         raise SessionError("Luma could not end this session. Sign out to switch")
 
 
+def held_name(name: str) -> str:
+    """What luma-hold calls that desktop; "" where it can't change to it (not installed, or no computer)."""
+    from . import builtin_engine as engine
+    held = HELD.get(name.casefold(), "")
+    if not held or not (HOLD / held / "conf").is_file() or engine.device_presentation() != "desktop":
+        return ""
+    return held
+
+
+def held_seat() -> int | None:
+    """Whose session luma-hold looks after now."""
+    try:
+        for line in HOLD_SEAT.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, _tab, value = line.partition("\t")
+            if key == "uid" and value.isdecimal():
+                return int(value)
+    except OSError:
+        pass
+    return None
+
+
+def hold(uid: int, held: str) -> bool:
+    return run("systemctl", "start", f"luma-hold-on@{uid}:{held}.service", check=False).returncode == 0
+
+
+def keep_apps(uid: int) -> None:
+    """From the Mods service: the same desktop at the next sign-in, but from then on it changes under open apps."""
+    from . import builtin_engine as engine, session_trial
+    saved = session_trial.saved_session(uid)
+    if saved == "luma-hold":
+        return
+    names = ["prairie"] if saved in ("", PRAIRIE) else [
+        name for name in engine.names() if saved in {Path(path).stem.casefold() for path in
+                                                     engine.load_or_offer(name).get("desktop", {}).get("sessions", [])}]
+    held = held_name(names[0]) if names else ""
+    if not held or not hold(uid, held):
+        raise SessionError("This desktop can't be changed with your apps open")
+
+
 def use(name: str, uid: int) -> None:
     """From the Mods service (root), for the person who asked: their next sign-in is NAME ("prairie" or a
     turned-on desktop Mod). end_session() then ends the session they are in."""
-    set_session(uid, session_name(name))
+    session, held = session_name(name), held_name(name)
+    # From this sign-in on the desktop changes under open apps. That is what this session is for, so nobody
+    # who never changed desktops runs it.
+    if held and hold(uid, held):
+        return
+    set_session(uid, session)
 
 
 def end_session(uid: int) -> bool:
@@ -128,6 +177,8 @@ def end_session(uid: int) -> bool:
     manager ends Prairie and the shells gnome-session started (no prompt); any other session is ended by
     logind."""
     from . import builtin_engine as engine
+    if held_seat() == uid and run(HOLD_CONTROLLER, "signout", check=False).returncode == 0:
+        return True
     try:
         user = pwd.getpwuid(uid).pw_name
     except KeyError:

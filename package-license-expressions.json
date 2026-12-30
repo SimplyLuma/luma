@@ -460,6 +460,15 @@
       ]
     },
     {
+        "source_path": "packaging/rpm/luma-hold.spec",
+        "package_names": [
+          "luma-hold"
+        ],
+        "license_expressions": [
+          "Apache-2.0 AND MIT AND (MIT OR Apache-2.0)"
+        ]
+      },
+      {
       "source_path": "packaging/rpm/luma-hop-net.spec",
       "package_names": [
         "luma-hop-net"
