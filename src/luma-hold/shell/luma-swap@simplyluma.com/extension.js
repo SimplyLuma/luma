@@ -8,7 +8,7 @@ import GObject from 'gi://GObject'; import Meta from 'gi://Meta'; import Mtk fro
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const IFACE = `<node><interface name="org.simplyluma.Swap">
-<method name="State"><arg type="s" direction="out"/></method><method name="Yield"/><method name="Reclaim"/><method name="Cover"><arg type="s" direction="in"/><arg type="s" direction="in"/></method><method name="Go"/><method name="Agent"><arg type="b" direction="in"/></method><method name="Settled"/>
+<method name="State"><arg type="s" direction="out"/></method><method name="Yield"/><method name="Reclaim"/><method name="Cover"><arg type="s" direction="in"/><arg type="s" direction="in"/></method><method name="Go"/><method name="Agent"><arg type="b" direction="in"/></method><method name="Settled"/><method name="Shut"><arg type="s" direction="out"/></method>
 <method name="Places"><arg type="s" direction="out"/></method><method name="Place"><arg type="s" direction="in"/><arg type="i" direction="out"/></method></interface></node>`;
 const AGENT = `<node><interface name="org.freedesktop.PolicyKit1.AuthenticationAgent"><method name="BeginAuthentication"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="a{ss}" direction="in"/><arg type="s" direction="in"/><arg type="a(sa{sv})" direction="in"/></method><method name="CancelAuthentication"><arg type="s" direction="in"/></method></interface></node>`;
@@ -42,6 +42,7 @@ export default class {
     _away() { if (!Main.overview.visible) return; const st = St.Settings.get(); st.inhibit_animations(); Main.overview.hide(); GLib.idle_add(0, () => { st.uninhibit_animations(); return false; }); }
     disable() { /* the desktop change must work whatever mode the shell is in */ }
     State() { const k = global.stage.get_key_focus(), w = global.display.focus_window; return `window ${w?.title}, actor ${k}, mode ${Main.actionMode}, modal ${Main.modalCount}, overview ${Main.overview.visible}, grab ${global.stage.get_grab_actor?.()}, starting ${Main.layoutManager._startingUp}`; }
+    Shut() { return Main.screenShield?.active && !this._covers && !this._fading ? 'yes' : ''; } // locked, and nothing else is seen any more
     Yield() {
         const me = Gio.DBus.session.get_unique_name(); this._lent = bus('ListNames').filter(n => n[0] !== ':' && !n.startsWith('org.simplyluma.Swap.')).filter(n => { try { return bus('GetNameOwner', '(s)', n) === me; } catch { return false; } });
         for (const n of this._lent) bus('ReleaseName', '(s)', n);
@@ -64,9 +65,9 @@ export default class {
         for (const t of [400, 900, 1600, 2500]) GLib.timeout_add(0, t, () => { rows && this._put(rows, true, true); return false; }); // only windows that came even later
         if (this._still) { this._still = false; St.Settings.get().uninhibit_animations(); }
         GLib.timeout_add(0, 6500, () => { this._keep?.(); this._keep = null; return false; }); // the controller ends it before, as soon as the keyboard is where it belongs: see Settled
-        const l = this._covers; if (!l) return; this._covers = null; if (!l.length) { global.compositor.enable_unredirect?.(); return; } let t0 = 0; // counts from the first picture that is really shown
+        const l = this._covers; if (!l) return; this._covers = null; if (!l.length) { global.compositor.enable_unredirect?.(); return; } let t0 = 0; this._fading = true; // counts from the first picture that is really shown
         const id = global.stage.connect('after-paint', () => { const now = GLib.get_monotonic_time(); t0 ||= now; const t = Math.min(1, (now - t0) / 550000); for (const a of l) a._fx.set(t * t * (3 - 2 * t));
-            if (t >= 1) { global.stage.disconnect(id); GLib.idle_add(0, () => { for (const a of l) a.destroy(); global.compositor.enable_unredirect?.(); return false; }); } });
+            if (t >= 1) { global.stage.disconnect(id); GLib.idle_add(0, () => { for (const a of l) a.destroy(); this._fading = false; global.compositor.enable_unredirect?.(); return false; }); } });
         for (const a of l) a.queue_redraw();
     }
     Places() {
