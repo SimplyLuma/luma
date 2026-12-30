@@ -1,0 +1,314 @@
+From: Davide Ariel Rossolato <arielrossolato@gmail.com>
+Subject: [PATCH] simple IPA: Add tunable AGC, adjust and AWB defaults
+
+Add optional simple IPA tuning keys for exposure targeting, analogue and
+digital gain transitions, image adjustment defaults, and AWB gain biases.
+Without the new keys the correction steps, the target and the image
+adjustments stay upstream's. Initialize digital gain explicitly after
+active-state reset, and scale histogram bin centers when digital gain is
+active.
+
+---
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -39,6 +39,7 @@
+ 	struct {
+ 		int32_t exposure;
+ 		double again;
++		float digitalGain;
+ 		bool valid;
+ 	} agc;
+ 
+--- a/src/ipa/simple/algorithms/agc.h
++++ b/src/ipa/simple/algorithms/agc.h
+@@ -19,6 +19,12 @@
+ 	Agc();
+ 	~Agc() = default;
+ 
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context,
++		      const IPAConfigInfo &configInfo) override;
++	void prepare(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     DebayerParams *params) override;
+ 	void process(IPAContext &context, const uint32_t frame,
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+@@ -26,6 +32,12 @@
+ 
+ private:
+ 	void updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV);
++
++	float exposureTarget_;
++	float proportionalGain_;
++	float maxStep_;
++	float maxDigitalGain_;
++	float minGainStep_;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -62,48 +62,90 @@
+ static constexpr float kExpMaxStep = 0.15;
+ 
+ Agc::Agc()
++	: exposureTarget_(kExposureOptimal),
++	  proportionalGain_(kExpProportionalGain),
++	  maxStep_(kExpMaxStep),
++	  maxDigitalGain_(1.0f),
++	  minGainStep_(0.0f)
+ {
+ }
+ 
++int Agc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	exposureTarget_ = std::clamp(
++		tuningData["exposureTarget"].get<float>(exposureTarget_), 0.5f, 4.5f);
++	proportionalGain_ = std::clamp(
++		tuningData["proportionalGain"].get<float>(proportionalGain_), 0.01f, 0.5f);
++	maxStep_ = std::clamp(
++		tuningData["maxStep"].get<float>(maxStep_), 0.05f, 0.6f);
++	maxDigitalGain_ = std::clamp(
++		tuningData["maxDigitalGain"].get<float>(maxDigitalGain_), 1.0f, 6.0f);
++	minGainStep_ = std::clamp(
++		tuningData["minGainStep"].get<float>(minGainStep_), 0.0f, 2.0f);
++	return 0;
++}
++
++int Agc::configure(IPAContext &context,
++		   [[maybe_unused]] const IPAConfigInfo &configInfo)
++{
++	/* activeState is zero-initialized before algorithms are configured. */
++	context.activeState.agc.digitalGain = 1.0f;
++	context.activeState.agc.valid = false;
++	return 0;
++}
++
++void Agc::prepare(IPAContext &context,
++		  [[maybe_unused]] const uint32_t frame,
++		  [[maybe_unused]] IPAFrameContext &frameContext,
++		  [[maybe_unused]] DebayerParams *params)
++{
++	context.activeState.combinedMatrix =
++		context.activeState.combinedMatrix * context.activeState.agc.digitalGain;
++}
++
+ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV)
+ {
+ 	int32_t &exposure = frameContext.sensor.exposure;
+ 	double &again = frameContext.sensor.gain;
++	float &dgain = context.activeState.agc.digitalGain;
+ 
+-	double error = kExposureOptimal - exposureMSV;
++	double error = static_cast<double>(exposureTarget_) - exposureMSV;
+ 
+ 	if (std::abs(error) <= kExposureSatisfactory)
+ 		return;
+ 
+-	/*
+-	 * Compute a proportional correction factor. The sign of the error
+-	 * determines the direction: positive error means too dark (increase),
+-	 * negative means too bright (decrease).
+-	 */
+-	float step = std::clamp(static_cast<float>(error) * kExpProportionalGain,
+-				-kExpMaxStep, kExpMaxStep);
++	/* Positive error is too dark; negative error is too bright. */
++	float step = std::clamp(static_cast<float>(error) * proportionalGain_,
++				-maxStep_, maxStep_);
+ 	float factor = 1.0f + step;
++	const double effectiveMinGainStep = std::max(
++		context.configuration.agc.againMinStep,
++		static_cast<double>(minGainStep_));
+ 
+ 	if (factor > 1.0f) {
+-		/* Scene too dark: increase exposure first, then gain. */
++		/* Scene too dark: exposure, analogue gain, then digital gain. */
+ 		if (exposure < context.configuration.agc.exposureMax) {
+ 			int32_t next = static_cast<int32_t>(exposure * factor);
+-			exposure = std::max(next, exposure + 1);
+-		} else {
++			exposure = std::min(std::max(next, exposure + 1),
++					    context.configuration.agc.exposureMax);
++		} else if (again < context.configuration.agc.againMax) {
+ 			double next = again * factor;
+-			if (next - again < context.configuration.agc.againMinStep)
+-				again += context.configuration.agc.againMinStep;
+-			else
+-				again = next;
++			if (next - again < effectiveMinGainStep)
++				next = again + effectiveMinGainStep;
++			again = std::min(next, context.configuration.agc.againMax);
++		} else {
++			dgain = std::min(maxDigitalGain_,
++					 std::max(dgain * factor, dgain + 0.05f));
+ 		}
+-	} else {
+-		/* Scene too bright: decrease gain first, then exposure. */
+-		if (again > context.configuration.agc.again10) {
++	} else if (factor < 1.0f) {
++		/* Scene too bright: digital gain, analogue gain, then exposure. */
++		if (dgain > 1.0f) {
++			dgain = std::max(1.0f, dgain * factor);
++		} else if (again > context.configuration.agc.again10) {
+ 			double next = again * factor;
+-			if (again - next < context.configuration.agc.againMinStep)
+-				again -= context.configuration.agc.againMinStep;
+-			else
+-				again = next;
++			if (again - next < effectiveMinGainStep)
++				next = again - effectiveMinGainStep;
++			again = std::max(next, context.configuration.agc.again10);
+ 		} else {
+ 			int32_t next = static_cast<int32_t>(exposure * factor);
+ 			exposure = std::min(next, exposure - 1);
+@@ -114,6 +156,7 @@
+ 			      context.configuration.agc.exposureMax);
+ 	again = std::clamp(again, context.configuration.agc.againMin,
+ 			   context.configuration.agc.againMax);
++	dgain = std::clamp(dgain, 1.0f, maxDigitalGain_);
+ 
+ 	context.activeState.agc.exposure = exposure;
+ 	context.activeState.agc.again = again;
+@@ -121,7 +164,8 @@
+ 	LOG(IPASoftExposure, Debug)
+ 		<< "exposureMSV " << exposureMSV
+ 		<< " error " << error << " factor " << factor
+-		<< " exp " << exposure << " again " << again;
++		<< " exp " << exposure << " again " << again
++		<< " dgain " << dgain;
+ }
+ 
+ void Agc::process(IPAContext &context,
+@@ -165,8 +209,6 @@
+ 	const unsigned int histogramSize =
+ 		SwIspStats::kYHistogramSize - blackLevelHistIdx;
+ 	const unsigned int yHistValsPerBin = histogramSize / kExposureBinsCount;
+-	const unsigned int yHistValsPerBinMod =
+-		histogramSize / (histogramSize % kExposureBinsCount + 1);
+ 	int exposureBins[kExposureBinsCount] = {};
+ 	unsigned int denom = 0;
+ 	unsigned int num = 0;
+@@ -177,8 +219,11 @@
+ 		return;
+ 	}
+ 
++	const float dgain = std::max(1.0f, context.activeState.agc.digitalGain);
+ 	for (unsigned int i = 0; i < histogramSize; i++) {
+-		unsigned int idx = (i - (i / yHistValsPerBinMod)) / yHistValsPerBin;
++		float scaled = (static_cast<float>(i) + 0.5f) * dgain;
++		float norm = std::min(scaled / static_cast<float>(histogramSize), 0.9999f);
++		unsigned int idx = static_cast<unsigned int>(norm * kExposureBinsCount);
+ 		exposureBins[idx] += histogram[blackLevelHistIdx + i];
+ 	}
+ 
+--- a/src/ipa/simple/algorithms/adjust.h
++++ b/src/ipa/simple/algorithms/adjust.h
+@@ -43,6 +43,10 @@
+ 
+ private:
+ 	void applySaturation(Matrix<float, 3, 3> &ccm, float saturation);
++
++	float defaultGamma_ = kDefaultGamma;
++	float defaultContrast_ = 1.0f;
++	float defaultSaturation_ = 1.0f;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+--- a/src/ipa/simple/algorithms/adjust.cpp
++++ b/src/ipa/simple/algorithms/adjust.cpp
+@@ -24,24 +24,31 @@
+ 
+ LOG_DEFINE_CATEGORY(IPASoftAdjust)
+ 
+-int Adjust::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
++int Adjust::init(IPAContext &context, const ValueNode &tuningData)
+ {
++	defaultGamma_ = std::clamp(
++		tuningData["gamma"].get<float>(defaultGamma_), 0.1f, 10.0f);
++	defaultContrast_ = std::clamp(
++		tuningData["contrast"].get<float>(defaultContrast_), 0.0f, 2.0f);
++	defaultSaturation_ = std::clamp(
++		tuningData["saturation"].get<float>(defaultSaturation_), 0.0f, 2.0f);
++
+ 	context.ctrlMap[&controls::Gamma] =
+-		ControlInfo(0.1f, 10.0f, kDefaultGamma);
++		ControlInfo(0.1f, 10.0f, defaultGamma_);
+ 	context.ctrlMap[&controls::Contrast] =
+-		ControlInfo(0.0f, 2.0f, kDefaultContrast);
++		ControlInfo(0.0f, 2.0f, defaultContrast_);
+ 	if (context.ccmEnabled)
+ 		context.ctrlMap[&controls::Saturation] =
+-			ControlInfo(0.0f, 2.0f, kDefaultSaturation);
++			ControlInfo(0.0f, 2.0f, defaultSaturation_);
+ 	return 0;
+ }
+ 
+ int Adjust::configure(IPAContext &context,
+ 		      [[maybe_unused]] const IPAConfigInfo &configInfo)
+ {
+-	context.activeState.knobs.gamma = kDefaultGamma;
+-	context.activeState.knobs.contrast = std::optional<float>();
+-	context.activeState.knobs.saturation = std::optional<float>();
++	context.activeState.knobs.gamma = defaultGamma_;
++	context.activeState.knobs.contrast = defaultContrast_;
++	context.activeState.knobs.saturation = defaultSaturation_;
+ 
+ 	return 0;
+ }
+--- a/src/ipa/simple/algorithms/awb.h
++++ b/src/ipa/simple/algorithms/awb.h
+@@ -19,6 +19,7 @@
+ 	Awb() = default;
+ 	~Awb() = default;
+ 
++	int init(IPAContext &context, const ValueNode &tuningData) override;
+ 	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+ 	void prepare(IPAContext &context,
+ 		     const uint32_t frame,
+@@ -29,6 +30,10 @@
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+ 		     ControlList &metadata) override;
++
++private:
++	float rGainBias_ = 1.0f;
++	float bGainBias_ = 1.0f;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "awb.h"
+ 
++#include <algorithm>
+ #include <numeric>
+ #include <stdint.h>
+ 
+@@ -23,6 +24,15 @@
+ 
+ namespace ipa::soft::algorithms {
+ 
++int Awb::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	rGainBias_ = std::clamp(
++		tuningData["rGainBias"].get<float>(rGainBias_), 0.5f, 2.0f);
++	bGainBias_ = std::clamp(
++		tuningData["bGainBias"].get<float>(bGainBias_), 0.5f, 2.0f);
++	return 0;
++}
++
+ int Awb::configure(IPAContext &context,
+ 		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+ {
+@@ -86,6 +96,8 @@
+ 
+ 	RGB<double> rgbGains{ { 1 / gains.r(), 1 / gains.g(), 1 / gains.b() } };
+ 	context.activeState.awb.temperatureK = estimateCCT(rgbGains);
++	gains.r() = std::clamp(gains.r() * rGainBias_, 0.25f, 4.0f);
++	gains.b() = std::clamp(gains.b() * bGainBias_, 0.25f, 4.0f);
+ 	metadata.set(controls::ColourTemperature, context.activeState.awb.temperatureK);
+ 
+ 	LOG(IPASoftAwb, Debug)
