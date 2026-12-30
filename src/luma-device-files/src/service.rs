@@ -36,6 +36,8 @@ struct Session { key: String, public: PeerKey, door: OwnedFdStd, home: PathBuf, 
                  offered: tokio::sync::Mutex<Option<((u16, bool), std::time::Instant)>>, on: std::sync::atomic::AtomicBool, news: tokio::sync::Notify, used: Mutex<std::time::Instant>,
                  /// Who has asked for the list and wants to hear of changes.
                  listeners: Mutex<std::collections::HashSet<String>>,
+                 /// Connect has said which devices there are. Until then nobody is alone.
+                 told: std::sync::atomic::AtomicBool,
                  /// Devices that have shared: off now, but not forgotten.
                  shared: Mutex<std::collections::BTreeSet<String>>,
                  plugged: Arc<tokio::sync::Notify>, drives: Mutex<Drives>,
@@ -166,6 +168,7 @@ impl Service {
         let mut open = self.open.lock().unwrap();
         let Some(d) = open.get_mut(id).filter(|d| d.mount.is_none()) else { return Ok(()) };
         let at = self.place.join(&d.name);
+        clear_dead(&at);
         std::fs::create_dir_all(&at)?;
         let f = crate::fs::Fs::new(link.clone(), tokio::runtime::Handle::current());
         let shared = f.shared();
@@ -548,6 +551,7 @@ impl Service {
     /// The list again, from Connect. A device that is no longer in the account is out at once.
     async fn refresh(self: &Arc<Self>, bus: &zbus::Connection) {
         let (Some(x), Some(mut new)) = (&self.session, account::read(bus).await) else { return };
+        x.told.store(true, Relaxed);
         {
             let mut seen = x.shared.lock().unwrap();
             let was = seen.clone();
@@ -600,7 +604,9 @@ impl Service {
             }
             if let Err(e) = self.serve(&bus).await { log::error!("serving: {e}"); }
             let mut busy = x.on.load(Relaxed) || !self.open.lock().unwrap().is_empty();
-            if !busy {
+            // Nobody waits for the files of other devices who has none: said once, and over, whoever is listening.
+            let alone = !busy && x.told.load(Relaxed) && self.members.lock().unwrap().is_empty();
+            if !busy && !alone {
                 let dbus = zbus::fdo::DBusProxy::new(&bus).await.map_err(io::Error::other)?;
                 let all: Vec<String> = x.listeners.lock().unwrap().iter().cloned().collect();
                 for l in all {
@@ -611,10 +617,10 @@ impl Service {
             // An offer is good for ten minutes. Without the switch and without an open device nothing is left to do here.
             // Connect may be busy just after signing in: until it has taken the offer nobody finds this computer.
             let unsaid = x.on.load(Relaxed) && x.offered.lock().await.is_none();
-            let until = tokio::time::Instant::now() + Duration::from_secs(if unsaid { 15 } else if self.node.lock().await.is_some() || x.on.load(Relaxed) { 290 } else { 60 });
+            let until = tokio::time::Instant::now() + Duration::from_secs(if alone { 6 } else if unsaid { 15 } else if self.node.lock().await.is_some() || x.on.load(Relaxed) { 290 } else { 60 });
             tokio::select! {
                 _ = x.news.notified() => {}
-                _ = tokio::time::sleep_until(until) => { if !busy && x.used.lock().unwrap().elapsed() > Duration::from_secs(55) { return Ok(()); } }
+                _ = tokio::time::sleep_until(until) => { if !busy && x.used.lock().unwrap().elapsed() > Duration::from_secs(if alone { 5 } else { 55 }) { return Ok(()); } }
             }
             tokio::time::sleep(Duration::from_millis(200)).await; // several at once are one
         }
@@ -628,7 +634,7 @@ impl Serving {
 }
 
 impl Session {
-    /// What is plugged in now: whether that's news, what the person should hear about, and disks inside this computer that nobody has opened yet.
+    /// What is plugged in now: whether that's news, what the person should hear about, and disks inside this computer that were opened here before and aren't now. One that never was stays closed until somebody does.
     fn look(&self) -> (bool, Vec<Drive>, Vec<String>) {
         let mut d = self.drives.lock().unwrap();
         // What another person at this computer plugged in is theirs.
@@ -637,7 +643,7 @@ impl Session {
         let full = std::fs::read_to_string("/etc/passwd").ok().and_then(|p| Some(p.lines().find(|l| l.split(':').next() == Some(&user))?.split(':').nth(4)?.split(',').next()?.to_string())).unwrap_or_default();
         let was = d.book.clone();
         let (now, tell) = d.book.look(crate::keep::now() / 1000, &facts, &[&user, &full]);
-        let shut = now.iter().filter(|x| x.here && x.shared && x.at.is_empty() && facts.iter().any(|f| f.node == x.node && !crate::drives::can_be_pulled(f)) && !d.tried.contains(&x.id)).map(|x| (x.id.clone(), x.node.clone())).collect::<Vec<_>>();
+        let shut = now.iter().filter(|x| x.here && x.shared && x.looked && x.at.is_empty() && facts.iter().any(|f| f.node == x.node && !crate::drives::can_be_pulled(f)) && !d.tried.contains(&x.id)).map(|x| (x.id.clone(), x.node.clone())).collect::<Vec<_>>();
         for (id, _) in &shut { d.tried.insert(id.clone()); }
         if d.book.differs(&was) { self.write(&d.book); }
         let changed = d.now != now;
@@ -707,6 +713,25 @@ async fn notify(bus: &zbus::Connection, d: &Drive) -> Option<u32> {
         .inspect_err(|e| log::info!("a notification: {e}")).ok()?.body().deserialize().ok()
 }
 
+/// Where other devices appear, for a person's session.
+pub fn place() -> Option<PathBuf> {
+    let me = std::env::var("USER").unwrap_or_default();
+    let p = PathBuf::from("/run/media").join(if me.is_empty() || me.contains('/') || me.starts_with('.') { "nobody".into() } else { me }).join("devices");
+    if p.is_dir() { Some(p) } else { Some(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?.join("luma-devices")) }
+}
+/// Devices mounted at `at` or in it by a process that died there: nobody answers in them, and nothing can be opened in
+/// their place. Read from the kernel's list: to look at one of them is to ask it.
+fn dead(info: &str, at: &std::path::Path) -> Vec<PathBuf> {
+    info.lines().filter_map(|l| { let (a, b) = l.split_once(" - ")?; let p = PathBuf::from(watch::plain(a.split(' ').nth(4)?)); (b.starts_with("fuse.luma-device ") && p.starts_with(at)).then_some(p) }).collect()
+}
+/// Only where this process has nothing mounted itself.
+pub fn clear_dead(at: &std::path::Path) {
+    for p in dead(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), at) {
+        let r = std::process::Command::new("fusermount3").args(["-u", "-z", "--"]).arg(&p).status();
+        log::info!("{}: left behind by an earlier run: {}", p.display(), if r.is_ok_and(|s| s.success()) { "closed" } else { "can't be closed" });
+    }
+}
+
 /// What a person's session starts: `luma-device-files service`.
 pub fn session() -> io::Result<()> {
     let door = crate::auth::open_door()?;
@@ -721,11 +746,12 @@ pub fn session() -> io::Result<()> {
         let id = account::identity(&bus).await;
         let me = std::env::var("USER").unwrap_or_default();
         let media = PathBuf::from("/run/media").join(if me.is_empty() || me.contains('/') || me.starts_with('.') { "nobody".into() } else { me });
-        let mut place = media.join("devices");
-        if !place.is_dir() { place = env("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("no place"))?.join("luma-devices"); std::fs::create_dir_all(&place)?; }
+        let place = place().ok_or_else(|| io::Error::other("no place"))?;
+        std::fs::create_dir_all(&place)?;
+        clear_dead(&place);
         let shared = std::fs::read(state.join("shared.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let book: Book = std::fs::read(state.join("drives.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), shared: Mutex::new(shared), far: Default::default() };
+        let x = Session { plugged: Default::default(), drives: Mutex::new(Drives { book, ..Default::default() }), users: Default::default(), key: account::hex(&id.pkcs8()), public: id.public(), door, home, media, on: state.join("on").exists().into(), state, serving: Default::default(), offered: Default::default(), news: Default::default(), used: Mutex::new(std::time::Instant::now()), listeners: Default::default(), told: Default::default(), shared: Mutex::new(shared), far: Default::default() };
         let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members: Default::default(), session: Some(x), place, patience: Duration::from_secs(120), start: crate::this_start(std::env::var("LUMA_FILES_START").ok().filter(|_| cfg!(feature = "faults"))), open: Default::default(), bus: Default::default(), looks: Default::default() });
         let _ = s.bus.set(bus.clone());
         s.refresh(&bus).await; // before the name: the first list is a true one
@@ -740,8 +766,18 @@ pub fn session() -> io::Result<()> {
     })
 }
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn left_behind() {
+        let info = "30 1 0:40 / /run/media/ann/devices/PC\\0402 rw - fuse.luma-device luma-device rw\n31 1 0:41 / /run/media/ann/STICK rw - ext4 /dev/sda1 rw\n32 1 0:42 / /run/media/eve/devices/PC rw - fuse.luma-device luma-device rw\n";
+        assert_eq!(super::dead(info, std::path::Path::new("/run/media/ann/devices")), [std::path::PathBuf::from("/run/media/ann/devices/PC 2")]);
+    }
+}
+
 pub async fn run(id: Identity, members: Peers, place: PathBuf, patience: u64, start: u64) -> io::Result<()> {
     let s = Arc::new(Service { id: Mutex::new(Some(id)), node: Default::default(), members, session: None, place, patience: Duration::from_secs(patience), start, open: Default::default(), bus: Default::default(), looks: Default::default() });
+    clear_dead(&s.place);
     let bus = zbus::connection::Builder::session().and_then(|b| b.serve_at("/org/projectluma/Files1", Files1(s.clone()))).map_err(io::Error::other)?.build().await.map_err(io::Error::other)?;
     let _ = s.bus.set(bus.clone());
     bus.request_name("org.projectluma.Files1").await.map_err(io::Error::other)?;

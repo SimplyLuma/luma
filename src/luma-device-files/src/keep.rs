@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nothing another device changes or deletes here is gone: the earlier file stays in a folder of its own on the same
 //! disk, by rename or hard link, so it costs no copying. A log says who did what, and `undo` puts it back. A device
-//! that changes very much very fast is stopped until the person here says go on: this is what ransomware looks like.
+//! that changes very much very fast is let out: its person gives this computer's password again and goes on. This is what
+//! ransomware looks like. Deleting alone doesn't count: what was deleted is kept anyway. In exchange for new files it does.
 //!
 //! Every step is written down before it is done, so a power cut leaves the file in its place or in the folder with its
 //! name, never nowhere.
@@ -22,7 +23,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Earlier versions stay this long, and take no more than a tenth of their disk and 20 GB together, the oldest going
-/// first. A file that was deleted in the last seven days has only this copy: it stays whatever happens.
+/// first. A file that was deleted in the last seven days has only this copy: it gives way last, and only on a full disk.
 const DAYS: u64 = 86_400_000;
 const KEPT_DAYS: u64 = 30 * DAYS;
 const ONLY_DAYS: u64 = 7 * DAYS;
@@ -44,11 +45,15 @@ pub struct Keep {
     fresh: Mutex<HashMap<(u64, u64), (PeerKey, Instant)>>,
     /// The empty file that held a name, and the file that has it now.
     became: Mutex<VecDeque<((u64, u64), (u64, u64))>>,
-    recent: Mutex<HashMap<PeerKey, VecDeque<Instant>>>,
-    /// This many in a minute, then stop. 0: never.
+    /// When, and whether it was a deletion.
+    recent: Mutex<HashMap<PeerKey, VecDeque<(Instant, bool)>>>,
+    /// This many in a minute, then it is let out (`TOO_MANY`), and counted anew once it was. 0: never.
     brake: usize,
     stopped: Mutex<HashMap<PeerKey, ()>>,
 }
+
+/// Told which device changed too many files at once.
+pub static TOO_MANY: std::sync::OnceLock<Box<dyn Fn(PeerKey) + Send + Sync>> = std::sync::OnceLock::new();
 
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
@@ -116,20 +121,28 @@ impl Keep {
         f.insert(id, (peer, Instant::now()));
     }
 
-    fn brake(&self, peer: PeerKey) -> Result<(), Errno> {
+    fn brake(&self, peer: PeerKey, deletes: bool) -> Result<(), Errno> {
         if self.brake == 0 { return Ok(()); }
         if self.stopped.lock().unwrap().contains_key(&peer) { return Err(Errno::PERM); }
         let mut r = self.recent.lock().unwrap();
         let q = r.entry(peer).or_default();
-        while q.front().is_some_and(|t| t.elapsed() > Duration::from_secs(60)) { q.pop_front(); }
+        let minute = Duration::from_secs(60);
+        while q.front().is_some_and(|(t, _)| t.elapsed() > minute) { q.pop_front(); }
+        // A folder of photos that goes is one thing; a new file for each that goes is another. Each new one had two numbers,
+        // the empty file's and its own.
+        if deletes && q.iter().filter(|(_, d)| *d).count() >= self.fresh.lock().unwrap().values().filter(|(p, t)| *p == peer && t.elapsed() < minute).count() / 2 { return Ok(()); }
         if q.len() >= self.brake {
             self.stopped.lock().unwrap().insert(peer, ());
-            log::warn!("{peer} changed {} files in a minute: stopped until somebody here says go on", q.len());
+            log::warn!("{peer} changed {} files in a minute: it has to give the password again", q.len());
+            if let Some(f) = TOO_MANY.get() { f(peer); }
             return Err(Errno::PERM);
         }
-        q.push_back(Instant::now());
+        q.push_back((Instant::now(), deletes));
         Ok(())
     }
+
+    /// Its access was taken back: whoever is let in again begins anew.
+    pub fn go_on(&self, peer: PeerKey) { self.recent.lock().unwrap().remove(&peer); self.stopped.lock().unwrap().remove(&peer); }
 
     fn line(&self, device: &str, what: &str, path: &[u8], id: &str) {
         self.write(&Line { at: now(), device: device.into(), what: what.into(), path: path.to_vec(), id: id.into(), ..Default::default() });
@@ -146,15 +159,20 @@ impl Keep {
 
     /// Whether the state `a` is worth keeping before `peer` changes it; counts it.
     pub fn wants(&self, peer: PeerKey, a: &Attr) -> Result<bool, Errno> {
-        if a.kind == Kind::Dir || a.size == 0 || self.fresh.lock().unwrap().get(&a.id()).is_some_and(|(p, t)| *p == peer && t.elapsed() < FRESH) { return Ok(false); }
-        self.brake(peer)?;
+        if !self.worth(peer, a) { return Ok(false); }
+        self.brake(peer, false)?;
         Ok(true)
+    }
+    fn worth(&self, peer: PeerKey, a: &Attr) -> bool {
+        !(a.kind == Kind::Dir || a.size == 0 || self.fresh.lock().unwrap().get(&a.id()).is_some_and(|(p, t)| *p == peer && t.elapsed() < FRESH))
     }
 
     /// `name` goes away: it moves into the folder. False: nothing to keep, the caller deletes it.
     pub fn removed(&self, peer: PeerKey, dir: &OwnedFd, name: &OsStr, path: &[u8]) -> Result<bool, Errno> {
         let a = jail::stat_at(dir, name)?;
-        if !self.wants(peer, &a)? { return Ok(false); }
+        if self.stopped.lock().unwrap().contains_key(&peer) { return Err(Errno::PERM); }
+        if !self.worth(peer, &a) { return Ok(false); }
+        self.brake(peer, true)?;
         let id = new_id(name.as_bytes());
         self.line(&peer.to_hex(), "remove", path, &id);
         point("remove: written down");
@@ -228,22 +246,29 @@ impl Keep {
         rfs::renameat_with(&self.dir, l.id.as_str(), dir, name, rfs::RenameFlags::NOREPLACE).is_ok()
     }
 
-    /// Frees at least `need` bytes, the oldest versions first. False: there was nothing left to free.
-    pub fn make_room(&self, root: &Path, need: u64) -> bool { self.free(&root.join(KEPT), |_, _, freed| freed < need) > 0 }
+    /// Frees at least `need` bytes, the oldest versions first, what was just deleted last. False: there was nothing left to free.
+    pub fn make_room(&self, root: &Path, need: u64) -> bool {
+        let (p, mut all) = (root.join(KEPT), 0);
+        let n = self.free(&p, false, |_, len, freed| { let go = freed < need; if go { all += len; } go });
+        n + if all < need { self.free(&p, true, |_, _, freed| freed + all < need) } else { 0 } > 0
+    }
     /// Takes away what is too old or too much, and the log's lines about it.
     pub fn tidy(&self, root: &Path) {
         let p = root.join(KEPT);
         let (most, short) = rfs::statvfs(&p).map_or((KEPT_MOST, 0), |s| limits(s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize));
         let (mut all, now) = (size(&p), now());
-        let n = self.free(&p, |l, len, freed| { let go = now.saturating_sub(l.at) > KEPT_DAYS || all > most || freed < short; if go { all = all.saturating_sub(len); } go });
+        let mut n = self.free(&p, false, |l, len, freed| { let go = now.saturating_sub(l.at) > KEPT_DAYS || all > most || freed < short; if go { all = all.saturating_sub(len); } go });
+        // Somebody deletes to make room, too: a full disk doesn't stay full for a week. Not at once, only when it is needed.
+        let last = rfs::statvfs(&p).map_or(0, |s| full(s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize));
+        if last > 0 { n += self.free(&p, true, |_, _, freed| freed < last); }
         if n > 0 { log::info!("{n} earlier versions were old or too much: gone"); }
         self.shorten_log(&p, now);
     }
-    /// The oldest first, as long as `go` says so. How many went.
-    fn free(&self, p: &Path, mut go: impl FnMut(&Line, u64, u64) -> bool) -> usize {
+    /// The oldest first, as long as `go` says so. How many went. `all`: also what was deleted in the last days.
+    fn free(&self, p: &Path, all: bool, mut go: impl FnMut(&Line, u64, u64) -> bool) -> usize {
         let (mut freed, mut n, now) = (0, 0, now());
         for l in lines(p).unwrap_or_default().iter().filter(|l| good_id(&l.id)) {
-            if l.what == "remove" && now.saturating_sub(l.at) < ONLY_DAYS { continue; }
+            if !all && l.what == "remove" && now.saturating_sub(l.at) < ONLY_DAYS { continue; }
             let f = p.join(&l.id);
             let Ok(m) = f.symlink_metadata() else { continue };
             if !go(l, room_of(&m), freed) { break; }
@@ -273,6 +298,9 @@ impl Keep {
 /// For a disk of this size with so much free: how much the versions may take, and how much they have to give back now.
 /// The last twentieth, or 5 GB, belongs to the person here: their own programs can't ask the versions to go.
 fn limits(size: u64, free: u64) -> (u64, u64) { ((size / 10).min(KEPT_MOST), (size / 20).min(5_000_000_000).saturating_sub(free)) }
+
+/// How much is missing until a disk isn't full: a hundredth, or 1 GB.
+fn full(size: u64, free: u64) -> u64 { (size / 100).min(1_000_000_000).saturating_sub(free) }
 
 /// What a file really takes: one that shares its blocks or has holes counts as what the disk says.
 fn room_of(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
@@ -363,7 +391,9 @@ mod tests {
         assert_eq!([&old, &gone_long, &older, &kept].map(|f| f.exists()), [false, false, true, true]);
         assert_eq!(size(&p), 16384);
         assert!(k.make_room(&root, 1) && !older.exists() && kept.exists(), "the oldest gives way");
-        assert!(!k.make_room(&root, 1) && kept.exists(), "the only copy of what was just deleted doesn't");
+        let newer = put(1, "replace", 8192);
+        assert!(k.make_room(&root, 1) && !newer.exists() && kept.exists(), "what was just deleted goes last");
+        assert!(k.make_room(&root, 1) && !kept.exists() && !k.make_room(&root, 1), "but it goes: the disk is full");
         for _ in 0..1000 { k.write(&Line { at: now() - 50 * DAYS, what: "is".into(), path: b"y".to_vec(), ..Default::default() }); }
         k.tidy(&root);
         assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 0);
@@ -371,8 +401,33 @@ mod tests {
         assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 1, "written into the new log");
         let gb = 1_000_000_000;
         assert_eq!([(1000 * gb, 400 * gb), (1000 * gb, 2 * gb), (100 * gb, 50 * gb), (10 * gb, 0)].map(|(s, f)| super::limits(s, f)), [(20 * gb, 0), (20 * gb, 3 * gb), (10 * gb, 0), (gb, gb / 2)]);
+        assert_eq!([(1000 * gb, 2 * gb), (1000 * gb, 0), (10 * gb, 0)].map(|(s, f)| super::full(s, f)), [0, gb, gb / 10]);
         clear(&p).unwrap();
         assert!(size(&p) == 0 && p.join("log.jsonl").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A whole folder of photos deleted at once is no reason to stop anybody; that many overwritten are, until the person
+    /// has given the password again.
+    #[test]
+    fn too_many() {
+        let root = std::env::temp_dir().join(format!("many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (k, me) = (Keep::new(&root.join(KEPT), 5).unwrap(), PeerKey([1; 32]));
+        let dir = rfs::open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        for i in 0..30 { std::fs::write(root.join(format!("{i}.jpg")), "photo").unwrap(); }
+        for i in 0..20 { let n = format!("{i}.jpg"); assert!(k.removed(me, &dir, OsStr::new(&n), n.as_bytes()).unwrap(), "{n}"); }
+        let change = |i: usize| { let n = format!("{i}.jpg"); k.replaced(me, &dir, OsStr::new(&n), n.as_bytes()) };
+        for i in 20..25 { assert!(change(i).is_ok()); }
+        assert!(change(25) == Err(Errno::PERM) && change(26) == Err(Errno::PERM));
+        k.go_on(me);
+        for i in 0..12 { k.made(me, (1, i)); }
+        let gone = (0..9).map(|i| { std::fs::write(root.join(format!("d{i}")), "photo").unwrap(); k.removed(me, &dir, OsStr::new(&format!("d{i}")), b"d").is_ok() }).filter(|ok| *ok).count();
+        assert_eq!(gone, 5, "a new file for each that goes: that is counted");
+        k.go_on(me);
+        k.fresh.lock().unwrap().clear();
+        for i in 25..30 { assert!(change(i).is_ok(), "let in again: counted anew"); }
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

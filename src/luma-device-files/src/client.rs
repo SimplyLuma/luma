@@ -248,7 +248,9 @@ impl Link {
         let part = |mut p: std::slice::Split<'_, u8, fn(&u8) -> bool>, last: bool| String::from_utf8_lossy(if last { p.next_back() } else { p.next() }.unwrap_or(path)).into_owned();
         let parts = || path.split((|b| *b == b'/') as fn(&u8) -> bool);
         let (what, name) = match e {
-            libc::EPERM if crate::jail::fixed(path) => ("starts-programs", part(parts(), true)),
+            // An app that looks for a place of its own, as the trash does: nobody asked for that file.
+            libc::EPERM if crate::jail::closed(path, true) => return,
+            libc::EPERM if crate::jail::fixed(path, true) => ("starts-programs", part(parts(), true)),
             libc::EPERM => ("many-changes", String::new()),
             libc::ENOSPC | libc::EDQUOT => ("full", String::from_utf8_lossy(path).into_owned()), // whole: a drive may be what is full
             libc::ENODEV => ("unplugged", part(parts(), false)),
@@ -272,7 +274,7 @@ impl Link {
         if let Err(e) = r {
             let (Change::Mkdir { path, .. } | Change::Symlink { path, .. } | Change::Remove { path, .. } | Change::Set { path, .. } | Change::Create { path, .. } | Change::Rename { from: path, .. }) = &change;
             let to = if let Change::Rename { to, .. } = &change { Some(to) } else { None };
-            self.say(e, to.filter(|_| !crate::jail::fixed(path)).unwrap_or(path));
+            self.say(e, to.filter(|_| !crate::jail::fixed(path, true)).unwrap_or(path));
         }
         match r? { Rsp::Attr(a) => Ok(Some(a)), _ => Ok(None) }
     }

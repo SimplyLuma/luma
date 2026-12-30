@@ -82,7 +82,7 @@ class Rig:
         for r, _, fs in os.walk(self.home):
             if "/.f" in r: continue
             for f in fs:
-                if r.endswith("/saves") or f.startswith(".luma-files-") or f.startswith(".tmp"): out.append(os.path.relpath(os.path.join(r, f), self.home))
+                if r.endswith("/saves") or f.startswith(".luma-files-") or f.startswith(".goutputstream"): out.append(os.path.relpath(os.path.join(r, f), self.home))
         return out
 
 
@@ -97,7 +97,7 @@ def put(p, b, step=131072, fsync=False):
 def over(m): put(m + "/doc", NEW)                                  # cp, most editors
 def new(m): put(m + "/fresh", NEW)                                  # a copy to a new name
 def glib(m):                                                        # GNOME: a temporary file, then the name
-    t = m + "/.tmp-1"
+    t = m + "/.goutputstream-1"
     try: put(t, NEW, fsync=True); os.rename(t, m + "/doc")
     except OSError:
         time.sleep(1.2)  # longer than names are remembered
@@ -133,7 +133,7 @@ def state(h):
 def look(h):
     out = {}
     for n in sorted(os.listdir(h)):
-        if n.startswith(".luma-files") or n == ".f" or n.startswith(".tmp"): continue
+        if n.startswith(".luma-files") or n == ".f" or n.startswith(".goutputstream"): continue
         out[n] = "dir" if os.path.isdir(h + "/" + n) else sha(open(h + "/" + n, "rb").read())
     return out
 S = {"doc": sha(OLD), "other": sha(NEW[:5000])}
@@ -314,7 +314,7 @@ def one(name, how, at, keep=False):
         if a == "ok" and now != want: return f"{where}: the app was told it's saved, it isn't: {now}", where, g
         if how not in ("long cut", "asking side killed", "disk full") and a != "ok": return f"{where}: a short failure reached the app: error {a}", where, g
         # Killed after the last byte had arrived: an app's own temporary file, whole, stays there as on any disk.
-        if how == "asking side killed" and left == [".tmp-1"] and sha(open(g.home + "/.tmp-1", "rb").read()) == sha(NEW): left = []
+        if how == "asking side killed" and left == [".goutputstream-1"] and sha(open(g.home + "/.goutputstream-1", "rb").read()) == sha(NEW): left = []
         # A note of a save that was answered comes back with a drive whose power went: a few bytes, swept after 11 minutes.
         if how == "drive back": left = [l for l in left if not (l.endswith(".save") and l[:-5] + ".part" not in left)]
         # LATER=140: what an interrupted change left behind must not come back over what is written after it, in minutes.
@@ -362,6 +362,7 @@ if __name__ == "__main__":
             j, r, where, d = f.result()
             if r is None: continue
             seen[j[:2]] += 1; places.add(where)
+            if sum(seen.values()) % 25 == 0: print(f"{sum(seen.values())} failures made so far, {len(bad)} bad", flush=True)
             if r:
                 bad.append(j); print("BAD", j, r[-600:], d, flush=True)
                 if d and os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)

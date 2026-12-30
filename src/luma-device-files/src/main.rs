@@ -110,6 +110,7 @@ fn feed() -> std::io::Result<()> {
     if !confine(&start.home, Some(&start.state), &start.media, &[&own("/proc"), &own("/etc"), &own("/dev/null"), &own("/sys/dev/block"), &own("/usr/lib64"), &own("/usr/lib"), &own("/run/systemd/resolve")]).is_ok_and(|on| on) { return Err(Error::other("this system can't confine it: not serving")); }
     let _ = s.says.set(Box::new(|k, on| { let _ = writeln!(std::io::stdout(), "{} {}", if on { "uses" } else { "quiet" }, k.to_hex()); }));
     let _ = save::HURT.set(Box::new(|n| { let _ = writeln!(std::io::stdout(), "hurt {n}"); }));
+    { let b = s.clone(); let _ = keep::TOO_MANY.set(Box::new(move |p| b.too_many(p))); }
     // After `confine`: threads inherit it.
     let news = s.clone();
     let node: Arc<std::sync::OnceLock<Node>> = Default::default();
@@ -139,8 +140,9 @@ fn feed() -> std::io::Result<()> {
         tokio::spawn(async move { while let Some((_, b)) = out.recv().await { let _ = writeln!(std::io::stdout(), "signal {}", away::base64(&b)); } });
         let _ = node.set(own.clone());
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! { _ = s.run(own.clone()) => {}, _ = over.notified() => {}, _ = term.recv() => {} }
+        tokio::select! { _ = s.clone().run(own.clone()) => {}, _ = over.notified() => {}, _ = term.recv() => {} }
         own.close().await; // the others needn't find out by waiting
+        let _ = tokio::task::spawn_blocking(move || s.end()).await;
         std::process::exit(0)
     })
 }
@@ -169,6 +171,7 @@ fn main() -> std::io::Result<()> {
     let cfg = |port: u16| Config { port, reflector: opt("--reflector"), port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
     match args.get(1).map(String::as_str) {
         Some("poke") => return poke::hand(),
+        Some("clear") => { if let Some(p) = service::place() { service::clear_dead(&p); } Ok(()) }
         Some("key") => { use std::io::Write; writeln!(std::io::stdout(), "{}", id()?.public().to_hex()) }
         Some("undo") => {
             let since = opt("--minutes").and_then(|m| m.parse::<u64>().ok()).map_or(0, |m| keep::now() - m * 60_000);
@@ -187,6 +190,7 @@ fn main() -> std::io::Result<()> {
             };
             let also = grants.as_ref().map(|_| PathBuf::from(need("--grants")).parent().unwrap().to_path_buf());
             let s = server::Server::new(need("--name"), ok.clone(), grants);
+            { let b = s.clone(); let _ = keep::TOO_MANY.set(Box::new(move |p| b.too_many(p))); }
             // Here files say who may come, not the service.
             { let s = s.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(250)); s.who_changed(); }); }
             let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
@@ -211,7 +215,10 @@ fn main() -> std::io::Result<()> {
             rt.block_on(async move {
                 let node = Node::bind(id, ok, cfg(need("--port").parse().unwrap())).await?;
                 log::info!("serving {} on udp {}", root.display(), node.local().port);
-                s.run(node).await;
+                let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+                tokio::select! { _ = s.clone().run(node.clone()) => {}, _ = term.recv() => {} }
+                node.close().await;
+                let _ = tokio::task::spawn_blocking(move || s.end()).await;
                 Ok(())
             })
         }
