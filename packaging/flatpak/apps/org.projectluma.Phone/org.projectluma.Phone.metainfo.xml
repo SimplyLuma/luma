@@ -10,6 +10,11 @@
   </description>
   <launchable type="desktop-id">org.projectluma.Phone.desktop</launchable>
   <releases>
+    <release version="0.1.16" date="2027-01-02">
+      <description>
+        <p>The keypad fits short screens and loses no digit, and the search keeps every letter you type.</p>
+      </description>
+    </release>
     <release version="0.1.15" date="2026-12-24">
       <description>
         <p>Phone no longer blocks emergency numbers when the mobile line can't be used. Whether a call connects depends on the network and could not be tested.</p>
