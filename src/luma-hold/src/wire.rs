@@ -10,10 +10,39 @@ pub struct Conn {
     pub infd: VecDeque<OwnedFd>,
     pub out: VecDeque<(Vec<u8>, Vec<Rc<OwnedFd>>)>,
     pub eof: bool,
+    /// More files came than anybody sends who means well, or some were lost on the way.
+    pub flood: bool,
+}
+/// Files that may wait for their message.
+const FILES: usize = 1024;
+/// Bytes taken at one go: whoever talks without end doesn't keep the other side waiting.
+const GO: usize = 4 * 65536;
+/// One line for the log. It never waits for a log that is full and is never a fault; whoever talks without end is cut short.
+pub fn log(a: std::fmt::Arguments) {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs() / 10).unwrap_or(0);
+    if SINCE.swap(t, Relaxed) != t {
+        LINES.store(0, Relaxed)
+    }
+    if LINES.fetch_add(1, Relaxed) > 200 && std::env::var_os("LUMA_HOLD_DEBUG").is_none() {
+        return;
+    }
+    let mut s = std::fmt::format(a);
+    s.truncate((0..=s.len().min(2000)).rev().find(|k| s.is_char_boundary(*k)).unwrap_or(0));
+    s.push('\n');
+    unsafe {
+        if libc::send(2, s.as_ptr() as _, s.len(), libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL) < 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOTSOCK)
+        {
+            libc::write(2, s.as_ptr() as _, s.len());
+        }
+    }
 }
 impl Conn {
     pub fn new(fd: OwnedFd) -> Conn {
-        Conn { fd, inb: vec![], infd: VecDeque::new(), out: VecDeque::new(), eof: false }
+        Conn { fd, inb: vec![], infd: VecDeque::new(), out: VecDeque::new(), eof: false, flood: false }
     }
     pub fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
@@ -21,6 +50,7 @@ impl Conn {
     pub fn read(&mut self) {
         let mut buf = std::mem::MaybeUninit::<[u8; 65536]>::uninit(); // not cleared: that alone cost more than the message
         let mut cb = [0u64; 64];
+        let mut all = 0;
         loop {
             let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as _, iov_len: 65536 };
             let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
@@ -57,7 +87,12 @@ impl Conn {
                 }
             }
             self.inb.extend_from_slice(unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, n as usize) });
-            if (n as usize) < 65536 {
+            all += n as usize;
+            if h.msg_flags & libc::MSG_CTRUNC != 0 || self.infd.len() > FILES {
+                self.flood = true;
+                return;
+            }
+            if (n as usize) < 65536 || all >= GO {
                 return;
             }
         }
@@ -114,9 +149,10 @@ impl Conn {
                 if e == Some(libc::EINTR) {
                     continue;
                 }
-                if e != Some(libc::EAGAIN) {
+                // too many files on their way for this person: it gets better
+                if e != Some(libc::EAGAIN) && e != Some(libc::ETOOMANYREFS) && e != Some(libc::ENOBUFS) && e != Some(libc::ENOMEM) {
                     if e != Some(libc::EPIPE) {
-                        eprintln!("send: error {e:?}, {} bytes, {} descriptors", b.len(), f.len())
+                        log(format_args!("send: error {e:?}, {} bytes, {} descriptors", b.len(), f.len()))
                     }
                     self.eof = true;
                     self.out.clear();
@@ -152,10 +188,7 @@ fn u(b: &[u8], p: &mut usize) -> Option<u32> {
 }
 fn bytes(b: &[u8], p: &mut usize) -> Option<Vec<u8>> {
     let n = u(b, p)? as usize;
-    if n > b.len() {
-        return None;
-    }
-    let v = b.get(*p..*p + n)?.to_vec();
+    let v = b.get(*p..p.checked_add(n)?)?.to_vec();
     *p += (n + 3) & !3;
     Some(v)
 }

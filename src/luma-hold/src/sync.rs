@@ -30,7 +30,7 @@ pub fn signal(g: Option<&File>, f: &OwnedFd, p: u64, who: &str) {
     let Some(g) = g else { return };
     let mut h = Fd { handle: 0, flags: 0, fd: f.as_raw_fd(), pad: 0 };
     if !io(g, 0xC2, &mut h) {
-        eprintln!("[{who}] timeline: {}", std::io::Error::last_os_error());
+        crate::wire::log(format_args!("[{who}] timeline: {}", std::io::Error::last_os_error()));
         return;
     }
     let mut now = 0u64;
@@ -38,13 +38,16 @@ pub fn signal(g: Option<&File>, f: &OwnedFd, p: u64, who: &str) {
     if io(g, 0xCB, &mut q) && now < p {
         let mut q = Points { handles: &h.handle as *const u32 as u64, points: &p as *const u64 as u64, n: 1, flags: 0 };
         let ok = io(g, 0xCD, &mut q);
-        eprintln!("[{who}] pictures given back: {now} -> {p} {ok}")
+        crate::wire::log(format_args!("[{who}] pictures given back: {now} -> {p} {ok}"))
     }
     let mut d = [h.handle, 0];
     io(g, 0xC0, &mut d);
 }
 /// Can this card wait for a point in time without anybody standing by (timelines, since Linux 6.6 with an event)?
-pub fn able(g: &File) -> bool {
+pub fn able_fd(f: &OwnedFd) -> bool {
+    f.try_clone().map(|f| able(&f.into())).unwrap_or(false)
+}
+fn able(g: &File) -> bool {
     let mut c = [0x14u64, 0];
     io(g, 0x0C, &mut c) && c[1] == 1 && {
         let mut e = Event { handle: 0, flags: 0, point: 0, fd: -1, pad: 0 };
