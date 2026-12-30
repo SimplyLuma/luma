@@ -4,7 +4,7 @@
 
 Name:           luma-device-files
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Files of a person's other devices
 # luma-device-files, luma-hop-net: Apache-2.0. Crates linked into the binary (Cargo.lock) as in luma-hop.spec; fuser MIT,
 # landlock MIT OR Apache-2.0.
