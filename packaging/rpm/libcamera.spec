@@ -18,6 +18,9 @@ Patch02: 0002-fix-ov01a10-flickering.patch
 Patch03: 0003-software-isp-bound-luminance-histogram-index.patch
 Patch04: 0004-software-isp-bound-cpu-debayer-lookup-index.patch
 Patch05: 0005-device-enumerator-udev-defer-until-accessible.patch
+Patch06: 0006-libipa-add-reatoll-camera-sensor-helpers.patch
+Patch07: 0007-software-isp-64-byte-stride-alignment.patch
+Patch08: 0008-simple-ipa-tunable-agc-adjust-awb.patch
 
 # libcamera does not currently build on these architectures
 ExcludeArch: s390x ppc64le
@@ -210,6 +213,14 @@ install -D -m 644 %SOURCE3 %{buildroot}/%{_udevrulesdir}/
 %{python3_sitearch}/*
 
 %changelog
+* Sun Dec 27 2026 Davide Ariel Rossolato <arielrossolato@gmail.com> - 0.7.2-@RELEASE@
+- Correct the s5k3m5 analogue gain control mapping
+- Add tunable simple IPA AGC, adjustment and AWB defaults
+
+* Sun Dec 27 2026 Davide Ariel Rossolato <arielrossolato@gmail.com> - 0.7.2-@RELEASE@
+- Add reatoll camera sensor helpers
+- Align software ISP maximum output widths for 64-byte 32-bpp strides
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.7.2-2.luma.2
 - Bound the software ISP CPU debayer lookup index
 

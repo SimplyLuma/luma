@@ -7,13 +7,17 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
+import traceback
+from types import MappingProxyType
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gst", "1.0")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gst, Gtk  # noqa: E402
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gst, GstVideo, Gtk  # noqa: E402
 
 # CameraWindow is also instantiated directly by package/runtime composition
 # tests rather than only through CameraApplication.do_startup(). GStreamer
@@ -45,6 +49,7 @@ from .camera_backend import (
     publish_capture,
     sensor_point_from_display,
     still_focus_position,
+    strip_image_orientation_tag,
     video_direction_for_transform,
 )
 from .camera_state import CameraState, SessionShot, crop_edges, output_dimensions
@@ -61,6 +66,17 @@ from .photos_backend import PhotoLibrary, PhotoRecord, default_database_path
 # compromise; requesting the maximum sensor resolution for the viewfinder is much
 # slower and is not how Android CameraX or AVFoundation structure preview.
 STILL_SETTLE_FRAMES = 24
+STILL_CAPTURE_TIMEOUT_SECONDS = 8
+STILL_CAPTURE_MAX_RETRIES = 2
+LIVE_CAPTURE_TIMEOUT_SECONDS = 5
+LIVE_EXPOSURE_MIN_LUMA = 8.0
+LIVE_EXPOSURE_STABLE_RATIO = 0.15
+LIVE_EXPOSURE_HISTORY_FRAMES = 3
+LIVE_CAPTURE_FALLBACK_INTERVAL = 30
+TEARDOWN_TIMEOUT_NS = 5 * Gst.SECOND
+LIVE_PACKED_FORMATS = frozenset(
+    ("BGRx", "BGRA", "RGBx", "RGBA", "ARGB", "ABGR", "xRGB", "xBGR")
+)
 APPLICATION_ID = "org.projectluma.Camera"
 # The scratch-preview launcher overrides APP_ID after importing this module.
 # Keep the production identity stable for icons and normal launches.
@@ -146,27 +162,59 @@ class CameraWindow(AppWindow):
         self._pipeline: Gst.Pipeline | None = None
         self._source: Gst.Element | None = None
         self._bus: Gst.Bus | None = None
+        self._bus_handler_id = 0
         self._stopping_pipeline: Gst.Pipeline | None = None
+        self._stopping_sink: Gst.Element | None = None
+        self._teardown_pipelines: list[Gst.Pipeline] = []
+        self._stop_callbacks = []
+        self._viewfinder_sink: Gst.Element | None = None
         self._pending_camera_index: int | None = None
         self._switch_wait_count = 0
+        self._switch_settle_source = 0
         self._capture_pipeline: Gst.Pipeline | None = None
         self._capture_bus: Gst.Bus | None = None
+        self._capture_bus_handler_id = 0
         self._capture_device: CameraDevice | None = None
         self._capture_focus_position: float | None = None
         self._capture_frame_count = 0
         self._capture_release_count = 0
         self._capture_sample_received = False
+        self._capture_retry_count = 0
+        self._capture_retry_source = 0
+        self._capture_pathway: str | None = None
+        self._live_capture_probe_id = 0
+        self._live_capture_pad: Gst.Pad | None = None
+        self._live_capture_timeout_source = 0
+        self._live_capture_generation = 0
+        self._live_capture_in_flight = False
+        self._live_capture_snapshot = None
+        self._live_capture_fallback = None
+        self._live_capture_fallback_generation = 0
+        self._live_capture_frame_count = 0
+        self._live_capture_submitted = False
+        self._live_capture_future = None
+        self._preview_exposure_ready = False
+        self._live_capture_luma_history = []
         self._devices = ()
         self._timer_source = 0
         self._last_capture_path: Path | None = None
         self._last_capture_record: PhotoRecord | None = None
         self._closed = False
+        self._close_pending = False
+        self._close_finalized = False
+        self._resume_when_idle = False
         self._discovery_generation = 0
         self._camera_portal = None
         self._camera_discovery_future = None
         self._request_camera_access = None
         self._library_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="luma-camera-library"
+        )
+        self._encode_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="luma-camera-still"
+        )
+        self._teardown_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="luma-camera-teardown"
         )
         # Handhelds release the CPU ISP when backgrounded. Desktop capture
         # remains live across focus changes, including during a recording.
@@ -284,9 +332,21 @@ class CameraWindow(AppWindow):
         if not self._devices[self.state.source].managed_stream:
             self._show_pipeline_error("Video recording is not available for this camera.")
             return
-        if self._pipeline is None or self._stopping_pipeline is not None or self._capture_pipeline is not None:
+        if (self._stopping_pipeline is not None
+                or self._capture_pipeline is not None
+                or self._live_capture_in_flight
+                or self._live_capture_probe_id):
             return
-        self._stop_camera()
+        self._resume_when_idle = False
+        self._stop_camera(self._on_video_preview_stopped)
+
+    def _on_video_preview_stopped(self, reached_null, error) -> None:
+        if (not reached_null or self._closed or self._preview_suspended
+                or self.state.mode != "video"):
+            return
+        self._start_video_pipeline()
+
+    def _start_video_pipeline(self):
         self._video_path = new_photo_path(suffix=".webm")
         descriptor, filename = tempfile.mkstemp(prefix=".luma-recording-", suffix=".webm", dir=self._video_path.parent)
         os.close(descriptor)
@@ -630,27 +690,216 @@ class CameraWindow(AppWindow):
         if element.find_property(name) is not None:
             element.set_property(name, value)
 
-    def _disconnect_camera(self) -> Gst.Pipeline | None:
-        if self._bus is not None:
-            self._bus.remove_signal_watch()
-            self._bus = None
+    def _disconnect_camera(self, detach_paintable: bool = True) -> Gst.Pipeline | None:
+        bus = self._bus
+        handler_id = self._bus_handler_id
+        self._bus = None
+        self._bus_handler_id = 0
+        if bus is not None:
+            try:
+                bus.disconnect_by_func(self._on_bus_message)
+            except (TypeError, ValueError):
+                if handler_id:
+                    bus.disconnect(handler_id)
+            bus.remove_signal_watch()
         pipeline = self._pipeline
+        if pipeline is not None:
+            # Keep the sink alive until the worker confirms NULL. In
+            # particular, do not ask a Rust PaintableSink for its property
+            # while Python is tearing down the last preview references.
+            self._stopping_sink = pipeline.get_by_name("viewfinder-sink")
         self._pipeline = None
         self._source = None
         self._crop = None
+        if detach_paintable and hasattr(self, "_picture"):
+            self._picture.set_paintable(None)
         return pipeline
 
-    def _stop_camera(self) -> None:
+    def _teardown_pipeline(self, pipeline: Gst.Pipeline | None, callback, *args) -> None:
+        """Set a pipeline to NULL off the GTK thread, then report the result."""
+        if pipeline is None:
+            GLib.idle_add(self._teardown_finished, None, callback, True, None, args)
+            return
+        self._teardown_pipelines.append(pipeline)
+
+        def worker():
+            reached_null = False
+            error = None
+            try:
+                pipeline.set_state(Gst.State.NULL)
+                _result, current, pending = pipeline.get_state(TEARDOWN_TIMEOUT_NS)
+                reached_null = current == Gst.State.NULL
+                if not reached_null:
+                    error = (
+                        "pipeline did not reach NULL "
+                        f"(current={current}, pending={pending})"
+                    )
+            except Exception as failure:
+                error = str(failure) or repr(failure)
+            GLib.idle_add(
+                self._teardown_finished,
+                pipeline,
+                callback,
+                reached_null,
+                error,
+                args,
+            )
+
+        try:
+            self._teardown_executor.submit(worker)
+        except Exception as failure:
+            GLib.idle_add(
+                self._teardown_finished,
+                pipeline,
+                callback,
+                False,
+                str(failure) or repr(failure),
+                args,
+            )
+
+    def _teardown_finished(self, pipeline, callback, reached_null, error, args) -> bool:
+        self._teardown_pipelines[:] = [
+            item for item in self._teardown_pipelines if item is not pipeline
+        ]
+        if callback is not None:
+            try:
+                callback(pipeline, reached_null, error, *args)
+            except Exception:
+                print(
+                    "Prairie Camera teardown callback failed: "
+                    + traceback.format_exc(),
+                    flush=True,
+                )
+        self._maybe_resume_when_idle(reached_null)
+        self._maybe_finalize_close()
+        return GLib.SOURCE_REMOVE
+
+    def _maybe_resume_when_idle(self, reached_null: bool) -> None:
+        if not self._resume_when_idle:
+            return
+        if not reached_null:
+            self._resume_when_idle = False
+            return
+        if (
+            self._closed
+            or self._close_pending
+            or self._preview_suspended
+            or self._pipeline is not None
+            or self._stopping_pipeline is not None
+            or self._capture_pipeline is not None
+            or self._teardown_pipelines
+            or self._switch_settle_source
+            or self._live_capture_in_flight
+            or self._capture_retry_source
+            or self._timer_source
+        ):
+            return
+        self._resume_when_idle = False
+        self._start_camera(self.state.source)
+
+    def _maybe_finalize_close(self) -> None:
+        if not self._close_pending or self._close_finalized:
+            return
+        if self._pipeline is not None:
+            self._stop_camera()
+            return
+        if self._capture_pipeline is not None:
+            self._cancel_background_capture()
+            return
+        stopping = self._stopping_pipeline
+        if stopping is not None:
+            if not any(item is stopping for item in self._teardown_pipelines):
+                self._teardown_pipeline(stopping, self._on_camera_release_done)
+            return
+        if self._teardown_pipelines:
+            return
+        self._finalize_close()
+
+    def _finalize_close(self) -> None:
+        self._close_pending = False
+        self._close_finalized = True
+        self._resume_when_idle = False
+        portal = self._camera_portal
+        self._camera_portal = None
+        if portal is not None:
+            future = self._camera_discovery_future
+            if future and not future.done():
+                future.add_done_callback(lambda _result: portal.close())
+            else:
+                portal.close()
+        self._encode_executor.shutdown(wait=False, cancel_futures=True)
+        self._teardown_executor.shutdown(wait=False, cancel_futures=True)
+        self._library_executor.shutdown(wait=False, cancel_futures=True)
+        GLib.idle_add(self._complete_close)
+
+    def _complete_close(self) -> bool:
+        self.close()
+        return GLib.SOURCE_REMOVE
+
+    def _stop_camera(self, callback=None) -> None:
+        if callback is not None:
+            self._stop_callbacks.append(callback)
+        if self._stopping_pipeline is not None:
+            return
         pipeline = self._disconnect_camera()
-        if pipeline is not None:
-            pipeline.set_state(Gst.State.NULL)
-            pipeline.get_state(Gst.SECOND)
+        if pipeline is None:
+            callbacks = self._stop_callbacks
+            self._stop_callbacks = []
+            for item in callbacks:
+                item(True, None)
+            return
+        self._stopping_pipeline = pipeline
+        self._teardown_pipeline(pipeline, self._on_stop_camera_done)
+
+    def _on_stop_camera_done(self, pipeline, reached_null, error) -> None:
+        if pipeline is self._stopping_pipeline:
+            self._stopping_pipeline = None
+            self._stopping_sink = None
+            self._viewfinder_sink = None
+        callbacks = self._stop_callbacks
+        self._stop_callbacks = []
+        if not reached_null:
+            self._show_pipeline_error(f"The camera pipeline did not stop cleanly: {error}")
+            self._capture_button.set_sensitive(True)
+            self._switch_button.set_sensitive(len(self._devices) > 1)
+        for callback in callbacks:
+            try:
+                callback(reached_null, error)
+            except Exception:
+                print(
+                    "Prairie Camera stop callback failed: "
+                    + traceback.format_exc(),
+                    flush=True,
+                )
+
+    def _start_camera_after_stop(self, index: int, reached_null: bool, error) -> None:
+        if not reached_null:
+            self._show_pipeline_error(f"The camera pipeline did not stop cleanly: {error}")
+            self._capture_button.set_sensitive(True)
+            self._switch_button.set_sensitive(len(self._devices) > 1)
+            return
+        if not self._closed and not self._preview_suspended:
+            self._start_camera(index)
 
     def _start_camera(self, index: int) -> None:
         if getattr(self, "_fixture", None):
             self._show_fixture_camera(index)
             return
-        self._stop_camera()
+        if self._switch_settle_source:
+            return
+        if self._pipeline is not None or self._stopping_pipeline is not None:
+            self._stop_camera(
+                lambda reached, error, requested=index: self._start_camera_after_stop(
+                    requested, reached, error
+                )
+            )
+            return
+        self._start_camera_pipeline(index)
+
+    def _start_camera_pipeline(self, index: int) -> None:
+        self._resume_when_idle = False
+        self._preview_exposure_ready = False
+        self._live_capture_luma_history = []
         self.state.source = index % len(self._devices)
         for lens_index, button in getattr(self, "_lens_buttons", {}).items():
             button.set_active(lens_index == self.state.source)
@@ -703,13 +952,19 @@ class CameraWindow(AppWindow):
         self._set_if_supported(source, "af-mode", 2)
         if device.preview_saturation is not None:
             self._set_if_supported(source, "saturation", device.preview_saturation)
+        raw_pixel_format = (
+            "format=BGRx," if device.stream_format == "video/x-raw" else ""
+        )
         requested_caps = (
-            f"{device.stream_format},"
+            f"{device.stream_format},{raw_pixel_format}"
             f"width={device.preview_width},height={device.preview_height},"
             "framerate=30/1"
         )
         if device.managed_stream:
-            requested_caps = f"{device.stream_format},width={device.preview_width},height={device.preview_height}"
+            requested_caps = (
+                f"{device.stream_format},{raw_pixel_format}"
+                f"width={device.preview_width},height={device.preview_height}"
+            )
         source_caps.set_property("caps", Gst.Caps.from_string(requested_caps))
         rate.set_property("drop-only", True)
         self._set_if_supported(rate, "max-rate", device.viewfinder_framerate)
@@ -718,19 +973,24 @@ class CameraWindow(AppWindow):
         # physical FP6 benchmarks keep it within the interactive budget.
         scale.set_property("method", 1)
         viewfinder_caps = (
-            "video/x-raw,"
+            f"video/x-raw,{raw_pixel_format}"
             f"width={device.viewfinder_width},height={device.viewfinder_height},"
             f"framerate={device.viewfinder_framerate}/1"
         )
         if device.managed_stream:
-            viewfinder_caps = f"video/x-raw,width={device.viewfinder_width},height={device.viewfinder_height}"
+            viewfinder_caps = (
+                f"video/x-raw,{raw_pixel_format}"
+                f"width={device.viewfinder_width},height={device.viewfinder_height}"
+            )
         preview_caps.set_property("caps", Gst.Caps.from_string(viewfinder_caps))
+        # PipeWire delivers frames in raw sensor orientation (rotation is
+        # metadata only). Apply the mount rotation transform on the managed
+        # path too — device.rotation carries the DT value from the portal
+        # (plus any device-specific correction baked in at enumeration).
         rotation = image_rotation_from_mount(
             device.rotation,
             front_facing=device.location == "front",
         )
-        if device.managed_stream:
-            rotation = 0
         flip.set_property(
             "video-direction",
             video_direction_for_transform(
@@ -738,6 +998,10 @@ class CameraWindow(AppWindow):
                 mirror_horizontal=device.location == "front" and self.state.mirror,
             ),
         )
+        # pipewiresrc emits an image-orientation tag that gtk4paintablesink
+        # honors on top of this videoflip — a double rotation. Strip the tag
+        # on videoflip's src pad so only the explicit transform above applies.
+        strip_image_orientation_tag(flip)
         queue.set_property("max-size-buffers", 2)
         queue.set_property("max-size-bytes", 0)
         queue.set_property("max-size-time", 0)
@@ -769,7 +1033,7 @@ class CameraWindow(AppWindow):
             or not queue.link(convert)
             or not convert.link(sink)
         ):
-            pipeline.set_state(Gst.State.NULL)
+            self._teardown_pipeline(pipeline, None)
             self._show_pipeline_error("The camera preview pipeline could not be connected.")
             return
 
@@ -785,12 +1049,13 @@ class CameraWindow(AppWindow):
                 pipeline,
             )
 
+        self._viewfinder_sink = sink
         self._picture.set_paintable(sink.get_property("paintable"))
         self._pipeline = pipeline
         self._source = source
         self._bus = pipeline.get_bus()
         self._bus.add_signal_watch()
-        self._bus.connect("message", self._on_bus_message)
+        self._bus_handler_id = self._bus.connect("message", self._on_bus_message)
         result = pipeline.set_state(Gst.State.PLAYING)
         if result is Gst.StateChangeReturn.FAILURE:
             self._show_pipeline_error("The camera could not start.")
@@ -814,6 +1079,11 @@ class CameraWindow(AppWindow):
             return
         if not self._desktop and not self.is_active():
             self._preview_suspended = True
+            self._resume_when_idle = False
+            if self._switch_settle_source:
+                GLib.source_remove(self._switch_settle_source)
+                self._switch_settle_source = 0
+            self._cancel_live_capture("Live capture cancelled by window suspend.")
             # A switch or still capture may have disconnected the ordinary
             # preview already. Cancel every in-flight acquisition path so its
             # delayed release callback cannot start a new CPU-ISP pipeline
@@ -822,10 +1092,8 @@ class CameraWindow(AppWindow):
             if pending_index is not None:
                 self.state.source = pending_index % len(self._devices)
             self._pending_camera_index = None
-            stopping = self._stopping_pipeline
-            self._stopping_pipeline = None
-            if stopping is not None:
-                stopping.set_state(Gst.State.NULL)
+            # An already-running teardown keeps its identity and callback;
+            # its completion path sees _preview_suspended and cannot restart.
             self._cancel_background_capture()
             self._stop_camera()
             self._picture.set_paintable(None)
@@ -838,29 +1106,56 @@ class CameraWindow(AppWindow):
         if not self._preview_suspended:
             return
         self._preview_suspended = False
+        if self._pipeline is None and self._devices and not self._closed:
+            self._resume_when_idle = True
         if (
             self._devices
+            and not self._closed
             and self._pipeline is None
             and self._capture_pipeline is None
             and self._stopping_pipeline is None
+            and not self._teardown_pipelines
+            and not self._switch_settle_source
+            and not self._live_capture_in_flight
+            and not self._capture_retry_source
+            and not self._timer_source
         ):
+            self._resume_when_idle = False
             self._start_camera(self.state.source)
 
+    def _cancel_capture_retry(self) -> None:
+        if self._capture_retry_source:
+            GLib.source_remove(self._capture_retry_source)
+            self._capture_retry_source = 0
+
     def _cancel_background_capture(self) -> None:
+        self._cancel_capture_retry()
         self._source_picker.set_sensitive(True)
         self._settings_button.set_sensitive(True)
         if hasattr(self, "_zoom_picker"):
             self._zoom_picker.set_sensitive(True)
         pipeline = self._capture_pipeline
-        if self._capture_bus is not None:
-            self._capture_bus.remove_signal_watch()
-            self._capture_bus = None
+        bus = self._capture_bus
+        handler_id = self._capture_bus_handler_id
+        self._capture_bus = None
+        self._capture_bus_handler_id = 0
+        if bus is not None:
+            if handler_id:
+                bus.disconnect(handler_id)
+            bus.remove_signal_watch()
         self._capture_pipeline = None
         self._capture_device = None
         self._capture_focus_position = None
         self._capture_sample_received = False
-        if pipeline is not None:
-            pipeline.set_state(Gst.State.NULL)
+        self._capture_pathway = None
+        if pipeline is not None and not any(
+            item is pipeline for item in self._teardown_pipelines
+        ):
+            self._teardown_pipeline(pipeline, self._on_background_capture_done)
+
+    def _on_background_capture_done(self, pipeline, reached_null, error) -> None:
+        if not reached_null and not self._closed:
+            self._show_pipeline_error(f"The capture pipeline did not stop cleanly: {error}")
 
     def _on_first_frame(
         self,
@@ -893,9 +1188,11 @@ class CameraWindow(AppWindow):
             self._fixture.select_camera(next_index)
             self._show_fixture_camera(next_index)
             return
+        if self._live_capture_in_flight or self._live_capture_probe_id:
+            self._cancel_live_capture("Live capture cancelled by camera switch.")
         if self.state.recording or self._capture_pipeline is not None or self._timer_source:
             return
-        if self._stopping_pipeline is not None:
+        if self._stopping_pipeline is not None or self._switch_settle_source:
             return
         if next_index == self.state.source:
             return
@@ -915,18 +1212,39 @@ class CameraWindow(AppWindow):
         if self._stopping_pipeline is None:
             self._finish_camera_switch()
             return
-        self._stopping_pipeline.set_state(Gst.State.NULL)
-        GLib.timeout_add(50, self._wait_for_camera_release)
+        self._wait_for_camera_release()
 
     def _wait_for_camera_release(self) -> bool:
+        """Start the worker-side NULL wait; never poll on the GTK thread."""
         pipeline = self._stopping_pipeline
         if pipeline is None:
             return GLib.SOURCE_REMOVE
-        _result, current, _pending = pipeline.get_state(0)
-        self._switch_wait_count += 1
-        if current != Gst.State.NULL and self._switch_wait_count < 40:
-            return GLib.SOURCE_CONTINUE
+        if any(item is pipeline for item in self._teardown_pipelines):
+            return GLib.SOURCE_REMOVE
+        self._teardown_pipeline(pipeline, self._on_camera_release_done)
+        return GLib.SOURCE_REMOVE
+
+    def _on_camera_release_done(self, pipeline, reached_null, error) -> None:
+        if pipeline is not self._stopping_pipeline:
+            return
         self._stopping_pipeline = None
+        self._stopping_sink = None
+        self._viewfinder_sink = None
+        if self._closed:
+            return
+        if not reached_null:
+            self._pending_camera_index = None
+            self._show_pipeline_error(f"The camera pipeline did not stop cleanly: {error}")
+            self._capture_button.set_sensitive(True)
+            self._switch_button.set_sensitive(len(self._devices) > 1)
+            return
+        # A short settle is allowed only after the worker confirmed NULL.
+        self._switch_settle_source = GLib.timeout_add(
+            50, self._finish_camera_switch_after_settle
+        )
+
+    def _finish_camera_switch_after_settle(self) -> bool:
+        self._switch_settle_source = 0
         self._finish_camera_switch()
         return GLib.SOURCE_REMOVE
 
@@ -939,9 +1257,695 @@ class CameraWindow(AppWindow):
                 self._start_camera(self.state.source)
         self._switch_button.set_sensitive(len(self._devices) > 1)
 
+    def _cancel_live_capture_probe(self) -> None:
+        pad = self._live_capture_pad
+        probe_id = self._live_capture_probe_id
+        self._live_capture_pad = None
+        self._live_capture_probe_id = 0
+        if pad is not None and probe_id:
+            try:
+                pad.remove_probe(probe_id)
+            except Exception as error:
+                print(f"Prairie Camera live-probe removal: {error}", flush=True)
+
+    def _cancel_live_capture(self, reason: str | None = None) -> None:
+        self._live_capture_fallback = None
+        self._live_capture_fallback_generation = 0
+        self._live_capture_frame_count = 0
+        self._live_capture_submitted = False
+        active = (
+            self._live_capture_in_flight
+            or self._live_capture_probe_id != 0
+            or self._live_capture_timeout_source != 0
+        )
+        if not active:
+            return
+        capture_gen = self._live_capture_generation
+        snapshot = self._live_capture_snapshot
+        self._cancel_live_capture_probe()
+        if self._live_capture_timeout_source:
+            GLib.source_remove(self._live_capture_timeout_source)
+            self._live_capture_timeout_source = 0
+        self._live_capture_in_flight = False
+        future = self._live_capture_future
+        self._live_capture_future = None
+        if future is not None:
+            future.cancel()
+        self._live_capture_snapshot = None
+        if reason and snapshot is not None and not self._closed:
+            self._on_live_capture_saved(
+                capture_gen,
+                None,
+                snapshot["post_rot_dims"],
+                snapshot["device"],
+                reason,
+                {"encode_ms": None, "disk_write_ms": None, "cancelled": True},
+            )
+        # Invalidate a worker which may already be encoding or publishing.
+        self._live_capture_generation += 1
+
+    def _on_live_capture_timeout(self, capture_gen: int) -> bool:
+        if capture_gen != self._live_capture_generation:
+            return GLib.SOURCE_REMOVE
+        self._live_capture_timeout_source = 0
+        if self._live_capture_submitted or self._live_capture_future is not None:
+            self._cancel_live_capture_probe()
+            self._live_capture_fallback = None
+            self._live_capture_fallback_generation = 0
+            return GLib.SOURCE_REMOVE
+        fallback = self._live_capture_fallback
+        snapshot = self._live_capture_snapshot
+        pad = self._live_capture_pad
+        if (fallback is not None
+                and self._live_capture_fallback_generation == capture_gen
+                and snapshot is not None and pad is not None
+                and self._live_capture_in_flight and not self._closed):
+            raw_bytes, src_w, src_h, fmt = fallback
+            self._preview_exposure_ready = False
+            print(
+                f"Prairie Camera live capture timed out; saving fallback frame: "
+                f"gen={capture_gen} {src_w}x{src_h} {fmt}",
+                flush=True,
+            )
+            self._on_live_frame_grabbed(
+                capture_gen, raw_bytes, src_w, src_h, fmt, snapshot,
+                pad, False, True,
+            )
+        else:
+            self._cancel_live_capture("The live capture timed out.")
+        return GLib.SOURCE_REMOVE
+
+    def _live_capture_format_supported(self) -> bool:
+        if self._pipeline is None:
+            return False
+        decoder = self._pipeline.get_by_name("preview-decoder")
+        pad = decoder.get_static_pad("src") if decoder is not None else None
+        caps = pad.get_current_caps() if pad is not None else None
+        if caps is None or not caps.get_size():
+            return False
+        fmt = caps.get_structure(0).get_string("format")
+        return fmt in LIVE_PACKED_FORMATS
+
+    def _start_live_capture(self, device: CameraDevice) -> None:
+        """Grab one preview frame without changing the running camera pipeline."""
+        self._live_capture_generation += 1
+        capture_gen = self._live_capture_generation
+        self._live_capture_fallback = None
+        self._live_capture_fallback_generation = 0
+        self._live_capture_frame_count = 0
+        self._live_capture_submitted = False
+        aspect = self._surface.capture_aspect(device)
+        zoom = self.state.zoom
+        rotation = image_rotation_from_mount(
+            device.rotation, front_facing=device.location == "front"
+        )
+        mirror = device.location == "front" and self.state.mirror
+        crop_h, crop_v = crop_edges(
+            device.still_width, device.still_height, zoom, aspect
+        )
+        out_w, out_h = output_dimensions(
+            device.still_width, device.still_height, aspect
+        )
+        post_rot_dims = (out_h, out_w) if rotation in (90, 270) else (out_w, out_h)
+        snapshot = MappingProxyType({
+            "capture_gen": capture_gen,
+            "device": device,
+            "aspect": aspect,
+            "zoom": zoom,
+            "rotation": rotation,
+            "mirror": mirror,
+            "crop_h": crop_h,
+            "crop_v": crop_v,
+            "out_w": out_w,
+            "out_h": out_h,
+            "post_rot_dims": post_rot_dims,
+        })
+        if not self._preview_exposure_ready:
+            self._live_capture_luma_history = []
+            self._status.set_label("Adjusting exposure…")
+            self._status.set_visible(True)
+        self._live_capture_snapshot = snapshot
+        self._live_capture_in_flight = True
+        self._capture_pathway = "live"
+        self._capture_device = device
+        self._capture_dimensions = post_rot_dims
+        self._source_picker.set_sensitive(False)
+        self._settings_button.set_sensitive(False)
+        self._capture_button.set_sensitive(False)
+        self._switch_button.set_sensitive(False)
+        if hasattr(self, "_zoom_picker"):
+            self._zoom_picker.set_sensitive(False)
+        try:
+            decoder = self._pipeline.get_by_name("preview-decoder")
+            pad = decoder.get_static_pad("src") if decoder is not None else None
+            if pad is None:
+                raise RuntimeError("The preview decoder has no source pad.")
+            # The pipeline is already playing; publish pad identity before the
+            # probe can fire on its streaming thread.
+            self._live_capture_pad = pad
+            probe_id = pad.add_probe(
+                Gst.PadProbeType.BUFFER,
+                self._on_live_capture_probe,
+                (capture_gen, snapshot),
+            )
+            if not probe_id:
+                self._live_capture_pad = None
+                raise RuntimeError("The live-frame pad probe could not be attached.")
+            self._live_capture_probe_id = probe_id
+            self._live_capture_timeout_source = GLib.timeout_add_seconds(
+                LIVE_CAPTURE_TIMEOUT_SECONDS,
+                self._on_live_capture_timeout,
+                capture_gen,
+            )
+        except Exception as error:
+            self._on_live_capture_saved(
+                capture_gen,
+                None,
+                post_rot_dims,
+                device,
+                str(error),
+                {"encode_ms": None, "disk_write_ms": None},
+            )
+            self._live_capture_generation += 1
+
+    def _live_frame_layout(self, pad: Gst.Pad, buffer: Gst.Buffer):
+        """Return packed frame geometry, honoring GstVideo stride/offset."""
+        caps = pad.get_current_caps()
+        structure = caps.get_structure(0) if caps is not None and caps.get_size() else None
+        if structure is None:
+            raise RuntimeError("The live preview pad has no negotiated caps.")
+        src_w = int(structure.get_value("width"))
+        src_h = int(structure.get_value("height"))
+        fmt = structure.get_string("format") or "BGRx"
+        stride = src_w * 4
+        offset = 0
+        meta = GstVideo.buffer_get_video_meta(buffer)
+        if meta is not None:
+            src_w = int(meta.width)
+            src_h = int(meta.height)
+            stride = int(meta.stride[0])
+            offset = int(meta.offset[0])
+        if src_w <= 0 or src_h <= 0:
+            raise RuntimeError("The live preview returned invalid dimensions.")
+        if fmt not in LIVE_PACKED_FORMATS:
+            raise RuntimeError(f"Unsupported live preview format: {fmt}")
+        row_bytes = src_w * 4
+        if stride == 0 or abs(stride) < row_bytes:
+            raise RuntimeError("The live preview returned an invalid stride.")
+        return src_w, src_h, fmt, stride, offset
+
+    def _copy_live_frame_data(self, data, layout):
+        """Copy one mapped frame into tightly packed bytes."""
+        src_w, src_h, fmt, stride, offset = layout
+        row_bytes = src_w * 4
+        if stride == row_bytes and offset == 0 and len(data) >= row_bytes * src_h:
+            return bytes(data[:row_bytes * src_h]), src_w, src_h, fmt
+        rows = []
+        for row in range(src_h):
+            start = offset + row * stride
+            end = start + row_bytes
+            if start < 0 or end > len(data):
+                raise RuntimeError("The live preview stride lies outside the buffer.")
+            rows.append(bytes(data[start:end]))
+        return b"".join(rows), src_w, src_h, fmt
+
+    def _copy_live_frame_buffer(self, pad: Gst.Pad, buffer: Gst.Buffer):
+        """Copy a packed four-byte raw frame, honoring GstVideo stride/offset."""
+        layout = self._live_frame_layout(pad, buffer)
+        src_w, src_h, _fmt, stride, offset = layout
+        row_bytes = src_w * 4
+        if stride == row_bytes and offset == 0 and buffer.get_size() >= row_bytes * src_h:
+            return buffer.extract_dup(0, row_bytes * src_h), src_w, src_h, layout[2]
+        mapped = buffer.map(Gst.MapFlags.READ)
+        if isinstance(mapped, tuple):
+            map_ok, map_info = mapped
+            if not map_ok:
+                raise RuntimeError("The live preview buffer could not be mapped.")
+        else:
+            map_info = mapped
+            if not map_info:
+                raise RuntimeError("The live preview buffer could not be mapped.")
+        try:
+            return self._copy_live_frame_data(map_info.data, layout)
+        finally:
+            buffer.unmap(map_info)
+
+    def _live_frame_exposure_converged(
+        self,
+        raw_bytes: bytes,
+        fmt: str,
+        src_w: int | None = None,
+        src_h: int | None = None,
+        stride: int | None = None,
+        offset: int = 0,
+        capture_gen: int | None = None,
+    ) -> bool:
+        """Require a non-dark, stable first frame before the first live save."""
+        if (capture_gen is not None
+                and capture_gen != self._live_capture_generation):
+            return False
+        if self._preview_exposure_ready:
+            return True
+        channel_offset = 1 if fmt in ("ARGB", "ABGR", "xRGB", "xBGR") else 0
+        if src_w is None:
+            src_w = len(raw_bytes) // 4
+            src_h = 1
+            stride = src_w * 4
+        elif src_h is None or stride is None:
+            raise RuntimeError("The live preview dimensions are incomplete.")
+        row_bytes = src_w * 4
+        if src_w <= 0 or src_h <= 0:
+            raise RuntimeError("The live preview returned invalid dimensions.")
+        if stride == 0 or abs(stride) < row_bytes:
+            raise RuntimeError("The live preview returned an invalid stride.")
+        total = 0
+        count = 0
+        for row in range(src_h):
+            row_start = offset + row * stride
+            row_end = row_start + row_bytes
+            if row_start < 0 or row_end > len(raw_bytes):
+                raise RuntimeError("The live preview stride lies outside the buffer.")
+            for position in range(
+                row_start + channel_offset,
+                row_end - 2 - channel_offset,
+                4 * 32,
+            ):
+                total += (raw_bytes[position] + raw_bytes[position + 1]
+                          + raw_bytes[position + 2])
+                count += 1
+        if count == 0:
+            return False
+        if (capture_gen is not None
+                and capture_gen != self._live_capture_generation):
+            return False
+        history = self._live_capture_luma_history
+        history.append(total / (count * 3))
+        if len(history) > LIVE_EXPOSURE_HISTORY_FRAMES:
+            del history[0]
+        if (len(history) < LIVE_EXPOSURE_HISTORY_FRAMES
+                or min(history) < LIVE_EXPOSURE_MIN_LUMA):
+            return False
+        mean = sum(history) / len(history)
+        tolerance = max(2.0, mean * LIVE_EXPOSURE_STABLE_RATIO)
+        if max(history) - min(history) > tolerance:
+            return False
+        if capture_gen is None:
+            self._preview_exposure_ready = True
+        return True
+
+    def _on_live_capture_probe(self, pad: Gst.Pad, info: Gst.PadProbeInfo, probe_data):
+        capture_gen, snapshot = probe_data
+        if (
+            capture_gen != self._live_capture_generation
+            or not self._live_capture_in_flight
+            or self._live_capture_pad is not pad
+        ):
+            return Gst.PadProbeReturn.REMOVE
+        try:
+            buffer = info.get_buffer()
+            if buffer is None:
+                raise RuntimeError("The live preview probe received no buffer.")
+            layout = self._live_frame_layout(pad, buffer)
+            src_w, src_h, fmt, stride, offset = layout
+            mapped = buffer.map(Gst.MapFlags.READ)
+            if isinstance(mapped, tuple):
+                map_ok, map_info = mapped
+                if not map_ok:
+                    raise RuntimeError("The live preview buffer could not be mapped.")
+            else:
+                map_info = mapped
+                if not map_info:
+                    raise RuntimeError("The live preview buffer could not be mapped.")
+            try:
+                data = map_info.data
+                converged = self._live_frame_exposure_converged(
+                    data, fmt, src_w, src_h, stride, offset, capture_gen
+                )
+                if not converged:
+                    if (capture_gen != self._live_capture_generation
+                            or self._live_capture_pad is not pad):
+                        return Gst.PadProbeReturn.REMOVE
+                    self._live_capture_frame_count += 1
+                    # Keep one fallback slot without copying every rejected frame.
+                    if (self._live_capture_frame_count == 1
+                            or self._live_capture_frame_count % LIVE_CAPTURE_FALLBACK_INTERVAL == 0):
+                        candidate = self._copy_live_frame_data(data, layout)
+                        self._live_capture_fallback = candidate
+                        self._live_capture_fallback_generation = capture_gen
+                    return Gst.PadProbeReturn.OK
+                raw_bytes, src_w, src_h, fmt = self._copy_live_frame_data(
+                    data, layout
+                )
+                error = None
+            finally:
+                buffer.unmap(map_info)
+        except Exception as failure:
+            raw_bytes = None
+            src_w = src_h = 0
+            fmt = "unknown"
+            error = str(failure)
+        if (capture_gen != self._live_capture_generation
+                or self._live_capture_pad is not pad):
+            return Gst.PadProbeReturn.REMOVE
+        if error is not None:
+            GLib.idle_add(
+                self._on_live_capture_probe_error,
+                capture_gen,
+                pad,
+                snapshot,
+                error,
+            )
+        else:
+            GLib.idle_add(
+                self._on_live_frame_grabbed,
+                capture_gen,
+                raw_bytes,
+                src_w,
+                src_h,
+                fmt,
+                snapshot,
+                pad,
+                True,
+                False,
+            )
+        return Gst.PadProbeReturn.REMOVE
+
+    def _on_live_capture_probe_error(
+        self,
+        capture_gen: int,
+        pad: Gst.Pad,
+        snapshot,
+        error: str,
+    ) -> bool:
+        if (
+            self._closed
+            or capture_gen != self._live_capture_generation
+            or not self._live_capture_in_flight
+            or self._live_capture_submitted
+            or self._live_capture_pad is not pad
+        ):
+            return GLib.SOURCE_REMOVE
+        self._live_capture_pad = None
+        self._live_capture_probe_id = 0
+        self._on_live_capture_saved(
+            capture_gen,
+            None,
+            snapshot["post_rot_dims"],
+            snapshot["device"],
+            error,
+            {"encode_ms": None, "disk_write_ms": None},
+        )
+        return GLib.SOURCE_REMOVE
+
+    def _on_live_frame_grabbed(
+        self,
+        capture_gen: int,
+        raw_bytes: bytes,
+        src_w: int,
+        src_h: int,
+        fmt: str,
+        snapshot,
+        pad: Gst.Pad | None = None,
+        mark_exposure_ready: bool = True,
+        remove_probe: bool = False,
+    ) -> bool:
+        if (
+            self._closed
+            or capture_gen != self._live_capture_generation
+            or not self._live_capture_in_flight
+            or self._live_capture_submitted
+            or (pad is not None and self._live_capture_pad is not pad)
+        ):
+            return GLib.SOURCE_REMOVE
+        self._live_capture_submitted = True
+        self._live_capture_fallback = None
+        self._live_capture_fallback_generation = 0
+        self._live_capture_frame_count = 0
+        if mark_exposure_ready:
+            self._preview_exposure_ready = True
+        if remove_probe:
+            self._cancel_live_capture_probe()
+        else:
+            self._live_capture_pad = None
+            self._live_capture_probe_id = 0
+        self._surface.flash_capture()
+        print(
+            f"Prairie Camera live frame grabbed: gen={capture_gen} "
+            f"{src_w}x{src_h} {fmt} bytes={len(raw_bytes)}",
+            flush=True,
+        )
+        try:
+            self._live_capture_future = self._encode_executor.submit(
+                self._encode_and_save_live_frame,
+                capture_gen,
+                raw_bytes,
+                src_w,
+                src_h,
+                fmt,
+                snapshot,
+            )
+        except Exception as error:
+            self._on_live_capture_saved(
+                capture_gen,
+                None,
+                snapshot["post_rot_dims"],
+                snapshot["device"],
+                str(error),
+                {"encode_ms": None, "disk_write_ms": None},
+            )
+            self._live_capture_generation += 1
+        return GLib.SOURCE_REMOVE
+
+    def _encode_and_save_live_frame(
+        self,
+        capture_gen: int,
+        raw_bytes: bytes,
+        src_w: int,
+        src_h: int,
+        fmt: str,
+        snapshot,
+    ) -> None:
+        """Encode and publish one frame off the GTK main thread."""
+        path = None
+        temporary = None
+        error_text = None
+        timings = {
+            "encode_ms": None,
+            "disk_write_ms": None,
+            "live_capture": True,
+            "capture_gen": capture_gen,
+            "source_width": src_w,
+            "source_height": src_h,
+            "source_format": fmt,
+        }
+        enc_pipeline = None
+        try:
+            if capture_gen != self._live_capture_generation or self._closed:
+                raise RuntimeError("The live capture was cancelled.")
+            appsrc = Gst.ElementFactory.make("appsrc", "live-appsrc")
+            crop = Gst.ElementFactory.make("videocrop", "live-crop")
+            scale = Gst.ElementFactory.make("videoscale", "live-scale")
+            output_caps = Gst.ElementFactory.make("capsfilter", "live-output-caps")
+            flip = Gst.ElementFactory.make("videoflip", "live-flip")
+            convert = Gst.ElementFactory.make("videoconvert", "live-convert")
+            encoder = Gst.ElementFactory.make("jpegenc", "still-jpeg")
+            appsink = Gst.ElementFactory.make("appsink", "live-appsink")
+            enc_pipeline = Gst.Pipeline.new("prairie-camera-live-encode")
+            if None in (appsrc, crop, scale, output_caps, flip, convert, encoder, appsink, enc_pipeline):
+                raise RuntimeError("The in-memory JPEG encoder components are missing.")
+            appsrc.set_property(
+                "caps",
+                Gst.Caps.from_string(
+                    f"video/x-raw,format={fmt},width={src_w},height={src_h}"
+                ),
+            )
+            appsrc.set_property("format", Gst.Format.TIME)
+            appsrc.set_property("is-live", False)
+            appsrc.set_property("block", True)
+            for name, value in (
+                ("left", snapshot["crop_h"]),
+                ("right", snapshot["crop_h"]),
+                ("top", snapshot["crop_v"]),
+                ("bottom", snapshot["crop_v"]),
+            ):
+                crop.set_property(name, value)
+            scale.set_property("method", 1)
+            output_caps.set_property(
+                "caps",
+                Gst.Caps.from_string(
+                    f"video/x-raw,format={fmt},"
+                    f"width={snapshot['out_w']},height={snapshot['out_h']}"
+                ),
+            )
+            flip.set_property(
+                "video-direction",
+                video_direction_for_transform(
+                    snapshot["rotation"], mirror_horizontal=snapshot["mirror"]
+                ),
+            )
+            encoder.set_property("quality", 95)
+            appsink.set_property("sync", False)
+            appsink.set_property("max-buffers", 1)
+            appsink.set_property("drop", True)
+            for element in (appsrc, crop, scale, output_caps, flip, convert, encoder, appsink):
+                enc_pipeline.add(element)
+            if not all((
+                appsrc.link(crop),
+                crop.link(scale),
+                scale.link(output_caps),
+                output_caps.link(flip),
+                flip.link(convert),
+                convert.link(encoder),
+                encoder.link(appsink),
+            )):
+                raise RuntimeError("The in-memory JPEG encoder could not be connected.")
+            result = enc_pipeline.set_state(Gst.State.PLAYING)
+            if result is Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError("The in-memory JPEG encoder could not start.")
+            buffer = Gst.Buffer.new_wrapped(raw_bytes)
+            buffer.pts = 0
+            buffer.dts = 0
+            buffer.duration = Gst.SECOND // 30
+            encode_start = time.monotonic()
+            pushed = appsrc.emit("push-buffer", buffer)
+            if pushed != Gst.FlowReturn.OK:
+                raise RuntimeError(f"appsrc push-buffer returned {pushed}.")
+            sample = appsink.emit("try-pull-sample", 5 * Gst.SECOND)
+            appsrc.emit("end-of-stream")
+            if sample is None:
+                raise TimeoutError("The in-memory JPEG encoder timed out.")
+            encoded = sample.get_buffer()
+            if encoded is None:
+                raise RuntimeError("The in-memory JPEG encoder returned no buffer.")
+            data = encoded.extract_dup(0, encoded.get_size())
+            timings["encode_ms"] = (time.monotonic() - encode_start) * 1000.0
+            if not data:
+                raise RuntimeError("The in-memory JPEG encoder produced an empty file.")
+            if capture_gen != self._live_capture_generation or self._closed:
+                raise RuntimeError("The live capture was cancelled.")
+            disk_start = time.monotonic()
+            path = new_photo_path()
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=".luma-camera-", suffix=".partial", dir=path.parent
+            )
+            temporary = Path(temporary_name)
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if capture_gen != self._live_capture_generation or self._closed:
+                raise RuntimeError("The live capture was cancelled.")
+            path = publish_capture(temporary, path)
+            temporary = None
+            timings["published"] = True
+            if capture_gen != self._live_capture_generation or self._closed:
+                timings["cancelled_after_publish"] = True
+            timings["disk_write_ms"] = (time.monotonic() - disk_start) * 1000.0
+            timings["bytes"] = len(data)
+            timings["width"], timings["height"] = snapshot["post_rot_dims"]
+        except Exception as failure:
+            error_text = str(failure) or repr(failure)
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                temporary = None
+        finally:
+            if enc_pipeline is not None:
+                try:
+                    enc_pipeline.set_state(Gst.State.NULL)
+                    enc_pipeline.get_state(Gst.SECOND)
+                except Exception as cleanup_error:
+                    timings["cleanup_error"] = str(cleanup_error)
+        GLib.idle_add(
+            self._on_live_capture_saved,
+            capture_gen,
+            path,
+            snapshot["post_rot_dims"],
+            snapshot["device"],
+            error_text,
+            timings,
+        )
+
+    def _record_live_capture(
+        self, path: Path, post_rot_dims, timings: dict, update_last: bool = True
+    ) -> str:
+        width, height = post_rot_dims
+        if not any(shot.path == path for shot in self.state.roll):
+            self.state.roll.insert(0, SessionShot(path, width, height))
+            if update_last:
+                self._last_capture_path = path
+                self._last_capture_record = None
+                self._last_shot_button.set_sensitive(True)
+            self._refresh_session_tray()
+            self._update_storage_label()
+            try:
+                future = self._library_executor.submit(self._index_capture, path)
+                future.add_done_callback(lambda item: self._capture_indexed(path, item))
+            except RuntimeError:
+                pass
+        message = f"Saved {path.name}"
+        print(
+            f"Prairie Camera capture result: {message}; pathway=live; "
+            f"encode_ms={timings.get('encode_ms')}; "
+            f"disk_write_ms={timings.get('disk_write_ms')}; "
+            f"bytes={timings.get('bytes')}",
+            flush=True,
+        )
+        return message
+
+    def _on_live_capture_saved(
+        self,
+        capture_gen: int,
+        path: Path | None,
+        post_rot_dims: tuple[int, int],
+        device: CameraDevice,
+        error: str | None,
+        timings: dict,
+    ) -> bool:
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        if capture_gen != self._live_capture_generation:
+            # Publication may have completed just before a switch/timeout.
+            # Preserve and index that JPEG, but do not touch the newer capture.
+            if path is not None and not error:
+                self._record_live_capture(
+                    path, post_rot_dims, timings, update_last=False
+                )
+            return GLib.SOURCE_REMOVE
+        self._live_capture_fallback = None
+        self._live_capture_fallback_generation = 0
+        self._live_capture_frame_count = 0
+        self._cancel_live_capture_probe()
+        if self._live_capture_timeout_source:
+            GLib.source_remove(self._live_capture_timeout_source)
+            self._live_capture_timeout_source = 0
+        self._live_capture_in_flight = False
+        self._live_capture_submitted = False
+        self._live_capture_future = None
+        self._live_capture_snapshot = None
+        self._capture_pathway = None
+        if error or path is None:
+            message = error or "The live capture produced no image."
+            print(f"Prairie Camera capture result: {message}; pathway=live", flush=True)
+            self._show_pipeline_error(message)
+            self._resume_preview_after_capture()
+            return GLib.SOURCE_REMOVE
+        message = self._record_live_capture(path, post_rot_dims, timings)
+        self._status.set_label(message)
+        self._status.set_visible(True)
+        self._finder_island.add_css_class("camera-shot-taken")
+        GLib.timeout_add(60, self._end_capture_feedback)
+        self._resume_preview_after_capture()
+        return GLib.SOURCE_REMOVE
+
     def _on_capture(self, _button: Gtk.Button | None = None) -> None:
         if getattr(self, "_fixture", None):
             self._surface.capture_fixture()
+            return
+        if self._live_capture_in_flight or self._live_capture_probe_id:
             return
         if self._timer_source:
             return
@@ -967,6 +1971,15 @@ class CameraWindow(AppWindow):
         ):
             return
 
+        device = self._devices[self.state.source]
+        if (
+            device.still_width == device.preview_width
+            and device.still_height == device.preview_height
+            and self._live_capture_format_supported()
+        ):
+            self._start_live_capture(device)
+            return
+        self._capture_pathway = "still"
         self._source_picker.set_sensitive(False)
         self._settings_button.set_sensitive(False)
         if hasattr(self, "_zoom_picker"):
@@ -991,19 +2004,22 @@ class CameraWindow(AppWindow):
             f"{self._capture_focus_position}",
             flush=True,
         )
+        self._cancel_capture_retry()
+        self._capture_retry_count = 0
         self._capture_button.set_sensitive(False)
         self._switch_button.set_sensitive(False)
         paintable = self._picture.get_paintable()
         if paintable is not None:
             self._picture.set_paintable(paintable.get_current_image())
 
-        self._stopping_pipeline = self._disconnect_camera()
+        # Keep the high-resolution path's frozen picture intact; only the
+        # live path avoids this teardown altogether.
+        self._stopping_pipeline = self._disconnect_camera(detach_paintable=False)
         self._switch_wait_count = 0
         if self._stopping_pipeline is None:
             self._start_still_capture()
             return
-        self._stopping_pipeline.set_state(Gst.State.NULL)
-        GLib.timeout_add(50, self._wait_for_preview_release_for_capture)
+        self._wait_for_preview_release_for_capture()
 
     def _timer_tick(self) -> bool:
         self._timer_remaining -= 1
@@ -1026,17 +2042,47 @@ class CameraWindow(AppWindow):
         pipeline = self._stopping_pipeline
         if pipeline is None:
             return GLib.SOURCE_REMOVE
-        _result, current, _pending = pipeline.get_state(0)
-        self._switch_wait_count += 1
-        if current != Gst.State.NULL and self._switch_wait_count < 40:
-            return GLib.SOURCE_CONTINUE
+        if any(item is pipeline for item in self._teardown_pipelines):
+            return GLib.SOURCE_REMOVE
+        self._teardown_pipeline(pipeline, self._on_preview_release_for_capture_done)
+        return GLib.SOURCE_REMOVE
+
+    def _on_preview_release_for_capture_done(self, pipeline, reached_null, error) -> None:
+        if pipeline is not self._stopping_pipeline:
+            return
         self._stopping_pipeline = None
+        self._stopping_sink = None
+        self._viewfinder_sink = None
+        if not reached_null:
+            self._capture_teardown_failed(error)
+            return
+        # Preserve the existing high-resolution path's settle delay, but only
+        # after the worker has confirmed that the old pipeline reached NULL.
+        GLib.timeout_add(300, self._settle_and_start_still)
+
+    def _capture_teardown_failed(self, error) -> None:
+        message = f"The camera pipeline did not stop cleanly: {error}"
+        print(f"Prairie Camera capture result: {message}", flush=True)
+        self._capture_device = None
+        self._capture_focus_position = None
+        self._capture_pathway = None
+        self._show_pipeline_error(message)
+        self._capture_button.set_sensitive(True)
+        self._switch_button.set_sensitive(len(self._devices) > 1)
+
+    def _settle_and_start_still(self) -> bool:
+        if self._closed or self._preview_suspended:
+            self._capture_device = None
+            self._capture_focus_position = None
+            self._capture_pathway = None
+            return GLib.SOURCE_REMOVE
         self._start_still_capture()
         return GLib.SOURCE_REMOVE
 
     def _start_still_capture(self) -> None:
         if getattr(self, "_fixture", None):
             self._fixture.require_live_io()
+        self._resume_when_idle = False
         device = self._capture_device
         if device is None:
             self._finish_capture("The camera selection was lost.")
@@ -1071,25 +2117,37 @@ class CameraWindow(AppWindow):
                 "lens-position",
                 self._capture_focus_position,
             )
+        raw_pixel_format = (
+            "format=BGRx," if device.stream_format == "video/x-raw" else ""
+        )
         caps.set_property(
             "caps",
             Gst.Caps.from_string(
-                f"{device.stream_format},"
+                f"{device.stream_format},{raw_pixel_format}"
                 f"width={device.still_width},height={device.still_height}"
             ),
         )
         aspect = self._surface.capture_aspect(device)
         self._configure_crop(crop, device.still_width, device.still_height, aspect)
-        self._capture_dimensions = output_dimensions(device.still_width, device.still_height, aspect)
+        capture_width, capture_height = output_dimensions(device.still_width, device.still_height, aspect)
         output_caps.set_property("caps", Gst.Caps.from_string(
-            f"video/x-raw,width={self._capture_dimensions[0]},height={self._capture_dimensions[1]}"))
+            f"video/x-raw,{raw_pixel_format}width={capture_width},height={capture_height}"))
         valve.set_property("drop", True)
+        # PipeWire delivers frames in raw sensor orientation (rotation is
+        # metadata only). Apply the mount rotation transform on the managed
+        # path too — device.rotation carries the DT value from the portal.
         rotation = image_rotation_from_mount(
             device.rotation,
             front_facing=device.location == "front",
         )
-        if device.managed_stream:
-            rotation = 0
+        # videoflip sits AFTER output_caps in the still pipeline: a 90/270
+        # rotation swaps the encoded JPEG dimensions relative to the
+        # capsfilter. Record the post-rotation dimensions so the session
+        # tray matches the saved file.
+        if rotation in (90, 270):
+            self._capture_dimensions = (capture_height, capture_width)
+        else:
+            self._capture_dimensions = (capture_width, capture_height)
         flip.set_property(
             "video-direction",
             video_direction_for_transform(rotation, mirror_horizontal=device.location == "front" and self.state.mirror),
@@ -1117,7 +2175,7 @@ class CameraWindow(AppWindow):
                 encoder.link(sink),
             )
         ):
-            pipeline.set_state(Gst.State.NULL)
+            self._capture_pipeline = pipeline
             self._finish_capture("The high-resolution capture pipeline could not connect.")
             return
 
@@ -1133,14 +2191,82 @@ class CameraWindow(AppWindow):
         self._capture_pipeline = pipeline
         self._capture_bus = pipeline.get_bus()
         self._capture_bus.add_signal_watch()
-        self._capture_bus.connect("message", self._on_still_bus_message, pipeline)
+        self._capture_bus_handler_id = self._capture_bus.connect(
+            "message", self._on_still_bus_message, pipeline
+        )
         self._capture_frame_count = 0
         self._capture_sample_received = False
         result = pipeline.set_state(Gst.State.PLAYING)
         if result is Gst.StateChangeReturn.FAILURE:
-            self._finish_capture("The high-resolution camera could not start.")
+            self._handle_failed_capture(
+                pipeline,
+                "start failed",
+                "The high-resolution camera could not start.",
+            )
             return
-        GLib.timeout_add_seconds(20, self._on_capture_timeout, pipeline)
+        GLib.timeout_add_seconds(
+            STILL_CAPTURE_TIMEOUT_SECONDS, self._on_capture_timeout, pipeline
+        )
+
+    def _handle_failed_capture(
+        self, pipeline: Gst.Pipeline, reason: str, final_message: str
+    ) -> None:
+        if pipeline is not self._capture_pipeline:
+            return
+        if any(item is pipeline for item in self._teardown_pipelines):
+            return
+        if self._capture_retry_count >= STILL_CAPTURE_MAX_RETRIES:
+            self._finish_capture(final_message)
+            return
+        self._capture_retry_count += 1
+        print(
+            f"Prairie Camera still-capture {reason}; "
+            f"retry {self._capture_retry_count}/{STILL_CAPTURE_MAX_RETRIES} "
+            "after CAMSS settle delay",
+            flush=True,
+        )
+        self._teardown_failed_capture(pipeline, final_message)
+
+    def _teardown_failed_capture(self, pipeline: Gst.Pipeline, final_message: str) -> None:
+        """Release a failed still pipeline without resuming the preview."""
+        bus = self._capture_bus
+        handler_id = self._capture_bus_handler_id
+        self._capture_bus = None
+        self._capture_bus_handler_id = 0
+        if bus is not None:
+            if handler_id:
+                bus.disconnect(handler_id)
+            bus.remove_signal_watch()
+        self._teardown_pipeline(
+            pipeline, self._on_failed_capture_teardown_done, final_message
+        )
+
+    def _on_failed_capture_teardown_done(
+        self, pipeline, reached_null, error, final_message
+    ) -> None:
+        if pipeline is self._capture_pipeline:
+            self._capture_pipeline = None
+        if not reached_null:
+            self._capture_teardown_failed(error)
+            return
+        if (
+            self._capture_device is not None
+            and not self._closed
+            and not self._preview_suspended
+        ):
+            self._capture_retry_source = GLib.timeout_add(
+                1500, self._retry_still_capture
+            )
+        else:
+            self._finish_capture(final_message)
+
+    def _retry_still_capture(self) -> bool:
+        self._capture_retry_source = 0
+        if self._capture_device is not None and self._capture_pipeline is None:
+            self._start_still_capture()
+        else:
+            self._maybe_resume_when_idle(True)
+        return GLib.SOURCE_REMOVE
 
     def _on_still_settle_frame(
         self,
@@ -1241,38 +2367,56 @@ class CameraWindow(AppWindow):
                 f"Prairie Camera still-capture error: {error.message}; {debug}",
                 flush=True,
             )
+            # A not-negotiated error means the PipeWire/media-controller
+            # link setup failed (EBUSY from the CAMSS driver while the
+            # previous preview session's links are still being released).
+            if "not-negotiated" in (debug or ""):
+                self._handle_failed_capture(
+                    pipeline, "negotiation failed", error.message
+                )
+                return
             self._finish_capture(error.message)
 
     def _on_capture_timeout(self, pipeline: Gst.Pipeline) -> bool:
         if pipeline is self._capture_pipeline and not self._capture_sample_received:
-            self._finish_capture("The high-resolution capture timed out.")
+            self._handle_failed_capture(
+                pipeline, "timed out", "The high-resolution capture timed out."
+            )
         return GLib.SOURCE_REMOVE
 
     def _finish_capture(self, message: str) -> None:
+        self._cancel_capture_retry()
         print(f"Prairie Camera capture result: {message}", flush=True)
         pipeline = self._capture_pipeline
-        if self._capture_bus is not None:
-            self._capture_bus.remove_signal_watch()
-            self._capture_bus = None
-        if pipeline is not None:
-            pipeline.set_state(Gst.State.NULL)
+        bus = self._capture_bus
+        handler_id = self._capture_bus_handler_id
+        self._capture_bus = None
+        self._capture_bus_handler_id = 0
+        if bus is not None:
+            if handler_id:
+                bus.disconnect(handler_id)
+            bus.remove_signal_watch()
         self._capture_release_count = 0
         self._status.set_label(message)
         self._status.set_visible(True)
         if pipeline is None:
             self._resume_preview_after_capture()
         else:
-            GLib.timeout_add(50, self._wait_for_still_release, pipeline)
+            self._wait_for_still_release(pipeline)
 
     def _wait_for_still_release(self, pipeline: Gst.Pipeline) -> bool:
-        _result, current, _pending = pipeline.get_state(0)
-        self._capture_release_count += 1
-        if current != Gst.State.NULL and self._capture_release_count < 40:
-            return GLib.SOURCE_CONTINUE
+        if any(item is pipeline for item in self._teardown_pipelines):
+            return GLib.SOURCE_REMOVE
+        self._teardown_pipeline(pipeline, self._on_still_release_done)
+        return GLib.SOURCE_REMOVE
+
+    def _on_still_release_done(self, pipeline, reached_null, error) -> None:
         if pipeline is self._capture_pipeline:
             self._capture_pipeline = None
+        if not reached_null:
+            self._capture_teardown_failed(error)
+            return
         self._resume_preview_after_capture()
-        return GLib.SOURCE_REMOVE
 
     def _resume_preview_after_capture(self) -> None:
         self._settings_button.set_sensitive(True)
@@ -1282,7 +2426,15 @@ class CameraWindow(AppWindow):
         self._capture_pipeline = None
         self._capture_device = None
         self._capture_focus_position = None
-        if not self._preview_suspended and (self._desktop or self.is_active()):
+        self._capture_pathway = None
+        if (
+            self._pipeline is None
+            and self._stopping_pipeline is None
+            and not self._teardown_pipelines
+            and not self._closed
+            and not self._preview_suspended
+            and (self._desktop or self.is_active())
+        ):
             self._start_camera(self.state.source)
         self._capture_button.set_sensitive(True)
         self._switch_button.set_sensitive(len(self._devices) > 1)
@@ -1296,7 +2448,7 @@ class CameraWindow(AppWindow):
         if flip is None:
             return
         device = self._devices[self.state.source]
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(
+        rotation = image_rotation_from_mount(
             device.rotation, front_facing=device.location == "front")
         flip.set_property("video-direction", video_direction_for_transform(
             rotation, mirror_horizontal=device.location == "front" and enabled))
@@ -1347,11 +2499,21 @@ class CameraWindow(AppWindow):
         return GLib.SOURCE_REMOVE
 
     def do_close_request(self) -> bool:
+        if self._close_finalized:
+            return False
+        if self._close_pending:
+            return True
         if self._recorder is not None:
             self._close_after_video = True
             self._stop_video()
             return True
+        self._close_pending = True
         self._closed = True
+        if self._switch_settle_source:
+            GLib.source_remove(self._switch_settle_source)
+            self._switch_settle_source = 0
+        self._cancel_live_capture()
+        self._cancel_capture_retry()
         self._request_camera_access = None
         if hasattr(self, "_surface"):
             self._surface.dispose()
@@ -1361,17 +2523,15 @@ class CameraWindow(AppWindow):
             GLib.source_remove(self._timer_source)
             self._timer_source = 0
         self._stop_camera()
-        if self._capture_pipeline is not None:
-            self._capture_pipeline.set_state(Gst.State.NULL)
-        if self._camera_portal:
-            portal, self._camera_portal = self._camera_portal, None
-            future = self._camera_discovery_future
-            if future and not future.done():
-                future.add_done_callback(lambda _result: portal.close())
-            else:
-                portal.close()
-        self._library_executor.shutdown(wait=False, cancel_futures=True)
-        return False
+        self._cancel_background_capture()
+        stopping = self._stopping_pipeline
+        if stopping is not None and not any(
+            item is stopping for item in self._teardown_pipelines
+        ):
+            self._teardown_pipeline(stopping, self._on_camera_release_done)
+        self._maybe_finalize_close()
+        # The final teardown callback completes the close on the GTK loop.
+        return True
 
 
 class CameraApplication(Adw.Application):

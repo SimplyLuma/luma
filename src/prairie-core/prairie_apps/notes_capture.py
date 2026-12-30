@@ -164,7 +164,12 @@ class CameraFrames:
     def start(self, ready: Callable[[], None], failed: Callable[[str], None]) -> None:
         gi.require_version("Gst", "1.0")
         from gi.repository import Gst
-        from .camera_backend import create_camera_source, image_rotation_from_mount, video_direction_for_transform
+        from .camera_backend import (
+            create_camera_source,
+            image_rotation_from_mount,
+            strip_image_orientation_tag,
+            video_direction_for_transform,
+        )
         Gst.init(None)
         device = self.device
         make = Gst.ElementFactory.make
@@ -184,9 +189,13 @@ class CameraFrames:
             return
         caps = f"{device.stream_format},width={device.preview_width},height={device.preview_height}"
         parts[1].set_property("caps", Gst.Caps.from_string(caps))
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(
+        rotation = image_rotation_from_mount(
             device.rotation, front_facing=device.location == "front")
         parts[4].set_property("video-direction", video_direction_for_transform(rotation))
+        # Strip the pipewiresrc image-orientation tag before the tee so the
+        # gtk4paintablesink view branch does not double-rotate on top of this
+        # videoflip. The appsink still branch ignores the tag.
+        strip_image_orientation_tag(parts[4])
         for queue in (view[0], still[0]):
             queue.set_property("leaky", 2)
             queue.set_property("max-size-buffers", 1)
