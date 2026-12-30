@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Wed, 30 Dec 2026 18:31:58 -0500
+Subject: [PATCH] arm64: kernel: don't map a device tree inside the Image a
+ second time
+
+With LUMA_EMBEDDED_DTB, x21 points into the Image. map_fdt() then maps
+MAX_FDT_SIZE (2 MiB) from there into the initial ID map, which already
+covers the Image with 2 MiB block entries. map_range() finds the next
+block's entry not empty, takes it for a table and writes one page entry
+per 4 KiB to the block's physical address: over the Image, at the first
+2 MiB boundary after the tree.
+
+On the Pixel 9 (tree at Image+0x1740000) that is 0xa00 bytes at
+Image+0x1800000, before the built-in initramfs is unpacked. It was taken
+for a write of the bootloader so far. Depending on the layout it hit a
+cpio header ("broken padding"), the Wi-Fi firmware, an audio file or the
+device tree itself.
+
+The tree needs no mapping of its own: the Image's covers it.
+---
+ arch/arm64/kernel/pi/map_kernel.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/kernel/pi/map_kernel.c b/arch/arm64/kernel/pi/map_kernel.c
+index fb44cbdd2..28ff8fd22 100644
+--- a/arch/arm64/kernel/pi/map_kernel.c
++++ b/arch/arm64/kernel/pi/map_kernel.c
+@@ -203,6 +203,16 @@ static void *__init map_fdt(phys_addr_t fdt)
+ 	phys_addr_t efdt = fdt + MAX_FDT_SIZE;
+ 	phys_addr_t ptep = (phys_addr_t)ptes; /* We're idmapped when called */
+ 
++	/*
++	 * A device tree inside the Image is mapped along with it. Mapping up to
++	 * 2 MiB from there would run into the block mappings of the Image, take
++	 * them for page tables and write entries over whatever the Image holds
++	 * at the next 2 MiB boundary (start-up files, init data).
++	 */
++	if (IS_ENABLED(CONFIG_LUMA_EMBEDDED_DTB) &&
++	    fdt >= (phys_addr_t)_text && fdt < (phys_addr_t)_end)
++		return (void *)fdt;
++
+ 	/*
+ 	 * Map up to MAX_FDT_SIZE bytes, but avoid overlap with
+ 	 * the kernel image.
+-- 
+2.55.0
+
