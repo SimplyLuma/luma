@@ -15,6 +15,7 @@
   # the lock and idle service that never started or has ended for good: said, and started again with this desktop's display. One that somebody has stopped or masked stays so
   while sleep 5; kill -0 $$ 2>/dev/null; do
     pgrep -u $UID -x hypridle >/dev/null && continue
+    systemctl --user show hyprland-session.target -p Wants --value | grep -qw hypridle.service || continue # not part of this person's session
     case $(systemctl --user show hypridle.service -p LoadState -p ActiveState -p ConditionResult | sort | tr '\n' ' ') in *=failed*LoadState=loaded* | *=inactive*=no*LoadState=loaded*) ;; *) continue ;; esac
     w=$(hyprctl instances -j | sed -n 's/.*"wl_socket": *"\([^"]*\)".*/\1/p' | tail -1); [ -n "$w" ] || continue
     logger -t luma-hold "Hyprland's lock and idle service does not run: started again"
