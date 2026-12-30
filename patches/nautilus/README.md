@@ -305,3 +305,20 @@ program in Terminal, where it only gave an error. Programs, installers and
 batch files for Windows are never launched; they open in the application that
 handles them, with or without the bit (`nautilus_file_is_windows_program`).
 `test-filer-windows-programs` checks every kind with both modes.
+`0169-filer-my-devices.patch`: the person's other devices, by
+`org.projectluma.Files1` (luma-device-files). The sidebar gets My devices, the
+drives here then stand under On this computer. A device's page has its drives
+above its folders; one that is asleep, off, can't be reached or still needs its
+password has a page that says so, and closes over what was shown. The password
+goes to the service through a pipe. Drives here get On My Other Devices in
+their menu. What goes wrong while saving is said above the action bar for 12
+seconds. Filer watches the name and never starts it: without the service
+nothing of this is there.
+Nothing about such a file is asked in the main thread (`filer_devices_far()`):
+the other device may take ten seconds to answer. The folder in front is told to
+the service (`Look`), which passes on what changes there; it arrives by
+inotify, as for any folder.
+
+`0171-filer-windows-icons.patch`: an .exe shows the icon it brings. A
+thumbnailer (`luma-windows-icon`, the same reader Luma Relay uses) takes it from
+the file without starting anything; no checkerboard is drawn behind it.

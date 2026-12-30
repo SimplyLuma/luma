@@ -15,6 +15,7 @@
         "shell/cc-luma-fixture.c",
         "shell/cc-luma-live-airplane.c",
         "shell/cc-luma-live-gsettings.c",
+        "shell/cc-luma-live-my-devices.c",
         "shell/cc-luma-live-proxy.c",
         "shell/cc-luma-live-windows.c",
         "shell/cc-luma-live.c",

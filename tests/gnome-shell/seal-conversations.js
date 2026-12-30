@@ -408,6 +408,10 @@ for (const reader of [true, false]) {
 {
     const d = Copy.describe({actionId: 'org.example.frobnicate', message: 'Authentication is required to frobnicate.', appName: null, executable: '/usr/libexec/frob'});
     check('unknown action, unknown app', d.title === 'An app wants administrator access' && d.body === 'Authentication is required to frobnicate.', d.title);
+    const share = Copy.describe({actionId: 'org.projectluma.files.share', message: 'x', appName: 'Settings'});
+    const theirs = Copy.describe({actionId: 'org.projectluma.files.open-device', message: 'x', appName: 'Filer'});
+    check('My devices asks in plain words', share.title === 'Settings wants to show this computer’s files on your other devices' &&
+        theirs.title === 'Filer wants to open files on your other device' && !JSON.stringify([share, theirs]).includes('administrator'));
     const known = Copy.describe({actionId: 'org.example.frobnicate', message: 'x', appName: 'Files'});
     check('unknown action, known app', known.title === 'Files wants administrator access', known.title);
     check('app name with %s is kept as it is', Copy.describe({actionId: 'a.b', message: 'x', appName: '%s App'}).title === '%s App wants administrator access');

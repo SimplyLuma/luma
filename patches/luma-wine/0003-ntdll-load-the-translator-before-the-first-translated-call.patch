@@ -1,0 +1,14 @@
+ntdll: load the FEX ARM64EC bootstrap before the first emulated call.
+
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4412,6 +4412,8 @@ static void load_arm64ec_module(void)
+         ERR( "could not load %s, status %lx\n", debugstr_w(module), status );
+         NtTerminateProcess( GetCurrentProcess(), status );
+     }
++
++    update_load_config( wm->ldr.DllBase );
+ }
+ 
+ #endif

@@ -838,3 +838,339 @@ msgstr "_O programie Filer"
 #: src/resources/ui/nautilus-window.blp:115
 msgid "_Quit Filer"
 msgstr "Za_kończ program Filer"
+
+#: src/nautilus-filer-devices.c
+msgid "On this computer"
+msgstr "Na tym komputerze"
+
+#: src/nautilus-filer-devices.c
+msgid "On this phone"
+msgstr "Na tym telefonie"
+
+#: src/nautilus-filer-devices.c
+msgid "Asleep"
+msgstr "Uśpione"
+
+#: src/nautilus-filer-devices.c
+msgid "Off"
+msgstr "Wyłączone"
+
+#: src/nautilus-filer-devices.c
+msgid "Can’t be reached"
+msgstr "Poza zasięgiem"
+
+#: src/nautilus-filer-devices.c
+msgid "On My Other Devices"
+msgstr "Na moich innych urządzeniach"
+
+#: src/nautilus-filer-devices.c
+msgid "Drive"
+msgstr "Dysk"
+
+#: src/nautilus-filer-devices.c
+msgid "Not plugged in"
+msgstr "Niepodłączony"
+
+#: src/nautilus-filer-devices.c
+msgid "Wearing out. Copy what matters off it soon."
+msgstr "Zużywa się. Wkrótce skopiuj z niego to, co ważne."
+
+#: src/nautilus-filer-devices.c
+msgid "Full"
+msgstr "Pełny"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s of %s free"
+msgstr "%s z %s wolne"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Last here: %s"
+msgstr "Ostatnio tutaj: %s"
+
+#: src/nautilus-filer-devices.c
+msgid "Turn it on to open its files."
+msgstr "Włącz je, aby otworzyć jego pliki."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is asleep. Wake it?"
+msgstr "%s jest uśpione. Wybudzić?"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is asleep"
+msgstr "%s jest uśpione"
+
+#: src/nautilus-filer-devices.c
+msgid "This can take a moment."
+msgstr "To może chwilę potrwać."
+
+#: src/nautilus-filer-devices.c
+msgid "Its files are here as soon as it’s awake."
+msgstr "Jego pliki pojawią się tutaj, gdy się wybudzi."
+
+#: src/nautilus-filer-devices.c
+msgid "Wake up"
+msgstr "Wybudź"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is off"
+msgstr "%s jest wyłączone"
+
+#: src/nautilus-filer-devices.c
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Can’t reach %s from this network"
+msgstr "Z tej sieci nie można połączyć się z %s"
+
+#: src/nautilus-filer-devices.c
+msgid "This network blocks direct connections. Another Wi-Fi may work."
+msgstr "Ta sieć blokuje bezpośrednie połączenia. Inna sieć Wi-Fi może zadziałać."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Can’t reach %s right now"
+msgstr "Teraz nie można połączyć się z %s"
+
+#: src/nautilus-filer-devices.c
+msgid "It may be off or asleep, or this network blocks direct connections."
+msgstr "Może być wyłączone lub uśpione albo ta sieć blokuje bezpośrednie połączenia."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is locked for a while"
+msgstr "%s jest na chwilę zablokowane"
+
+#: src/nautilus-filer-devices.c
+msgid "Too many wrong passwords. Try again in 15 minutes."
+msgstr "Zbyt wiele błędnych haseł. Spróbuj ponownie za 15 minut."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Open %s"
+msgstr "Otwórz %s"
+
+#: src/nautilus-filer-devices.c
+msgid "The first time it needs the password you use there."
+msgstr "Za pierwszym razem potrzebne jest hasło, którego tam używasz."
+
+#: src/nautilus-filer-devices.c
+msgid "Confirm that it’s you."
+msgstr "Potwierdź, że to Ty."
+
+#: src/nautilus-filer-devices.c
+msgid "Open"
+msgstr "Otwórz"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Opening %s"
+msgstr "Otwieranie %s"
+
+#: src/nautilus-filer-devices.c
+msgid "Looking for the shortest way to it."
+msgstr "Szukanie najkrótszej drogi."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s didn’t answer"
+msgstr "%s nie odpowiada"
+
+#: src/nautilus-filer-devices.c
+msgid "It didn’t answer. Try again."
+msgstr "Brak odpowiedzi. Spróbuj ponownie."
+
+#: src/nautilus-filer-devices.c
+msgid "That’s not the password there."
+msgstr "To nie jest hasło na tym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Enter the password you use on %s. After this, your fingerprint or PIN is enough."
+msgstr "Wpisz hasło, którego używasz na %s. Potem wystarczy odcisk palca lub PIN."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Password for %s"
+msgstr "Hasło do %s"
+
+#: src/nautilus-filer-devices.c
+msgid "Hop in"
+msgstr "Przejdź do niego"
+
+#: src/nautilus-filer-devices.c
+msgid "Use one of its apps here"
+msgstr "Użyj tutaj jednej z jego aplikacji"
+
+#: src/nautilus-filer-devices.c
+msgid "Show my screen on it"
+msgstr "Pokaż na nim mój ekran"
+
+#: src/nautilus-filer-devices.c
+msgid "Send a file"
+msgstr "Wyślij plik"
+
+#: src/nautilus-filer-devices.c
+msgid "Stop sharing its files…"
+msgstr "Przestań udostępniać jego pliki…"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Stop sharing the files on %s?"
+msgstr "Przestać udostępniać pliki z %s?"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "None of your devices can open them any more. To share them again, turn it on in Settings on %s."
+msgstr "Żadne z Twoich urządzeń nie będzie mogło ich otworzyć. Aby udostępnić je ponownie, włącz to w Ustawieniach na %s."
+
+#: src/nautilus-filer-devices.c
+msgid "Stop Sharing"
+msgstr "Przestań udostępniać"
+
+#: src/nautilus-filer-devices.c
+msgid "On this network"
+msgstr "W tej sieci"
+
+#: src/nautilus-filer-devices.c
+msgid "Slow connection. Big files take longer."
+msgstr "Wolne połączenie. Duże pliki potrwają dłużej."
+
+#: src/nautilus-filer-devices.c
+msgid "Drives"
+msgstr "Dyski"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s’s folders"
+msgstr "Foldery: %s"
+
+#: src/nautilus-filer-devices.c
+msgid "Folders"
+msgstr "Foldery"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s went away while saving “%s”"
+msgstr "%s zniknęło podczas zapisywania „%s”"
+
+#: src/nautilus-filer-devices.c
+msgid "Nothing is lost. The old version is still there, and saving goes on when it’s back."
+msgstr "Nic nie zginęło. Poprzednia wersja nadal tam jest, a zapis będzie kontynuowany, gdy urządzenie wróci."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s was unplugged from %s"
+msgstr "%s odłączono od %s"
+
+#: src/nautilus-filer-devices.c
+msgid "Plug it back in and copying goes on."
+msgstr "Podłącz ponownie, a kopiowanie będzie kontynuowane."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s is full"
+msgstr "%s: brak miejsca"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "“%s” wasn’t saved there. What was there before hasn’t changed."
+msgstr "„%s” nie zapisano. To, co tam było, się nie zmieniło."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "“%s” can only be changed on %s"
+msgstr "„%s” można zmienić tylko na %s"
+
+#: src/nautilus-filer-devices.c
+msgid "It starts things when you sign in there."
+msgstr "Uruchamia programy podczas logowania na tym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Too many files on %s changed at once"
+msgstr "Zbyt wiele plików na %s zmieniło się naraz"
+
+#: src/nautilus-filer-devices.c
+msgid "To go on, enter the password you use there again. The earlier versions are kept there."
+msgstr "Aby kontynuować, podaj ponownie hasło, którego tam używasz. Wcześniejsze wersje są tam zachowane."
+
+#: src/nautilus-window.c
+#, c-format
+msgid "%u drive"
+msgid_plural "%u drives"
+msgstr[0] "%u dysk"
+msgstr[1] "%u dyski"
+msgstr[2] "%u dysków"
+
+#: src/nautilus-filer-devices.c
+msgid "Locked. Unlock it on that device."
+msgstr "Zablokowany. Odblokuj go na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Open it once on that device."
+msgstr "Otwórz go raz na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Damaged. Repair it on that device."
+msgstr "Uszkodzony. Napraw go na tamtym urządzeniu."
+
+#: src/nautilus-filer-devices.c
+msgid "Can only be read"
+msgstr "Tylko do odczytu"
+
+#: src/nautilus-file-operations.c
+msgid "There isn’t enough room. What was there before hasn’t changed."
+msgstr "Za mało miejsca. To, co tam było, się nie zmieniło."
+
+#: src/nautilus-file-operations.c
+msgid "The other device can’t be reached right now."
+msgstr "Drugie urządzenie jest teraz nieosiągalne."
+
+#: src/nautilus-file-operations.c
+msgid "This place can only be read from here."
+msgstr "To miejsce można stąd tylko odczytać."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Enter the password you use on %s. You only need it once."
+msgstr "Wpisz hasło, którego używasz na urządzeniu %s. Wystarczy raz."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "%s can only be read from here"
+msgstr "%s można stąd tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Its files can be opened and copied. To change them, use %s itself."
+msgstr "Pliki można otwierać i kopiować. Aby je zmienić, użyj urządzenia %s."
+
+#: src/nautilus-filer-devices.c
+msgid "A drive with the older FAT format can only be read from another device"
+msgstr "Dysk w starszym formacie FAT można z innego urządzenia tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+msgid "This drive can only be read"
+msgstr "Ten dysk można tylko odczytać"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Copy %s Now?"
+msgstr "Skopiować teraz %s?"
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Your connection has limited data, and %s is reached over the internet."
+msgstr "Twoje połączenie ma limit danych, a %s jest dostępne przez internet."
+
+#: src/nautilus-filer-devices.c
+#, c-format
+msgid "Open %s Now?"
+msgstr "Otworzyć teraz %s?"

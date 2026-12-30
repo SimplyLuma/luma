@@ -33,7 +33,7 @@ viewer_deps = [hop_session_dep, luma_hop_remote_view_dep,
   dependency('luma-ui-1'),
   dependency('json-glib-1.0'),
   meson.get_compiler('c').find_library('m', required: false)]
-test_window = executable('test-window', 'tests/test-window.c', 'src/hop-window.c', hop_resources,
+test_window = executable('test-window', 'tests/test-window.c', 'src/hop-window.c', 'src/hop-pull.c', hop_resources,
   dependencies: viewer_deps)
 test('hop-window', test_window,
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
@@ -44,19 +44,19 @@ test('hop-window-phone', test_window,
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
         'LUMA_DEVICE_CLASS': 'handheld', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 120)
-test('hop-tv', executable('test-tv', 'tests/test-tv.c', 'src/hop-window.c', hop_resources,
+test('hop-tv', executable('test-tv', 'tests/test-tv.c', 'src/hop-window.c', 'src/hop-pull.c', hop_resources,
     dependencies: viewer_deps),
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
         'LUMA_POSTURE': 'tv', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 120)
-test_client = executable('test-client', 'tests/test-client.c', 'src/hop-window.c', hop_resources,
+test_client = executable('test-client', 'tests/test-client.c', 'src/hop-window.c', 'src/hop-pull.c', hop_resources,
   dependencies: viewer_deps)
 test('hop-client', test_client, env: {'LUMA_PRESENTATION_MODE': 'windowed', 'LUMA_DEVICE_CLASS': 'desktop',
                                       'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 60)
 test('hop-client-phone', test_client, env: {'LUMA_DEVICE_CLASS': 'handheld', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 60)
-hop_viewer_exe = executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', hop_resources,
+hop_viewer_exe = executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', 'src/hop-pull.c', hop_resources,
   dependencies: viewer_deps,
   c_args: ['-DG_LOG_DOMAIN="luma-hop-viewer"'],
   install: true,

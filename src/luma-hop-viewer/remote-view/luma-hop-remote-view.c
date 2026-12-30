@@ -14,6 +14,8 @@
 
 #define DISP_DEBOUNCE_MS 300
 #define TAP_MS 250
+#define PULL_OUT 24.0         /* logical px outside the picture before a drag leaves it */
+#define PULL_NEAR 90.0        /* full screen: this near the lower edge the Shell is asked */
 #define TAP_SLOP 8.0          /* logical px a tap may wander */
 #define TOUCHPAD_GAIN 1.5     /* remote px per device px moved, before the fit factor */
 #define SURFACE_PX_PER_NOTCH 10.0 /* Wayland's axis value per wheel click (mutter, grd DISCRETE_SCROLL_STEP) */
@@ -44,6 +46,13 @@ struct _LumaHopRemoteView {
   guint held_buttons;    /* bit per GDK button */
   double wheel_v, wheel_h;
   int px, py;            /* remote pointer position */
+
+  /* A drag past the picture's rim. LOOSE: the pointer came back from elsewhere with the button down, so no grab brings
+   * its motion here any more once it leaves. PUSH: full screen there is no outside; at the lower edge the Shell waits for
+   * a push past it, and the drag goes on here meanwhile. */
+  enum { PULL_IDLE, PULL_ASKED, PULL_PUSH, PULL_REFUSED, PULL_LOOSE } pull;
+  GdkEventSequence *pull_seq;
+  gboolean pull_released;   /* let go here before the answer came */
 
   /* direct touch */
   GHashTable *fingers;   /* GdkEventSequence* -> finger id + 1 */
@@ -81,7 +90,7 @@ enum {
 #define N_OWN_PROPS PROP_HADJUSTMENT
 static GParamSpec *props[N_OWN_PROPS];
 
-enum { SIG_DISCONNECTED, SIG_FILES_OFFERED, N_SIGNALS };
+enum { SIG_DISCONNECTED, SIG_FILES_OFFERED, SIG_PULLED_OUT, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 G_DEFINE_FINAL_TYPE_WITH_CODE (LumaHopRemoteView, luma_hop_remote_view, GTK_TYPE_WIDGET,
@@ -545,6 +554,8 @@ on_key_released (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModif
 static void
 release_all (LumaHopRemoteView *self)
 {
+  gboolean asked = self->pull == PULL_ASKED || self->pull == PULL_PUSH;
+
   if (self->session)
     {
       GHashTableIter it;
@@ -553,7 +564,7 @@ release_all (LumaHopRemoteView *self)
       while (g_hash_table_iter_next (&it, &sc, NULL))
         lhrv_session_key (self->session, GPOINTER_TO_UINT (sc), FALSE, FALSE);
       static const guint16 flags[] = { 0, PTR_FLAGS_BUTTON1, PTR_FLAGS_BUTTON3, PTR_FLAGS_BUTTON2 };
-      for (guint b = 1; b <= 3; b++)
+      for (guint b = asked ? 2 : 1; b <= 3; b++)
         if (self->held_buttons & (1u << b))
           lhrv_session_mouse (self->session, flags[b], self->px, self->py);
       if (self->held_buttons & (1u << 8))
@@ -562,7 +573,9 @@ release_all (LumaHopRemoteView *self)
         lhrv_session_xmouse (self->session, PTR_XFLAGS_BUTTON2, self->px, self->py);
     }
   g_hash_table_remove_all (self->held_keys);
-  self->held_buttons = 0;
+  self->held_buttons &= self->session && asked ? 1u << 1 : 0;
+  /* If the Shell did not take the pointer after all, the button comes up with its answer. */
+  self->pull_released |= asked;
 }
 
 static void
@@ -692,6 +705,41 @@ move_pointer (LumaHopRemoteView *self)
   lhrv_session_mouse (self->session, PTR_FLAGS_MOVE, self->px, self->py);
 }
 
+/* How far outside the drawn picture a point is, in logical pixels; 0 inside. */
+static double
+beyond (LumaHopRemoteView *self, double x, double y)
+{
+  LhrvGeom g;
+  LhrvLayout l;
+  fill_geom (self, &g);
+  lhrv_geom_layout (&g, &l);
+  double left = MAX (l.x, 0), top = MAX (l.y, 0), right = MIN (l.x + l.w, g.widget_w), bottom = MIN (l.y + l.h, g.widget_h);
+  return hypot (MAX (0, MAX (left - x, x - right)), MAX (0, MAX (top - y, y - bottom)));
+}
+
+/* Asks once for each way out. A drag that never leaves, or with other buttons down, asks nothing. */
+static void
+watch_pull (LumaHopRemoteView *self, double x, double y, GdkEventSequence *seq, gboolean left)
+{
+  gboolean held = seq ? g_hash_table_size (self->fingers) == 1 || seq == self->emu_seq : self->held_buttons == 1u << 1;
+  double d = beyond (self, x, y);
+
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+  double low = gtk_widget_get_height (GTK_WIDGET (self)) - y;
+  gboolean push = !seq && d <= 0 && low < PULL_NEAR && GTK_IS_WINDOW (root) && gtk_window_is_fullscreen (GTK_WINDOW (root));
+
+  if (d <= 0 && low > PULL_NEAR + 24 && self->pull == PULL_REFUSED)
+    self->pull = PULL_IDLE;
+  if (!held || self->input_mode != LUMA_HOP_INPUT_DIRECT || (self->pull != PULL_IDLE && self->pull != PULL_LOOSE) ||
+      (d < PULL_OUT && !left && !push) || !g_signal_has_handler_pending (self, signals[SIG_PULLED_OUT], 0, FALSE))
+    return;
+  /* No grab here any more: if there is nothing to pull after all, the release will not be seen. */
+  self->pull_released = self->pull == PULL_LOOSE && !push;
+  self->pull = push ? PULL_PUSH : PULL_ASKED;
+  self->pull_seq = seq;
+  g_signal_emit (self, signals[SIG_PULLED_OUT], 0, seq != NULL, push);
+}
+
 static int
 finger_id (LumaHopRemoteView *self, GdkEventSequence *seq, gboolean create)
 {
@@ -718,6 +766,13 @@ direct_touch (LumaHopRemoteView *self, GdkEvent *ev, GdkEventType type, double x
   gboolean begin = type == GDK_TOUCH_BEGIN;
   gboolean end = type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL;
 
+  if (begin && self->pull != PULL_ASKED && self->pull != PULL_PUSH)
+    self->pull = PULL_IDLE;
+  if (self->pull == PULL_ASKED && seq == self->pull_seq)
+    {
+      self->pull_released |= end;
+      return;
+    }
   lhrv_view_to_remote (self, x, y, &rx, &ry);
   if (self->has_touch)
     {
@@ -732,6 +787,8 @@ direct_touch (LumaHopRemoteView *self, GdkEvent *ev, GdkEventType type, double x
           self->finger_mask &= ~(1u << id);
           g_hash_table_remove (self->fingers, seq);
         }
+      else
+        watch_pull (self, x, y, seq, FALSE);
       return;
     }
   /* No touch channel: the first finger is the pointer with button 1 held. */
@@ -745,6 +802,26 @@ direct_touch (LumaHopRemoteView *self, GdkEvent *ev, GdkEventType type, double x
   if (begin)
     lhrv_view_button (self, 1, TRUE);
   else if (end)
+    {
+      lhrv_view_button (self, 1, FALSE);
+      self->emu_seq = NULL;
+    }
+  else
+    watch_pull (self, x, y, seq, FALSE);
+}
+
+/* The finger is up as far as the host knows; here its events went elsewhere. */
+static void
+lift_finger (LumaHopRemoteView *self, GdkEventSequence *seq)
+{
+  int id = finger_id (self, seq, FALSE);
+  if (id >= 0)
+    {
+      lhrv_session_touch (self->session, FREERDP_TOUCH_UP, id, self->px, self->py);
+      self->finger_mask &= ~(1u << id);
+      g_hash_table_remove (self->fingers, seq);
+    }
+  else if (seq == self->emu_seq)
     {
       lhrv_view_button (self, 1, FALSE);
       self->emu_seq = NULL;
@@ -858,14 +935,24 @@ on_event (GtkEventControllerLegacy *c, GdkEvent *ev, gpointer data)
       if (gdk_event_get_pointer_emulated (ev))
         return TRUE;
       event_point (self, ev, &x, &y);
+      if (self->pull == PULL_ASKED)
+        return TRUE;
       pointer_to (self, x, y);
       move_pointer (self);
+      watch_pull (self, x, y, NULL, FALSE);
       /* motion goes on to the containers too: the window reveals its bar from the pointer over the view */
       return FALSE;
     case GDK_BUTTON_PRESS:
     case GDK_BUTTON_RELEASE:
       if (gdk_event_get_pointer_emulated (ev))
         return TRUE;
+      if (self->pull == PULL_ASKED && !self->pull_seq && gdk_button_event_get_button (ev) == 1)
+        {
+          self->pull_released |= type == GDK_BUTTON_RELEASE;
+          return TRUE;
+        }
+      if (self->pull != PULL_ASKED && self->pull != PULL_PUSH)
+        self->pull = PULL_IDLE;
       if (type == GDK_BUTTON_PRESS)
         gtk_widget_grab_focus (GTK_WIDGET (self));
       event_point (self, ev, &x, &y);
@@ -887,6 +974,15 @@ on_event (GtkEventControllerLegacy *c, GdkEvent *ev, gpointer data)
     default:
       return FALSE;
     }
+}
+
+static void
+on_pointer_left (GtkEventControllerMotion *c, gpointer data)
+{
+  LumaHopRemoteView *self = data;
+  (void) c;
+  if (connected (self) && self->pull == PULL_LOOSE)
+    watch_pull (self, 0, 0, NULL, TRUE);
 }
 
 /* ---------------------------------------------------------------- clipboard: host -> here */
@@ -1581,6 +1677,9 @@ luma_hop_remote_view_class_init (LumaHopRemoteViewClass *k)
   signals[SIG_FILES_OFFERED] = g_signal_new ("files-offered", G_TYPE_FROM_CLASS (k), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
                                              NULL, G_TYPE_NONE, 1, G_TYPE_UINT);
 
+  signals[SIG_PULLED_OUT] = g_signal_new ("pulled-out", G_TYPE_FROM_CLASS (k), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
+                                          NULL, G_TYPE_NONE, 2, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
+
   gtk_widget_class_set_accessible_role (wc, GTK_ACCESSIBLE_ROLE_APPLICATION);
   gtk_widget_class_set_css_name (wc, "luma-hop-remote-view");
 }
@@ -1621,6 +1720,10 @@ luma_hop_remote_view_init (LumaHopRemoteView *self)
   g_signal_connect (c, "scroll", G_CALLBACK (on_scroll), self);
   gtk_widget_add_controller (w, c);
 
+  c = gtk_event_controller_motion_new ();
+  g_signal_connect (c, "leave", G_CALLBACK (on_pointer_left), self);
+  gtk_widget_add_controller (w, c);
+
   c = gtk_event_controller_legacy_new ();
   g_signal_connect (c, "event", G_CALLBACK (on_event), self);
   gtk_widget_add_controller (w, c);
@@ -1631,6 +1734,35 @@ luma_hop_remote_view_init (LumaHopRemoteView *self)
 }
 
 /* ---------------------------------------------------------------- public API */
+
+void
+luma_hop_remote_view_pull_ended (LumaHopRemoteView *self, LumaHopPullEnd end)
+{
+  g_return_if_fail (LUMA_HOP_IS_REMOTE_VIEW (self));
+  if (self->pull != PULL_ASKED && self->pull != PULL_PUSH)
+    return;
+  GdkEventSequence *seq = self->pull_seq;
+  self->pull_seq = NULL;
+  self->pull = end == LUMA_HOP_PULL_NOTHING ? PULL_REFUSED : end == LUMA_HOP_PULL_BACK && !seq ? PULL_LOOSE : PULL_IDLE;
+  if (!connected (self) || (end == LUMA_HOP_PULL_NOTHING && !self->pull_released) || self->pull == PULL_LOOSE)
+    return;
+  if (seq)
+    lift_finger (self, seq);
+  else if (self->held_buttons & (1u << 1))
+    lhrv_view_button (self, 1, FALSE);
+}
+
+void
+luma_hop_remote_view_get_picture (LumaHopRemoteView *self, graphene_rect_t *drawn, GdkRectangle *shown)
+{
+  LhrvGeom g;
+  LhrvLayout l;
+  g_return_if_fail (LUMA_HOP_IS_REMOTE_VIEW (self));
+  fill_geom (self, &g);
+  lhrv_geom_layout (&g, &l);
+  *drawn = GRAPHENE_RECT_INIT (l.x, l.y, l.w, l.h);
+  shown_rect (self, shown);
+}
 
 LumaHopRemoteView *
 luma_hop_remote_view_new (void)

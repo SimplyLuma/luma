@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Windows Commands
+Comment=Read or run a list of Windows commands
+Exec=luma-relay commands %f
+Icon=org.projectluma.Relay
+Terminal=false
+Type=Application
+NoDisplay=true
+MimeType=application/x-bat;
+Categories=System;
+StartupNotify=true

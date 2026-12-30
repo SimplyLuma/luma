@@ -461,6 +461,7 @@ msgstr ""
 #: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
 #: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
 #: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaDeviceFiles.js:39
 #: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
 #: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
 #: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
@@ -951,6 +952,25 @@ msgstr ""
 
 #: js/ui/lumaConnectSync.js:708
 msgid "Not you? Remove it from the quick panel."
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:31
+#, javascript-format
+msgid "%s is using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:33
+#, javascript-format
+msgid "%s and %s are using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:34
+#, javascript-format
+msgid "%d of your devices are using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:40
+msgid "Stop using files here"
 msgstr ""
 
 #: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
@@ -3098,4 +3118,217 @@ msgstr ""
 
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to show this computer’s files on your other devices"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Only devices you have in Luma Connect can open them, with this computer’s password."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to open files on your other device"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:10
+#, javascript-format
+msgid "From %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:11
+#, javascript-format
+msgid "From %s · slow connection"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:13
+msgid "Your PC is asking you something. Look at its screen."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:14
+msgid "Give back"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:15
+#, javascript-format
+msgid "Give back to %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:16
+#, javascript-format
+msgid "Let go to borrow from %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:17
+#, javascript-format
+msgid "Let go to show it on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:19
+msgid "Pull down to borrow"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:20
+#, javascript-format
+msgid "Coming from %s…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:23
+#, javascript-format
+msgid "Waiting for %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:24
+#, javascript-format
+msgid "%s is asleep"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:25
+#, javascript-format
+msgid "Waking %s…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:26
+msgid "The window is safe there, just as you left it."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:27
+msgid "Wake it up"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:28
+msgid "Put away"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:31
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:32
+msgid "It still runs here. Your work stays on this computer."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:33
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is waiting for %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:34
+msgid "Bring back"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:35
+msgid "This window"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:38
+msgid "Show on"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:40
+msgctxt "finding out whether a device can be reached"
+msgid "Looking…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:41
+msgctxt "a device that cannot be reached"
+msgid "Away"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:44
+#, javascript-format
+msgid "Use windows from %s?"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:45
+#, javascript-format
+msgid "Enter the password of %s. You only do this once. Sound still plays there."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:46
+#, javascript-format
+msgid "Show windows on %s?"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:47
+#, javascript-format
+msgid "Enter your password once. After that, %s can show windows of this computer. Sound still plays here."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:48
+msgid "Password"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:49
+msgid "That didn’t work. Try again."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:50
+msgid "Too many tries. Wait a moment, then try again."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:51
+msgid "Checking…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:52
+msgid "Allow"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:53
+msgid "Cancel"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:57
+#, javascript-format
+msgid "Can’t show the window from %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:58
+#, javascript-format
+msgid "Can’t show the window on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:59
+msgid "your other device"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:61
+msgid "Set up a screen lock on this device first."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:62
+msgid "Showing windows on other devices is switched off there."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:63
+msgid "It can’t be reached right now."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:64
+msgid "The window is no longer open."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:65
+msgid "This app can’t be shown on another device yet."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:66
+msgid "The window is already shown on another device."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:67
+msgid "Too many windows are shown there already."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:68
+msgid "Something went wrong. Try again."
 msgstr ""

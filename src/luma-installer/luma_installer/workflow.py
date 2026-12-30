@@ -73,7 +73,7 @@ def install(report):
                 package = inspect_windows_package(report.path, config.max_package_bytes)
                 if package.sha256 != report.sha256: raise InstallerError("The package changed after review.")
                 phase("Install into Windows", 1/3)
-                manifest = WineEngine(config).install(package, launch_portable=False)
+                manifest = WineEngine(config).install(package, launch_portable=False, choose=report.choose)
                 phase("Register", 2/3)
                 name = str(manifest["name"])
                 record = {"application_id": safe_id("windows-" + manifest["app_id"]), "format": "windows",

@@ -40,7 +40,8 @@
     "--add-policy=Tracker3.dbus:org.freedesktop.Tracker3.Miner.Files=tracker:Music",
     "--add-policy=Tracker3.dbus:org.freedesktop.Tracker3.Miner.Files=tracker:Video",
     "--talk-name=org.projectluma.ApplicationDirectory1",
-    "--talk-name=org.projectluma.Nearby1.Hand"
+    "--talk-name=org.projectluma.Nearby1.Hand",
+    "--talk-name=org.projectluma.Files1"
   ],
   "modules": [
     {

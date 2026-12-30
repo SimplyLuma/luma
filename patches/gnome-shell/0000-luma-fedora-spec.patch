@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,511 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,518 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -398,13 +398,13 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1426:      0426-dock-menu-first-party-background-always-allowed.patch
 +Patch1427:      0427-glide-every-outer-screen-edge.patch
 +Patch1428:      0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch
++Patch1429:      0429-brightness-ignore-own-write-echo.patch
++Patch1430:      0430-keyboard-open-without-rest.patch
++Patch1431:      0431-introspect-answers-luma-vitals.patch
 +Patch1435:      0435-power-button-every-session-mode.patch
 +Patch1436:      0436-handheld-full-screen-window-square-corners.patch
 +Patch1437:      0437-osk-before-input-sources.patch
 +Patch1438:      0438-session-reopen-apps-choice.patch
-+Patch1429:      0429-brightness-ignore-own-write-echo.patch
-+Patch1430:      0430-keyboard-open-without-rest.patch
-+Patch1431:      0431-introspect-answers-luma-vitals.patch
 +Patch1440:      0440-move-windows-between-desktops.patch
 +Patch1441:      0441-luma-torch-quick-toggle.patch
 +Patch1442:      0442-dates-follow-the-locale.patch
@@ -419,11 +419,18 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1453:      0453-valet-asks-open-apps-to-close.patch
 +Patch1460:      0460-dock-battery-percentage-in-full.patch
 +Patch1480:      0480-only-the-allowed-over-the-lock-screen.patch
-+Patch1482:      0482-the-calendar-icon-shows-today.patch
 +Patch1481:      0481-a-replaced-password-check-stays-out.patch
++Patch1482:      0482-the-calendar-icon-shows-today.patch
 +Patch1483:      0483-connect-sync-approval-card-steps-aside.patch
 +Patch1484:      0484-the-screenshot-preview-in-the-hand.patch
 +Patch1485:      0485-flicks-that-never-counted.patch
++Patch1488:      0488-seal-says-what-my-devices-asks-for.patch
++Patch1489:      0489-the-wallpaper-at-the-size-of-the-screens.patch
++Patch1490:      0490-my-devices-who-uses-files-here.patch
++Patch1492:      0492-windows-on-the-persons-other-computers.patch
++Patch1493:      0493-pull-a-window-out-of-another-computer.patch
++Patch1494:      0494-every-app-in-sight-on-a-small-screen.patch
++Patch1495:      0495-an-automation-script-is-there-before-the-start-up.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -526,7 +533,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,9 +576,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,9 +583,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -543,7 +550,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  # for barriers
  BuildRequires:  libXfixes-devel >= 5.0
  # used in unused BigThemeImage
-@@ -90,6 +602,20 @@ Conflicts: %{name} < 48~rc-5
+@@ -90,6 +609,20 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -553,7 +560,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +# Older ones loop with uresourced once the Shell answers them (0431).
 +Conflicts:      luma-vitals < 0.1.0-1.luma.21
-+Requires:       mutter >= 50.4-1.luma.8.preview20260919.1
++Requires:       mutter >= 50.6-@RELEASE:mutter@
 +Requires:       libtinysparql%{?_isa}
 +Recommends:     localsearch
 +# On-screen keyboard words: spelling and frequency ranking.
@@ -564,7 +571,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +715,79 @@ BuildArch: noarch
+@@ -189,8 +722,79 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -644,7 +651,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +805,61 @@ BuildArch: noarch
+@@ -208,9 +812,61 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -706,7 +713,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +867,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +874,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -715,7 +722,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +899,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +906,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -726,7 +733,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +925,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +932,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog

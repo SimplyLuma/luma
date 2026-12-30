@@ -6,7 +6,7 @@ one request per connection: header lines ``key=value``, an empty line, and for
 ``op=verify`` the password as the rest of the packet. Settings and the shell use
 org.projectluma.HopAuth1 on the system bus.
 
-luma-borrowd (docs/borrow) asks ``op=check`` on the same socket: is this the
+luma-borrowd (docs/borrow) and luma-device-files ask ``op=check`` on the same socket: is this the
 password of the account that runs you? Same PAM service and lockout, whether Hop
 is on or off; nothing is unlocked and nobody is signed in.
 """
@@ -31,7 +31,8 @@ from . import pam, policy, system
 PAM_SERVICE = "luma-hop"
 SOCKET_PATH = "/run/luma-hop/auth.sock"
 HOST_USER = "luma-hop"
-BORROW_GROUP = "luma-borrow"   # /usr/libexec/luma-borrowd is setgid to it; it has no members
+# luma-borrowd and luma-device-files are setgid to these; nobody is a member.
+CHECK_GROUPS = ("luma-borrow", "luma-files")
 HOST_UNITS = ("luma-hop-host.service",)
 BUS_NAME = "org.projectluma.HopAuth1"
 OBJECT_PATH = "/org/projectluma/HopAuth1"
@@ -281,7 +282,7 @@ class Daemon:
         return format_reply(result="ok", action=action, presence=presence, approval=approval)
 
     def check(self, header: dict[str, str], secret: memoryview, uid: int) -> bytes:
-        """luma-borrowd: is this the password of ``uid``, the account it runs as? It names a device for the lockout
+        """luma-borrowd, luma-device-files: is this the password of ``uid``, the account it runs as? It names a device for the lockout
         and never an account. Only the answer comes back: nothing opens, on this screen or elsewhere."""
         device = header.get("device", "")
         if not ID_RE.match(device):
@@ -408,8 +409,8 @@ class Daemon:
         try:
             conn.settimeout(10)
             pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            borrow = gid == self.borrow_gid()
-            if not borrow and uid not in self.allowed_uids():
+            check_only = gid in self.check_gids()
+            if not check_only and uid not in self.allowed_uids():
                 self._note(uid, "caller-refused", detail=f"uid {uid}")
                 return
             length = conn.recv_into(buffer, MAX_PACKET + 1)
@@ -424,7 +425,7 @@ class Daemon:
                 return
             with self.lock:
                 self.last_activity = time.monotonic()
-                if borrow:   # its one question, also when it runs as Hop's owner; nobody else may ask it
+                if check_only:   # its one question, also when it runs as Hop's owner; nobody else may ask it
                     reply = self.check(header, secret, uid) if header.get("op") == "check" else \
                         format_reply(result="error", detail="unknown op")
                 else:
@@ -442,13 +443,16 @@ class Daemon:
             conn.close()
 
     @staticmethod
-    def borrow_gid() -> int:
-        """The group of luma-borrowd, -1 when it isn't installed. Only that setgid program can have it, so another
-        program of the same person can't guess passwords here."""
-        try:
-            return grp.getgrnam(BORROW_GROUP).gr_gid
-        except KeyError:
-            return -1
+    def check_gids() -> set[int]:
+        """The groups of luma-borrowd and luma-device-files, as far as they are installed. Only those setgid programs
+        can have them, so another program of the same person can't guess passwords here."""
+        found = set()
+        for name in CHECK_GROUPS:
+            try:
+                found.add(grp.getgrnam(name).gr_gid)
+            except KeyError:
+                pass
+        return found
 
     def allowed_uids(self) -> set[int]:
         # Root, the system Hop host, and a Hop host running in the owner's own session

@@ -7,6 +7,12 @@
         "patches/libhandy/"
       ]
     },
+    "xwayland": {
+      "recipe": "scripts/packages/build-xwayland.sh",
+      "paths": [
+        "patches/xwayland/"
+      ]
+    },
     "ibus": {
       "recipe": "scripts/packages/build-ibus.sh",
       "paths": [
@@ -66,6 +72,18 @@
       "recipe": "scripts/packages/build-sqlite.sh",
       "paths": [
         "patches/sqlite/"
+      ]
+    },
+    "luma-wine": {
+      "recipe": "scripts/packages/build-luma-wine.sh",
+      "architectures": [
+        "aarch64"
+      ],
+      "paths": [
+        "patches/luma-wine/",
+        "src/luma-relay/windows/",
+        "packaging/rpm/luma-wine.spec",
+        "packaging/rpm/fex-emu-wine.spec"
       ]
     },
     "pygobject3": {
@@ -162,6 +180,16 @@
         "src/luma-hop-viewer/",
         "packaging/rpm/luma-hop-viewer.spec",
         "scripts/packages/build-luma-hop-viewer.sh"
+      ]
+    },
+    "device-files": {
+      "recipe": "scripts/packages/build-luma-device-files.sh",
+      "paths": [
+        "src/luma-device-files/",
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-device-files.spec",
+        "scripts/packages/build-luma-device-files.sh",
+        "scripts/packages/build-luma-device-files-source.sh"
       ]
     },
     "approvals": {
