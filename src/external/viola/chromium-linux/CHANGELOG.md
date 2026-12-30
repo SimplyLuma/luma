@@ -1,5 +1,13 @@
 # Viola Linux changes
 
+## 2026-12-31
+
+- A start has no deadline: it waits as long as the engine lives, and after 2.5 s
+  the window opens and says that the browser is starting. An engine that ends
+  says so. A person's start no longer reads the whole engine for its checksum.
+- While the saved passwords are locked, the page area says that pages wait for
+  them and offers a private window. Host release native64; engines unchanged.
+
 ## 2026-12-29
 
 - A command that fails in a running browser is one feature that did nothing: it
