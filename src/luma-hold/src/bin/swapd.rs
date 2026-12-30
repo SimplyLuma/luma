@@ -188,6 +188,7 @@ struct Seat {
     count: u32,
     fails: Vec<Instant>,
     seen: BTreeMap<String, Vec<Win>>,
+    wanted: Vec<String>, // the rows of the last `place`
     last: String,
     gave: Option<String>,
     asker: Option<Asker>,
@@ -1723,11 +1724,16 @@ impl Seat {
             let t = Instant::now();
             let most = (from + if grows { CALM } else { SETTLE }).max(t + Duration::from_millis(120));
             let mut q = String::new();
+            let mut calm: Option<Instant> = None;
             while Instant::now() < most {
                 q = hold(self.uid, "behind", None, 500).unwrap_or_default();
                 let v: Vec<u128> = q.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                 if v.len() != 2 || v[0] == 0 && v[1].min(t.elapsed().as_millis()) >= 45 {
-                    break;
+                    // a window that Mutter has shown only now stands in the middle for a moment, before it is put into its place
+                    let c = *calm.get_or_insert_with(Instant::now);
+                    if self.in_place(&d) || c.elapsed().as_millis() > 500 {
+                        break;
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(8))
             }
@@ -2096,6 +2102,19 @@ impl Seat {
             .map(|(a, b)| (a.into(), b.into()))
     }
     /// A window returns to its own place in this desktop; one that was never here comes where it was in the desktop before, with the size it has.
+    /// Whether the windows stand where `place` wanted them, as far as this desktop can say.
+    fn in_place(&self, d: &Desk) -> bool {
+        if d.conf.get("helper").map(|h| h.as_str()) != Some("shell") {
+            return true;
+        }
+        let there = self.shell(&d.name, "Places", &[]).unwrap_or_default();
+        let there: Vec<Vec<&str>> = there.lines().map(|l| l.split('\t').collect()).collect();
+        let n = |r: &[&str], k: usize| r.get(k).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
+        self.wanted.iter().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|r| r.len() == 12 && !r[2].is_empty() && r[6..9] == ["0"; 3]).all(|r| {
+            let same = there.iter().filter(|w| w.len() == 12 && w[0] == r[0]).collect::<Vec<_>>();
+            same.iter().any(|w| (n(w, 2) - n(&r, 2)).abs() < 3 && (n(w, 3) - n(&r, 3)).abs() < 3)
+        })
+    }
     fn place(&mut self, d: &Desk, old: Option<&Desk>, used: Option<&(String, String)>) {
         // Hyprland and COSMIC tell no places: then the last ones known count, with their sizes, for a tile says nothing about a window
         let own = old.and_then(|o| self.seen.get(&o.name));
@@ -2132,6 +2151,7 @@ impl Seat {
                 l.push(format!("{a}\t{t}\t\t\t\t\t0\t0\t0\t-2\t9999\t1"))
             }
         }
+        self.wanted = l.clone();
         if l.is_empty() {
             return;
         }
@@ -2446,6 +2466,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         count: 0,
         fails: vec![],
         seen: BTreeMap::new(),
+        wanted: vec![],
         last: String::new(),
         gave: None,
         asker: None,
