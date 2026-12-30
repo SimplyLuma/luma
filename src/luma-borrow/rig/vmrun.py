@@ -216,6 +216,8 @@ def others(after):
 def ends():
     """Every way a window ends while it is borrowed, alone and with company."""
     if shown("One"): call("surface", "GiveBack", session("surface")); until("nothing is borrowed", lambda: not states("pc"), quiet=True)
+    # Killed many times before: systemd waits longer each time, up to five minutes. A new count.
+    root("pc", "systemctl --user -M tester@ restart luma-borrowd"); until("it runs again", lambda: "'reachable': <true>" in prop("pc", "Devices"), 30, quiet=True)
     for extra in os.environ.get("ENDS", ",dialog,second,popup").split(","):
         for how in ("closed there", "killed", "ended", "part", "given back", "luma-borrowd killed"):
             name = f"{how}{extra and ' with a ' + extra}"
