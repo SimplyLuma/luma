@@ -5,21 +5,27 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
 
 /// The way both sides speak, as a number: a keeper that speaks another way can't take over.
-pub const FORMAT: u64 = 1;
+pub const FORMAT: u64 = 2;
 /// The longest message.
 const MOST: usize = 128 << 10;
 /// Messages, and bytes of them, that may wait for a side that does not read.
 const WAITING: usize = 4096;
 const BYTES: usize = 4 << 20;
 
+/// With a question: letters stay down no longer; the desktops change, and nothing the one before says after this answer counts.
+pub mod ask {
+    pub const TAPS: u64 = 1;
+    pub const SWAP: u64 = 2;
+}
 /// keeper to app
 pub mod to {
     pub const JOIN: u8 = 1; // path
     pub const ASK: u8 = 2; // number
     pub const CHANGE: u8 = 3; // see app.rs
     pub const KEY: u8 = 4; // time key value
-    pub const KEYS_END: u8 = 5; // time
-    pub const KEYS_OVER: u8 = 6; // time
+    pub const KEYS_END: u8 = 5; // at once
+    pub const KEYS_OVER: u8 = 6; // time | keys: another app had the stream up to there; these nobody had
+    pub const KEYS_UNTIL: u8 = 19; // time
     pub const SELECTION: u8 = 7; // which generation foreign owned client object kinds
     pub const PASTE: u8 = 8; // object kind + file
     pub const CANCEL: u8 = 9; // object
@@ -110,6 +116,9 @@ pub struct Info {
     pub used: Option<(u64, String)>,
     pub apps: Vec<String>,
     pub keys: Vec<(u32, u32, u32)>,
+    pub had: Option<u32>,
+    pub came: Option<u32>,
+    pub told_at: Option<u32>,
     pub locks: (u32, u32),
     pub objects: u64,
     pub ready: bool,
@@ -133,7 +142,11 @@ impl Info {
         let u = self.used.clone().unwrap_or_default();
         let w = w.n(u.0).s(cut(&u.1, 4)).l(&self.apps[..self.apps.len().min(64)], |w, a| w.s(&a.as_bytes()[..a.len().min(200)]));
         let w = w.l(&self.keys, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64)).n(self.locks.0 as u64).n(self.locks.1 as u64);
-        w.n(self.objects)
+        let o = |x: Option<u32>| x.map(|x| x as u64 + 1).unwrap_or(0);
+        w.n(o(self.had))
+            .n(o(self.came))
+            .n(o(self.told_at))
+            .n(self.objects)
             .n(self.ready as u64)
             .n(self.unmapped)
             .n(self.behind)
@@ -159,6 +172,9 @@ impl Info {
             apps: r.l(|r| r.text())?,
             keys: r.l(|r| Some((r.n()? as u32, r.n()? as u32, r.n()? as u32)))?,
             locks: (r.n()? as u32, r.n()? as u32),
+            had: r.n()?.checked_sub(1).map(|x| x as u32),
+            came: r.n()?.checked_sub(1).map(|x| x as u32),
+            told_at: r.n()?.checked_sub(1).map(|x| x as u32),
             objects: r.n()?,
             ready: r.n()? != 0,
             unmapped: r.n()?,
