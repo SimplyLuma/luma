@@ -3007,6 +3007,8 @@ impl Client {
         }
         self.desk.retain(|h| !matches!(h, Held::Key(_, _, x) if !later(x.0, end)));
         if self.given().is_none() || sh.stays {
+            // a window that had the keyboard for a moment in between: the app is told of no keyboard, so it gets no key either
+            self.desk.clear();
             return self.desktop_again(sh);
         }
         // the desktop took the keyboard from the one before and gave it to this one: what it told nobody in between, in the order it was typed
