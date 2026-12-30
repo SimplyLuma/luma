@@ -19,6 +19,8 @@ pub struct Msg {
     pub args: Vec<(K, Option<&'static str>, &'static str)>,
     pub since: u32,
     pub destructor: bool,
+    /// Objects that must be given, by their place in the arguments.
+    pub must: Vec<bool>,
 }
 pub struct Iface {
     pub name: &'static str,
@@ -44,9 +46,6 @@ impl Protos {
     pub fn get(&self, n: &str) -> &'static Iface {
         self.0.get(n).copied().unwrap_or_else(|| panic!("no interface {n}"))
     }
-    pub fn find(&self, n: &str) -> Option<&'static Iface> {
-        self.0.get(n).copied()
-    }
     pub fn load() -> Protos {
         let mut m = HashMap::new();
         for t in XML {
@@ -59,6 +58,7 @@ impl Protos {
                         .filter(|n| n.has_tag_name(tag))
                         .map(|r| {
                             let mut args = vec![];
+                            let mut must = vec![];
                             for a in r.children().filter(|n| n.has_tag_name("arg")) {
                                 let an = leak(a.attribute("name").unwrap());
                                 let ifc = a.attribute("interface").map(leak);
@@ -75,10 +75,12 @@ impl Protos {
                                     x => panic!("{x}"),
                                 };
                                 args.push((k, ifc, an));
+                                must.push(k == K::Obj && a.attribute("allow-null") != Some("true"));
                             }
                             Msg {
                                 name: leak(r.attribute("name").unwrap()),
                                 args,
+                                must,
                                 since: r.attribute("since").and_then(|s| s.parse().ok()).unwrap_or(1),
                                 destructor: r.attribute("type") == Some("destructor"),
                             }

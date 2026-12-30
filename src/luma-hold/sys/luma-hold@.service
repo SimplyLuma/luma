@@ -1,0 +1,49 @@
+[Unit]
+Description=Holds the apps' windows while desktops come and go
+CollectMode=inactive-or-failed
+StartLimitIntervalSec=60
+StartLimitBurst=30
+[Service]
+User=%i
+ExecStart=/usr/libexec/luma-swap/luma-hold
+# A process for every app, and one keeper over them (the main one). The keeper leaves the lines to the others here: when it ends by a fault,
+# or by "renew" (75) to go on as the program that is installed now, it finds them again. The others go on meanwhile: only the main one is ended.
+NotifyAccess=main
+FileDescriptorStoreMax=4096
+KillMode=process
+Restart=on-failure
+RestartSec=0
+WatchdogSec=30
+WatchdogSignal=SIGKILL
+TasksMax=4096
+# their memory has titles of windows and the last keys
+LimitCORE=0
+OOMScoreAdjust=-900
+Environment=LUMA_HOLD_RECORD=
+LimitNOFILE=524288
+NoNewPrivileges=yes
+# only so that programs carrying this harmless one (pam_systemd gives it) can be recognised
+CapabilityBoundingSet=CAP_WAKE_ALARM
+AmbientCapabilities=CAP_WAKE_ALARM
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/run/user/%i/luma-hold
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@basic-io @io-event @network-io @process @signal @file-system @sync mmap munmap mprotect mremap brk madvise membarrier rseq futex getrandom memfd_create ftruncate pipe2 setitimer alarm clock_gettime prlimit64 getrlimit setrlimit ioctl fcntl fcntl64 sched_getaffinity
+SystemCallErrorNumber=EPERM
