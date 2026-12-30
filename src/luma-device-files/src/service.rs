@@ -278,8 +278,9 @@ impl Files1 {
     async fn stop(&self, id: &str) -> zbus::fdo::Result<()> {
         let s = &self.0;
         s.asked();
-        s.take_back(&s.key_of(id).ok_or_else(|| failed("no such device"))?).await.map_err(failed)?;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let k = s.key_of(id).ok_or_else(|| failed("no such device"))?;
+        s.take_back(&k).await.map_err(failed)?;
+        s.is_out(&[k]).await;
         s.changed().await;
         Ok(())
     }
@@ -288,8 +289,9 @@ impl Files1 {
         let s = &self.0;
         s.asked();
         let Some(x) = &s.session else { return Ok(()) };
-        for (k, _) in crate::grants::Grants::open(x.state.join("grants.json")).all() { s.take_back(&k).await.map_err(failed)?; }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let all: Vec<String> = crate::grants::Grants::open(x.state.join("grants.json")).all().into_iter().map(|(k, _)| k).collect();
+        for k in &all { s.take_back(k).await.map_err(failed)?; }
+        s.is_out(&all).await;
         s.changed().await;
         Ok(())
     }
@@ -493,6 +495,14 @@ impl Service {
         match x.serving.lock().await.as_mut() {
             Some(p) => { use tokio::io::AsyncWriteExt; p.feed.write_all(format!("{}\n", serde_json::to_string(&crate::News { revoke: Some(key.into()), ..Default::default() })?).as_bytes()).await }
             None => crate::grants::Grants::open(x.state.join("grants.json")).revoke(key),
+        }
+    }
+    /// Until it is written down: whoever asks for the list next must not find them in it. A moment, on a busy computer more.
+    async fn is_out(&self, keys: &[String]) {
+        let Some(x) = &self.session else { return };
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            if !crate::grants::Grants::open(x.state.join("grants.json")).all().iter().any(|(k, _)| keys.contains(k)) { return; }
         }
     }
     /// A device that left the account, by itself or because it was lost, must give the password again should it ever come
