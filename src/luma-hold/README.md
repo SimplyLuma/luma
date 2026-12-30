@@ -45,7 +45,7 @@ Driven by the protocol XML in `proto/`. A request creates an object, sets a valu
 
 ## Keys during a change
 
-The controller reads the keyboard and the hold gives the keys to the window that had it. That ends at once when the new compositor takes the keyboard away from that window, at a click or touch, at a key that belongs to the desktop (Super, Alt+Tab, Ctrl+Alt+anything, lock), and by itself 8 s after the apps have arrived.
+The controller reads the keyboard and the hold gives the keys to the window that had it. When the new compositor takes the keyboard away from that window the keys wait, and after half a second they are nobody's. It ends at once at a click or touch, at a key that belongs to the desktop (Super, Alt+Tab, Ctrl+Alt+anything, lock), and by itself 8 s after the apps have arrived.
 
 ## Security
 

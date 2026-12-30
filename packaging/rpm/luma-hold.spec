@@ -14,6 +14,7 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros
 BuildRequires:  systemd-rpm-macros
 Requires:       gnome-shell
+Requires:       acl
 Requires:       xwayland-satellite
 
 %description
