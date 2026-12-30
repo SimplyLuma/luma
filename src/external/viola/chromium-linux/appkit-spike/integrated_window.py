@@ -155,6 +155,10 @@ class IntegratedWindow(AppWindow):
         self.island.append(self.page)
         self.page_layers = LayerHost(self.island, name="viola-page")
         self.page_layers.set_hexpand(True)
+        # Over the page, under the bar: the address stays in reach.
+        self.page_notice = Adw.Bin(visible=False)
+        self.page_layers.add_overlay(self.page_notice)
+        self.page_layers.set_measure_overlay(self.page_notice, False)
         composition.append(self.page_layers)
         from resizable_sidebar import ResizableSidebar
         self.sidebar_layout = ResizableSidebar(self, composition, fixed_sidebar, sidebar_bin)
@@ -795,6 +799,10 @@ def main():
                     window._focus_address()
             timeout_policy.ready = True
             engine.patient = False
+            if args.interactive:
+                from native_start import SignInsNotice
+                windows.sign_ins = SignInsNotice(windows)
+                windows.sign_ins.start()
             if tab_sync:
                 tab_sync.start()
             (args.work_root / 'native-ready').write_text('ready\n')

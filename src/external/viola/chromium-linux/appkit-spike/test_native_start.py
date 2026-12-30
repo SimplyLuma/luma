@@ -17,7 +17,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from browser_services import BrowserServices
 from command_timeout import EngineCommandTimeout
 from engine_pipe import EnginePipe, run_patiently
-from native_start import STARTING, STOPPED, StartNotice, finish
+from native_start import SIGN_INS, STARTING, STOPPED, SignInsNotice, StartNotice, finish
 from native_windows import NativeWindows
 
 
@@ -152,6 +152,74 @@ class StartNoticeTest(unittest.TestCase):
                 finish(pool.submit(fail))
         GLib.source_remove(source)
         self.assertGreater(len(ticks), 3)
+
+
+class SignInsNoticeTest(unittest.TestCase):
+    """A page that waits for locked passwords says so; nothing else changes."""
+    def setUp(self):
+        self.asked, self.private = [], []
+        def request(method, params, session):
+            self.asked.append((method, session, Future()))
+            return self.asked[-1][2]
+        self.windows = SimpleNamespace(contexts={}, engine=SimpleNamespace(request=request))
+        self.add(1), self.add(2, incognito=True)
+        self.notice = SignInsNotice(self.windows, delay=60000)
+        self.notice.start()
+        self.addCleanup(self.notice.end)
+
+    def add(self, identity, **state):
+        window = SimpleNamespace(page_notice=Adw.Bin(visible=False),
+                                 _new_private_window=lambda: self.private.append(identity))
+        self.windows.contexts[identity] = {'window': window, 'closed': False,
+            'services': SimpleNamespace(state=state, sessions={'sidebar': 'S%d' % identity})}
+        return window
+
+    def shown(self):
+        return [identity for identity, context in self.windows.contexts.items()
+                if context['window'].page_notice.get_visible()]
+
+    def settle(self):
+        while GLib.MainContext.default().iteration(False):
+            pass
+
+    def test_open_passwords_show_nothing(self):
+        self.assertEqual(self.asked[0][:2], ('Network.getCookies', 'S1'))
+        self.asked[0][2].set_result({'cookies': []})
+        self.settle()
+        self.assertTrue(self.notice.over)
+        self.assertEqual((self.shown(), self.notice.timer), ([], 0))
+
+    def test_locked_passwords_are_said_until_they_open(self):
+        GLib.source_remove(self.notice.timer)
+        self.notice.due()
+        self.assertEqual(self.shown(), [1])       # a private window has nothing to wait for
+        cover = self.windows.contexts[1]['window'].page_notice.get_child()
+        self.assertEqual(cover.state.heading.get_label(), SIGN_INS[0])
+        cover.state.primary_button.emit('clicked')
+        self.assertEqual(self.private, [1])
+        self.add(3)
+        self.notice.sync()
+        self.assertEqual(self.shown(), [1, 3])
+        self.asked[0][2].set_result({'cookies': []})
+        self.settle()
+        self.assertEqual(self.shown(), [])
+        self.assertIsNone(self.windows.contexts[1]['window'].page_notice.get_child())
+        self.add(4)
+        self.notice.sync()
+        self.assertEqual(self.shown(), [])
+
+    def test_a_closed_window_does_not_end_the_wait_of_the_others(self):
+        self.add(3)
+        del self.windows.contexts[1]
+        self.asked[0][2].set_exception(RuntimeError('Session with given id not found'))
+        self.settle()
+        self.assertFalse(self.notice.over)
+        self.assertEqual(self.asked[1][:2], ('Network.getCookies', 'S3'))
+
+    def test_an_engine_without_an_answer_ends_it(self):
+        self.asked[0][2].set_exception(RuntimeError('Viola engine pipe closed'))
+        self.settle()
+        self.assertTrue(self.notice.over)
 
 
 if __name__ == '__main__':

@@ -45,6 +45,7 @@ class NativeWindows:
         self.factory, self.present, self.manual = factory, present, manual
         self.preview_ready = preview_ready
         self.engine = None
+        self.sign_ins = None
         self.contexts = {}
         self.clients = []
         self.detached_tabs = {}
@@ -212,6 +213,8 @@ class NativeWindows:
 
     def connected(self, context):
         window = context['window']
+        if getattr(self, 'sign_ins', None) is not None:
+            self.sign_ins.sync()
         def identity(model):
             window.identity_menu = NativeIdentityMenu(window, model)
             def show(_=None):

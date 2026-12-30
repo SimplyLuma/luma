@@ -9,10 +9,13 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from luma_appkit import EmptyState
 
 SHOW_AFTER = 2500           # ms
+BAR = 76                    # the page bar's height and its distance
 
 STARTING = ('Viola is starting', 'This device needs a little longer for it.')
 STOPPED = ('Viola could not start', 'Your tabs and saved data are kept. '
            'Close this window and open Viola again.')
+SIGN_INS = ('Waiting for your saved sign-ins',
+            'Pages load as soon as they are unlocked. If Luma asks for your password, type it.')
 
 
 class WaitCover(Adw.Bin):
@@ -111,3 +114,80 @@ class StartNotice:
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
+
+
+class SignInsNotice:
+    """Why no page appears while the saved passwords are locked.
+
+    A profile's cookies are sealed with a key from the saved passwords, and the
+    engine sends no request of that profile before it has read them. A page
+    without them would be signed out, so it waits; the window says for what. A
+    private window has no saved cookies and loads.
+    """
+
+    def __init__(self, windows, *, delay=SHOW_AFTER):
+        self.windows, self.delay = windows, delay
+        self.covered = []
+        self.shown = self.over = False
+        self.timer = 0
+
+    def start(self):
+        self.timer = GLib.timeout_add(self.delay, self.due)
+        self.ask()
+
+    def ask(self):
+        """The cookies of an address nobody has: answered when they can be read."""
+        services = next((context['services'] for context in self.open()
+                         if context['services'].sessions.get('sidebar')), None)
+        if services is None:
+            return self.end()
+        try:
+            future = self.windows.engine.request('Network.getCookies', {'urls': ['https://viola.invalid/']},
+                                                 services.sessions['sidebar'])
+        except (OSError, RuntimeError):
+            return self.end()
+        future.add_done_callback(lambda done: GLib.idle_add(self.answered, services, done))
+
+    def answered(self, services, future):
+        # Asked through a window that was closed meanwhile: ask through another.
+        if future.exception() is not None and all(
+                context['services'] is not services for context in self.open()):
+            self.ask()
+        else:
+            self.end()
+        return GLib.SOURCE_REMOVE
+
+    def open(self):
+        """The windows whose pages wait: all but the private ones."""
+        return [context for context in self.windows.contexts.values()
+                if not context['closed'] and context['services'].state is not None
+                and not context['services'].state.get('incognito')]
+
+    def due(self):
+        self.timer = 0
+        self.shown = True
+        self.sync()
+        return GLib.SOURCE_REMOVE
+
+    def sync(self):
+        """Also after each new window."""
+        if self.over or not self.shown:
+            return
+        for context in self.open():
+            window = context['window']
+            if window.page_notice.get_child() is None:
+                self.covered.append(window)
+                cover = WaitCover(SIGN_INS, ('Open a private window', window._new_private_window))
+                cover.state.set_margin_bottom(BAR)
+                window.page_notice.set_child(cover)
+                window.page_notice.set_visible(True)
+
+    def end(self):
+        self.over = True
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        for window in self.covered:
+            window.page_notice.set_visible(False)
+            window.page_notice.set_child(None)
+        self.covered.clear()
