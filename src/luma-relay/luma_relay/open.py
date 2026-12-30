@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gettext
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -28,7 +29,11 @@ SUFFIXES = (".exe", ".msi")
 SETTLE_SECONDS = 4
 OFFER_SECONDS_AFTER_EXIT = 120
 LONGEST_WAIT = 90
+#: How long a desktop gets to show a note; a busy one takes seconds.
+NOTE_SECONDS = 20
 SERVICE = "org.freedesktop.Notifications"
+#: A note that is shown, or about to be: its number, 0 when the desktop never showed it.
+Note = Callable[[], int]
 
 
 def is_windows_file(path: Path) -> bool:
@@ -66,7 +71,7 @@ class _Notes:
             self.GLib.Variant("(susssasa{sv}i)", (
                 "Valet", replaces, icon, title, text, actions,
                 hints, 0 if stays else -1)),
-            self.GLib.VariantType("(u)"), self.Gio.DBusCallFlags.NONE, 5000, None)
+            self.GLib.VariantType("(u)"), self.Gio.DBusCallFlags.NONE, NOTE_SECONDS * 1000, None)
         return reply.unpack()[0]
 
     def close(self, identity: int) -> None:
@@ -77,7 +82,7 @@ class _Notes:
             pass  # it went by itself
 
 
-def stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) -> None:
+def stay(engine, manifest: dict, process: subprocess.Popen, note: Note | None = None) -> None:
     """Offer to keep the program once it is open; say so when it never opened."""
     try:
         notes = _Notes()
@@ -89,7 +94,8 @@ def stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) ->
     name = str(manifest["name"])
     icon = str(manifest.get("icon") or "io.luma.Valet")
     state = {"id": 0, "running": True}
-    before = on_screen.windows() if waiting else None
+    before = on_screen.windows() if note else None
+    waiting = note() if note else 0
 
     def finish(*_args):
         loop.quit()
@@ -147,57 +153,83 @@ def stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) ->
     loop.run()
 
 
-def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lambda: None) -> int:
+def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lambda: None) -> Note | None:
     """The very first Windows program, or the first after an update, may wait a minute.
 
     Say so at once, for as long as it lasts, with a way out: "Cancel" ends this
     process after ``cancel``, and the sandboxes it is waiting for end with it.
+    Nothing waits for the desktop to show it.
     """
     try:
         notes = _Notes()
-        GLib, Gio = notes.GLib, notes.Gio
-        listening, note = threading.Event(), {"id": 0}
+    except Exception:  # noqa: BLE001 - it opens without the message too
+        return None
+    GLib, Gio = notes.GLib, notes.Gio
+    shown, note = threading.Event(), {"id": 0}
 
-        def signal(_connection, _sender, _path, _interface, _member, parameters):
-            identity, action = parameters.unpack()
-            if identity == note["id"] and action == "cancel":
-                notes.close(identity)
+    def answered(_connection, _sender, _path, _interface, _member, parameters):
+        identity, action = parameters.unpack()
+        if identity == note["id"] and action == "cancel":
+            # First the program, then the note: a busy desktop may take seconds to answer.
+            try:
                 cancel()
+            finally:
+                threading.Timer(1, os._exit, (0,)).start()
+                notes.close(identity)
                 os._exit(0)
 
-        def listen():
-            context = GLib.MainContext.new()
-            context.push_thread_default()
-            notes.bus.signal_subscribe(SERVICE, SERVICE, "ActionInvoked", "/org/freedesktop/Notifications", None,
-                                       Gio.DBusSignalFlags.NONE, signal)
-            listening.set()
-            GLib.MainLoop.new(context, False).run()
+    def show():
+        # One thread sends it and then listens: an answer that comes at once waits until its number is known.
+        context = GLib.MainContext.new()
+        context.push_thread_default()
+        notes.bus.signal_subscribe(SERVICE, SERVICE, "ActionInvoked", "/org/freedesktop/Notifications", None,
+                                   Gio.DBusSignalFlags.NONE, answered)
+        try:
+            note["id"] = notes.send(
+                "io.luma.Valet", _("Opening {name}").format(name=name),
+                _("Getting ready for Windows programs. This can take a minute, but only this once.") if longer == "minute"
+                else _("Getting ready for Windows programs. This takes some seconds, but only this once."),
+                ["cancel", _("Cancel")], stays=True)
+        except GLib.Error:
+            return
+        finally:
+            shown.set()
+        GLib.MainLoop.new(context, False).run()
 
-        threading.Thread(target=listen, daemon=True).start()
-        listening.wait(2)
-        note["id"] = notes.send(
-            "io.luma.Valet", _("Opening {name}").format(name=name),
-            _("Getting ready for Windows programs. This can take a minute, but only this once.") if longer == "minute"
-            else _("Getting ready for Windows programs. This takes some seconds, but only this once."),
-            ["cancel", _("Cancel")], stays=True)
+    def number() -> int:
+        shown.wait(NOTE_SECONDS)
         return note["id"]
-    except Exception:  # noqa: BLE001 - it opens without the message too
-        return 0
+
+    threading.Thread(target=show, daemon=True).start()
+    return number
 
 
-def open_and_say(engine, package) -> tuple[dict, subprocess.Popen, int]:
-    """Open a program, with a note while that takes longer than usual: its number, for ``stay``."""
+def open_and_say(engine, package) -> tuple[dict, subprocess.Popen, Note | None]:
+    """Open a program, with a note while that takes longer than usual, for ``stay``."""
     opened: list[subprocess.Popen] = []
+    turn = threading.Lock()  # a program is started and known, or it is not started: never in between
+
+    def start(app_id: str) -> subprocess.Popen:
+        with turn:
+            opened.append(engine.launch(app_id))
+        return opened[-1]
+
+    def cancel() -> None:
+        turn.acquire()  # for good: nothing starts after it
+        for process in opened:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)  # its session with the sandbox, even one that only begins
+            except OSError:
+                process.kill()
+
     longer = engine.takes_longer(package)
-    waiting = say_it_takes_longer(
-        package.name, longer, lambda: [process.terminate() for process in opened]) if longer else 0
+    waiting = say_it_takes_longer(package.name, longer, cancel) if longer else None
     try:
-        manifest, process = engine.open_program(package)
+        manifest, process = engine.open_program(package, start)
     except BaseException:
         if waiting:
             close_note(waiting)
         raise
-    opened.append(process)
     return manifest, process, waiting
 
 
@@ -209,21 +241,21 @@ def _still_opening(before: set[int] | None, began: float) -> bool:
     return not (on_screen.windows() or set()) - before
 
 
-def close_when_open(identity: int) -> None:
+def close_when_open(note: Note) -> None:
     """Take the note away as soon as there is a new window; doesn't wait for it."""
     before, began = on_screen.windows(), time.monotonic()
 
     def watch():
         while _still_opening(before, began):
             time.sleep(0.5)
-        close_note(identity)
+        close_note(note)
 
     threading.Thread(target=watch, daemon=True).start()
 
 
-def close_note(identity: int) -> None:
+def close_note(note: Note) -> None:
     try:
-        _Notes().close(identity)
+        _Notes().close(note())
     except Exception:  # noqa: BLE001 - it goes by itself
         pass
 

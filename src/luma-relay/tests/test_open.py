@@ -153,6 +153,37 @@ class DoubleClick(Files):
                 self.assertIsNone(opening.main_for_open([str(self.make("tool.exe", program()))]))
             close.assert_called_once_with(7)
 
+    def test_cancel_ends_what_is_only_just_starting_and_starts_nothing_more(self):
+        import subprocess, threading, time
+        relay, noted, starting = mock.Mock(), [], threading.Event()
+        relay.takes_longer.return_value = "minute"
+
+        def launch(_app_id):
+            process = subprocess.Popen(["/bin/sh", "-c", "sleep 60 & wait"], start_new_session=True)
+            starting.set()
+            time.sleep(0.3)  # it runs, and nobody has been told yet
+            noted.append(process)
+            return process
+        relay.launch.side_effect = launch
+        relay.open_program.side_effect = lambda _package, start: ({}, start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            opened = threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True)
+            opened.start()
+            starting.wait(5)
+            said.call_args.args[2]()
+        self.assertEqual(noted[0].wait(5), -9)
+        with self.assertRaises(ProcessLookupError):  # what it started too
+            for _attempt in range(50):
+                os.killpg(noted[0].pid, 0)
+                time.sleep(0.1)
+
+        relay.launch.reset_mock()
+        relay.open_program.side_effect = lambda _package, start: (said.call_args.args[2](), start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True).start()
+            time.sleep(0.3)
+        relay.launch.assert_not_called()
+
     def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
         for ready, begun in ((False, 1), (True, 0)):
             with mock.patch.object(base, "ready", return_value=ready), \
