@@ -41,7 +41,7 @@ Driven by the protocol XML in `proto/`. A request creates an object, sets a valu
 - An app's process that does not answer is left out after 250 ms.
 - Limits for each app: 512 MB of memory, 1024 files that wait for their message, 16 MB that wait to be sent, 200 connections of one program. Windows hang on each other 200 deep at most.
 - What was copied is read at once (one text, one picture, 8 MB) and stays when its app closes, except what a password manager marks.
-- X11 apps share one `xwayland-satellite`. "Force Quit" on one of them ends that one (src/x11.rs); a fault of `xwayland-satellite` itself still ends all of them.
+- X11 apps share one `xwayland-satellite`. "Force Quit" on one of them ends that one (src/x11.rs), if it is certain which one was meant: GNOME says so; elsewhere it is the one that was asked to close in the last 15 seconds and hangs, or the only one. Otherwise nothing is ended, and the one in use is asked to close; a fault of `xwayland-satellite` itself still ends all of them.
 
 ## Keys during a change
 

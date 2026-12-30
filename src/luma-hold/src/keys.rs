@@ -17,6 +17,14 @@
 //! ```
 //! It also ends without that proof: the desktop wants the keyboard elsewhere, the screen is locked, or nothing was typed for eight seconds. Then the
 //! same rule holds within the app, and every other process gives what waited there if it is later than the last key in `seen`.
+//!
+//! What is typed into something of the desktop's own (a menu, a search, a password prompt, a lock) is for nobody else. The desktop tells no app that it
+//! has such a thing, only that the keyboard is gone, and a desktop that is waking up takes it away for a moment, too. So a lost letter is the lesser evil:
+//! - the keyboard has stayed with the window for a second, or a hand was at the mouse since: taking it away is meant, the stream ends with it;
+//! - otherwise the keys wait, for four seconds at most. The app gets them when it gets the keyboard back, but only letters: with Enter, Escape, Tab, a
+//!   shortcut or a click among them they may have been what closed a prompt, and then none of them goes anywhere;
+//! - a second after the change the person sees the new desktop: if it has not given the keyboard to the window by then, the keys wait in the same way;
+//! - when the desktop BEFORE had the keyboard for itself, no app gets the stream at all (main.rs: `to_feed`).
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -24,6 +32,8 @@ use std::time::Instant;
 pub type Ev = (u32, u32, u32);
 /// A text an input method of the desktop made of a key it kept for itself, in the list of what the app was told.
 pub const TEXT: u32 = u32::MAX;
+/// From this number on it is no key but a button of the mouse or a finger on the screen: a hand that may open or close something.
+pub const HAND: u32 = 256;
 /// A desktop that is just waking up may give the keyboard here and there; so long it has to stay with it.
 pub const CALM: u128 = 1000;
 /// How long a key is remembered.
@@ -65,9 +75,13 @@ pub fn last(l: &VecDeque<Ev>) -> (Option<u32>, u32) {
 /// Keys that a desktop takes for itself, by what is held down with them: after one of these the keyboard may be somewhere else.
 fn for_desktop(k: u32, mods: u32) -> bool {
     let (ctrl, alt, logo) = (mods & 4 != 0, mods & 8 != 0, mods & 64 != 0);
-    let own = matches!(k, 116 | 142 | 152 | 205); // power, sleep, lock
-    let moves = matches!(k, 1 | 15 | 28 | 41 | 57 | 59..=68 | 87 | 88 | 99); // escape, tab, enter, the key above tab, space, F1 to F12, print
+    let own = matches!(k, 99 | 116 | 142 | 152 | 205); // print, power, sleep, lock
+    let moves = matches!(k, 1 | 15 | 28 | 41 | 57 | 59..=68 | 87 | 88); // escape, tab, enter, the key above tab, space, F1 to F12
     own || logo || modifier(k) == 64 || (alt && (ctrl && modifier(k) == 0 || moves))
+}
+/// Keys that may close a menu or a prompt, or say yes to it; and those a shortcut begins with.
+fn closes(k: u32) -> bool {
+    matches!(k, 1 | 15 | 28 | 96) || modifier(k) & (4 | 8 | 64) != 0
 }
 /// Keys that wait for the next one to become a letter, and for how many: by the layout the app was given.
 pub fn waiting(keymap: &str) -> Vec<(u32, u8)> {
@@ -114,6 +128,7 @@ pub struct Feed {
     pub taken: Option<Instant>,
     pub kept: Vec<Ev>,         // what came since then
     pub calm: Option<Instant>, // since when it has been so
+    pub hand: bool,            // the mouse was used in the new desktop
     pub agreed: bool,          // the desktop has given the keyboard to the same window: when it takes it away now, that counts
 }
 impl Feed {
@@ -158,6 +173,9 @@ impl Feed {
             old = true // from before the change
         }
         if self.taken.is_some() {
+            if v == 1 && closes(k) {
+                return None;
+            }
             self.kept.push(x);
             return (self.kept.len() < 256).then_some(());
         }
@@ -229,6 +247,22 @@ impl Feed {
         self.agreed = true;
         self.calm = Some(Instant::now())
     }
+    /// The desktop takes the keyboard away. False: that is meant, and the stream ends; true: it may be its own disorder, and the keys wait.
+    pub fn take(&mut self) -> bool {
+        if self.taken.is_none() && (self.hand || self.agreed && self.calm()) {
+            return false;
+        }
+        self.taken.get_or_insert_with(Instant::now);
+        true
+    }
+    /// A hand at the mouse, in the new desktop. False: nobody knows what it has opened or closed. A finger on a touchpad may only be resting there.
+    pub fn hand(&mut self, k: u32) -> bool {
+        self.hand = true;
+        self.taken.is_none() && (self.agreed || k == 330)
+    }
+    fn calm(&self) -> bool {
+        self.calm.map(|t| t.elapsed().as_millis() > CALM).unwrap_or(false)
+    }
     /// The desktop has given the keyboard to the same window: what waited is the app's after all.
     pub fn back(&mut self) -> Vec<Ev> {
         self.agree();
@@ -241,7 +275,7 @@ impl Feed {
     pub fn proven<'a>(&self, mut desk: impl Iterator<Item = &'a Ev>) -> bool {
         self.agreed
             && self.taken.is_none()
-            && self.calm.map(|t| t.elapsed().as_millis() > CALM).unwrap_or(false)
+            && self.calm()
             && self.waits == 0
             && self.long.map(|l| l.2 == 0).unwrap_or(true)
             && self.down.iter().all(|k| self.held.contains(k))
