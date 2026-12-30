@@ -9,6 +9,7 @@ mod host;
 mod idle;
 mod keymap;
 mod line;
+mod offering;
 mod serve;
 mod shell;
 mod view;
@@ -264,14 +265,17 @@ async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::S
     let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1").unwrap().build();
     let mut signals = zbus::MessageStream::for_match_rule(rule, &bus, None).await.ok();
     let quick = dev("LUMA_BORROW_ANY_SYNC").is_some();
-    let mut offered: Option<(Instant, Vec<luma_hop_net::Candidate>)> = None;
+    let mut offering = offering::Offering::default();
     loop {
         let at = node.local().candidates;
-        if offered.as_ref().map_or(true, |(t, a)| t.elapsed() > Duration::from_secs(290) || *a != at) { account::publish(&bus, port, &node.key()).await; offered = Some((Instant::now(), at)); }
+        if offering.due(&at) { let went = account::publish(&bus, port, &node.key()).await; offering.went(went, at.clone()); }
         if tx.send(account::read(&bus).await).await.is_err() { return; }
-        let wait = tokio::time::sleep(Duration::from_secs(if quick { 1 } else { 120 }));
+        let wait = tokio::time::sleep(offering.wait().min(Duration::from_secs(if quick { 1 } else { 120 })));
         let signal = async { match &mut signals { Some(s) => { s.next().await; tokio::time::sleep(Duration::from_millis(200)).await } None => std::future::pending().await } };
-        tokio::select! { _ = wait => {} _ = signal => {} Ok(()) = woke.changed() => offered = None }
+        // Another network, or one again (the node looks every second): only while the address didn't go out.
+        let failed = offering.failed();
+        let network = async { while !failed || node.local().candidates == at { tokio::time::sleep(Duration::from_secs(if failed { 1 } else { 3600 })).await; } };
+        tokio::select! { _ = wait => {} _ = signal => {} _ = network => {} Ok(()) = woke.changed() => offering = Default::default() }
     }
 }
 

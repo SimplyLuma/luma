@@ -51,8 +51,16 @@ pub async fn read(bus: &zbus::Connection) -> News {
     News { me: state.ok().and_then(|j| me(&j)), members: ask(bus, "ListDevices").await.ok().and_then(|j| members(&j)), offers: ask(bus, "BorrowPeers").await.ok().and_then(|j| offers(&j)) }
 }
 
-pub async fn publish(bus: &zbus::Connection, port: u16, key: &PeerKey) {
-    if let Err(e) = bus.call_method(Some(SYNC), SYNC_PATH, Some(SYNC), "PublishBorrowOffer", &(port as u32, key.0.to_vec())).await { log::warn!("offer: {e}"); }
+/// What became of this computer's address, given to Connect Sync.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Went { Out, NobodyToTell, Failed }
+
+pub async fn publish(bus: &zbus::Connection, port: u16, key: &PeerKey) -> Went {
+    match bus.call_method(Some(SYNC), SYNC_PATH, Some(SYNC), "PublishBorrowOffer", &(port as u32, key.0.to_vec())).await {
+        Ok(r) => if r.body().deserialize::<String>().is_ok_and(|s| s == "no_readers") { Went::NobodyToTell } else { Went::Out },
+        Err(zbus::Error::MethodError(n, _, _)) if n.as_str().ends_with(".SignedOut") => Went::NobodyToTell,
+        Err(e) => { log::warn!("offer: {e}"); Went::Failed }
+    }
 }
 
 pub async fn withdraw(bus: &zbus::Connection) {
