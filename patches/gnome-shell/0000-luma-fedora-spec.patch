@@ -558,7 +558,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +# Older ones loop with uresourced once the Shell answers them (0431).
 +Conflicts:      luma-vitals < 0.1.0-1.luma.21
-+Requires:       mutter >= 50.4-1.luma.8.preview20260919.1
++Requires:       mutter >= 50.6-@RELEASE:mutter@
 +Requires:       libtinysparql%{?_isa}
 +Recommends:     localsearch
 +# On-screen keyboard words: spelling and frequency ranking.

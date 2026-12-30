@@ -34,12 +34,12 @@ use already before it loads the file in full.
  src/compositor/meta-background-image.c         | 305 ++++++++++--
  src/compositor/meta-background-scale.c         | 573 +++++++++++++++++++++++
  src/compositor/meta-background-scale.h         | 105 +++++
- src/compositor/meta-background.c               | 355 ++++++++++++--
+ src/compositor/meta-background.c               | 360 ++++++++++++--
  src/meson.build                                |   2 +
  src/meta/meta-background.h                     |   6 +
  src/tests/background-scale-test.c              | 383 +++++++++++++++
  src/tests/meson.build                          |   8 +
- 10 files changed, 1671 insertions(+), 87 deletions(-)
+ 10 files changed, 1676 insertions(+), 87 deletions(-)
 
 diff --git a/src/compositor/meta-background-content.c b/src/compositor/meta-background-content.c
 index fdefa66..9a8f506 100644
@@ -1254,7 +1254,7 @@ index 0000000..9eb6b71
 +                                    int                              src_height,
 +                                    const MetaBackgroundPixelLayout *pixels);
 diff --git a/src/compositor/meta-background.c b/src/compositor/meta-background.c
-index 18833ff..843a3ac 100644
+index 18833ff..3905712 100644
 --- a/src/compositor/meta-background.c
 +++ b/src/compositor/meta-background.c
 @@ -63,10 +63,15 @@ struct _MetaBackground
@@ -1300,7 +1300,7 @@ index 18833ff..843a3ac 100644
  static gboolean
  file_equal0 (GFile *file1,
               GFile *file2)
-@@ -237,34 +229,198 @@ file_equal0 (GFile *file1,
+@@ -237,34 +229,203 @@ file_equal0 (GFile *file1,
    return g_file_equal (file1, file2);
  }
  
@@ -1323,9 +1323,14 @@ index 18833ff..843a3ac 100644
 +  float max_scale = 0.0f;
 +  int width = 0;
 +  int height = 0;
++  int n_monitors;
 +  int i;
 +
-+  for (i = 0; i < self->n_monitors; i++)
++  /* While the monitors change, self->n_monitors can still be the old count */
++  n_monitors = MIN (self->n_monitors,
++                    meta_display_get_n_monitors (self->display));
++
++  for (i = 0; i < n_monitors; i++)
      {
 -      if (*imagep)
 +      MtkRectangle geometry;
@@ -1387,7 +1392,7 @@ index 18833ff..843a3ac 100644
 +      break;
 +    }
 +
-+  if (self->n_monitors == 0)
++  if (n_monitors == 0)
 +    target->fit = META_BACKGROUND_FIT_ORIGINAL;
 +
 +  target->width = width;
@@ -1516,7 +1521,7 @@ index 18833ff..843a3ac 100644
  }
  
  static void
-@@ -281,13 +437,15 @@ on_gl_video_memory_purged (MetaBackground *self)
+@@ -281,13 +442,15 @@ on_gl_video_memory_purged (MetaBackground *self)
    if (self->file1)
      {
        meta_background_image_cache_purge (cache, self->file1);
@@ -1534,7 +1539,7 @@ index 18833ff..843a3ac 100644
      }
  
    mark_changed (self);
-@@ -301,8 +459,10 @@ meta_background_dispose (GObject *object)
+@@ -301,8 +464,10 @@ meta_background_dispose (GObject *object)
    free_color_texture (self);
    free_wallpaper_texture (self);
  
@@ -1547,7 +1552,7 @@ index 18833ff..843a3ac 100644
  
    set_display (self, NULL);
  
-@@ -755,6 +915,58 @@ get_best_mipmap_level (CoglTexture *texture,
+@@ -755,6 +920,58 @@ get_best_mipmap_level (CoglTexture *texture,
    return MAX (0, halves - 1);
  }
  
@@ -1606,7 +1611,7 @@ index 18833ff..843a3ac 100644
  CoglTexture *
  meta_background_get_texture (MetaBackground       *self,
                               int                   monitor_index,
-@@ -766,6 +978,7 @@ meta_background_get_texture (MetaBackground       *self,
+@@ -766,6 +983,7 @@ meta_background_get_texture (MetaBackground       *self,
    MtkRectangle monitor_area;
    CoglTexture *texture1, *texture2;
    float monitor_scale;
@@ -1614,7 +1619,7 @@ index 18833ff..843a3ac 100644
    MetaContext *context = meta_display_get_context (self->display);
    MetaBackend *backend = meta_context_get_backend (context);
    ClutterBackend *clutter_backend = meta_backend_get_clutter_backend (backend);
-@@ -808,22 +1021,34 @@ meta_background_get_texture (MetaBackground       *self,
+@@ -808,22 +1026,34 @@ meta_background_get_texture (MetaBackground       *self,
        return self->wallpaper_texture;
      }
  
@@ -1661,7 +1666,7 @@ index 18833ff..843a3ac 100644
  
        if (monitor->texture == NULL)
          {
-@@ -881,7 +1106,7 @@ meta_background_get_texture (MetaBackground       *self,
+@@ -881,7 +1111,7 @@ meta_background_get_texture (MetaBackground       *self,
            cogl_pipeline_set_color (pipeline, &color);
            cogl_pipeline_set_layer_texture (pipeline, 0, texture2);
            cogl_pipeline_set_layer_wrap_mode (pipeline, 0, get_wrap_mode (self->style));
@@ -1670,7 +1675,7 @@ index 18833ff..843a3ac 100644
  
            bare_region_visible = draw_texture (self,
                                                monitor->fbo, pipeline,
-@@ -913,7 +1138,7 @@ meta_background_get_texture (MetaBackground       *self,
+@@ -913,7 +1143,7 @@ meta_background_get_texture (MetaBackground       *self,
            cogl_pipeline_set_color (pipeline, &color);
            cogl_pipeline_set_layer_texture (pipeline, 0, texture1);
            cogl_pipeline_set_layer_wrap_mode (pipeline, 0, get_wrap_mode (self->style));
@@ -1679,7 +1684,7 @@ index 18833ff..843a3ac 100644
  
            bare_region_visible = bare_region_visible || draw_texture (self,
                                                                       monitor->fbo, pipeline,
-@@ -1006,6 +1231,34 @@ meta_background_set_file (MetaBackground            *self,
+@@ -1006,6 +1236,34 @@ meta_background_set_file (MetaBackground            *self,
    meta_background_set_blend (self, file, NULL, 0.0, style);
  }
  
@@ -1714,7 +1719,7 @@ index 18833ff..843a3ac 100644
  void
  meta_background_set_blend (MetaBackground          *self,
                             GFile                   *file1,
-@@ -1016,8 +1269,10 @@ meta_background_set_blend (MetaBackground          *self,
+@@ -1016,8 +1274,10 @@ meta_background_set_blend (MetaBackground          *self,
    g_return_if_fail (META_IS_BACKGROUND (self));
    g_return_if_fail (blend_factor >= 0.0 && blend_factor <= 1.0);
  
