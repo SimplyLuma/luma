@@ -19,6 +19,7 @@ from . import base, inside, registry
 from .look import set_up
 from .engine import WineEngine, program_place
 from .errors import RelayError
+from .links import Door
 from .native_notifications import NotificationBroker
 from .registry import capsule_root, read_manifest
 from .sandbox import sandbox_command
@@ -192,6 +193,8 @@ def _run(app_id: str) -> int:
             ready.wait(timeout=1)
             if not socket_path.is_socket():
                 broker = None
+    door = Door(app_id, str(manifest["name"]), str(manifest.get("icon", "")), network=bool(manifest.get("network", True)))
+    has_door = door.start()
 
     # A program made for the command line gets a console window that stays
     # until the person has read it.
@@ -226,6 +229,7 @@ def _run(app_id: str) -> int:
         notifications_enabled=notifications_enabled,
         ours=ours,
         held=held,
+        links=door.socket if has_door else None,
     )
     started = time.monotonic()
     log = registry.state_root(app_id) / "last-start.log"
@@ -239,6 +243,7 @@ def _run(app_id: str) -> int:
     finally:
         for descriptor in held:
             os.close(descriptor)
+        door.close()
         stop.set()
         if thread is not None:
             thread.join(timeout=2)

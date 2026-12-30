@@ -19,6 +19,7 @@ from typing import Any, Callable, TextIO
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
 from . import base, fex, icons, identify, inside, known
+from .links import Door
 from .look import set_up
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
@@ -245,7 +246,8 @@ class WineEngine:
         root = windows_apps_root() / _app_id(package)
         return base.takes_longer(root)
 
-    def _run_installer(self, app_id: str, command: list[str], source: Path, network: bool) -> int:
+    def _run_installer(self, app_id: str, command: list[str], source: Path, network: bool,
+                       links: Path | None = None) -> int:
         """Run an installer; its answer once it is done and what it wrote is on disk.
 
         Many start the program at their end. It would run without the person's
@@ -258,7 +260,8 @@ class WineEngine:
         try:
             argv, environment = sandbox_command(
                 capsule_root(app_id), [
-                    "/bin/sh", "-c", AFTER_INSTALLER, "installer", str(writer), *command], source=source, network=network)
+                    "/bin/sh", "-c", AFTER_INSTALLER, "installer", str(writer), *command], source=source, network=network,
+                links=links)
             argv.remove("--die-with-parent")
             # This shell stays outside and holds the lock for as long as the sandbox is there.
             argv = ["/bin/sh", "-c", f'"$@" {lock.fileno()}>&-; exit $?', "installer", *argv]
@@ -462,7 +465,13 @@ class WineEngine:
                     except RelayError:
                         pass  # its own window says more than we could
                 if program is None:
-                    if self._run_installer(app_id, command, staged, network) not in INSTALLED:
+                    # Its links are the person's clicks; an installer without a window has none.
+                    door = Door(app_id, package.name or _display_name(package.filename), "io.luma.Valet", network=network)
+                    try:
+                        answer = self._run_installer(app_id, command, staged, network, door.socket if door.start() else None)
+                    finally:
+                        door.close()
+                    if answer not in INSTALLED:
                         raise RelayError("The installer stopped before it was finished.", "installer-stopped")
                     program = self._find_program(root, package)
             finally:
