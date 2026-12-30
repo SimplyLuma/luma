@@ -163,6 +163,51 @@ cleanup-append: |
   test -s /usr/share/runtime/locale/pt/share/pt_BR/LC_MESSAGES/gtk40.mo
   echo 'translations in the Locale extension PASS'
 
+  # Luma: Flatpak mounts every file and folder of a runtime's /etc by itself,
+  # and bwrap reads the whole mount table again for each mount: with 111 of
+  # them that was half the time from `flatpak run` to an app's first
+  # instruction. Flatpak passes links on as links, so the entries move into one
+  # folder of /usr and are linked back; every path keeps working. What Flatpak
+  # writes itself stays (common/flatpak-run.c), and so does a folder with
+  # relative links that lead out of /etc.
+  python3 - <<'PY_ETC'
+  import os, subprocess
+  from pathlib import Path
+  etc, store = '/etc', '/usr/lib/runtime-etc'
+  flatpaks_own = {'passwd', 'group', 'machine-id', 'resolv.conf', 'host.conf', 'hosts', 'gai.conf',
+                  'localtime', 'timezone', 'pkcs11', 'ld.so.conf', 'ld.so.conf.d', 'ld.so.cache'}
+
+  def contents():
+      seen = {}
+      for top, folders, files in os.walk(etc, followlinks=True):
+          for name in files:
+              path = os.path.join(top, name)
+              seen[path] = os.stat(path).st_size if os.path.exists(path) else None
+      return seen
+
+  def leads_out(folder):
+      for top, folders, files in os.walk(folder):
+          for name in folders + files:
+              path = os.path.join(top, name)
+              if os.path.islink(path) and not os.readlink(path).startswith('/'):
+                  if not os.path.normpath(os.path.join(top, os.readlink(path))).startswith(etc + '/'):
+                      return True
+      return False
+
+  before = contents()
+  os.makedirs(store)
+  for name in sorted(os.listdir(etc)):
+      path = os.path.join(etc, name)
+      if name in flatpaks_own or os.path.islink(path) or os.path.ismount(path) or leads_out(path):
+          continue
+      subprocess.run(['mv', '--', path, store + '/'], check=True)
+      os.symlink(f'{store}/{name}', path)
+  assert contents() == before, sorted(set(before.items()) ^ set(contents().items()))[:10]
+  left = [name for name in os.listdir(etc) if not os.path.islink(os.path.join(etc, name))]
+  assert len(left) < 25, left
+  print('/etc in one folder PASS, on their own:', *sorted(left))
+  PY_ETC
+
   # Luma: OSTree exports every file with mtime 0, so the timestamp-checked
   # bytecode in Fedora's Python packages never matches its source and, with
   # /usr read-only, every app launch recompiles each module it imports (on a
