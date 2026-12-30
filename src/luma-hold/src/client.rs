@@ -2275,7 +2275,7 @@ impl Client {
                 let x = obj(self, &a[1]);
                 // KWin's Alt+Tab gives the keyboard to the window before for no time at all, and then to the chosen one: another app, which may hear
                 // of it first. That was no use of the window.
-                let blink = self.blink.take().filter(|b| b.0.elapsed().as_millis() < 100);
+                let blink = self.blink.take().filter(|b| b.0.elapsed().as_millis() < 40);
                 if let Some(x) = &x {
                     let mut b = x.borrow_mut();
                     let w = b.surf.as_mut().unwrap();
