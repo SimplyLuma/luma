@@ -745,6 +745,16 @@ impl Who {
             l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e))
                 && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
         };
+        let stop = || {
+            if let Err(e) = p.exists().then(|| run(&mut self.as_user(&format!("exec {}", p.display())))).unwrap_or(Ok(String::new())) {
+                eprintln!("end {}: {e}", d.name)
+            }
+        };
+        // services that start again by themselves when their desktop is gone are stopped before it
+        let first = d.conf.contains_key("services");
+        if first {
+            stop()
+        }
         let kept = self.keep(d, &s, &own);
         if kept {
             let _ = run(Command::new("systemctl").args(["stop", &d.unit]));
@@ -756,7 +766,7 @@ impl Who {
             let g = format!("/sys/fs/cgroup/user.slice/user-{}.slice/session-{s}.scope/cgroup.procs", self.uid);
             let left = || fs::read_to_string(&g).map(|l| !l.trim().is_empty()).unwrap_or(false);
             let t = Instant::now();
-            while left() && t.elapsed().as_millis() < 1500 {
+            while left() && t.elapsed().as_millis() < 500 {
                 std::thread::sleep(Duration::from_millis(20))
             }
             if left() {
@@ -784,10 +794,8 @@ impl Who {
                 std::thread::sleep(Duration::from_millis(150))
             }
         }
-        if p.exists() {
-            if let Err(e) = run(&mut self.as_user(&format!("exec {}", p.display()))) {
-                eprintln!("end {}: {e}", d.name)
-            }
+        if !first {
+            stop()
         }
         let _me = self.theirs();
         let _ = fs::remove_file(&d.sock);
