@@ -3217,9 +3217,11 @@ fn main() {
                             }
                             Err(e) => {
                                 eprintln!("can't go on: {e}");
+                                // asked before the answer: the sign-in's program ends with it, and then nobody can say which sign-in it was
+                                let n = s.try_clone().ok().and_then(|c| person(uid, c, &tx).ok());
                                 say(&mut s, &format!("error {e}"));
                                 let _ = fs::remove_file(SEAT);
-                                if let Ok(n) = person(uid, s, &tx) {
+                                if let Some(n) = n {
                                     sign_out(n)
                                 }
                             }
