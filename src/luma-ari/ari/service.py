@@ -327,6 +327,7 @@ class Daemon:
 
     CUSTOM_SETTINGS = ("custom_endpoint_url", "custom_models", "custom_model", "custom_has_key", "custom_local",
                        "custom_remote_accepted")
+    LEAST_CONTEXT = 2048  # Ari's instructions alone take most of this
 
     def own_server(self) -> dict:
         """What the app shows. From the settings alone: Models answers on the main loop."""
@@ -338,10 +339,13 @@ class Daemon:
         return {"connected": bool(rows), "url": url, "host": custom_endpoint.display_host(url) if url else "",
                 "local": self.config.get("custom_local") is True, "accepted": self._custom_allowed(url),
                 "key_set": bool(url and self.config.get("custom_has_key")), "model": chosen if name else "", "name": name,
-                "models": [{"id": row["id"], "name": row.get("name") or row["id"],
-                            "context_window": int(row.get("context_window") or 0),
-                            "max_output_tokens": int(row.get("max_output_tokens") or 0),
-                            "reasoning": bool(row.get("reasoning"))} for row in rows]}
+                "models": [{"id": row["id"], "name": row.get("name") or row["id"], **self._custom_limits(row)} for row in rows]}
+
+    @staticmethod
+    def _custom_limits(row: dict) -> dict:
+        """What the server reports about a model, and what the person set instead; 0 is neither."""
+        return {key: custom_endpoint.token_limit(row.get(key))
+                for key in ("context_window", "max_output_tokens", "own_context_window", "own_max_output_tokens")}
 
     def _custom_allowed(self, url: str) -> bool:
         """Whether the person agreed that chats may leave the home network for this server."""
@@ -366,8 +370,9 @@ class Daemon:
         private = state["host"] == "openrouter.ai" and bool(self.config.get("cloud_private", True))
         provider = OwnServer(state["url"], key, row["id"], allow_remote=state["accepted"],
                              extra={"provider": {"data_collection": "deny"}} if private else None)
-        provider.context_window = int(row.get("context_window") or 0)
-        provider.max_output_tokens = int(row.get("max_output_tokens") or 0)
+        provider.context_window = row["own_context_window"] or row["context_window"]
+        provider.max_output_tokens = row["own_max_output_tokens"] or row["max_output_tokens"]
+        provider.output_chosen = bool(row["own_max_output_tokens"])
         provider.hardware_summary = self.hardware.summary()
         return provider, row["name"], "through your own server", "its training date", "large"
 
@@ -387,14 +392,10 @@ class Daemon:
                 custom_endpoint.store_key(url, key)
         except custom_endpoint.EndpointError as error:
             return False, str(error)
-        old_rows = {row.get("id"): row for row in previous.get("models", []) if isinstance(row, dict)} if same else {}
+        # What the person set stays, for this server only.
+        before = {row["id"]: row for row in previous["models"]} if same else {}
         for row in found.models:
-            old = old_rows.get(row.get("id"), {})
-            # A reconnect that cannot learn a value must not erase one the
-            # person supplied. Fresh server metadata always wins.
-            for field in ("context_window", "max_output_tokens"):
-                if not row.get(field) and old.get(field):
-                    row[field] = old[field]
+            row.update({key: value for key, value in before.get(row["id"], {}).items() if key.startswith("own_") and value})
         identities = [row["id"] for row in found.models]
         self.config.update(custom_endpoint_url=url, custom_models=found.models, custom_local=found.local,
                            custom_model=previous["model"] if same and previous["model"] in identities else identities[0],
@@ -424,20 +425,22 @@ class Daemon:
         return True, ""
 
     def set_custom_model_options(self, model_id: str, context_window: int, max_output_tokens: int) -> tuple[bool, str]:
-        if not 0 <= context_window <= 16_777_216 or not 0 <= max_output_tokens <= 16_777_216:
-            return False, "Enter token limits between 0 and 16,777,216."
+        """The person's own limits for a model; 0 goes back to what the server reports."""
+        if max(context_window, max_output_tokens) > custom_endpoint.MAX_TOKENS:
+            return False, "That's more tokens than any model has."
+        if 0 < context_window < self.LEAST_CONTEXT:
+            return False, f"Ari needs a context of at least {self.LEAST_CONTEXT} tokens."
         rows = self.config.get("custom_models")
         row = next((item for item in rows if isinstance(item, dict) and item.get("id") == model_id), None) \
             if isinstance(rows, list) else None
         if row is None:
             return False, "Your server doesn't list that model."
-        row["context_window"] = context_window
-        row["max_output_tokens"] = max_output_tokens
+        row.update(own_context_window=context_window, own_max_output_tokens=max_output_tokens)
         _save_config(self.config, ("custom_models",))
         audit.record({"tool": "set_custom_model_options", "tier": 0,
                       "arguments": {"model": model_id, "context_window": context_window,
                                     "max_output_tokens": max_output_tokens},
-                      "decision": "person changed", "summary": "Updated custom model limits"})
+                      "decision": "person changed", "summary": "Changed the limits of a model on your own server"})
         return True, ""
 
     def forget_custom_endpoint(self) -> tuple[bool, str]:

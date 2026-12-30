@@ -15,6 +15,12 @@ model connections, conversations, tool permissions, approvals, activity and undo
   Plain `http://` works only for this computer and private network addresses,
   decided from the connected address. Redirects and proxies are not used, and a
   server outside the home network is used only after the sheet says so.
+  Under the chosen model are its two limits: how much it holds at once (its
+  context) and its longest answer, both in tokens. Ari reads them from servers
+  that report them (vLLM, LM Studio, llama.cpp's `n_ctx`, OpenRouter); Ollama
+  doesn't. What the person enters is used instead, for that server only. With a
+  known context Ari leaves out the oldest turns of a chat that no longer fits,
+  never the request or its tool results; without one the server decides.
 
 ChatGPT does not require a local model download or an OpenAI API key. Eligible
 requests use the signed-in user's plan allowance, subject to account/workspace

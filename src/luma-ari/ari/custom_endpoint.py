@@ -32,6 +32,7 @@ CHAT_TIMEOUT = 300           # a large model may load for minutes before its fir
 MAX_LIST_BYTES = 4 * 1024 * 1024
 MAX_MODELS = 300
 MAX_NAME = 200
+MAX_TOKENS = 16_777_216
 LOCAL_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
     "127.0.0.0/8", "::1/128",                          # this computer
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",   # RFC 1918
@@ -290,6 +291,21 @@ class Found:
     local: bool
 
 
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def token_limit(value) -> int:
+    """A number of tokens from a server or the settings; 0 when it isn't one."""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) < 10:
+        value = int(value)
+    return value if type(value) is int and 0 < value <= MAX_TOKENS else 0
+
+
+def first_limit(*values) -> int:
+    return next((limit for limit in map(token_limit, values) if limit), 0)
+
+
 def parse_models(value) -> list[dict]:
     rows = value if isinstance(value, list) else (value.get("data") or value.get("models")) if isinstance(value, dict) else None
     found, seen = [], set()
@@ -301,26 +317,15 @@ def parse_models(value) -> list[dict]:
         name = row.get("name")
         name = name.strip()[:MAX_NAME] if isinstance(name, str) and name.strip() and name.isprintable() else identity
         seen.add(identity)
-        def positive_int(*keys):
-            for key in keys:
-                candidate = row.get(key)
-                if isinstance(candidate, bool):
-                    continue
-                try:
-                    candidate = int(candidate)
-                except (TypeError, ValueError):
-                    continue
-                if 0 < candidate <= 16_777_216:
-                    return candidate
-            return 0
-
-        context = positive_int("context_length", "max_context_length", "max_model_len", "context_window", "context")
-        output = positive_int("max_output_tokens", "max_completion_tokens", "max_tokens")
-        capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
-        reasoning = bool(row.get("reasoning") or row.get("thinking") or row.get("supports_reasoning") or
-                         capabilities.get("reasoning") or capabilities.get("thinking"))
-        found.append({"id": identity, "name": name, "context_window": context,
-                      "max_output_tokens": output, "reasoning": reasoning})
+        meta, top = _dict(row.get("meta")), _dict(row.get("top_provider"))
+        # The context the server runs with, before the one the model could have: LM Studio's loaded length
+        # and llama.cpp's n_ctx. llama.cpp's n_ctx_train is only what the model was trained for.
+        context = first_limit(row.get("loaded_context_length"), meta.get("n_ctx"), top.get("context_length"),
+                              *map(row.get, ("context_length", "max_context_length", "max_model_len", "context_window",
+                                             "context")))
+        output = first_limit(top.get("max_completion_tokens"),
+                             *map(row.get, ("max_output_tokens", "max_completion_tokens", "max_tokens")))
+        found.append({"id": identity, "name": name, "context_window": context, "max_output_tokens": output})
         if len(found) == MAX_MODELS:
             break
     # Models that only index text can't chat; list them after the ones that can.

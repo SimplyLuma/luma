@@ -308,7 +308,7 @@ class AriWindow(AppWindow):
         self.draft = ""
         self.provider_generation = 0
         self.provider_state = {"step": "pick", "prov": None, "key": "", "own_key": "", "url": "http://192.168.1.20:11434",
-                               "test": None, "error": "", "sel": {}}
+                               "test": None, "error": "", "sel": {}, "limits": {}, "limits_open": False}
         self.own_server = {}
         self.popover = None
         self.modal = None
@@ -2247,7 +2247,7 @@ class AriWindow(AppWindow):
             self.notify("OpenRouter models are still loading" if identity == "openrouter" else "Your own server is still loading")
             return
         self.provider_generation += 1
-        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", own_key="", test=None, error="", sel={})
+        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", own_key="", test=None, error="", sel={}, limits={}, limits_open=False)
         if not self.fixture and identity:
             if identity == "own":
                 self.provider_state["url"] = self.own_server.get("url", "")
@@ -2378,35 +2378,19 @@ class AriWindow(AppWindow):
                     button.set_child(box(check, box(ari_text(label, "result-title"), *([] if live_own else [ari_text(subtitle, "result-subtitle", "caption")]), vertical=True, hexpand=True,
                                                     valign=Gtk.Align.CENTER),
                                          spacing=metrics["model_gap"] if metrics else 10))
-                    models.append(button)
+                    limits = self._model_limits(key, metrics) if live_own and checked else None
+                    if limits is None:
+                        models.append(button)
+                        continue
+                    button.set_hexpand(True)
+                    limits.set_visible(state["limits_open"])
+                    adjust = self.icon_button("sliders-horizontal", "Limits of " + label,
+                                              lambda limits=limits: self._show_limits(limits),
+                                              name="provider-limits-open", size="small")
+                    adjust.set_valign(Gtk.Align.CENTER)
+                    models.append(box(button, adjust))
+                    models.append(limits)
                 body.append(models)
-                if live_own:
-                    selected_id = next((key.removeprefix("own:") for key, checked in state["sel"].items() if checked),
-                                       self.own_server.get("model", ""))
-                    selected = next((row for row in self.own_server.get("models", [])
-                                     if row.get("id") == selected_id), None)
-                    if selected is not None:
-                        body.append(ari_text("Model limits", "field-label", "label"))
-                        body.append(ari_text("Set these if Ari could not get them automatically. They will be filled in if Ari gets them automatically.",
-                                             "subtitle", "caption", wrap=True))
-                        context_field = TextField("Context window (tokens)",
-                                                  value=str(selected.get("context_window") or ""),
-                                                  placeholder="Not specified")
-                        output_field = TextField("Maximum output tokens",
-                                                 value=str(selected.get("max_output_tokens") or ""),
-                                                 placeholder="Ari default")
-                        self.custom_context_field = context_field
-                        self.custom_output_field = output_field
-                        body.append(context_field)
-                        body.append(output_field)
-                        save = self.button("Save", lambda model=selected["id"], context=context_field, output=output_field:
-                                           self._save_custom_model_options(model, context, output),
-                                           primary=True, name="save-model-limits")
-                        save.set_halign(Gtk.Align.END)
-                        save.set_hexpand(False)
-                        save_row = box(Gtk.Box(hexpand=True), save, spacing=8)
-                        save_row.set_margin_top(8)
-                        body.append(save_row)
             elif state["test"] == "run":
                 status = box(Gtk.Spinner(spinning=True, width_request=metrics["status_spinner"] if metrics else 12,
                                          height_request=metrics["status_spinner"] if metrics else 12),
@@ -2507,23 +2491,63 @@ class AriWindow(AppWindow):
         if self.connect_button.get_sensitive():
             self._provider_add() if self.provider_state["test"] == "ok" else self._provider_test()
 
-    def _save_custom_model_options(self, model_id, context_field, output_field):
-        def number(field):
-            value = field.entry.get_text().strip()
-            if not value:
-                return 0
-            if not value.isdigit():
-                raise ValueError
-            return int(value)
-        try:
-            context_window, max_output = number(context_field), number(output_field)
-        except ValueError:
-            self.notify("Enter whole numbers for the model limits, or leave them blank", error=True)
+    def _model_limits(self, key, metrics):
+        """The two limits of the chosen model on the person's server, under its row. An older service has none."""
+        row = next((row for row in self.own_server.get("models", []) if "own:" + row["id"] == key), {})
+        if "own_context_window" not in row:
+            return None
+        typed = self.provider_state["limits"].setdefault(
+            key, [str(row[name] or "") for name in ("own_context_window", "own_max_output_tokens")])
+        fields = []
+        for index, (name, label, reported) in enumerate((("context", "Context", row["context_window"]),
+                                                         ("answer", "Longest answer", row["max_output_tokens"]))):
+            field = TextField(label, value=typed[index], purpose="number", placeholder=str(reported or "Automatic"),
+                              on_changed=lambda value, index=index: typed.__setitem__(index, value),
+                              on_activate=lambda _value: self._provider_submit())
+            field.set_hexpand(True)
+            field.entry.set_width_chars(6)
+            field.entry.set_max_length(12)
+            if metrics and "ari_field_label" in lumaui_tokens.TYPE_SCALE:
+                apply_type(field.label, "ari-field-label")
+            named(field.entry, "provider-limit-" + name)
+            fields.append(field)
+        hint = ari_text("In tokens. Leave empty to use what your server reports." if row["context_window"] or row["max_output_tokens"] else
+                        "In tokens. Your server doesn’t report these. Set them if long chats fail or answers stop early.",
+                        "subtitle", "caption", wrap=True)
+        limits = named(box(box(*fields, spacing=12, homogeneous=True), hint, vertical=True, spacing=metrics["hint_top"] if metrics else 8), "provider-limits")
+        limits.set_margin_top(4)
+        limits.set_margin_bottom(12)
+        return limits
+
+    def _show_limits(self, limits):
+        self.provider_state["limits_open"] = not limits.get_visible()
+        limits.set_visible(self.provider_state["limits_open"])
+
+    def _save_limits(self, key, done):
+        """Save what was typed for this model, if it changed, before Ari uses it."""
+        row = next((row for row in self.own_server.get("models", []) if "own:" + row["id"] == key), {})
+        typed = [value.strip().replace(",", "").replace(" ", "") for value in self.provider_state["limits"].get(key, ())]
+        if not typed:
+            done()
             return
-        self.daemon.call("SetCustomModelOptions", "(suu)", (model_id, context_window, max_output),
-                         lambda result: self.notify("Model limits saved" if result == (True, "")
-                                                    else result[1] if isinstance(result, tuple) and len(result) > 1
-                                                    else "Model limits could not be saved", error=result != (True, "")))
+        if not all(re.fullmatch(r"[0-9]{0,8}", value) for value in typed):
+            self.notify("Enter the limits as whole numbers, or leave them empty", error=True)
+            return
+        context, answer = (int(value or 0) for value in typed)
+        if (context, answer) == (row["own_context_window"], row["own_max_output_tokens"]):
+            done()
+            return
+        token = self.provider_generation
+        def saved(result):
+            if self.closed:
+                return
+            if isinstance(result, Exception) or not result[0]:
+                self.notify("The limits could not be saved. Try again" if isinstance(result, Exception) else result[1], error=True)
+                return
+            row.update(own_context_window=context, own_max_output_tokens=answer)
+            if token == self.provider_generation:
+                done()
+        self.daemon.call("SetCustomModelOptions", "(suu)", (row["id"], context, answer), saved)
 
     def _own_loaded(self, own):
         """The person's server as the service describes it. An older service says nothing, and nothing is offered."""
@@ -2584,7 +2608,7 @@ class AriWindow(AppWindow):
                         return
                     self._own_loaded(json.loads(value[0]).get("own_server"))
                     if token == self.provider_generation and self.own_server.get("connected"):
-                        self.provider_state.update(url=self.own_server["url"], own_key="")
+                        self.provider_state.update(url=self.own_server["url"], own_key="", limits={})
                         self._provider_select()
                         finish()
                 self.daemon.call("Models", callback=described)
@@ -2620,9 +2644,11 @@ class AriWindow(AppWindow):
         if not self.fixture:
             provider = next(item for item in self.data["provider_choices"] if item["id"] == self.provider_state["prov"])
             selected = next((key for key, *_rest in provider["models"] if self.provider_state["sel"].get(key, False)), None)
-            self.close_sheet()
-            if selected:
-                self.use_model(selected, accept_remote=True)  # the sheet said where chats go
+            def use():
+                self.close_sheet()
+                if selected:
+                    self.use_model(selected, accept_remote=True)  # the sheet said where chats go
+            self._save_limits(selected, use) if self.provider_state["prov"] == "own" else use()
             return
         state = self.provider_state
         provider = next(item for item in self.data["provider_choices"] if item["id"] == state["prov"])
@@ -2927,23 +2953,17 @@ class AriWindow(AppWindow):
             return
         messages = chat["msgs"]
         if kind in ("working", "tool"):
-            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
+            messages[:] = [item for item in messages if "think" not in item]
             messages.append({"think": event.get("label", "Thinking")})
-        elif kind == "reasoning":
-            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
-            if messages and messages[-1].get("reasoning"):
-                messages[-1]["think"] += event.get("text", "")
-            else:
-                messages.append({"think": event.get("text", ""), "reasoning": True})
         elif kind == "text":
-            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
+            messages[:] = [item for item in messages if "think" not in item]
             if not messages or not messages[-1].get("streaming"):
                 messages.append({"a": "", "streaming": True})
             messages[-1]["a"] += event["text"]
         elif kind == "discard_text":
             messages[:] = [item for item in messages if not item.get("streaming")]
         elif kind == "done":
-            messages[:] = [item for item in messages if ("think" not in item or item.get("reasoning")) and not item.get("streaming")]
+            messages[:] = [item for item in messages if "think" not in item and not item.get("streaming")]
             reply = {"a": event["text"]}
             metadata = event.get("meta") or {}
             if metadata.get("sources"):
@@ -2970,7 +2990,7 @@ class AriWindow(AppWindow):
             if kind == "approval":
                 self.data["activity"][identity]["ask"] = {"subj": event["summary"], "body": ["", event.get("detail", ""), ""],
                     'permission':event.get('permission',''),'permission_label':event.get('permission_label','')}
-            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
+            messages[:] = [item for item in messages if "think" not in item]
             messages.append({"ch": identity})
         elif kind == "needs_model":
             self.state["busy"] = False

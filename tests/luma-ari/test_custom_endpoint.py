@@ -143,7 +143,7 @@ class Bounds(unittest.TestCase):
         many = [{"id": f"m{n}", "name": ["odd"]} for n in range(2000)] + [{"id": "x" * 5000}]
         self.assertEqual(len(custom_endpoint.parse_models({"data": many})), custom_endpoint.MAX_MODELS)
         self.assertEqual(custom_endpoint.parse_models({"models": [{"model": "a"}, {"model": "a"}]}),
-                         [{"id": "a", "name": "a", "context_window": 0, "max_output_tokens": 0, "reasoning": False}])
+                         [{"id": "a", "name": "a", "context_window": 0, "max_output_tokens": 0}])
 
     def test_odd_chunks_do_not_break_an_answer(self):
         odd = [b"data: 7\n\n", b"data: [1]\n\n", b'data: {"choices": null, "usage": []}\n\n', b'data: {"choices": [null, {"delta": 3}]}\n\n',
@@ -154,14 +154,13 @@ class Bounds(unittest.TestCase):
 
     def test_model_metadata_is_preserved_and_reasoning_is_streamed(self):
         models = {"data": [{"id": "thinking", "name": "Thinking", "context_length": 32768,
-                             "max_output_tokens": 4096, "capabilities": {"reasoning": True}}]}
+                             "max_output_tokens": 4096}]}
         with OwnServer(models=lambda _r: (200, {}, json.dumps(models).encode()),
                        chat=lambda _r: (200, {}, stream({"reasoning_content": "plan "}, {"content": "answer"}))) as server:
             found = custom_endpoint.discover(server.url + "/v1", "")
             events = chat(server, key="", model="thinking")
         self.assertEqual(found.models[0]["context_window"], 32768)
         self.assertEqual(found.models[0]["max_output_tokens"], 4096)
-        self.assertTrue(found.models[0]["reasoning"])
         self.assertIn({"type": "reasoning", "text": "plan "}, events)
 
     def test_custom_limits_bound_request_and_context(self):
@@ -174,6 +173,83 @@ class Bounds(unittest.TestCase):
                                 {"role": "user", "content": "new"}], max_tokens=800))
         self.assertEqual(server.seen[-1]["body"]["max_tokens"], 3)
         self.assertEqual([item["content"] for item in server.seen[-1]["body"]["messages"]], ["system", "new"])
+
+    def test_the_limits_each_server_really_reports(self):
+        for row, limits in (
+                ({"object": "model", "created": 1, "owned_by": "library"}, (0, 0)),                              # Ollama
+                ({"max_model_len": 8192, "root": "x"}, (8192, 0)),                                               # vLLM
+                ({"meta": {"n_ctx": 4096, "n_ctx_train": 262144}}, (4096, 0)),                                   # llama.cpp
+                ({"meta": {"n_ctx_train": 262144}}, (0, 0)), ({"meta": None}, (0, 0)),                           # an older one, loading
+                ({"max_context_length": 131072, "loaded_context_length": 4096}, (4096, 0)),                      # LM Studio
+                ({"context_length": 200000, "top_provider": {"context_length": 128000, "max_completion_tokens": None}}, (128000, 0)),
+                ({"context_length": 200000, "top_provider": {"max_completion_tokens": 64000}}, (200000, 64000))):  # OpenRouter
+            found = custom_endpoint.parse_models({"data": [{"id": "m", **row}]})[0]
+            self.assertEqual((found["context_window"], found["max_output_tokens"]), limits, row)
+
+    def test_numbers_that_are_no_limit_are_unknown(self):
+        odd = '[0, -1, true, null, 1.5, 1e400, NaN, "x", "", "-5", "\u00b2", 99999999999, "%s", [], {}]' % ("9" * 5000)
+        for value in json.loads(odd):
+            self.assertEqual(custom_endpoint.token_limit(value), 0, str(value)[:20])
+        self.assertEqual(custom_endpoint.token_limit("4096"), 4096)
+        body = b'{"data": [{"id": "m", "context_length": 1e400, "max_tokens": -1, "meta": [], "top_provider": "x"}]}'
+        with OwnServer(models=lambda _r: (200, {}, body)) as server:
+            self.assertEqual(custom_endpoint.discover(server.url + "/v1", "").models,
+                             [{"id": "m", "name": "m", "context_window": 0, "max_output_tokens": 0}])
+
+    def request(self, messages, tools=None, wanted=8000, **limits):
+        """What the server is sent for these limits."""
+        with OwnServer() as server:
+            provider = Provider(server.url + "/v1", "", "m", allow_remote=False)
+            for name, value in limits.items():
+                setattr(provider, name, value)
+            list(provider.chat(messages, tools, max_tokens=wanted))
+        return server.seen[-1]["body"]
+
+    def test_a_long_chat_keeps_the_request_and_its_tool_results(self):
+        system = {"role": "system", "content": "s" * 3000}
+        past = [{"role": role, "content": f"{n} " + "o" * 900} for n in range(20) for role in ("user", "assistant")]
+        turn = [{"role": "user", "content": "now"},
+                {"role": "assistant", "content": None, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "r" * 1200}]
+        tools = [{"type": "function", "function": {"name": "f", "description": "d" * 1500, "parameters": {}}}]
+        sent = self.request([system, *past, *turn], tools, context_window=8192)
+        self.assertEqual(([sent["messages"][0]], sent["messages"][-3:]), ([system], turn))
+        kept = sent["messages"][1:-3]
+        self.assertTrue(kept and kept == past[-len(kept):], "the newest turns stay")
+        self.assertEqual(kept[0]["role"], "user")
+        self.assertGreaterEqual(sent["max_tokens"], 2048)
+        self.assertLessEqual(len(json.dumps([sent["messages"], sent["tools"]])) // 3 + sent["max_tokens"], 8192)
+        # Never less than the request, however small the context; the server says so if it's too much.
+        self.assertEqual(self.request([system, *past, *turn], tools, context_window=2048)["messages"], [system, *turn])
+        # Room enough, or an unknown context: nothing changes.
+        for window in (0, 1_000_000):
+            sent = self.request([system, *past, *turn], tools, context_window=window)
+            self.assertEqual((sent["messages"], sent["max_tokens"]), ([system, *past, *turn], 8000))
+
+    def test_the_longest_answer(self):
+        ask = [{"role": "user", "content": "hi"}]
+        for limits, sent in (({}, 8000), ({"max_output_tokens": 4096}, 4096), ({"max_output_tokens": 64000}, 8000),
+                             ({"max_output_tokens": 32000, "output_chosen": True}, 32000),
+                             ({"max_output_tokens": 32000, "output_chosen": True, "context_window": 16384}, 16384 - 11)):
+            self.assertAlmostEqual(self.request(ask, **limits)["max_tokens"], sent, delta=5, msg=str(limits))
+
+    def test_a_thought_sent_under_two_names_is_one_thought(self):
+        with OwnServer(chat=lambda _r: (200, {}, stream({"reasoning": "hm", "reasoning_content": "hm"}, {"reasoning": ["x"]},
+                                                        {"content": "ok"}))) as server:
+            events = chat(server)
+        self.assertEqual([event["text"] for event in events if event["type"] == "reasoning"], ["hm"])
+
+    def test_thinking_that_used_up_the_answer_says_so(self):
+        cut = b'data: {"choices": [{"delta": {"reasoning": "hm"}, "finish_reason": null}]}\n\n' \
+              b'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\ndata: [DONE]\n\n'
+        with OwnServer(chat=lambda _r: (200, {}, cut)) as server:
+            self.assertRegex(chat(server)[-1]["message"], "longest answer before it said anything")
+
+    def test_a_chat_the_model_cannot_hold_says_so(self):
+        for words in ("the request exceeds the available context size, try increasing it",
+                      "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (1000 of tool input)."):
+            with OwnServer(chat=lambda _r, words=words: (400, {}, json.dumps({"error": {"message": words}}).encode())) as server:
+                self.assertRegex(chat(server)[-1]["message"], "more than the model can hold")
 
     def test_an_endless_answer_is_stopped(self):
         endless = lambda _r: (200, {}, (b"data: " + b"x" * 65536 for _ in range(400)))

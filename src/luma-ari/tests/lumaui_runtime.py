@@ -882,6 +882,58 @@ class FixtureRuntime(unittest.TestCase):
         window._provider_add()
         self.assertEqual(window.daemon.call.call_args.args[:3], ("SetCustomModel", "(sb)", ("b", True)))
 
+    @classmethod
+    def with_limits(cls, **limits):
+        row = {"context_window": 0, "max_output_tokens": 0, "own_context_window": 0, "own_max_output_tokens": 0, **limits}
+        return {**cls.CONNECTED, "models": [{**model, **row} for model in cls.CONNECTED["models"]]}
+
+    def test_own_server_limits_belong_to_the_chosen_model_and_are_saved_with_it(self):
+        window = self.own_window(**self.with_limits(context_window=8192, own_max_output_tokens=600))
+        window.provider_sheet("own")
+        entry = lambda name: _named(getattr(window.modal, "card", window.modal), "ari-provider-limit-" + name)
+        self.assertEqual((entry("context").get_text(), entry("context").get_placeholder_text()), ("", "8192"))
+        self.assertEqual((entry("answer").get_text(), entry("answer").get_placeholder_text()), ("600", "Automatic"))
+        self.assertIn("what your server reports", self.sheet_text(window))
+        self.assertFalse(entry("context").get_mapped(), "the models come first")
+        _named(getattr(window.modal, "card", window.modal), "ari-provider-limits-open").emit("clicked")
+        settle(window, .2)
+        self.assertTrue(entry("context").get_mapped())
+        entry("context").set_text("16,000")
+        window._provider_toggle("own:c")
+        self.assertEqual(entry("context").get_text(), "")
+        window._provider_toggle("own:b")
+        self.assertEqual(entry("context").get_text(), "16,000", "what was typed is still there")
+        for wrong in ("many", "-4", "1.5", "\u00b2"):
+            entry("context").set_text(wrong)
+            with patch.object(window, "notify") as said:
+                window._provider_add()
+            said.assert_called_once()
+            self.assertIsNotNone(window.modal)
+            window.daemon.call.assert_not_called()
+        entry("context").set_text("16,000")
+        entry("context").emit("activate")
+        method, signature, arguments, answered = window.daemon.call.call_args.args
+        self.assertEqual((method, signature, arguments), ("SetCustomModelOptions", "(suu)", ("b", 16000, 600)))
+        with patch.object(window, "notify") as said:
+            answered((False, "Ari needs a context of at least 2048 tokens."))
+        said.assert_called_once_with("Ari needs a context of at least 2048 tokens.", error=True)
+        self.assertIsNotNone(window.modal)
+        answered((True, ""))
+        self.assertEqual(window.daemon.call.call_args.args[:3], ("SetCustomModel", "(sb)", ("b", True)))
+        self.assertIsNone(window.modal)
+
+    def test_own_server_limits_need_a_service_that_knows_them(self):
+        window = self.own_window(**self.CONNECTED)
+        window.provider_sheet("own")
+        self.assertNotIn("tokens", self.sheet_text(window))
+        window._provider_add()
+        self.assertEqual(window.daemon.call.call_args.args[:3], ("SetCustomModel", "(sb)", ("b", True)))
+        window = self.own_window(**self.with_limits())
+        window.provider_sheet("own")
+        self.assertIn("Your server doesn’t report these", self.sheet_text(window))
+        window._provider_add()
+        self.assertEqual(window.daemon.call.call_args.args[0], "SetCustomModel", "nothing typed, nothing saved")
+
     def test_own_server_sheet_keeps_its_title_and_buttons_in_a_small_window(self):
         for width, height in ((920, 490), (460, 420), (1180, 740)):
             with self.subTest(size=(width, height)):
