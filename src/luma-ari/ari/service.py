@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
-from . import BUS_NAME, OBJECT_PATH, audit, chatgpt, cloud, custom_endpoint, hardware, models, paths
+from . import BUS_NAME, OBJECT_PATH, audit, chatgpt, cloud, custom_endpoint, hardware, models, opencode, paths
 from .chatgpt_provider import ChatGPTProvider
 from .agent import Agent, Tools, Turn
 from .policy import APPROVAL_MODES, ACTION_PERMISSIONS, validate_permission, ENABLED_TIERS, TIER_NAMES, ANSWER, OPEN_APPS, PERSONAL_SETTINGS, Policy
@@ -113,6 +113,12 @@ INTERFACE = """
       <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetCustomModelOptions"><arg name="model" type="s" direction="in"/><arg name="context_window" type="u" direction="in"/><arg name="max_output_tokens" type="u" direction="in"/>
       <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
+    <method name="OpenCode"><arg name="refresh" type="b" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <method name="SetOpenCodeKey"><arg name="key" type="s" direction="in"/>
+      <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
+    <method name="SetOpenCodeModel"><arg name="model" type="s" direction="in"/><arg name="accept_cost" type="b" direction="in"/>
+      <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
+    <method name="ForgetOpenCodeKey"><arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="ForgetCustomEndpoint"><arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetPermission"><arg name="tier" type="u" direction="in"/><arg name="allowed" type="b" direction="in"/>
       <arg name="ok" type="b" direction="out"/></method>
@@ -190,6 +196,7 @@ class Daemon:
         self.agent.policy.enabled -= {int(t) for t in self.config.get("turned_off_tiers", [])}
         self.agent.describe_model = self._model_label
         self.ledger = cloud.Ledger()
+        self.opencode_ledger = cloud.Ledger(paths.data_dir() / "opencode-spending.json")
         self.agent.on_cost = self._spent
         # The switches people and administrators use live in GSettings, so a
         # managed machine can lock them with dconf (ADR-025, the hard cutoff).
@@ -262,6 +269,9 @@ class Daemon:
         if self.brain == "custom":
             state = self.own_server()
             return f"{state['name']} on your own server, {state['host']}" if state["name"] else ""
+        if self.brain == "opencode":
+            row = self._opencode_row()
+            return f"{row['name']} through OpenCode" if row else ""
         model = self.active_model()
         return f"{model.name} {model.quantisation} on this machine" if model else ""
 
@@ -270,7 +280,7 @@ class Daemon:
     @property
     def brain(self) -> str:
         selected = self.config.get("brain")
-        return selected if selected in ("openrouter", "custom", "chatgpt") else "local"
+        return selected if selected in ("openrouter", "opencode", "custom", "chatgpt") else "local"
 
     def _monthly_limit(self) -> float:
         return max(0.0, float(self.config.get("cloud_monthly_limit", cloud.DEFAULT_MONTHLY_LIMIT)))
@@ -458,6 +468,120 @@ class Daemon:
                       "summary": "Disconnected your own server"})
         return True, "Disconnected. The address and key are removed from this computer."
 
+    # ── The person's OpenCode account ────────────────────────────────────
+
+    OPENCODE_SETTINGS = ("opencode_models", "opencode_model", "opencode_workspace", "opencode_checked", "opencode_problem")
+
+    def _opencode_rows(self) -> list[dict]:
+        rows = self.config.get("opencode_models")
+        return [row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)] if isinstance(rows, list) else []
+
+    def _opencode_row(self, override=None) -> dict | None:
+        identity = override or self.config.get("opencode_model", "")
+        return next((row for row in self._opencode_rows() if row["id"] == identity), None)
+
+    def opencode_account(self) -> dict:
+        """What the app shows. From the settings alone: Models answers on the main loop."""
+        rows, row = self._opencode_rows(), self._opencode_row()
+        return {"connected": bool(rows), "keys_page": opencode.KEYS_PAGE, "workspace": self.config.get("opencode_workspace", ""),
+                "go": any(item["id"].startswith("go/") for item in rows), "problem": self.config.get("opencode_problem", ""),
+                "spent": round(self.opencode_ledger.spent(), 4) if rows else 0.0,
+                "model": row["id"] if row else "", "name": row["name"] if row else "",
+                "accepted": self.config.get("opencode_cost_accepted", []),
+                "models": [opencode.describe(item) for item in rows]}
+
+    def _opencode_provider(self, override=None):
+        row = self._opencode_row(override)
+        if row is None:
+            raise LookupError("Connect OpenCode and choose one of its models in Ari's Models.")
+        if opencode.describe(row)["expensive"] and row["id"] not in self.config.get("opencode_cost_accepted", []):
+            raise LookupError(f"{row['name']} costs a lot per question, and that hasn't been confirmed. "
+                              "Choose it again in Ari's Models to confirm.")
+        key = opencode.load_key()
+        if not key:
+            raise LookupError("I couldn't read your OpenCode key from the keyring. Unlock the keyring, or connect OpenCode "
+                              "again in Ari's Models.")
+        provider = opencode.OpenCode(key, row, self.opencode_ledger.add, self._opencode_refused)
+        provider.hardware_summary = self.hardware.summary()
+        return provider, row["name"], "through OpenCode", row["knowledge"] or "its training date", "large"
+
+    def _opencode_read(self, key: str, cancelled=None) -> bool:
+        """The person's models now. False when a sign-out or another key came first."""
+        value = opencode.fetch(key)
+        rows = opencode.parse(value)
+        if not rows:
+            raise opencode.OpenCodeError("Your OpenCode account has no models Ari can use. Add credit or a Go plan there, "
+                                         "then try again.")
+        if cancelled is not None:
+            if cancelled.is_set():
+                return False
+            opencode.store_key(key)
+        elif opencode.load_key() != key:
+            return False
+        chosen = self.config.get("opencode_model", "")
+        identities = {row["id"].split("/", 1)[1]: row["id"] for row in rows}
+        # A model stays chosen when the plan that pays for it changes.
+        self.config.update(opencode_models=rows, opencode_workspace=opencode.workspace(value), opencode_checked=time.time(),
+                           opencode_problem="",
+                           opencode_model=identities.get(chosen.partition("/")[2]) or opencode.suggestion(rows))
+        _save_config(self.config, self.OPENCODE_SETTINGS)
+        return True
+
+    def _opencode_refused(self) -> None:
+        self.config["opencode_problem"] = "Your key doesn't work any more. Connect again"
+        _save_config(self.config, ("opencode_problem",))
+
+    def opencode_json(self, refresh: bool) -> str:
+        checked = self.config.get("opencode_checked", 0)
+        stale = not isinstance(checked, (int, float)) or not 0 <= time.time() - checked < opencode.LIST_MAX_AGE
+        key = opencode.load_key() if self._opencode_rows() and (refresh or stale) else ""
+        if key:
+            try:
+                self._opencode_read(key)
+            except opencode.KeyRefused:
+                self._opencode_refused()
+            except opencode.OpenCodeError:
+                pass  # the list from last time still stands
+        return json.dumps(self.opencode_account())
+
+    def set_opencode_key(self, key: str, cancelled=None) -> tuple[bool, str]:
+        try:
+            if not self._opencode_read(opencode.check_key(key), cancelled or threading.Event()):
+                return False, "Cancelled."
+        except opencode.OpenCodeError as error:
+            return False, str(error)
+        audit.record({"tool": "set_opencode_key", "tier": 0, "arguments": {"service": "OpenCode"},
+                      "decision": "person changed", "summary": "Connected OpenCode"})
+        return True, "Connected."
+
+    def set_opencode_model(self, model_id: str, accept_cost: bool) -> tuple[bool, str]:
+        row = self._opencode_row(model_id)
+        if row is None:
+            return False, "OpenCode doesn't have this model any more. Choose another."
+        accepted = set(self.config.get("opencode_cost_accepted", []))
+        if opencode.describe(row)["expensive"] and row["id"] not in accepted:
+            if not accept_cost:
+                return False, "confirm-cost"
+            accepted.add(row["id"])
+        self.config.update(opencode_model=row["id"], opencode_cost_accepted=sorted(accepted))
+        _save_config(self.config, ("opencode_model", "opencode_cost_accepted"))
+        audit.record({"tool": "set_opencode_model", "tier": 0, "arguments": {"model": row["id"]},
+                      "decision": "person changed", "summary": f"Ari now thinks with {row['name']} through OpenCode"})
+        return True, ""
+
+    def forget_opencode_key(self) -> tuple[bool, str]:
+        if not opencode.forget_key():
+            return False, "The key couldn't be removed from the keyring. Unlock the keyring and try again."
+        if self.brain == "opencode":
+            self.config["brain"] = "local"
+        self.config["task_models"] = {task: identity for task, identity in self.config.get("task_models", {}).items()
+                                      if not identity.startswith("opencode:")}
+        _save_config(self.config, ("brain", "task_models") if "brain" in self.config else ("task_models",),
+                     removed=(*self.OPENCODE_SETTINGS, "opencode_cost_accepted"))
+        audit.record({"tool": "set_opencode_key", "tier": 0, "arguments": {"service": "OpenCode"},
+                      "decision": "person changed", "summary": "Signed out of OpenCode and removed its key"})
+        return True, "Signed out. The key is gone from this computer."
+
     def cloud_json(self, refresh: bool) -> str:
         key = cloud.load_key()
         value: dict = {"brain": self.brain, "key_set": bool(key), "keys_page": cloud.KEYS_PAGE,
@@ -515,7 +639,7 @@ class Daemon:
         return True, ""
 
     def set_brain(self, brain: str) -> tuple[bool, str]:
-        if brain not in ("local", "openrouter", "custom", "chatgpt"):
+        if brain not in ("local", "openrouter", "opencode", "custom", "chatgpt"):
             return False, "Unknown choice."
         if brain == "chatgpt":
             state = self.chatgpt.cached
@@ -524,6 +648,8 @@ class Daemon:
                 return False, "Connect ChatGPT, allow plan usage and choose an available model first."
         if brain == "custom" and not self.own_server()["model"]:
             return False, "Connect your own server and choose a model first."
+        if brain == "opencode" and self._opencode_row() is None:
+            return False, "Connect OpenCode and choose a model first."
         self.config["brain"] = brain
         _save_config(self.config, ("brain",))
         if brain != "local":
@@ -531,6 +657,7 @@ class Daemon:
         audit.record({"tool": "set_brain", "tier": 0, "arguments": {"brain": brain}, "decision": "person changed",
                       "summary": "Ari uses your ChatGPT plan" if brain == "chatgpt" else "Ari thinks through OpenRouter" if brain == "openrouter"
                       else "Ari thinks through your own server" if brain == "custom"
+                      else "Ari thinks through OpenCode" if brain == "opencode"
                       else "Ari thinks on this computer"})
         return True, ""
 
@@ -560,7 +687,7 @@ class Daemon:
         return self._model(override)
 
     def _model(self, override=None):
-        brain = ("chatgpt" if override.startswith("chatgpt:") else "custom" if override.startswith("own:") else "local" if models.find(override, self.catalogue) else "openrouter") if override else self.brain
+        brain = ("chatgpt" if override.startswith("chatgpt:") else "custom" if override.startswith("own:") else "opencode" if override.startswith("opencode:") else "local" if models.find(override, self.catalogue) else "openrouter") if override else self.brain
         if brain == "chatgpt":
             state = self.chatgpt.status()
             identity = override.removeprefix("chatgpt:") if override else state["model"]
@@ -576,6 +703,8 @@ class Daemon:
             return self._cloud_provider(override)
         if brain == "custom":
             return self._custom_provider(override.removeprefix("own:") if override else None)
+        if brain == "opencode":
+            return self._opencode_provider(override.removeprefix("opencode:") if override else None)
         model = models.find(override, self.catalogue) if override else self.active_model()
         if override and model not in models.installed(self.catalogue):
             raise LookupError("The model assigned to this task is not installed. Change the assignment in Models.")
@@ -618,11 +747,15 @@ class Daemon:
             if state["model"]:
                 hosted = {"id": "own:" + state["model"], "name": state["name"], "provider": "own",
                           "cost_label": "On your server"}
+        if self.brain == "opencode" and (row := self._opencode_row()):
+            hosted = {"id": "opencode:" + row["id"], "name": row["name"], "provider": "opencode",
+                      "cost_label": opencode.describe(row)["note"]}
         return json.dumps({
             "brain": self.brain,
             "task_models": self.config.get("task_models", {}),
             "cloud_model": hosted,
             "own_server": self.own_server(),
+            "opencode": self.opencode_account(),
             "hardware": self.hardware.as_dict(), "summary": self.hardware.summary(),
             "active": active.id if active else "", "recommended": recommended.id,
             "runtime_installed": paths.runtime_binary() is not None,
@@ -784,12 +917,13 @@ class Daemon:
             if parameters.get_size() > MAX_INPUT:
                 raise ValueError("This request is too large.")
             args = parameters.unpack()
+            opencode_mutations = ("SetOpenCodeKey", "SetOpenCodeModel", "ForgetOpenCodeKey")
             chatgpt_mutations = ("StartChatGPTSignIn", "SelectChatGPTAccount", "SetChatGPTModel", "SetChatGPTEffort", "SignOutChatGPT")
-            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", "ChatGPT", *chatgpt_mutations):
+            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", "ChatGPT", "OpenCode", *opencode_mutations, *chatgpt_mutations):
                 self.admission.reserve()
                 reserved = True
             self.last_activity = time.monotonic()
-            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *chatgpt_mutations)
+            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *opencode_mutations, *chatgpt_mutations)
             with self._model_lock:
                 if method in (*mutations, "Ask", "InstallModel") and self._model_mutation is not None:
                     raise Busy("A model change is still in progress.")
@@ -797,7 +931,7 @@ class Daemon:
                     raise Busy("Finish the current answer or download before changing its model.")
                 if method in (*mutations, "Ask", "InstallModel") and getattr(self, "chatgpt", None) and self.chatgpt.signing_in:
                     raise Busy("Finish or cancel ChatGPT sign-in before continuing.")
-                if method in ("SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *chatgpt_mutations):
+                if method in ("SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *opencode_mutations, *chatgpt_mutations):
                     mutation = threading.Event()
                     self._model_mutation, self._mutation_owner = mutation, _sender
             if method in ("Ask", "InstallModel") and not self.enabled:
@@ -959,8 +1093,8 @@ class Daemon:
                 reserved = False
                 self.admission.submit_reserved(work)
                 mutation_submitted = True
-            elif method in ("Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint"):
-                # These reach OpenRouter, the person's server or the keyring; answer from a worker so the bus stays responsive.
+            elif method in ("Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", "OpenCode", *opencode_mutations):
+                # These reach OpenRouter, OpenCode, the person's server or the keyring; answer from a worker so the bus stays responsive.
                 def work(method=method, args=args) -> None:
                     try:
                         if method == "Cloud":
@@ -975,6 +1109,14 @@ class Daemon:
                             result = GLib.Variant("(bs)", self.set_custom_model_options(args[0], int(args[1]), int(args[2])))
                         elif method == "ForgetCustomEndpoint":
                             result = GLib.Variant("(bs)", self.forget_custom_endpoint())
+                        elif method == "OpenCode":
+                            result = GLib.Variant("(s)", (self.opencode_json(bool(args[0])),))
+                        elif method == "SetOpenCodeKey":
+                            result = GLib.Variant("(bs)", self.set_opencode_key(args[0], mutation))
+                        elif method == "SetOpenCodeModel":
+                            result = GLib.Variant("(bs)", self.set_opencode_model(args[0], bool(args[1])))
+                        elif method == "ForgetOpenCodeKey":
+                            result = GLib.Variant("(bs)", self.forget_opencode_key())
                         else:
                             result = GLib.Variant("(bs)", self.set_cloud_model(args[0], bool(args[1]), mutation))
                         result = self._bounded_reply(result)
@@ -1024,6 +1166,9 @@ class Daemon:
                 elif identity.startswith("own:"):
                     state = self.own_server()
                     valid = (state["local"] or state["accepted"]) and any("own:" + row["id"] == identity for row in state["models"])
+                elif identity.startswith("opencode:"):
+                    row = self._opencode_row(identity.removeprefix("opencode:"))
+                    valid = bool(row and (not opencode.describe(row)["expensive"] or row["id"] in self.config.get("opencode_cost_accepted", [])))
                 elif identity and not valid:
                     row = cloud.find(identity, cloud.catalogue(offline=True))
                     valid = bool(row and cloud.load_key() and (row.cost_class != "high" or identity in self.config.get("cloud_cost_accepted", [])))

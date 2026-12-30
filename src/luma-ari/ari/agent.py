@@ -433,7 +433,9 @@ class Agent:
             turn.emit({"type": "needs_model", "message": str(error)})
             return str(error)
         turn.model_info = {"id": provider.model, "n": label, "local": where == "on this machine",
-                           "via": "OpenRouter" if where == "through OpenRouter" else where}
+                           "via": {"through OpenRouter": "OpenRouter", "through OpenCode": "OpenCode"}.get(where, where)}
+        if hasattr(provider, "use_conversation"):
+            provider.use_conversation(turn.conversation)
         if getattr(provider, "reasoning", None):
             turn.model_info.update(effort=provider.reasoning, default_effort=getattr(provider, "default_reasoning", None))
         profile: Profile = PROFILES.get(profile_name, PROFILES["small"])

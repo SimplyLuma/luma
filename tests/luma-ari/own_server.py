@@ -44,7 +44,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def answer(self, body=None):
-        request = {"path": self.path, "key": self.headers.get("Authorization"), "body": body}
+        request = {"path": self.path, "key": self.headers.get("Authorization"), "body": body,
+                   "headers": self.headers}
         self.server.seen.append(request)
         if self.server.key and request["key"] != "Bearer " + self.server.key:
             status, headers, reply = 401, {}, json.dumps({"error": {"message": f"Bad key {request['key']}"}}).encode()

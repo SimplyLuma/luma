@@ -9,6 +9,15 @@ model connections, conversations, tool permissions, approvals, activity and undo
 - ChatGPT: choose **Use my ChatGPT plan**, complete **Continue with ChatGPT** in
   the system browser, then select an available model and **Use ChatGPT plan**.
 - OpenRouter: configure an API key and select a cloud model.
+- OpenCode: **Open OpenCode**, create an API key in the account menu of its
+  Console and paste it. One key covers the models of the Go plan and those paid
+  from credit; Ari lists what the account allows, each model once, with the plan
+  first. The key is checked by reading that list, which costs nothing, and is
+  kept in the keyring only. Ari keeps OpenCode's terms for other apps: it names
+  itself in the user agent and sends one `x-opencode-session` per conversation
+  (a hash). OpenCode's free models are for the OpenCode program alone, so they
+  are not listed, and neither are models paid for with training data. Ari does
+  not read the sign-in of an installed `opencode`.
 - Your own server: enter the address of any OpenAI-compatible server (Ollama,
   LM Studio, llama.cpp or a hosted one) with or without `http://` and `/v1`, and
   a key if it needs one. Ari lists its models and uses `/v1/chat/completions`.
