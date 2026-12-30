@@ -2108,6 +2108,9 @@ impl Client {
         }
         let obj = |c: &Client, x: &R| if let R::Id(n) = x { c.objs.get(n).cloned() } else { None };
         match (iname, name) {
+            // An app chooses once, and its pictures have to be good in every desktop: COSMIC takes ABGR8888, KWin ends an app that
+            // comes with it. So apps hear only of the two that every desktop must take: ARGB8888 and XRGB8888.
+            ("wl_shm", "format") if !matches!(a[0], R::I(0 | 1)) => return,
             ("zwp_linux_dmabuf_v1", _) if o.borrow().upver < 4 => {
                 // an app of version 4 hears about formats through its feedback object only
                 if let (R::I(f), h, l) = (&a[0], a.get(1), a.get(2)) {
