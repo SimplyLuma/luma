@@ -38,13 +38,17 @@ class StartupWait(unittest.TestCase):
         elapsed = self.wait(lambda clock: lambda: clock.now >= 25, lambda now: int(now))
         self.assertGreaterEqual(elapsed, 25)
 
+    def test_a_start_that_moves_has_no_deadline(self):
+        elapsed = self.wait(lambda clock: lambda: clock.now >= 1000, lambda now: int(now / 50))
+        self.assertGreaterEqual(elapsed, 1000)
+
     def test_no_progress_fails_after_the_stall_limit(self):
-        with self.assertRaisesRegex(TimeoutError, 'Mutter made no progress for 20 s'):
+        with self.assertRaisesRegex(TimeoutError, 'Mutter made no progress for 60 s'):
             self.wait(lambda clock: lambda: False, lambda now: 7)
 
-    def test_progress_is_bounded_by_the_startup_limit(self):
+    def test_a_test_run_can_set_a_limit(self):
         with self.assertRaisesRegex(TimeoutError, 'did not become ready within 120 s'):
-            self.wait(lambda clock: lambda: False, lambda now: now)
+            self.wait(lambda clock: lambda: False, lambda now: now, limit=120)
 
     def test_dead_compositor_fails_at_once_with_its_status(self):
         with self.assertRaisesRegex(RuntimeError, 'Mutter exited with status 1'):

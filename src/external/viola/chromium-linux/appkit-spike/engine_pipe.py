@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import Future
+from functools import partial
 
 
 NATIVE_ENGINE_PROFILE = Path(__file__).parent.parent / 'native-engine-profile.json'
@@ -145,7 +146,26 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmab
     return ['--viola-native-shm-frame-probe']
 
 
+def run_patiently(engine, command, *, timeout, **options):
+    """subprocess.run whose deadline starts once the engine has started."""
+    process = subprocess.Popen(command, **options)
+    began = time.monotonic()
+    while True:
+        try:
+            process.wait(min(1, timeout))
+            return process
+        except subprocess.TimeoutExpired:
+            if engine.patient and engine.process.poll() is None:
+                began = time.monotonic()
+            elif time.monotonic() - began >= timeout:
+                process.kill()
+                process.wait()
+                raise
+
+
 class EnginePipe:
+    patient = False
+
     def __init__(self, executable: Path, profile: Path, on_event, *, native_frame_probe=False, frame_socket=None, native_menu_probe=False, native_media_probe=False, on_closed=None, manual_browsing=False, reuse_profile=False):
         if manual_browsing and not native_frame_probe:
             raise ValueError('Manual browsing requires the native interactive host')
@@ -223,6 +243,9 @@ class EnginePipe:
         os.close(read_in); os.close(write_out)
         self.on_event = on_event
         self.on_closed = on_closed
+        # A person's browser is starting: commands wait as long as the engine
+        # lives. The host ends this when the first window is ready.
+        self.patient = manual_browsing
         self.closing = False
         self.pipe_closed = False
         self.pending = {}
@@ -244,8 +267,9 @@ class EnginePipe:
         # cookies, redirects and callbacks. This process only forwards the URL.
         # Initial dispatch shares Chromium cold-start work; interactive opens
         # retain their shorter deadline once that startup has completed.
+        run = partial(run_patiently, self) if getattr(self, 'patient', False) else subprocess.run
         try:
-            result = subprocess.run([str(self.executable),
+            result = run([str(self.executable),
             '--user-data-dir=' + str(self.profile), '--no-first-run', '--', uri],
             env=self.display.environment() if self.display else os.environ.copy(),
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, timeout=60 if startup else 12)
@@ -292,6 +316,14 @@ class EnginePipe:
     def call(self, method, params=None, session=None, timeout=15):
         future = self.request(method, params, session)
         try:
+            # A closed pipe answers every pending command, so this ends with
+            # the engine at the latest.
+            while self.patient:
+                try:
+                    return future.result(1)
+                except TimeoutError:
+                    if future.done():
+                        raise
             return future.result(timeout)
         except TimeoutError as error:
             import traceback

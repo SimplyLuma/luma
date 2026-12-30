@@ -81,6 +81,7 @@ class IntegratedWindow(AppWindow):
                          minimum_width=460 if mini else 360, minimum_height=380 if mini else 460,
                          geometry_scope='mini' if mini else '')
         self.on_native_close = None
+        self.starting = None
         self.pip_window = None
         self.connect('close-request', self.close_requested)
         # Mouse history buttons belong to the browser, including while the
@@ -189,6 +190,8 @@ class IntegratedWindow(AppWindow):
             self.mini_presentation = NativeMini(self)
 
     def close_requested(self, *_):
+        if self.starting is not None and self.starting.close():
+            return True
         if self.on_native_close:
             self.on_native_close()
         if hasattr(self, 'window_manager'):
@@ -552,12 +555,14 @@ def main():
     had_profile = bool(args.profile and args.profile.exists() and any(args.profile.iterdir()))
     args.work_root.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix='native-window-', dir=args.work_root))
-    engine_digest = hashlib.sha256()
-    with args.engine.open('rb') as executable:
-        for chunk in iter(lambda: executable.read(1024 * 1024), b''):
-            engine_digest.update(chunk)
+    engine_digest = None
+    if not args.interactive:
+        # Evidence of a test run. A person's start does not read the whole
+        # engine for it: on a slow disk that alone took longer than the rest.
+        with args.engine.open('rb') as executable:
+            engine_digest = hashlib.file_digest(executable, 'sha256').hexdigest()
     source_root = Path(__file__).resolve().parent
-    provenance = {'engine': str(args.engine.resolve()), 'engine_sha256': engine_digest.hexdigest(),
+    provenance = {'engine': str(args.engine.resolve()), 'engine_sha256': engine_digest,
                   'host_sources': {str(path.relative_to(source_root)): hashlib.sha256(path.read_bytes()).hexdigest()
                                    for path in sorted(source_root.rglob('*'))
                                    if path.is_file() and path.suffix in ('.py', '.css')}}
@@ -609,9 +614,11 @@ def main():
     errors = []
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-services')
     input_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-input-writes')
+    starting = None
     def error(message):
         errors.append(str(message))
-        loop.quit()
+        if starting is None or not starting.failed():
+            loop.quit()
         return GLib.SOURCE_REMOVE
     from command_timeout import CommandTimeoutPolicy, FailureContainment
     def notice(heading, body):
@@ -684,10 +691,48 @@ def main():
     receiver = FrameReceiver(windows.frame, error, windows.cursor, publish_offer,
                              windows.announced, windows.backend_closed)
     windows.frame_receiver = receiver
-    engine = EnginePipe(args.engine, args.profile or run / 'profile', windows.event,
-                        native_frame_probe=True, frame_socket=receiver.path, native_menu_probe=True, native_media_probe=True,
-                        manual_browsing=args.interactive or args.qualify_manual_identity, reuse_profile=bool(args.profile),
-                        on_closed=lambda: GLib.idle_add(lambda: loop.quit() or False))
+    def engine_closed():
+        if starting is None or not starting.failed():
+            loop.quit()
+        return GLib.SOURCE_REMOVE
+    def start_engine():
+        return EnginePipe(args.engine, args.profile or run / 'profile', windows.event,
+                          native_frame_probe=True, frame_socket=receiver.path, native_menu_probe=True, native_media_probe=True,
+                          manual_browsing=args.interactive or args.qualify_manual_identity, reuse_profile=bool(args.profile),
+                          on_closed=lambda: GLib.idle_add(engine_closed))
+    late_urls = []      # links opened while the browser is starting
+    if args.interactive:
+        from native_start import StartNotice, finish
+        def leave():
+            # The person closed the window before the browser was ready. Its
+            # engine goes too, which ends every wait for it.
+            if windows.engine is not None:
+                windows.engine.patient = False
+                windows.engine.process.terminate()
+            loop.quit()
+        starting = window.starting = StartNotice(window, window.sidebar_layout.overlay, leave)
+        waiting = [application.connect('activate', lambda *_: starting.show()),
+                   application.connect('open', lambda _app, files, *_: (
+                       late_urls.extend(file.get_uri() for file in files), starting.show()))]
+        # The window answers while the private display and the engine start.
+        try:
+            engine = finish(pool.submit(start_engine))
+        except Exception as exception:
+            print('VIOLA_STOPPED ' + str(exception)[:500], flush=True)
+            if starting.failed():
+                loop.run()
+            receiver.close()
+            window.destroy()
+            raise SystemExit(1)
+        if starting.left:
+            engine.close()
+            receiver.close()
+            window.destroy()
+            return
+        for handler in waiting:
+            application.disconnect(handler)
+    else:
+        engine = start_engine()
     windows.engine = engine
     tab_sync = None
     if args.profile and os.environ.get('VIOLA_TAB_SYNC', '1') != '0':
@@ -731,7 +776,10 @@ def main():
             services.navigate(initial_url)
         for url in args.urls:
             if not engine.open_external(url, startup=True):
-                error('Chromium did not accept the requested startup URL')
+                if not args.interactive:
+                    error('Chromium did not accept the requested startup URL')
+                # A link that did not open is no reason to open nothing.
+                print('VIOLA_COMMAND_FAILED startup link not accepted', flush=True)
         if args.representative:
             from seed_native_layout import seed
             layout_report.update(seed(services, origin, run / 'fixture-downloads', media=bool(args.media_fixture)))
@@ -740,10 +788,13 @@ def main():
         def install_identity(description):
             window.identity_menu = NativeIdentityMenu(window, description)
             if args.qa_present:
+                if starting is not None:
+                    starting.ready()
                 window.present()
                 if not window.address_focused():
                     window._focus_address()
             timeout_policy.ready = True
+            engine.patient = False
             if tab_sync:
                 tab_sync.start()
             (args.work_root / 'native-ready').write_text('ready\n')
@@ -781,18 +832,28 @@ def main():
                     GLib.timeout_add_seconds(8, lambda: loop.quit() or False)
         submit(lambda: services.open_menu('app:menu', {'anchorRect': {'x': 0, 'y': 0, 'width': 28, 'height': 28}}), install_identity)
     def activate_app(*_):
+        if starting is not None and not starting.over:
+            starting.show()
+            return
         active = windows.active_window()
         if active:
             active.present()
     def open_urls(_app, files, _count, _hint):
         active = windows.active_window()
-        if active:
+        if starting is not None and not starting.over:
+            # Behind the start on the same worker: the first window takes them.
+            starting.show()
+            for file in files:
+                submit(lambda uri=file.get_uri(): engine.open_external(uri))
+        elif active:
             for file in files:
                 active.submit(lambda uri=file.get_uri(): engine.open_external(uri))
             active.present()
     application.connect('activate', activate_app)
     application.connect('open', open_urls)
     submit(connect, connected)
+    for uri in late_urls:
+        submit(lambda uri=uri: engine.open_external(uri))
     input_report = {}
     if args.qualify_input:
         from qualify_page_input import InputQualification

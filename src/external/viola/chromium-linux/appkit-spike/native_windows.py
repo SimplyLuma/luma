@@ -188,9 +188,12 @@ class NativeWindows:
         deadline = time.monotonic() + 15
         with self.ready:
             while self.primary_description is None:
-                left = deadline - time.monotonic()
+                patient = getattr(self.engine, 'patient', False)
+                left = 1 if patient else deadline - time.monotonic()
                 if left <= 0:
                     raise TimeoutError('Native engine did not announce its browser window')
+                if patient and self.engine.process.poll() is not None:
+                    raise RuntimeError('Viola engine ended before its first window')
                 self.ready.wait(left)
         return self.primary_description
 

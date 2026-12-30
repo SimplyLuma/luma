@@ -148,3 +148,6 @@ button.viola-signin-action {
   color: @luma_key_ink; box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring;
 }
 button.viola-signin-action:hover { filter: brightness(1.08); }
+
+/* What a window or a page is waiting for (native_start.py). */
+.viola-wait { background: @luma_island; }
