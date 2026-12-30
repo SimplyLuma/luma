@@ -135,12 +135,16 @@ pub struct Feed {
     pub end: Option<u32>,
     pub count: u32,
     pub start: u32,
+    /// The desktop has taken the keyboard away again, since when. For half a second that may be its own disorder and the keys wait; then they are nobody's.
+    pub taken: Option<(u32, Instant)>,
+    pub kept: Vec<(u32, u32, u32)>,
     pub agreed: bool, // the desktop has given the keyboard to the same window: when it takes it away now, that counts
 }
 /// The feed's own end, should nobody say it.
 pub const FEED: u128 = 8000;
 /// The same for a change of which nothing is heard any more.
 const PASSING: u128 = 14000;
+const TAKEN: u128 = 500;
 /// How long a key is remembered, and how long the border counts.
 const KEYS: u32 = 10_000;
 pub fn modifier(k: u32) -> u32 {
@@ -156,7 +160,17 @@ pub fn modifier(k: u32) -> u32 {
 impl Feed {
     pub fn new(c: &mut Client) -> Feed {
         let down = std::mem::take(&mut c.pressed);
-        Feed { mods: down.iter().fold(0, |m, k| m | modifier(*k)), down, held: vec![], end: None, count: 0, start: now(), agreed: false }
+        Feed {
+            mods: down.iter().fold(0, |m, k| m | modifier(*k)),
+            down,
+            held: vec![],
+            end: None,
+            count: 0,
+            start: now(),
+            taken: None,
+            kept: vec![],
+            agreed: false,
+        }
     }
 }
 /// The kernel's time of a key, seen by two readers, may be rounded differently.
@@ -1868,10 +1882,11 @@ impl Client {
                 }
             }
             fold(&t, &r);
-            let mut b = o.borrow_mut();
+            let adds = APPEND.contains(&t.borrow().iface.name);
+            let mut b = o.borrow_mut(); // may be `t` itself
             let s = b.surf.as_mut().unwrap();
             if s.needs_map {
-                s.early.retain(|(x, q)| q.op != r.op || !Rc::ptr_eq(x, &t) || APPEND.contains(&t.borrow().iface.name));
+                s.early.retain(|(x, q)| q.op != r.op || !Rc::ptr_eq(x, &t) || adds);
                 s.early.push((t, r))
             }
         }
@@ -2195,9 +2210,14 @@ impl Client {
                     if let (Some(f), Some(_)) = (&mut sh.feed, sh.arrived) {
                         let mine = |k: &ORef| k.borrow().link.as_ref().zip(x.as_ref()).map(|(a, b)| Rc::ptr_eq(a, b)).unwrap_or(false);
                         if mine(o) {
-                            f.agreed = true
-                        } else if f.agreed {
-                            self.stop_feed(sh, now())
+                            f.agreed = true;
+                            if f.taken.take().is_some() {
+                                for (t, k, v) in std::mem::take(&mut f.kept) {
+                                    self.feed_key(sh, t, k, v)
+                                }
+                            }
+                        } else if f.agreed && f.taken.is_none() {
+                            f.taken = Some((now(), Instant::now()))
                         }
                     }
                     return;
@@ -2265,8 +2285,8 @@ impl Client {
                 }
                 self.kb_client_focus = false;
                 if passing(sh) {
-                    if sh.feed.as_ref().map(|f| f.agreed).unwrap_or(false) && sh.arrived.is_some() {
-                        self.stop_feed(sh, now())
+                    if let Some(f) = sh.feed.as_mut().filter(|f| f.agreed && f.taken.is_none() && sh.arrived.is_some()) {
+                        f.taken = Some((now(), Instant::now()))
                     }
                     return;
                 }
@@ -2761,6 +2781,12 @@ impl Client {
             // the desktop takes this one, and then the keyboard may be anywhere: a lock, a menu, another window
             return self.stop_feed(sh, t);
         }
+        if f.taken.is_some() {
+            if f.kept.len() < 64 {
+                f.kept.push((t, k, v))
+            }
+            return;
+        }
         if same(&sh.keys, t, k, v) || f.end.map(|e| later(t, e)).unwrap_or(false) {
             return;
         }
@@ -2818,6 +2844,9 @@ impl Client {
     /// Limits of its own, whatever happened to the keeper or the controller.
     pub fn overdue(&mut self, sh: &mut Shared) {
         let ms = |t: &Option<Instant>| t.map(|t| t.elapsed().as_millis()).unwrap_or(0);
+        if let Some((t, _)) = sh.feed.as_ref().and_then(|f| f.taken).filter(|t| t.1.elapsed().as_millis() > TAKEN) {
+            self.stop_feed(sh, t)
+        }
         if ms(&sh.arrived) > FEED || ms(&sh.passing) > PASSING {
             sh.arrived = None;
             if passing(sh) || sh.feed.is_some() {
