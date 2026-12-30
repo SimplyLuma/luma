@@ -6535,3 +6535,14 @@ msgstr "Na przykład po zmianie hasła tego komputera"
 #: shell/cc-luma-view-my-devices.c
 msgid "Take Back All"
 msgstr "Odbierz wszystkim"
+#: shell/cc-luma-view-sync.c
+msgid "Show windows on my other computers"
+msgstr "Pokazuj okna na moich innych komputerach"
+
+#: shell/cc-luma-view-sync.c
+msgid "Choose Show on in a window’s menu. The app keeps running here"
+msgstr "Wybierz „Pokaż na” w menu okna. Aplikacja działa dalej tutaj"
+
+#: shell/cc-luma-view-sync.c
+msgid "Off: windows of this computer stay here"
+msgstr "Wyłączone: okna tego komputera zostają tutaj"

@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 14:18:15 -0600
+Subject: [PATCH] Settings: a line to say no to windows on other computers
+
+Luma Borrow needs no switch to work. Sync's Hop group says that windows can go
+to the account's other computers and takes a no. The page reads the file
+luma-borrowd keeps it in and never starts luma-borrowd to look. No row without
+the luma-borrow package.
+---
+ shell/cc-luma-view-sync.c | 49 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 3e5d6b2..4764115 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2579,6 +2579,54 @@ hop_session_row (GtkBox *card, const char *id, const char *name, const char *rou
+   cf_row (card, cf_lead_icon ("monitor-smartphone"), name, line, stop, FALSE);
+ }
+ 
++/* ── Windows on another computer (docs/borrow/README.md, "When it runs"). It needs no switch to work, this
++ * is the place to say no. luma-borrowd runs only when it is used, so the page reads the file it keeps the no in
++ * and never starts it just to look; a change goes to it (org.projectluma.Borrow1.SetAllowed). The row is there
++ * when the package is. The fixture has none, or keeps CFSYNC.hop.windows. */
++#define BORROW_NAME "org.projectluma.Borrow1"
++#define BORROW_SERVICE "/usr/share/dbus-1/services/org.projectluma.Borrow1.service"
++
++static gboolean
++borrow_allowed (void)
++{
++  g_autofree char *off = g_build_filename (g_get_user_config_dir (), "luma-borrow", "off", NULL);
++  return !g_file_test (off, G_FILE_TEST_EXISTS);
++}
++
++static void
++flip_borrow (View *v, GtkWidget *row, gboolean on)
++{
++  if (!live (v))
++    {
++      json_object_set_boolean_member (hop_fixture (v), "windows", on);
++      cc_luma_view_queue_refresh (v);
++      return;
++    }
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (!bus) return;
++  g_dbus_connection_call (bus, BORROW_NAME, "/org/projectluma/Borrow1", BORROW_NAME, "SetAllowed",
++                          g_variant_new ("(b)", on), NULL, G_DBUS_CALL_FLAGS_NONE, 20000, NULL, hop_done,
++                          g_object_ref (row));
++}
++
++static void
++borrow_row (View *v, GtkBox *card)
++{
++  JsonObject *fixture = live (v) ? NULL : hop_fixture (v);
++  if (live (v) ? !g_file_test (BORROW_SERVICE, G_FILE_TEST_EXISTS)
++               : !fixture || !json_object_has_member (fixture, "windows"))
++    return;
++  gboolean on = live (v) ? borrow_allowed () : flag (fixture, "windows", TRUE);
++  const char *title = _("Show windows on my other computers");
++  GtkWidget *button = switch_button (title, on, flip_borrow, "cs-borrow-allow");
++  GtkWidget *t = wrap (cf_text (title, "cf-title"));
++  luma_ui_apply_type (t, "row-title");
++  custom_row (card, cf_lead_icon ("app-window"), t,
++              sub_label (on ? _("Choose Show on in a window’s menu. The app keeps running here")
++                            : _("Off: windows of this computer stay here")),
++              g_object_get_data (G_OBJECT (button), "cf-switch"), button);
++}
++
+ static void
+ hop_group (View *v, JsonObject *sync)
+ {
+@@ -2593,6 +2641,7 @@ hop_group (View *v, JsonObject *sync)
+                              : g_strdup (_("Off: no other device can reach this one"));
+   custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
+               button);
++  borrow_row (v, card);
+   if (!on) return;
+   gboolean ask = hop_flag (v, "ask");
+   const char *ask_title = _("Ask before letting my devices in");
+-- 
+2.54.0 (Apple Git-157)
+

@@ -7218,4 +7218,14 @@ msgstr ""
 
 #: shell/cc-luma-view-my-devices.c
 msgid "Take Back All"
+#: shell/cc-luma-view-sync.c
+msgid "Show windows on my other computers"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Choose Show on in a window’s menu. The app keeps running here"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Off: windows of this computer stay here"
 msgstr ""
