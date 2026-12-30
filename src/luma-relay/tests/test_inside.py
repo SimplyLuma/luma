@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent))
 from test_open import program, shortcut
 
-from luma_relay import base, engine, fonts, icons, identify, inside, look, package, prefix, registry, sandbox, session, shortcuts
+from luma_relay import base, engine, fonts, icons, identify, inside, look, package, prefix, ready_made, registry, sandbox, session, shortcuts
 from luma_relay.config import RelayConfig
 from luma_relay.errors import RelayError
 
@@ -256,6 +256,19 @@ class Wine(Home):
             self.assertEqual((making / "prefix/.update-timestamp").read_text().strip(), str(int(inf.stat().st_mtime)))
             self.assertFalse((making / "prefix" / base.SHORT_INF).exists())
             shutil.rmtree(making); (shipped / base.SHORT_INF).unlink(missing_ok=True)
+
+    def test_what_arm_adds_to_the_one_that_came_with_wine(self):
+        shipped, data = self.top / "shipped", self.top / "wine-data"
+        shipped.mkdir(); data.mkdir()
+        (data / "wine.inf").write_text("[Files]\n11,,*\n11,,own.dll\n")
+        with mock.patch.object(base, "SHIPPED", shipped), mock.patch.object(base, "WINE_DATA", data), \
+                mock.patch.object(base, "_registered", return_value=["asks.dll"]), \
+                mock.patch.object(ready_made.platform, "machine", return_value="aarch64"):
+            self.assertFalse(ready_made.make())
+            (shipped / "system.reg").write_text("x")
+            self.assertTrue(ready_made.make())
+        self.assertEqual({path.name for path in shipped.iterdir()}, {"system.reg", base.SHORT_INF})
+        self.assertEqual((shipped / base.SHORT_INF).read_text(), "[Files]\n11,,asks.dll\n11,,own.dll\n")
 
     def test_links_to_files(self):
         (self.sxs / "part").mkdir(parents=True)

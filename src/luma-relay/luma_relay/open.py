@@ -29,6 +29,8 @@ SUFFIXES = (".exe", ".msi")
 SETTLE_SECONDS = 4
 OFFER_SECONDS_AFTER_EXIT = 120
 LONGEST_WAIT = 90
+#: Most programs have their window by then. One that hasn't gets a note, so that nobody wonders or clicks again.
+SLOW_SECONDS = 2
 #: How long a desktop gets to show a note; a busy one takes seconds.
 NOTE_SECONDS = 20
 SERVICE = "org.freedesktop.Notifications"
@@ -160,12 +162,14 @@ def stay(engine, manifest: dict, process: subprocess.Popen, note: Note | None = 
     loop.run()
 
 
-def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lambda: None) -> Note | None:
+def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lambda: None,
+                        slow: Callable[[], bool] = lambda: True) -> Note | None:
     """The very first Windows program, or the first after an update, may wait a minute.
 
     Say so at once, for as long as it lasts, with a way out: "Cancel" ends this
     process after ``cancel``, and the sandboxes it is waiting for end with it.
-    Nothing waits for the desktop to show it.
+    Nothing waits for the desktop to show it. ``slow`` is asked first, and may
+    take its time to find out whether there is anything to say.
     """
     try:
         notes = _Notes()
@@ -186,6 +190,9 @@ def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lam
                 os._exit(0)
 
     def show():
+        if not slow():
+            shown.set()
+            return
         # One thread sends it and then listens: an answer that comes at once waits until its number is known.
         context = GLib.MainContext.new()
         context.push_thread_default()
@@ -195,7 +202,8 @@ def say_it_takes_longer(name: str, longer: str, cancel: Callable[[], None] = lam
             note["id"] = notes.send(
                 "io.luma.Valet", _("Opening {name}").format(name=name),
                 _("Getting ready for Windows programs. This can take a minute, but only this once.") if longer == "minute"
-                else _("Getting ready for Windows programs. This takes some seconds, but only this once."),
+                else _("Getting ready for Windows programs. This takes some seconds, but only this once.") if longer
+                else "",
                 ["cancel", _("Cancel")], stays=True)
         except GLib.Error:
             return
@@ -229,8 +237,13 @@ def open_and_say(engine, package) -> tuple[dict, subprocess.Popen, Note | None]:
             except OSError:
                 process.kill()
 
+    def slow() -> bool:
+        before, began = on_screen.windows(), time.monotonic()
+        time.sleep(SLOW_SECONDS)
+        return before is not None and _still_opening(before, began) and not any(map(_ended, opened))
+
     longer = engine.takes_longer(package)
-    waiting = say_it_takes_longer(package.name, longer, cancel) if longer else None
+    waiting = say_it_takes_longer(package.name, longer, cancel, *(() if longer else (slow,)))
     try:
         manifest, process = engine.open_program(package, start)
     except BaseException:
@@ -238,6 +251,14 @@ def open_and_say(engine, package) -> tuple[dict, subprocess.Popen, Note | None]:
             close_note(waiting)
         raise
     return manifest, process, waiting
+
+
+def _ended(process: subprocess.Popen) -> bool:
+    """Its answer is left for whoever waits for it."""
+    try:
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    except OSError:
+        return True
 
 
 def _still_opening(before: set[int] | None, began: float) -> bool:
