@@ -149,6 +149,11 @@ class GalleryWindow(Gtk.ApplicationWindow):
 
     def __init__(self, app: Gtk.Application, found: tuple[model.Desktop, ...], client, *, door: str = ASK) -> None:
         super().__init__(application=app, title="Desktops", decorated=False, default_width=1280, default_height=720)
+        # a desktop may leave the first size to the window, though it knows that it fills the screen: at once the right one, or it is seen small in a corner
+        display = self.get_display()
+        for monitor in list(display.get_monitors())[:1] if display is not None else ():
+            size = monitor.get_geometry()
+            self.set_default_size(size.width, size.height)
         self.client = client
         early, GalleryWindow.early = GalleryWindow.early, None
         self.door, answer, screen = early or knock(door)
