@@ -25,10 +25,13 @@ const asks = w => w && (w.normalWindow || w.dialog) && !w.specialWindow && w.des
 const born = new Map(); workspace.windowAdded.connect(w => born.set(w, Date.now()));
 let stood = false;
 const clicked = w => { const g = w?.frameGeometry, c = workspace.cursorPos; return stood && g && Date.now() - (born.get(w) ?? 0) > 1000 && c.x >= g.x && c.y >= g.y && c.x < g.x + g.width && c.y < g.y + g.height; };
+let asker = null;
 const mine = () => {
-    const a = workspace.activeWindow; if (!focus || a === focus) { if (focus) stood = true; return; }
+    const a = workspace.activeWindow; if (!focus || a === focus && !asker) { if (focus) stood = true; return; }
     if (clicked(a)) { focus = null; put = () => {}; return; }
-    if (!asks(a) && workspace.stackingOrder.includes(focus)) workspace.activeWindow = focus;
+    if (asks(a)) { asker = a; return; }
+    if (asker && !workspace.stackingOrder.includes(asker)) asker = null;
+    const to = asker ?? focus; if (a !== to && workspace.stackingOrder.includes(to)) workspace.activeWindow = to; // as long as the question is open a late window gives the keyboard back to it
 };
 mine();
 // a window that came late, or left its maximized state only now
