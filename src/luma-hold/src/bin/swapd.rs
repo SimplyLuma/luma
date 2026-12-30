@@ -1232,6 +1232,7 @@ impl Seat {
         // nobody was in it: nothing to put in order, and one that has only just begun doesn't hear that it is over (5 s, and a core dump, for a shell)
         let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &n.d.unit]));
         self.end(n.d);
+        self.agent(true);
     }
     /// Programs that belong to these desktops are joined to them directly.
     fn tell_parts(&self, l: &[&Desk]) {
@@ -1283,8 +1284,16 @@ impl Seat {
         )
     }
 
+    /// The question for the administrator's password: the system wants one program per sign-in to ask it. A shell asks for this desktop only while no other
+    /// one is there or on its way, so that each finds the place free; KDE, COSMIC and Hyprland have programs of their own for it.
+    fn agent(&self, on: bool) {
+        if let Some(d) = self.cur.as_ref().filter(|d| d.conf.get("helper").map(|h| h == "shell") == Some(true)) {
+            self.shell(&d.name, "Agent", &[V::B(on)]);
+        }
+    }
     fn prepare(&mut self, name: &str, by: u64) -> Res<()> {
         self.want = None;
+        self.agent(false);
         let t0 = Instant::now();
         // two desktops with the same names on the bus: the one on the screen lends them until the new one has started
         let lent = self.cur.as_ref().map(|o| o.conf.contains_key("group") && o.conf.get("group") == group(name).as_ref()).unwrap_or(false);
@@ -1307,6 +1316,7 @@ impl Seat {
                 if lent {
                     self.shell(&old, "Reclaim", &[]);
                 }
+                self.agent(true);
                 return Err(e);
             }
         };
@@ -1610,7 +1620,7 @@ impl Seat {
                 d.sock,
                 if self.shares(&d) { " largest" } else { "" },
                 asker.as_deref().unwrap_or(""),
-                if keys.is_some() { " keys" } else { "" },
+                if keys.as_ref().is_some_and(Keys::runs) { " keys" } else { "" },
                 if old.as_ref().map(|o| o.conf.contains_key("tiles")).unwrap_or(false) { " tiles" } else { "" }
             ),
             None,
@@ -1639,7 +1649,7 @@ impl Seat {
                             "swap {}{}{}",
                             o.sock,
                             if grows { asker.as_deref().unwrap_or("") } else { "" },
-                            if keys.is_some() { " keys" } else { "" }
+                            if keys.as_ref().is_some_and(Keys::runs) { " keys" } else { "" }
                         ),
                         None,
                         6000,
@@ -1651,6 +1661,7 @@ impl Seat {
                 } // the apps had begun to move
                 self.end(d);
                 self.cur = old;
+                self.agent(true);
                 return Err(format!("{name}: {e}"));
             }
         };
@@ -1661,6 +1672,9 @@ impl Seat {
         d.session = self.scope(&d);
         // a lock that came in the last moment locks the new desktop before it is shown
         if lock() || self.locked {
+            if let Some(k) = &keys {
+                k.cut() // first: what is typed at a lock is for nobody else
+            }
             if !(self.lock_of(&d).close() && self.covered(&d)) {
                 // it does not lock: nobody may see it. Back, or, when there is nothing to go back to, out
                 eprintln!("{name} does not lock");
@@ -1683,7 +1697,7 @@ impl Seat {
                             "swap {}{}{}",
                             o.sock,
                             if grows { asker.as_deref().unwrap_or("") } else { "" },
-                            if keys.is_some() { " keys" } else { "" }
+                            if keys.as_ref().is_some_and(Keys::runs) { " keys" } else { "" }
                         ),
                         None,
                         6000,
@@ -1692,12 +1706,10 @@ impl Seat {
                 drop(keys);
                 self.end(d);
                 self.cur = old;
+                self.agent(true);
                 return Err(format!("{name}: the screen could not be locked"));
             }
             self.locked = false;
-            if let Some(k) = keys.as_mut() {
-                k.cut()
-            }
             mark!("locked")
         }
         if old.is_some() {
@@ -1747,6 +1759,7 @@ impl Seat {
             mark!("grown")
         }
         drop(eye);
+        let behind = old.is_none() && vt_now() != d.vt;
         if vt_now() != d.vt {
             if old.is_some() {
                 self.before = pictures()
@@ -1761,8 +1774,9 @@ impl Seat {
         if let Some(a) = teller.as_mut().filter(|_| grows) {
             say(&mut a.s, "shown")
         }
-        // KWin looks at keyboard and mouse only once, and hidden it may not open them: they are announced to it again
-        if old.is_some() && d.conf.contains_key("devices") {
+        // KWin looks at keyboard and mouse only once, and hidden it may not open them: they are announced to it again. So does every desktop that started
+        // behind the lock in place of a fallen one: without this nobody could type the password
+        if old.is_some() && d.conf.contains_key("devices") || behind {
             let _ = run(Command::new("udevadm").args(["trigger", "--action=add", "--subsystem-match=input", "--sysname-match=event*"]));
             mark!("devices")
         }
@@ -1796,8 +1810,13 @@ impl Seat {
                     let t0 = Instant::now();
                     while t0.elapsed().as_millis() < 6000 && on.load(SeqCst) {
                         std::thread::sleep(Duration::from_millis(80));
-                        if agreed() || !on.load(SeqCst) {
+                        if agreed() {
                             continue;
+                        }
+                        // taken away because the person opened something: then the hold has just ended this, and it stays taken away
+                        std::thread::sleep(Duration::from_millis(30));
+                        if !on.load(SeqCst) {
+                            break;
                         }
                         if let Err(e) =
                             run(Command::new(format!("{LIB}/curtain")).args(["use", &sock, &app, &title]).uid(who.uid).gid(who.gid))
@@ -1892,18 +1911,22 @@ impl Seat {
                 std::thread::spawn(move || k.wait());
             }
         }
-        if step("after").exists() {
-            // two of one kind have the same services: the end of the one before must not take those of the new one with it
-            let mut c = self.as_user(&format!("exec {} >>/run/user/{}/luma-hold/after.log 2>&1", step("after").display(), self.uid));
+        // "after": two of one kind have the same services, so the end of the one before must not take those of the new one with it. "ask": the program that
+        // asks for the administrator's password, there is room for one: when all the ones before are gone
+        for (file, all) in [("after", false), ("ask", true)] {
+            if !step(file).exists() {
+                continue;
+            }
+            let mut c = self.as_user(&format!("exec {} >>/run/user/{}/luma-hold/after.log 2>&1", step(file).display(), self.uid));
             let g = d.conf.get("group").cloned();
-            let l: Vec<_> = self.ending.iter().filter(|e| g.is_some() && e.group == g).map(|e| e.done.clone()).collect();
+            let l: Vec<_> = self.ending.iter().filter(|e| all || g.is_some() && e.group == g).map(|e| e.done.clone()).collect();
             std::thread::spawn(move || {
                 let t = Instant::now();
                 while t.elapsed().as_secs() < 20 && l.iter().any(|d| !d.load(SeqCst)) {
                     std::thread::sleep(Duration::from_millis(20))
                 }
                 if let Err(e) = run(&mut c) {
-                    eprintln!("after: {e}")
+                    eprintln!("{file}: {e}")
                 }
             });
         }
@@ -1922,6 +1945,9 @@ impl Seat {
             );
         }
         self.cur = Some(d);
+        if self.next.is_none() {
+            self.agent(true)
+        }
         remember(self);
     }
     /// Does this desktop lay the windows out side by side? Always, or as the person has set it: a file in their home that says "true".
@@ -2150,16 +2176,21 @@ impl Seat {
 }
 type Win = Vec<String>;
 
-/// A key from the kernel's record: time in milliseconds, key, down or up.
+/// A key from the kernel's record: time in milliseconds, key, down or up. Also a button of the mouse or a finger on the screen, but only that it was pressed.
 fn key(e: &[u8]) -> Option<(u32, u16, i32)> {
     let q = |i: usize| i64::from_ne_bytes(e[i..i + 8].try_into().unwrap());
     let (t, k, x) =
         (u16::from_ne_bytes([e[16], e[17]]), u16::from_ne_bytes([e[18], e[19]]), i32::from_ne_bytes(e[20..24].try_into().unwrap()));
-    (t == 1 && k < 256 && (0..=2).contains(&x)).then_some(((q(0) * 1000 + q(8) / 1000) as u32, k, x))
+    (t == 1 && (k < 256 && (0..=2).contains(&x) || matches!(k, 272..=274 | 330) && x == 1)).then_some((
+        (q(0) * 1000 + q(8) / 1000) as u32,
+        k,
+        x,
+    ))
 }
 /// Reads the keyboards from the moment a desktop is started ahead, so that nothing waits in the kernel until it is too much, and remembers the last ten
 /// seconds, never longer than until the change or its end. With the change every key goes to the hold with the kernel's own time, first those ten
-/// seconds: the hold knows which of them the desktop before has delivered. It says when it has seen the next desktop deliver one, by closing the line;
+/// seconds: the hold knows which of them the desktop before has delivered. A press of the mouse goes there, too: after one the next desktop may have
+/// opened something of its own, and what is typed there is for no app. The hold says when it has seen the next desktop deliver one, by closing the line;
 /// see src/keys.rs.
 struct Keys {
     on: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -2194,7 +2225,8 @@ impl Keys {
             let mono: i32 = libc::CLOCK_MONOTONIC;
             unsafe {
                 libc::ioctl(f.as_raw_fd(), 0x8060_4521u32 as _, b.as_mut_ptr());
-                if b[30 / 8] >> (30 % 8) & 1 == 0 || b[57 / 8] >> (57 % 8) & 1 == 0 {
+                let has = |k: usize| b[k / 8] >> (k % 8) & 1 == 1;
+                if !(has(30) && has(57) || has(272) || has(330)) {
                     continue;
                 }
                 libc::ioctl(f.as_raw_fd(), 0x4004_45a0, &mono);
@@ -2245,9 +2277,13 @@ impl Keys {
                     if n == 0 {
                         break;
                     }
-                    last.extend(b[..n].chunks_exact(24).filter_map(key).map(|(t, k, x)| (Instant::now(), t, k, x)))
+                    // a click before the change means nothing to the next desktop
+                    let l = b[..n].chunks_exact(24).filter_map(key).filter(|k| line.is_some() && !new || k.1 < 256);
+                    last.extend(l.map(|(t, k, x)| (Instant::now(), t, k, x)))
                 }
             }
+            // two keyboards: in the order they were pressed (the clock begins anew after 49 days)
+            last.make_contiguous()[from..].sort_by(|a, b| (a.1.wrapping_sub(b.1) as i32).cmp(&0));
             let Some(l) = &mut line else {
                 last.retain(|k| k.0.elapsed().as_secs() < 10);
                 continue;
@@ -2271,6 +2307,10 @@ impl Keys {
         }
         on.store(false, SeqCst)
     }
+    /// Whether anybody still reads the keyboards: the hold waits for keys only then.
+    fn runs(&self) -> bool {
+        self.on.load(SeqCst)
+    }
     /// No app keeps a letter down from here on, every app's process has said so; then the desktop may lose the screen, and the keys go to the hold.
     fn start(&self) {
         if let Err(e) = hold(self.uid, "keys-begin", None, 6000) {
@@ -2288,9 +2328,15 @@ impl Keys {
             || hold(self.uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
         let (t, mut calm, mut why) = (Instant::now(), Some(calm), String::new());
         let ms = || t.elapsed().as_millis();
+        let read = self.on.load(SeqCst);
         while ms() < 8000 {
             if self.on.load(SeqCst) && lock.maybe() {
                 self.cut()
+            }
+            // the person has opened something, or the desktop has: nobody pulls the keyboard away from that
+            if read && !self.on.load(SeqCst) {
+                calm.take().map(|c| c());
+                return;
             }
             if calm.is_some() && ms() >= 1200 {
                 let a = agreed();
@@ -2328,9 +2374,6 @@ impl Drop for Keys {
     fn drop(&mut self) {
         self.on.store(false, SeqCst)
     }
-}
-fn esc(s: &str) -> String {
-    s.bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("_{c:02x}") }).collect()
 }
 
 fn gpu() -> Res<OwnedFd> {
