@@ -575,6 +575,8 @@ impl Remote {
                 if !v.windows.contains(&w.window) && (self.windows.contains_key(&w.window) || self.windows.len() >= MAX_WINDOWS) { return Err(Problem::Protocol); }
                 let new = v.windows.insert(w.window);
                 v.awake |= !new;
+                // It slept and this connection outlived it: only a session that is awake has its windows opened.
+                (v.info.state, v.info.why) = (wire::State::Shown, Default::default());
                 // It is said again if it still is so.
                 v.asking.remove(&w.window);
                 self.windows.insert(w.window, w.session);
