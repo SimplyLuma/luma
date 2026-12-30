@@ -53,7 +53,7 @@ python3 known/build-relay-known.py database known/installers.tsv known.db
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
   windows/luma-start.c -o luma-start.exe -lkernel32 -ladvapi32
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
-  windows/powershell.c -o powershell.exe -lkernel32
+  windows-x86/powershell.c -o powershell.exe -lkernel32
 
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_relay

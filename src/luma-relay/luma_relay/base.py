@@ -303,7 +303,7 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
-#: Answers installers that ask PowerShell something (windows/powershell.c). On ARM luma-wine's own does.
+#: Answers installers that ask PowerShell something (windows-x86/powershell.c). On ARM luma-wine's own does.
 POWERSHELL = Path("/usr/share/luma-relay/windows/powershell.exe")
 
 
