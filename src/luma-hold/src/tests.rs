@@ -165,6 +165,7 @@ fn what_is_said_before_the_yes_goes_with_the_picture() {
     comp.inb.clear();
     let geo = |w: u32| [R::I(0), R::I(0), R::I(w), R::I(w)];
     send(&mut app, 8, 3, &geo(4)); // xdg_surface.set_window_geometry
+    send(&mut app, 7, 4, &[R::Id(0)]); // wl_surface.set_opaque_region: about the surface itself
     send(&mut app, 7, 6, &[]);
     send(&mut app, 8, 3, &geo(5)); // not committed
     c.down.read();
