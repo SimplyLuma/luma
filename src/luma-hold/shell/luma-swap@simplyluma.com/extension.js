@@ -42,7 +42,15 @@ export default class {
     _away() { if (!Main.overview.visible) return; const st = St.Settings.get(); st.inhibit_animations(); Main.overview.hide(); GLib.idle_add(0, () => { st.uninhibit_animations(); return false; }); }
     disable() { /* the desktop change must work whatever mode the shell is in */ }
     State() { const k = global.stage.get_key_focus(), w = global.display.focus_window; return `window ${w?.title}, actor ${k}, mode ${Main.actionMode}, modal ${Main.modalCount}, overview ${Main.overview.visible}, grab ${global.stage.get_grab_actor?.()}, starting ${Main.layoutManager._startingUp}`; }
-    Shut() { return Main.screenShield?.active && !this._covers && !this._fading ? 'yes' : ''; } // locked, and nothing else is seen any more
+    Shut() { // locked, and nothing else is seen any more: neither a picture of ours, nor one that was drawn before and is still on its way to the screen
+        this._shield ??= Main.screenShield?.connect('active-changed', () => { this._after = 0; });
+        if (!Main.screenShield?.active || this._covers || this._fading) { this._after = 0; return ''; }
+        if (!this._after) {
+            this._after = 1; if (this._shown) global.stage.disconnect(this._shown);
+            this._shown = global.stage.connect('presented', () => { if (++this._after > 4) { global.stage.disconnect(this._shown); this._shown = 0; } else global.stage.queue_redraw(); }); global.stage.queue_redraw();
+        }
+        return this._after > 4 ? 'yes' : '';
+    }
     Yield() {
         const me = Gio.DBus.session.get_unique_name(); this._lent = bus('ListNames').filter(n => n[0] !== ':' && !n.startsWith('org.simplyluma.Swap.')).filter(n => { try { return bus('GetNameOwner', '(s)', n) === me; } catch { return false; } });
         for (const n of this._lent) bus('ReleaseName', '(s)', n);
