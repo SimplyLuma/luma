@@ -2,6 +2,10 @@
   "schema_version": 1,
   "reviewed": "2026-09-14",
   "note": "Roles, not models: the first candidate OpenRouter still lists and can call tools is shown. Prices always come from OpenRouter at the moment you choose, never from this file.",
+  "opencode": {
+    "note": "The model Ari starts with after connecting OpenCode: the first of these the person's account offers. Quick, good with tools, and cheap.",
+    "first": ["claude-haiku-5-5", "gpt-6-luna", "glm-5.3-flash", "deepseek-v4.1-flash", "muse-ember-1.1", "qwen3.8-flash"]
+  },
   "roles": [
     {
       "id": "everyday",

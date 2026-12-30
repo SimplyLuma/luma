@@ -310,6 +310,9 @@ class AriWindow(AppWindow):
         self.provider_state = {"step": "pick", "prov": None, "key": "", "own_key": "", "url": "http://192.168.1.20:11434",
                                "test": None, "error": "", "sel": {}, "limits": {}, "limits_open": False}
         self.own_server = {}
+        self.opencode = {}
+        self.opencode_asked = False
+        self.provider_scroller = None
         self.popover = None
         self.modal = None
         self._rendering = False
@@ -1216,7 +1219,7 @@ class AriWindow(AppWindow):
         if self.live_cloud_model and identity == self.live_cloud_model["id"]:
             provider = self.live_cloud_model.get("provider", "openrouter")
             return {"id": identity, "n": self.live_cloud_model["name"], "local": False,
-                    "via": {"chatgpt": "ChatGPT", "own": "Your own server"}.get(provider, "OpenRouter"), "pid": provider}
+                    "via": {"chatgpt": "ChatGPT", "own": "Your own server", "opencode": "OpenCode"}.get(provider, "OpenRouter"), "pid": provider}
         if identity.startswith("chatgpt:"):
             return {"id": identity, "n": "ChatGPT", "local": False, "via": "ChatGPT", "pid": "chatgpt"}
         return {"id": identity, "n": identity, "local": True}
@@ -1430,19 +1433,20 @@ class AriWindow(AppWindow):
         self.page.append(assignments)
         self.section("Cloud", "Ari asks before it sends anything")
         provider_rows = box(vertical=True, spacing=0)
-        providers = sorted(self.data["providers"], key=lambda item: 0 if item["id"] in ("chatgpt", "openai") else 1 if item["id"] == "openrouter" else 2)
+        providers = sorted(self.data["providers"], key=lambda item: 0 if item["id"] in ("chatgpt", "openai") else 1 if item["id"] == "openrouter" else 2 if item["id"] == "opencode" else 3)
         for provider in providers:
             connected = provider.get("on")
             is_chatgpt = provider["id"] in ("chatgpt", "openai")
             descriptions = {"openrouter":"Hundreds of models with one key", "anthropic":"Claude, with an API key",
-                            "google":"Gemini, with an API key", "own":"Ollama, LM Studio or anything like them"}
+                            "google":"Gemini, with an API key", "own":"Ollama, LM Studio or anything like them",
+                            "opencode":"Your Go plan or credit"}
             line = (provider.get("note") or "Connected") if connected else ("Sign in and Ari can use the models in your ChatGPT plan. No API key." if is_chatgpt else descriptions.get(provider["id"], "Connect your account to use its models"))
             provider_title = "Use your ChatGPT account" if is_chatgpt and not connected else provider["n"]
             promo = is_chatgpt and not connected
             details = box(text(provider_title, "title-2"),
                           text(line or "Connected", "caption", wrap=True) if promo else self.model_row_caption(line or "Connected"),
                           vertical=True, hexpand=True, spacing=4 if promo else 2)
-            if connected:
+            if connected and not provider.get("problem"):
                 details.append(connection("Connected"))
             row = box(self.model_mark(provider, 56 if promo else 40), details, spacing=18 if promo else 14)
             if is_chatgpt:
@@ -1457,7 +1461,7 @@ class AriWindow(AppWindow):
                 else:
                     row.append(action)
             else:
-                row.append(self.button(("Settings" if provider["id"] == "own" else "Account") if connected else "Connect", lambda value=provider["id"]: self.provider_sheet(value), name="provider-" + provider["id"]))
+                row.append(self.button(("Settings" if provider["id"] in ("own", "opencode") else "Account") if connected else "Connect", lambda value=provider["id"]: self.provider_sheet(value), name="provider-" + provider["id"]))
             if promo:
                 card = Card(row)
                 card.add_css_class("ari-chatgpt-card")
@@ -1995,19 +1999,24 @@ class AriWindow(AppWindow):
             if provider.get("on") and provider["models"]:
                 yield (None, "ChatGPT · your plan" if provider["id"] == "chatgpt" else provider["n"], None)
                 shown = provider["models"][:6]
-                if provider["id"] == "own":  # the one in use stays in sight on a server with many
+                if provider["id"] in ("own", "opencode"):  # the one in use stays in sight among many
                     shown = ([row for row in provider["models"] if row[0] == self.state["model"]]
                              + [row for row in provider["models"] if row[0] != self.state["model"]])[:6]
                 for key, label in shown:
                     row = next((item for item in self.chatgpt_data.get("models", []) if "chatgpt:" + item["id"] == key), {})
-                    yield (key, label, row.get("description", ""))
+                    yield (key, label, row.get("description", "") or self._opencode_model(key).get("note", ""))
                 if len(provider["models"]) > 6 and provider["id"] == "chatgpt":
                     yield ("more-chatgpt", "More ChatGPT models…", "")
                 if len(provider["models"]) > 6 and provider["id"] == "own":
                     yield ("more-own", "More models on your server…", "")
+                if len(provider["models"]) > 6 and provider["id"] == "opencode":
+                    yield ("more-opencode", "More OpenCode models…", "")
 
     def add_provider_note(self):
-        return "OpenAI, OpenRouter, Anthropic or your own" if self.fixture else "ChatGPT, OpenRouter or your own" if self.own_server else "ChatGPT or OpenRouter"
+        if self.fixture:
+            return "OpenAI, OpenRouter, Anthropic or your own"
+        names = ["ChatGPT", "OpenRouter", *(["OpenCode"] if self.opencode else []), *(["your own"] if self.own_server else [])]
+        return ", ".join(names[:-1]) + " or " + names[-1]
 
     def model_picker(self, task=None):
         if self.popover is not None:
@@ -2021,8 +2030,8 @@ class AriWindow(AppWindow):
             if identity == "more-chatgpt":
                 rows.append(ModelAdd(name, "cloud", identity, self.show_chatgpt))
                 continue
-            if identity == "more-own":
-                rows.append(ModelAdd(name, "cloud", identity, lambda: self.provider_sheet("own")))
+            if identity in ("more-own", "more-opencode"):
+                rows.append(ModelAdd(name, "cloud", identity, lambda key=identity.removeprefix("more-"): self.provider_sheet(key)))
                 continue
             rows.append(ModelChoice(identity, name, subtitle,
                                     lambda identity=identity: self.model_mark(self.model(identity), 28),
@@ -2207,9 +2216,12 @@ class AriWindow(AppWindow):
                     self.notify("The model could not be selected", error=True)
             self.daemon.call("SetActiveModel", "(s)", (identity,), selected)
         else:
-            own = identity.startswith("own:")
+            own, code = identity.startswith("own:"), identity.startswith("opencode:")
             def selected(result):
                 if not current():
+                    return
+                if code and not isinstance(result, Exception) and result == (False, "confirm-cost"):
+                    self.provider_sheet("opencode", identity)  # it says what the model costs; choosing there is the agreement
                     return
                 if own and not isinstance(result, Exception) and result == (False, "confirm-remote"):
                     self.provider_sheet("own")  # it says where chats go; choosing there is the agreement
@@ -2225,42 +2237,48 @@ class AriWindow(AppWindow):
                         self.render()
                     else:
                         self.notify(brain[1] if not isinstance(brain, Exception) else "The cloud model could not be enabled", error=True)
-                self.daemon.call("SetBrain", "(s)", ("custom" if own else "openrouter",), enabled)
+                self.daemon.call("SetBrain", "(s)", ("custom" if own else "opencode" if code else "openrouter",), enabled)
             if own:
                 self.daemon.call("SetCustomModel", "(sb)", (identity.removeprefix("own:"), accept_remote), selected)
+            elif code:
+                self.daemon.call("SetOpenCodeModel", "(sb)", (identity.removeprefix("opencode:"), accept_remote), selected)
             else:
                 self.daemon.call("SetCloudModel", "(sb)", (identity, False), selected)
 
-    def provider_sheet(self, identity=None):
+    def provider_sheet(self, identity=None, model=None):
         if self.popover:
             self.close_picker()
         if not self.fixture and identity == "chatgpt":
             self.show_chatgpt()
             return
-        if not self.fixture and identity not in (None, "openrouter", "own"):
+        if not self.fixture and identity not in (None, "openrouter", "opencode", "own"):
             self.notify("This provider is not available", error=True)
             return
         if not self.fixture and not self.data["provider_choices"]:
             self.notify("Providers are still loading")
             return
         if not self.fixture and identity and not any(p["id"] == identity for p in self.data["provider_choices"]):
-            self.notify("OpenRouter models are still loading" if identity == "openrouter" else "Your own server is still loading")
+            self.notify({"openrouter": "OpenRouter models are still loading",
+                         "opencode": "OpenCode needs a newer Ari service. Update Luma and try again"}.get(identity, "Your own server is still loading"))
             return
         self.provider_generation += 1
-        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", own_key="", test=None, error="", sel={}, limits={}, limits_open=False)
+        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", own_key="", test=None, error="", sel={}, limits={}, limits_open=False, find="", scroll=0)
         if not self.fixture and identity:
             if identity == "own":
                 self.provider_state["url"] = self.own_server.get("url", "")
                 if self.own_server.get("connected"):
                     self.provider_state["test"] = "ok"
-            self._provider_select()
+            if identity == "opencode" and self.opencode.get("connected"):
+                self.provider_state.update(test="bad" if self.opencode.get("problem") else "ok", error=self.opencode.get("problem", ""))
+            self._provider_select(model)
         self._provider_render()
 
-    def _provider_select(self):
+    def _provider_select(self, model=None):
         """Start from the model in use, or the first one."""
         provider = next(item for item in self.data["provider_choices"] if item["id"] == self.provider_state["prov"])
         keys = [key for key, *_rest in provider["models"]]
-        chosen = "own:" + self.own_server.get("model", "") if provider["id"] == "own" else None
+        chosen = model or ("own:" + self.own_server.get("model", "") if provider["id"] == "own" else
+                           "opencode:" + self.opencode.get("model", "") if provider["id"] == "opencode" else None)
         chosen = chosen if chosen in keys else next(iter(keys), None)
         self.provider_state["sel"] = {key: key == chosen for key in keys}
 
@@ -2306,10 +2324,13 @@ class AriWindow(AppWindow):
             body = named(box(vertical=True, spacing=0 if metrics else 12), "provider-sheet-body")
             own = provider["id"] == "own"
             live_own = own and not self.fixture
+            code = provider["id"] == "opencode" and not self.fixture
+            signed_in = code and state["test"] == "ok"
+            pick_one = live_own or code
             field = TextField("Server address" if own else "API key", value=state["url"] if own else state["key"],
                               placeholder=provider["key"], purpose="url" if own else "password",
                               on_changed=lambda value: self._provider_key(value, own),
-                              on_activate=(lambda _value: self._provider_submit()) if live_own else None)
+                              on_activate=(lambda _value: self._provider_submit()) if pick_one else None)
             self.provider_field = field
             if metrics:
                 field.set_margin_top(metrics["field_top"])
@@ -2318,7 +2339,16 @@ class AriWindow(AppWindow):
                 if "ari_field_label" in lumaui_tokens.TYPE_SCALE:
                     apply_type(field.label, "ari-field-label")
             named(field.entry, "provider-key")
-            body.append(field)
+            if code:
+                explain = named(ari_text(self.opencode_privacy() if signed_in else
+                    "Use the models in your OpenCode account, from your Go plan or your credit. Open OpenCode, choose API keys "
+                    "in the account menu and create one. Copy it and paste it here.",
+                    "description" if metrics else "subtitle", wrap=True), "provider-opencode-explain")
+                if metrics:
+                    explain.set_margin_top(metrics["description_top"])
+                body.append(explain)
+            if not signed_in:
+                body.append(field)
             key_field = None
             if live_own:
                 saved = self.own_server.get("key_set") and state["url"].strip() == self.own_server.get("url")
@@ -2339,13 +2369,18 @@ class AriWindow(AppWindow):
                 if metrics:
                     hint.set_margin_top(metrics["hint_top"])
                 body.append(hint)
-            if not own:
+            if code and not signed_in:
+                hint = ari_text("The key stays in Luma’s keyring on this computer.", "subtitle", "caption", wrap=True)
+                if metrics:
+                    hint.set_margin_top(metrics["hint_top"])
+                body.append(hint)
+            if not own and not code:
                 hint = ari_text(f'Get one at {provider["where"]}. It stays in Luma’s keyring on this computer.', "subtitle", "caption", wrap=True)
                 if metrics:
                     hint.set_margin_top(metrics["hint_top"])
                 body.append(hint)
             if state["test"] == "ok":
-                status_label = ari_text("Connected. 1 model available" if own and len(provider["models"]) == 1 else
+                status_label = ari_text("Connected. 1 model available" if pick_one and len(provider["models"]) == 1 else
                                         f'Connected. {len(provider["models"])} models available', "status")
                 status_label.add_css_class("ari-connection")
                 status = box(icons.image("check", pixel_size=metrics["status_check"] if metrics else 14), status_label, spacing=metrics["status_gap"] if metrics else 7)
@@ -2354,7 +2389,19 @@ class AriWindow(AppWindow):
                     status.set_margin_top(metrics["status_top"])
                     status.set_size_request(-1, metrics["status_height"])
                 body.append(status)
-                heading = ari_text("Choose a model" if live_own else "Show in the picker", "field-label", "label")
+                found = {}
+                def find(value):
+                    state["find"] = value
+                    words = value.lower().split()
+                    for row, label in found.items():
+                        row.set_visible(all(word in label for word in words))
+                if pick_one and len(provider["models"]) > 12:
+                    heading = TextField("Choose a model", value=state.get("find", ""), placeholder="Find a model", on_changed=find)
+                    named(heading.entry, "provider-find")
+                    if metrics and "ari_field_label" in lumaui_tokens.TYPE_SCALE:
+                        apply_type(heading.label, "ari-field-label")
+                else:
+                    heading = ari_text("Choose a model" if pick_one else "Show in the picker", "field-label", "label")
                 if metrics:
                     heading.set_margin_top(metrics["models_heading_top"])
                     heading.set_margin_bottom(metrics["models_heading_bottom"])
@@ -2378,8 +2425,18 @@ class AriWindow(AppWindow):
                     button.set_child(box(check, box(ari_text(label, "result-title"), *([] if live_own else [ari_text(subtitle, "result-subtitle", "caption")]), vertical=True, hexpand=True,
                                                     valign=Gtk.Align.CENTER),
                                          spacing=metrics["model_gap"] if metrics else 10))
+                    if code and checked and self._opencode_model(key).get("expensive"):
+                        row = box(button, vertical=True)
+                        found[row] = label.lower()
+                        models.append(row)
+                        warning = named(ari_text("This model costs a lot. A long task can use several dollars of your credit.",
+                                                 "subtitle", "caption", wrap=True), "provider-cost-warning")
+                        warning.set_margin_start((metrics["checkbox_size"] + 2 * metrics["model_gap"]) if metrics else 30)
+                        row.append(warning)
+                        continue
                     limits = self._model_limits(key, metrics) if live_own and checked else None
                     if limits is None:
+                        found[button] = label.lower()
                         models.append(button)
                         continue
                     button.set_hexpand(True)
@@ -2388,9 +2445,11 @@ class AriWindow(AppWindow):
                                               lambda limits=limits: self._show_limits(limits),
                                               name="provider-limits-open", size="small")
                     adjust.set_valign(Gtk.Align.CENTER)
-                    models.append(box(button, adjust))
-                    models.append(limits)
+                    row = box(box(button, adjust), limits, vertical=True)
+                    found[row] = label.lower()
+                    models.append(row)
                 body.append(models)
+                find(state.get("find", ""))
             elif state["test"] == "run":
                 status = box(Gtk.Spinner(spinning=True, width_request=metrics["status_spinner"] if metrics else 12,
                                          height_request=metrics["status_spinner"] if metrics else 12),
@@ -2401,7 +2460,7 @@ class AriWindow(AppWindow):
                 body.append(status)
             elif state["test"] == "bad":
                 status = box(icons.image("x", pixel_size=metrics["status_check"] if metrics else 14),
-                             ari_text((live_own and state["error"]) or "That key didn’t work. Check it and try again", "status", wrap=True),
+                             ari_text((pick_one and state["error"]) or "That key didn’t work. Check it and try again", "status", wrap=True),
                              spacing=metrics["status_gap"] if metrics else 7)
                 status.add_css_class("ari-provider-bad")
                 if metrics:
@@ -2415,18 +2474,41 @@ class AriWindow(AppWindow):
                                                min_content_height=72, max_content_height=470), "provider-sheet-scroll")
             scroller.set_child(body)
             sheet.append(scroller)
+            place, there = scroller.get_vadjustment(), state.get("scroll", 0)
+            def moved(*_args):
+                if self.provider_scroller is scroller and place.get_upper() > place.get_page_size():
+                    state["scroll"] = place.get_value()
+            def restore(*_args):  # choosing builds the sheet again; the list stays where it was
+                nonlocal there
+                if there and place.get_upper() > place.get_page_size():
+                    target, there = there, 0
+                    place.set_value(target)
+            self.provider_scroller = scroller
+            place.connect("changed", restore)
+            place.connect("value-changed", moved)
             lead = Gtk.Box(hexpand=True)
             if live_own and self.own_server.get("connected"):
                 lead.append(self.button("Disconnect", self._own_disconnect, size="bar", name="provider-disconnect"))
+            if code and self.opencode.get("connected"):
+                lead.append(self.button("Sign out", self._opencode_sign_out, size="bar", name="provider-disconnect"))
+            elif code and state["test"] == "bad" and state["key"]:
+                lead.append(self.button("Open OpenCode", self._opencode_open, size="bar", name="provider-open-again"))
             actions = box(lead, self.button("Cancel", self.close_sheet, size="bar"),
                           spacing=metrics["actions_gap"] if metrics else 8)
             if metrics:
                 actions.set_margin_top(metrics["actions_top"])
-            self.connect_button = self.button(("Use this model" if live_own else "Add " + provider["n"]) if state["test"] == "ok" else "Connect",
+            self.connect_button = self.button(("Use this model" if pick_one else "Add " + provider["n"]) if state["test"] == "ok" else "Connect",
                                              self._provider_add if state["test"] == "ok" else self._provider_test,
                                              primary=True, sensitive=self._provider_ready(own),
                                              name="provider-connect", size="bar")
             actions.append(self.connect_button)
+            self.open_button = None
+            if code and state["test"] in (None, "bad"):
+                # One step at a time: get the key, then connect with it.
+                self.open_button = self.button("Open OpenCode", self._opencode_open, primary=True, size="bar", name="provider-open")
+                self.open_button.set_visible(not state["key"])
+                self.connect_button.set_visible(bool(state["key"]))
+                actions.append(self.open_button)
             sheet.append(actions)
         if self.phone:
             # v71: on a phone a sheet rises from the bar's place, in the bar's frame.
@@ -2440,7 +2522,7 @@ class AriWindow(AppWindow):
             layer_host = LayerHost.window_host(self)
             # ari-05: the top-anchored sheet API is not available yet.
             self.modal = layer_host.present_modal(card, on_cancel=self.close_sheet, drawer=False)
-        if state["step"] == "key" and state["test"] is None:
+        if state["step"] == "key" and (state["test"] is None or provider["id"] == "opencode" and state["test"] == "bad"):
             def focus_field():
                 if not self.closed and self.provider_field is field and field.entry.get_root() is not None:
                     target = key_field if key_field is not None and state.get("focus") == "own_key" else field
@@ -2450,6 +2532,60 @@ class AriWindow(AppWindow):
                     state["focus"] = state["caret"] = None
                 return GLib.SOURCE_REMOVE
             GLib.idle_add(focus_field)
+
+    def opencode_privacy(self):
+        """Whose account this is and where chats go."""
+        paid = "Your Go plan, and credit for the rest" if self.opencode.get("go") else "Paid from your credit"
+        if self.opencode.get("spent", 0) >= .005:
+            paid += f': ${self.opencode["spent"]:.2f} through Ari this month'
+        if self.opencode.get("workspace"):
+            paid = self.opencode["workspace"] + ". " + paid
+        return (paid + ". Ari sends the current conversation and the results of its tools to OpenCode, "
+                "which passes them on to the company that runs the model.")
+
+    def _opencode_model(self, key):
+        return next((row for row in self.opencode.get("models", []) if "opencode:" + row["id"] == key), {})
+
+    def _opencode_open(self):
+        def opened(launcher, result):
+            try:
+                launcher.launch_finish(result)
+            except GLib.Error:
+                if not self.closed:
+                    self.notify("The browser didn’t open. Go to opencode.ai/console", error=True)
+        Gtk.UriLauncher.new(self.opencode.get("keys_page") or "https://opencode.ai/console").launch(self, None, opened)
+
+    def _opencode_loaded(self, account):
+        """The person's OpenCode account as the service describes it. An older service says nothing, and nothing is offered."""
+        self.opencode = account if isinstance(account, dict) else {}
+        for name in ("provider_choices", "providers"):
+            self.data[name] = [item for item in self.data[name] if item["id"] != "opencode"]
+        if not self.opencode:
+            return
+        rows = self.opencode.get("models", [])
+        base = {"id": "opencode", "n": "OpenCode"}
+        self.data["provider_choices"].append({**base, "mono": "", "what": "Your Go plan or credit", "where": "OpenCode",
+            "key": "oc_sk_…", "models": [["opencode:" + row["id"], row["name"], row["note"]] for row in rows]})
+        note = "Connect again" if self.opencode.get("problem") else " · ".join(filter(None, (self.opencode.get("workspace"),
+            "Go plan and credit" if self.opencode.get("go") else "Paid from your credit")))
+        self.data["providers"].append({**base, "api": "OpenCode", "on": bool(self.opencode.get("connected")), "key": "",
+            "note": note, "problem": self.opencode.get("problem", ""), "models": [["opencode:" + row["id"], row["name"]] for row in rows]})
+
+    def _opencode_sign_out(self):
+        token = self.provider_generation
+        def done(result):
+            if self.closed:
+                return
+            failed = isinstance(result, Exception)
+            self.notify("OpenCode could not be signed out. Try again" if failed else result[1], error=failed or not result[0])
+            if failed or not result[0]:
+                return
+            if self.modal and token == self.provider_generation:
+                self.close_sheet()
+            self._opencode_loaded({"connected": False, "keys_page": self.opencode.get("keys_page")})
+            self.live_cloud_model = None
+            self._live_ready(None)
+        self.daemon.call("ForgetOpenCodeKey", None, (), done)
 
     def own_privacy(self):
         """Where chats go, in the words of the provider sheet."""
@@ -2470,7 +2606,16 @@ class AriWindow(AppWindow):
 
     def _provider_key(self, value, own, server_key=False):
         state = self.provider_state
+        pasted = len(value) - len(state["key"]) > 8
         state["own_key" if server_key else "url" if own else "key"] = value
+        if not self.fixture and state["prov"] == "opencode" and pasted and re.fullmatch(r"\s*oc_sk_[\w-]{16,}\s*", value):
+            # A whole key arrived at once: nothing is left to press. Once the field has settled.
+            token = self.provider_generation
+            def check_now():
+                if self.modal and token == self.provider_generation and state["test"] != "run" and state["key"] == value:
+                    self._provider_test()
+                return GLib.SOURCE_REMOVE
+            GLib.idle_add(check_now)
         if not self.fixture and state["prov"] == "own" and state["test"] == "ok":
             # The sheet described the saved server; this is a new one until it answers.
             # Pasting over the text changes it twice, so the sheet waits for the field to settle.
@@ -2484,6 +2629,9 @@ class AriWindow(AppWindow):
                 return GLib.SOURCE_REMOVE
             GLib.idle_add(start_over)
             return
+        if getattr(self, "open_button", None) is not None:
+            self.open_button.set_visible(not state["key"])
+            self.connect_button.set_visible(bool(state["key"]))
         if hasattr(self, "connect_button"):
             self.connect_button.set_sensitive(self._provider_ready(own or state["prov"] == "own"))
 
@@ -2601,10 +2749,17 @@ class AriWindow(AppWindow):
         if self.fixture:
             GLib.timeout_add(900, finish)
         else:
-            own = self.provider_state["prov"] == "own"
+            own, code = self.provider_state["prov"] == "own", self.provider_state["prov"] == "opencode"
             def own_connected(message):
                 def described(value):
                     if self.closed or isinstance(value, Exception):
+                        return
+                    if code:
+                        self._opencode_loaded(json.loads(value[0]).get("opencode"))
+                        if token == self.provider_generation and self.opencode.get("connected"):
+                            self.provider_state["key"] = ""
+                            self._provider_select()
+                            finish()
                         return
                     self._own_loaded(json.loads(value[0]).get("own_server"))
                     if token == self.provider_generation and self.own_server.get("connected"):
@@ -2619,13 +2774,17 @@ class AriWindow(AppWindow):
                     self.provider_state["test"] = "bad"
                     self.provider_state["error"] = "" if isinstance(result, Exception) else result[1]
                     self._provider_render()
+                    if code:
+                        if isinstance(result, Exception):
+                            self.notify("The key could not be checked", error=True)
+                        return
                     if own:
                         if isinstance(result, Exception):
                             self.notify("The server could not be checked", error=True)
                         return  # the sheet says why, beside the field
                     self.notify(result[1] if not isinstance(result, Exception) else "The key could not be checked", error=True)
                     return
-                if own:
+                if own or code:
                     own_connected(result[1])
                     return
                 self.provider_state["key"] = ""
@@ -2636,6 +2795,8 @@ class AriWindow(AppWindow):
                 self.notify(result[1])
             if own:
                 self.daemon.call("SetCustomEndpoint", "(ss)", (self.provider_state["url"], self.provider_state["own_key"]), connected)
+            elif code:
+                self.daemon.call("SetOpenCodeKey", "(s)", (self.provider_state["key"],), connected)
             else:
                 self.daemon.call("SetCloudKey", "(s)", (self.provider_state["key"],), connected)
 
@@ -3097,6 +3258,10 @@ class AriWindow(AppWindow):
                 self.live_cloud_model = data.get("cloud_model")
             self.data["local_models"] = local_models
             self._own_loaded(data.get("own_server"))
+            self._opencode_loaded(data.get("opencode"))
+            if self.opencode.get("connected") and not self.opencode_asked:
+                self.opencode_asked = True
+                self.daemon.call("OpenCode", "(b)", (False,), opencode_loaded)
             if route_generation == self.route_generation and (data.get("brain") != "chatgpt" or self.live_cloud_model):
                 self.state["model"] = self.live_cloud_model["id"] if self.live_cloud_model else data.get("active") or "auto"
             self.render()
@@ -3121,6 +3286,11 @@ class AriWindow(AppWindow):
             if (rows and self.generation == navigation_generation and self.state["view"] == "chat"
                     and self.state["cur"] == "new" and not self.draft):
                 self.open_chat(rows[0]["id"])
+        def opencode_loaded(value):
+            # The list may be new since last time; the sheet in use keeps the one it shows.
+            if not self.closed and not self.modal and not isinstance(value, Exception):
+                self._opencode_loaded(json.loads(value[0]))
+                self.render()
         def cloud_loaded(value):
             if self.closed or read_generation != self.read_generation or isinstance(value, Exception):
                 return

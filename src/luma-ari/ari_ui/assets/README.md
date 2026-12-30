@@ -19,3 +19,8 @@ The Ari application mark is the Luma artwork from that revision's
 `icons/luma-v4-ari.svg`, shared by the window and installed icon.
 
 `openrouter.svg` and `anthropic.svg` also use that revision's fixed provider colours and unchanged Simple Icons paths. This asset update does not add an Anthropic account connection.
+
+`opencode.svg` holds OpenCode's logo as published at `opencode.ai/brand` (dark
+version, its paths and greys unchanged) on a plain tile with clear space around
+it. OpenCode and its logo are trademarks of Anomaly. It marks the connection to
+the person's OpenCode account and does not imply endorsement.

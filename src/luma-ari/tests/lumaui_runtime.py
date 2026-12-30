@@ -982,6 +982,35 @@ class FixtureRuntime(unittest.TestCase):
             window.provider_sheet("own")
         said.assert_called_once_with("Your own server is still loading")
 
+    OPENCODE = {"connected": False, "keys_page": "https://opencode.ai/console", "models": []}
+
+    def test_opencode_checks_a_pasted_key_at_once_and_says_what_is_wrong(self):
+        window = self.own_window(connected=False, models=[])
+        window._opencode_loaded(self.OPENCODE)
+        window.provider_sheet("opencode")
+        self.assertTrue(_named(getattr(window.modal, "card", window.modal), "ari-provider-open").get_visible())
+        window.provider_field.entry.set_text("oc_sk_000000000000_madeUpForTests")
+        for _try in range(10):
+            settle(window, .2)
+            if window.daemon.call.called:
+                break
+        self.assertEqual(window.daemon.call.call_args.args[:3], ("SetOpenCodeKey", "(s)", ("oc_sk_000000000000_madeUpForTests",)))
+        window.daemon.call.call_args.args[3]((False, "OpenCode doesn't know that key."))
+        self.assertIn("OpenCode doesn't know that key.", self.sheet_text(window))
+        window.close_sheet()
+
+    def test_opencode_model_in_use_stays_in_the_picker_and_an_older_service_offers_none(self):
+        window = self.own_window(connected=False, models=[])
+        rows = [{"id": "go/" + key, "name": key.upper(), "note": "In your Go plan", "expensive": False} for key in "abcdefgh"]
+        window._opencode_loaded({**self.OPENCODE, "connected": True, "go": True, "model": "go/h", "models": rows})
+        window.state["model"] = "opencode:go/h"
+        shown = [row for row in window.picker_choices() if row[0] and "opencode" in row[0]]
+        self.assertEqual((shown[0], len(shown), shown[-1][0]), (("opencode:go/h", "H", "In your Go plan"), 7, "more-opencode"))
+        self.assertEqual((window.model("opencode:go/h")["via"], window.model_place(window.model("opencode:go/h"))), ("OpenCode", "Cloud"))
+        window._opencode_loaded(None)
+        self.assertFalse(any(item["id"] == "opencode" for item in window.data["providers"] + window.data["provider_choices"]))
+        self.assertNotIn("OpenCode", window.add_provider_note())
+
     def test_phone_width_uses_same_window_and_collapses_sidebar(self):
         self.window.set_default_size(390, 844)
         self.window.present()

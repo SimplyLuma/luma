@@ -81,6 +81,7 @@ class OpenAICompatible:
         # What is known about the model; 0 is unknown, and then the server decides.
         self.context_window = 0
         self.max_output_tokens = 0
+        self.temperature = True  # some models refuse to be told how freely to answer
         self.output_chosen = False  # the person set the answer length: use it, not only stay under it
 
     def _fit(self, messages: list[dict], tools: list[dict] | None, wanted: int) -> tuple[list[dict], int]:
@@ -109,6 +110,14 @@ class OpenAICompatible:
     def _status_message(self, code: int, _response) -> str:
         return self.status_messages.get(code, f"The model service answered with an error ({code}).")
 
+    def _unreachable(self, error: Exception) -> str:
+        return self._clean(f"The model didn't answer: {error}")
+
+    def _stream_message(self, problem: dict) -> str:
+        code = problem.get("code")
+        return self.status_messages.get(code if isinstance(code, int) else 0, "The model stopped with an error: "
+                                        + self._clean(str(problem.get("message", "")))[:200])
+
     def _clean(self, message: str) -> str:
         """Services quote the key they refuse; it must not reach the screen, history or a log."""
         return message.replace(self.api_key, "(key)") if len(self.api_key) > 3 else message
@@ -118,6 +127,8 @@ class OpenAICompatible:
         messages, max_tokens = self._fit(messages, tools, max_tokens)
         body = {"model": self.model, "messages": messages, "stream": True,
                 "max_tokens": max_tokens, "temperature": temperature, **self.extra}
+        if not self.temperature:
+            del body["temperature"]
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
@@ -132,7 +143,7 @@ class OpenAICompatible:
                 yield {"type": "error", "message": self._status_message(error.code, error)}
             return
         except (OSError, http.client.HTTPException, ValueError) as error:
-            yield {"type": "error", "message": self._clean(f"The model didn't answer: {error}")}
+            yield {"type": "error", "message": self._unreachable(error)}
             return
         with response:
             received = 0
@@ -164,10 +175,7 @@ class OpenAICompatible:
                     continue
                 if chunk.get("error"):
                     problem = chunk["error"] if isinstance(chunk["error"], dict) else {"message": chunk["error"]}
-                    code = problem.get("code")
-                    yield {"type": "error", "message": self.status_messages.get(
-                        code if isinstance(code, int) else 0,
-                        "The model stopped with an error: " + self._clean(str(problem.get("message", "")))[:200])}
+                    yield {"type": "error", "message": self._stream_message(problem)}
                     return
                 usage = _dict(chunk.get("usage"))
                 if isinstance(usage.get("cost"), (int, float)):
