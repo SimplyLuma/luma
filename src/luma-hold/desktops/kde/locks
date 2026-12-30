@@ -1,0 +1,3 @@
+#!/bin/bash
+# good unless the person has turned off that a sleep locks the screen
+[ "$(timeout 1 kreadconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume)" != false ]

@@ -1,0 +1,4 @@
+#!/bin/bash
+( for i in $(seq 800); do pgrep -u $UID -x cosmic-panel >/dev/null && { sleep 0.3; echo LUMA-READY; break; }; sleep 0.01; done ) &
+export PATH=$LUMA_SWAP_LIB/shim:$PATH # no X server of its own: see there
+exec env -u WAYLAND_DISPLAY DISPLAY=:0 COSMIC_BACKEND=kms LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so /usr/bin/start-cosmic

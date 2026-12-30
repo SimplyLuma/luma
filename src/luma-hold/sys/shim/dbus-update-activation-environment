@@ -1,0 +1,3 @@
+#!/bin/bash
+# the same by its other way, see systemctl beside this
+[ "$LUMA_DESK" = hyprland ] || exec /usr/bin/dbus-update-activation-environment "$@"

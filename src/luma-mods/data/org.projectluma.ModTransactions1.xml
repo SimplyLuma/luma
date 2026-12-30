@@ -49,5 +49,7 @@
     <method name="UseDesktop">
       <arg name="name" type="s" direction="in"/>
     </method>
+    <!-- From the caller's next sign-in on, desktops change under open apps. Nothing changes now. -->
+    <method name="KeepApps"/>
   </interface>
 </node>

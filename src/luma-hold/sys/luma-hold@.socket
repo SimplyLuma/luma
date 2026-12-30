@@ -1,0 +1,7 @@
+[Unit]
+Description=Control of the apps' connections (only the desktop controller)
+[Socket]
+ListenStream=/run/luma-swap/hold-%i.ctl
+SocketMode=0600
+FileDescriptorName=ctl
+RemoveOnStop=yes

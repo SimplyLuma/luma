@@ -1,0 +1,6 @@
+# Luma: as in the Mod, but its end is not the end of the session
+[Unit]
+Description=Hyprland session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target

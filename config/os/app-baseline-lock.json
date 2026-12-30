@@ -168,9 +168,9 @@
       "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
       "version": "0.1.12",
       "pending": {
-        "reason": "The work at each start is done by the system's own package; the app does the same as before; rebuild with its next release",
+        "reason": "Choosing another desktop reaches people with its next release, when the system that can do it is live; the installed app works as before",
         "expires": "2027-01-05",
-        "source_sha256": "1f3a1f8f3af34a6ba5394f49bd58b71b39b9c888c6ee0bb7db2c50e9f3575800"
+        "source_sha256": "9fb4f6c88778c2bb6860e0f074f62fcbbe88c937c3d22798b288c9551beb5f16"
       }
     },
     "org.projectluma.Notes": {

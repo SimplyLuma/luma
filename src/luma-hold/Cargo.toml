@@ -1,0 +1,16 @@
+[package]
+name = "luma-hold"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libc = "0.2"
+roxmltree = "0.20"
+
+[profile.release]
+debug = 1
+
+[lib]
+name = "luma_hidden"
+path = "src/hidden.rs"
+crate-type = ["cdylib"]

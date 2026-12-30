@@ -51,6 +51,8 @@
     <!-- The host's password for the pair, after Failed "need-password". Only from the Shell. -->
     <method name="Authenticate"><arg name="request" type="u" direction="in"/><arg name="password" type="s" direction="in"/></method>
     <!-- Settings: DEVICE has to give the password again; ends what it shows. -->
+    <!-- The person closed the box without a password: the request is over, and no Failed follows. Only the Shell. -->
+    <method name="Cancel"><arg name="request" type="u" direction="in"/></method>
     <method name="Revoke"><arg name="device" type="s" direction="in"/></method>
     <!-- What runs on DEVICE and could be borrowed ("Bring here"): window t, app_id s, title s, session s. -->
     <method name="WindowsOn"><arg name="device" type="s" direction="in"/><arg name="windows" type="aa{sv}" direction="out"/></method>

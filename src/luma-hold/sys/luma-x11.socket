@@ -1,0 +1,8 @@
+[Unit]
+Description=X11 apps: a server is started with the first one
+PartOf=luma-session.target
+Wants=luma-x11-end.socket
+[Socket]
+ListenStream=/tmp/.X11-unix/X0
+ListenStream=@/tmp/.X11-unix/X0
+RemoveOnStop=yes

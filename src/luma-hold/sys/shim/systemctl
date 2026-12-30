@@ -1,0 +1,6 @@
+#!/bin/bash
+# the GNOME Mod's script restarts the portal and waits; the portal waits for a desktop. TODO: --no-block in the Mod itself
+[[ " $* " == *" try-restart "* ]] && exec /usr/bin/systemctl --no-block "$@"
+# Hyprland tells everybody its own address, once more when it ends: that is the controller's, which knows who is on the screen
+[[ " $* " =~ " "(un)?(set|import)-environment" " && "$LUMA_DESK" = hyprland ]] && exit 0
+exec /usr/bin/systemctl "$@"

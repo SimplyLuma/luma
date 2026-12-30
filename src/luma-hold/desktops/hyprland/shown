@@ -1,0 +1,5 @@
+#!/bin/bash
+export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(ls -td $XDG_RUNTIME_DIR/hypr/*/ | head -1)")
+[ -f $XDG_RUNTIME_DIR/luma-hold/hypr-moves ] && hyprctl eval 'hl.config({animations={enabled=true}})'
+# a lock screen that fell may be started again; otherwise the screen stays shut for good
+hyprctl eval 'hl.config({misc={allow_session_lock_restore=true}})'

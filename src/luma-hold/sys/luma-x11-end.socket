@@ -1,0 +1,8 @@
+[Unit]
+Description=Ends one X11 app, when the person wants that
+PartOf=luma-session.target luma-x11.socket
+[Socket]
+ListenStream=%t/luma-hold/x11-end
+SocketMode=0600
+Accept=yes
+MaxConnections=4
