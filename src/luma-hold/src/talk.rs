@@ -26,6 +26,7 @@ pub mod to {
     pub const KEYS_END: u8 = 5; // at once
     pub const KEYS_OVER: u8 = 6; // time | keys: another app had the stream up to there; these nobody had
     pub const KEYS_UNTIL: u8 = 19; // time
+    pub const KEYS_ASKED: u8 = 20; // a program that came after the change has the keyboard, and keeps it
     pub const SELECTION: u8 = 7; // which generation foreign owned client object kinds
     pub const PASTE: u8 = 8; // object kind + file
     pub const CANCEL: u8 = 9; // object
@@ -52,6 +53,7 @@ pub mod from {
     pub const STOP_KEYS: u8 = 10; // time
     pub const SAVED: u8 = 11; // object kind + file
     pub const GIVES_UP: u8 = 12; // which object: it is destroyed
+    pub const ASKS: u8 = 13; // it came after the change, and the desktop has given it the keyboard to keep
 }
 
 #[derive(Default)]

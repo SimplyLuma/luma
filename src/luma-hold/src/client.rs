@@ -116,6 +116,7 @@ pub struct Shared {
     pub debug: bool,
     pub record: Option<String>,
     pub feed: Option<Feed>,
+    pub new: bool,                     // this app came while the keys went past the desktops: a question, for a password maybe
     pub passing: Option<Instant>,      // the desktops change, nobody is told where the keyboard is, since when
     pub until: Option<(u32, Instant)>, // the person has clicked elsewhere, then
     pub arrived: Option<Instant>,      // all apps are in the new desktop: from now on what it does with the keyboard is meant
@@ -143,6 +144,7 @@ pub const FEED: u128 = 8000;
 /// The same for a change of which nothing is heard any more.
 const PASSING: u128 = 14000;
 const TAKEN: u128 = 4000;
+const ASKS: u32 = 300;
 /// The kernel's clock in milliseconds.
 pub fn now() -> u32 {
     unsafe {
@@ -196,7 +198,7 @@ pub struct Client {
     pub waiting: Vec<(u32, u8)>,
     pub many: bool,                             // these are the windows of many apps: xwayland-satellite
     pub hit: Option<ORef>,                      // the window the desktop has ended this connection for
-    pub close_at: Option<(ORef, Instant, u32)>, // the window it last wanted closed, and how often that had drawn by then
+    pub close_at: Option<(ORef, Instant, (u32, usize))>, // the window it last wanted closed, and what its app had drawn by then
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
     blink: Option<(Instant, Option<Instant>)>, // when a window was given it, and what the app's time was before
@@ -2871,11 +2873,20 @@ impl Client {
         let t = o.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         format!("{} {}", self.comm, t.map(|t| word(&t.borrow(), "set_title")).unwrap_or_default())
     }
-    fn drawn(&self, top: &ORef) -> u32 {
-        self.live
-            .values()
-            .find_map(|o| o.borrow().surf.as_ref().filter(|s| s.top.upgrade().is_some_and(|t| Rc::ptr_eq(&t, top))).map(|s| s.commits))
-            .unwrap_or(0)
+    /// How often the app of this window has drawn, in all its windows, and how many windows are open at all: an app that asks "Save?" in a window of its
+    /// own has answered, though the one that was to close stands still.
+    fn drawn(&self, top: &ORef) -> (u32, usize) {
+        let app = word(&top.borrow(), "set_app_id");
+        let (mut n, mut open) = (0, 0);
+        for o in self.live.values() {
+            let o = o.borrow();
+            let Some((s, t)) = o.surf.as_ref().and_then(|s| Some((s, s.top.upgrade()?))) else { continue };
+            open += s.mapped as usize;
+            if Rc::ptr_eq(&t, top) || word(&t.borrow(), "set_app_id") == app {
+                n += s.commits
+            }
+        }
+        (n, open)
     }
     /// The desktop has ended the connection of many apps because of one window. That window is asked to close, and its name and class are told for ending
     /// the app, but only when it is certain which one it was: the desktop has said so; there is no other; or it was just asked to close and has not even
@@ -2887,7 +2898,7 @@ impl Client {
         let only = tops.next().filter(|_| tops.next().is_none());
         drop(tops);
         let asked = self.close_at.take().filter(|c| c.1.elapsed().as_secs() < 90);
-        let hung = asked.as_ref().is_some_and(|c| c.1.elapsed().as_secs() < 15 && self.drawn(&c.0) == c.2);
+        let hung = asked.as_ref().is_some_and(|c| c.1.elapsed().as_secs() < 15 && self.drawn(&c.0).0 == c.2.0 && self.drawn(&c.0).1 <= c.2.1);
         let t = hit.or(only).or(asked.filter(|_| hung).map(|c| c.0)).filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel");
         let Some(t) = t else {
             log(format_args!("[{} {}] nobody knows which window's app was to end: nothing is done", self.id, self.comm));
@@ -2994,6 +3005,12 @@ impl Client {
         let w = W::new().n(end as u64).l(&f.kept, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64));
         sh.out.push((from::STOP_KEYS, w, None))
     }
+    /// A program that came after the change asks something: what was typed since the desktop took the keyboard away is for that one.
+    pub fn asked(&mut self, sh: &mut Shared) {
+        if sh.feed.as_ref().is_some_and(|f| f.taken.is_some()) {
+            self.feed_ends(sh)
+        }
+    }
     /// Another app had the stream, up to that key.
     pub fn over(&mut self, sh: &mut Shared, end: u32, kept: Vec<Ev>) {
         if !passing(sh) {
@@ -3068,6 +3085,11 @@ impl Client {
     /// Limits of its own, whatever happened to the keeper or the controller.
     pub fn overdue(&mut self, sh: &mut Shared) {
         self.proven(sh);
+        // the controller takes the keyboard back from a window that only comes late, at once: who still has it is to keep it
+        let long = sh.came.map(|t| (ASKS..PASSING as u32).contains(&now().wrapping_sub(t))).unwrap_or(false);
+        if sh.new && passing(sh) && sh.feed.is_none() && long && self.given().is_some() {
+            sh.out.push((from::ASKS, W::new(), None))
+        }
         let ms = |t: &Option<Instant>| t.map(|t| t.elapsed().as_millis()).unwrap_or(0);
         // the person sees the new desktop by now, and it has not given the keyboard to the window
         if let Some(f) = sh.feed.as_mut().filter(|f| !f.agreed && f.taken.is_none() && ms(&sh.arrived) > CALM) {
