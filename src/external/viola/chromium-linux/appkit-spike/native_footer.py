@@ -6,7 +6,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango
 
 # Prompts the bar grows instead of a notice card.
-BAR_PROMPTS = ('login', 'extension', 'extension-installed')
+BAR_PROMPTS = ('login', 'extension', 'extension-installed', 'link')
 
 
 class NativeFooter(Gtk.Box):

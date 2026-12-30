@@ -12,6 +12,7 @@ from luma_appkit.bar_panel import PanelRow, panel_list
 from native_footer import NativeFooter
 from native_signin import SignInPanel, is_signin
 from native_extension_prompt import ExtensionPromptPanel, is_extension_prompt
+from native_link import NativeLinks, is_link_prompt
 from native_extensions import NativeExtensions, extension_rows, rows_signature
 from native_address_focus import AddressEdit
 from layout_watch import LayoutWatch
@@ -86,6 +87,7 @@ class ResponsiveChrome:
         self.scroll_direction = 0
         self.signin = None
         self.signin_answered = None
+        self.links = NativeLinks(host, self.sync_signin)
         self.extensions = host.extensions = NativeExtensions(host)
         self.center = ActionCenter().attach(host.page_layers)
         self.center.set_name('viola-page-bar')
@@ -276,8 +278,9 @@ class ResponsiveChrome:
     # answered: a fold without an answer (a rebuilt bar, a hidden bar, a click
     # away) grows it again.
     def sync_signin(self):
-        prompt = (self.host.state or {}).get('permissionPrompt')
-        if not (is_signin(prompt) or is_extension_prompt(prompt)) or prompt['id'] == self.signin_answered:
+        prompt = self.links.prompt((self.host.state or {}).get('permissionPrompt'))
+        if (not (is_signin(prompt) or is_extension_prompt(prompt) or is_link_prompt(prompt))
+                or prompt['id'] == self.signin_answered):
             if self.signin is not None and self.center.grown == 'signin':
                 self.signin = None
                 self.center.fold()
@@ -286,6 +289,7 @@ class ResponsiveChrome:
             return
         self.reveal_bar()
         self.signin = (SignInPanel(prompt, self.answer_signin) if is_signin(prompt)
+                       else self.links.panel(prompt) if is_link_prompt(prompt)
                        else ExtensionPromptPanel(prompt, self.answer_extension))
         self.center.grow('signin', self.signin, on_fold=self.signin_folded)
         self.panel = 'signin'
@@ -301,6 +305,7 @@ class ResponsiveChrome:
         if self.panel == 'signin':
             self.panel = None
         if self.signin is not None and not self.signin.answered:
+            self.links.folded(self.signin.prompt_id)
             self.signin = None
             GLib.idle_add(lambda: (self.sync_signin(), False)[1])
 
