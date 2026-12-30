@@ -198,7 +198,7 @@ pub struct Client {
     pub waiting: Vec<(u32, u8)>,
     pub many: bool,                             // these are the windows of many apps: xwayland-satellite
     pub hit: Option<ORef>,                      // the window the desktop has ended this connection for
-    pub close_at: Option<(ORef, Instant, (u32, usize))>, // the window it last wanted closed, and what its app had drawn by then
+    pub close_at: Option<(ORef, Instant, (u32, usize))>, // the window it last wanted closed, and what was drawn and open by then
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
     blink: Option<(Instant, Option<Instant>)>, // when a window was given it, and what the app's time was before
@@ -2873,17 +2873,16 @@ impl Client {
         let t = o.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         format!("{} {}", self.comm, t.map(|t| word(&t.borrow(), "set_title")).unwrap_or_default())
     }
-    /// How often the app of this window has drawn, in all its windows, and how many windows are open at all: an app that asks "Save?" in a window of its
-    /// own has answered, though the one that was to close stands still.
+    /// How often this window has drawn, and how many windows are open at all: an app that asks "Save?" in a window of its own has answered, though the one
+    /// that was to close stands still.
     fn drawn(&self, top: &ORef) -> (u32, usize) {
-        let app = word(&top.borrow(), "set_app_id");
         let (mut n, mut open) = (0, 0);
         for o in self.live.values() {
             let o = o.borrow();
             let Some((s, t)) = o.surf.as_ref().and_then(|s| Some((s, s.top.upgrade()?))) else { continue };
             open += s.mapped as usize;
-            if Rc::ptr_eq(&t, top) || word(&t.borrow(), "set_app_id") == app {
-                n += s.commits
+            if Rc::ptr_eq(&t, top) {
+                n = s.commits
             }
         }
         (n, open)
