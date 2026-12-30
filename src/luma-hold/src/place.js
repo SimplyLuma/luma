@@ -1,4 +1,5 @@
 const name = w => w.caption.replace(/ <\d+>$/, '');
+const there = rows.find(r => r[0] === 'luma:there')?.[1].split('|') ?? rows.map(r => r[0].replace(/ /g, '_')); // the apps that were there before the change
 let focus = null;
 let put = first => {
 const left = workspace.stackingOrder.filter(w => w.normalWindow && !w.skipTaskbar), pairs = []; for (const r of rows) r.done = false;
@@ -17,8 +18,9 @@ for (const [w, r] of pairs) {
 }
 }
 put(true);
-// a window nobody knew before the change asks something, for a password maybe: it keeps the keyboard; not the desktop's own that only come up now
-const asks = w => w && (w.normalWindow || w.dialog) && !w.specialWindow && w.desktopFileName !== 'org.kde.plasmashell' && w.resourceClass !== 'plasmashell' && rows.every(r => r[2] !== '') && !rows.some(r => r[0] === w.desktopFileName);
+// a window of a program that was not there before the change asks something, for a password maybe: it keeps the keyboard; not the desktop's own that only
+// come up now
+const asks = w => w && (w.normalWindow || w.dialog) && !w.specialWindow && w.desktopFileName !== 'org.kde.plasmashell' && w.resourceClass !== 'plasmashell' && !there.includes(`${w.desktopFileName ?? ''}`.replace(/ /g, '_'));
 // somebody clicked into another window: that one is wanted now. It has been there for a while, unlike one that comes only now and takes the keyboard
 const born = new Map(); workspace.windowAdded.connect(w => born.set(w, Date.now()));
 let stood = false;

@@ -276,6 +276,7 @@ fn shared() -> Shared {
         seen_at: None,
         taps: None,
         until: None,
+        new: false,
         locks: (0, 0),
         tiles: false,
         gpu: None,
@@ -587,6 +588,7 @@ impl Keeper {
                 Selection { is: c.owner.is_some() || !c.saved.is_empty(), foreign: c.foreign, mimes: c.mimes.clone(), gen: c.gen }
         }
         let passing = self.feed.is_some().then(Instant::now);
+        self.sh().new = passing.is_some();
         self.sh().passing = passing;
         let (sh, early) = (&mut self.sh, &mut self.early);
         let done = app::fork(&keep, || {
@@ -749,6 +751,11 @@ impl Keeper {
                 }
             }
             // from the app that had the keys: up to there. From another: the person has clicked there, then
+            from::ASKS => {
+                if let Some(f) = self.feed.as_ref().filter(|f| f.id != id && f.ends.is_none()) {
+                    self.say(f.id, to::KEYS_ASKED, W::new(), None)
+                }
+            }
             from::STOP_KEYS => {
                 let t = r.n()?;
                 let kept = r.l(|r| Some((r.n()? as u32, r.n()? as u32, r.n()? as u32)))?;

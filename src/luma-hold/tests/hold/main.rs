@@ -1680,6 +1680,21 @@ fn a_password_in_a_prompt_right_after_the_change() {
     assert_eq!((a.keys(), b.keys()), (vec![], vec![]));
 }
 #[test]
+fn a_program_that_comes_after_the_change_and_asks_gets_what_is_typed_soon() {
+    let (h, _d, e, mut a, _b, mut k) = typing("ask6");
+    e.say(Do::Focus("letter".into()));
+    key(&mut k, 44);
+    let mut c = App::new(&h.app(), &protos());
+    window(&mut c, "asks", 64);
+    assert!(e.shows("asks"));
+    e.say(Do::Focus("asks".into()));
+    nap(60);
+    secret(&mut k, false);
+    let t = Instant::now();
+    assert!(wait(3000, || (c.keys().len() == 8).then_some(())).is_some(), "{:?} {:?} {:?}", t.elapsed(), a.keys(), c.keys());
+    assert_eq!(a.keys(), [(44, 1), (44, 0)])
+}
+#[test]
 fn a_menu_opened_and_closed_with_the_mouse_right_after_the_change() {
     let (_h, _d, e, mut a, mut b, mut k) = typing("ask2");
     e.say(Do::Focus("letter".into()));

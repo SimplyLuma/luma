@@ -488,6 +488,7 @@ impl App {
                 }
             }
             to::KEYS_END => c.end_feed(sh),
+            to::KEYS_ASKED => c.asked(sh),
             to::KEYS_UNTIL => c.until(sh, r.n().unwrap_or(0) as u32),
             to::KEYS_OVER => {
                 let t = r.n().unwrap_or(0) as u32;
@@ -558,6 +559,7 @@ impl App {
         sh.leaving = is(change::LEAVING);
         sh.stays = is(change::STAYS);
         sh.ordered = is(change::ORDERED);
+        sh.new = false;
         sh.passing = is(change::PASSING).then(Instant::now);
         if sh.passing.is_none() {
             sh.taps = None
