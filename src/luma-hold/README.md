@@ -41,11 +41,13 @@ Driven by the protocol XML in `proto/`. A request creates an object, sets a valu
 - An app's process that does not answer is left out after 250 ms.
 - Limits for each app: 512 MB of memory, 1024 files that wait for their message, 16 MB that wait to be sent, 200 connections of one program. Windows hang on each other 200 deep at most.
 - What was copied is read at once (one text, one picture, 8 MB) and stays when its app closes, except what a password manager marks.
-- A fault of X11 apps' `xwayland-satellite`, or ending it, ends all X11 apps: for the compositor and for the hold they are one client.
+- X11 apps share one `xwayland-satellite`. "Force Quit" on one of them ends that one (src/x11.rs); a fault of `xwayland-satellite` itself still ends all of them.
 
 ## Keys during a change
 
-The controller reads the keyboard and the hold gives the keys to the window that had it. When the new compositor takes the keyboard away from that window the keys wait, and after half a second they are nobody's. It ends at once at a click or touch, at a key that belongs to the desktop (Super, Alt+Tab, Ctrl+Alt+anything, lock), and by itself 8 s after the apps have arrived.
+The controller reads the keyboards and passes every key on in the kernel's order; the compositors deliver what they read. The process of the app in use compares both by the kernel's time, key and direction and alone decides (state machine in `src/keys.rs`): the new compositor becomes the source only after it has given the keyboard to the window, stayed with that for a second and delivered a key the app has already had. Until then a letter goes down and up at once, so a late release repeats nothing. If the compositor takes the keyboard away the keys wait, up to 4 s: they go to the window when it gets the keyboard back, to another held window if that one gets it, to nobody if none does or the screen is locked. It ends at once at a key the compositor takes for itself, at a click elsewhere, at a lock, and after 8 s in which nothing was typed.
+
+Not covered: a half-composed text of an input method is written as it stands when the change begins. A dead key pressed just before the change, when the old compositor's input method composes, is lost; the letter after it is not. A key held down through the end of a change stops repeating.
 
 ## Security
 

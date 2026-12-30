@@ -4,4 +4,5 @@
   export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$s")
   pgrep -u $UID -x waybar >/dev/null || hyprctl eval 'hl.exec_cmd("/usr/libexec/luma-mod-hyprland/waybar"); hl.exec_cmd("hyprpaper")'
   for i in $(seq 400); do pgrep -u $UID -x waybar >/dev/null && { sleep 0.25; echo LUMA-READY; break; }; sleep 0.01; done ) &
+export PATH=$LUMA_SWAP_LIB/shim:$PATH
 exec /usr/libexec/luma-mod-hyprland/hyprland-session bash -c 'env | grep -E "^XDG_CONFIG_DIRS=" > $XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env; unset DISPLAY; export WAYLAND_DISPLAY=none; LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so exec /usr/bin/start-hyprland'

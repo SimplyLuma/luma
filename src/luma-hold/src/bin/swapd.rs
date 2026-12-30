@@ -13,7 +13,7 @@ mod wire;
 use bus::{Bus, V};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -69,7 +69,7 @@ struct Next {
     curtain: Option<Child>,
     camera: Option<Child>,
     eye: Option<Eye>,
-    keyboards: Vec<fs::File>,
+    keyboards: Option<Keys>,
 }
 /// Looks at a desktop that is not on the screen yet (luma-curtain eye). Two files in turn: the one handed on last is never written over by the next picture.
 struct Eye {
@@ -198,7 +198,8 @@ enum Msg {
     LeaderGone(u64),
     DesktopGone(String, Option<i32>),
     Ended,
-    HoldGone(u32),
+    HoldGone(u32, u64),
+    Screen,
 }
 
 fn say(s: &mut UnixStream, m: &str) {
@@ -409,6 +410,18 @@ fn pictures() -> Vec<(u32, u32)> {
 fn vt_to(n: u32) {
     tty_ioctl(0, 0x5606, n as i64)
 }
+fn vt_of(session: &str) -> Option<u32> {
+    match system(
+        ("org.freedesktop.login1", &session_path(session), "org.freedesktop.DBus.Properties", "Get"),
+        &[V::S("org.freedesktop.login1.Session".into()), V::S("VTNr".into())],
+    )
+    .ok()?
+    .first()
+    {
+        Some(V::U(n)) => Some(*n),
+        _ => None,
+    }
+}
 fn vt_now() -> u32 {
     fs::read_to_string("/sys/class/tty/tty0/active").ok().and_then(|s| s.trim().trim_start_matches("tty").parse().ok()).unwrap_or(0)
 }
@@ -561,7 +574,9 @@ fn attribute(p: &Path, name: &std::ffi::CStr) -> Vec<u8> {
 }
 /// Luma's Mods, as the portals tell apps apart: by the note that Flatpak puts into the root of every app.
 fn is_mods(pid: i32) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")).map(|t| t.lines().any(|l| l == "name=org.projectluma.Mods")).unwrap_or(false)
+    fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info"))
+        .map(|t| t.lines().any(|l| l == "name=org.projectluma.Mods"))
+        .unwrap_or(false)
 }
 fn is_part(l: &[String], e: &str) -> bool {
     l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e)) && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
@@ -633,7 +648,8 @@ fn weak() -> bool {
 }
 /// Reasons not to start a desktop before it is asked for. The change itself works all the same, it only takes longer.
 fn too_little() -> Option<String> {
-    if mem_free() < 900 { // the change itself needs both at once too: this is only about somebody who then doesn't choose it
+    if mem_free() < 900 {
+        // the change itself needs both at once too: this is only about somebody who then doesn't choose it
         Some("not enough free memory".into())
     } else if weak() {
         Some("low battery".into())
@@ -707,7 +723,11 @@ impl Who {
     /// False: something could not be moved.
     fn keep(&self, d: &Desk, session: &str, own: &dyn Fn(&str) -> bool) -> bool {
         let in_group = |g: String| -> Vec<i32> {
-            fs::read_to_string(format!("/sys/fs/cgroup/{g}/cgroup.procs")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect()
+            fs::read_to_string(format!("/sys/fs/cgroup/{g}/cgroup.procs"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.parse().ok())
+                .collect()
         };
         let there = || {
             let mut v = in_group(format!("system.slice/{}.service", d.unit));
@@ -722,7 +742,11 @@ impl Who {
         if !owners(&status, |c| c.starts_with("xwayland-satell")).is_empty() {
             with.extend(x11_apps(&l))
         }
-        let main = run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"])).unwrap_or_default().trim().parse().unwrap_or(0);
+        let main = run(Command::new("systemctl").args(["show", &d.unit, "-p", "MainPID", "--value"]))
+            .unwrap_or_default()
+            .trim()
+            .parse()
+            .unwrap_or(0);
         let mut all = vec![];
         for g in families(&l, &with, main, own) {
             let name = format!("app-luma-kept-{}.scope", g[0]);
@@ -853,7 +877,8 @@ impl Seat {
     fn no_x11(&mut self) {
         self.x11 = false;
         let _ = run(&mut self.as_user(
-            "systemctl --user stop luma-x11.socket luma-x11.service; pkill -u $UID -x Xwayland; rm -f /tmp/.X11-unix/X0 /tmp/.X0-lock",
+            // the number stays ours with nobody there yet: a desktop with an X server of its own takes the next one, as beside any other session
+            "systemctl --user stop luma-x11.socket luma-x11.service; pkill -u $UID -x Xwayland; rm -f /tmp/.X11-unix/X0 /tmp/.X0-lock; printf '%10d\\n' $(systemctl show -P MainPID user@$UID) > /tmp/.X0-lock",
         ));
     }
     /// The same while a desktop that fell starts again; X11 apps that are open keep their server.
@@ -867,6 +892,16 @@ impl Seat {
             if !Path::new(&format!("{}/{n}", self.rt)).exists() {
                 if let Err(e) = self.offer(&n, &d) {
                     eprintln!("mend {n}: {e}")
+                }
+            }
+        }
+        // a lock screen that is a program of its own and fell: the desktop stays shut, and nobody could open it
+        if let Some(d) = self.cur.as_ref().filter(|d| d.conf.contains_key("locker")) {
+            if is_locked(&self.login) == Some(true) && !self.lock_of(d).there() {
+                let p = desktops().join(&d.name).join("locked");
+                if run(&mut self.as_user(&format!("exec {}", p.display()))).is_ok() && !self.lock_of(d).there() {
+                    eprintln!("the lock screen of {} is gone: again", d.name);
+                    self.lock_of(d).close();
                 }
             }
         }
@@ -902,7 +937,7 @@ impl Seat {
     }
     fn setenv(&self, d: &str, names: &str, extra: &[String]) {
         // what apps started from now on see
-        let mut c = String::from("systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment");
+        let c = String::from("systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment");
         let mut l: Vec<String> = self
             .base
             .iter()
@@ -1108,8 +1143,8 @@ impl Seat {
             .filter_map(|s| s.lines().find_map(|l| l.strip_prefix("VTNR=").and_then(|v| v.parse().ok())))
             .collect();
         let used = |v: u32| {
-            taken.contains(&v) ||
-            self.cur.iter().chain(self.next.iter().map(|n| &n.d)).any(|d| d.vt == v)
+            taken.contains(&v)
+                || self.cur.iter().chain(self.next.iter().map(|n| &n.d)).any(|d| d.vt == v)
                 || self.ending.iter().any(|e| e.vt == v && !e.done.load(SeqCst))
         };
         // a desktop that fell behind the lock leaves its place free and on the screen: what starts there is seen before it is locked
@@ -1129,7 +1164,8 @@ impl Seat {
             who.finish(&d);
             done.store(true, SeqCst);
             if !Path::new("/run/luma-swap/debug").exists() {
-                let _ = fs::remove_file(format!("/run/luma-swap/{}.log", d.unit)); // memory; it ended because it was asked to
+                let _ = fs::remove_file(format!("/run/luma-swap/{}.log", d.unit));
+                // memory; it ended because it was asked to
             }
             eprintln!("{} is gone after {} ms", d.name, t.elapsed().as_millis());
             let _ = tx.send(Msg::Ended);
@@ -1297,7 +1333,7 @@ impl Seat {
             curtain: None,
             camera: if first { None } else { Seat::camera() },
             eye: if first { None } else { Eye::open(self.uid, self.gid) },
-            keyboards: if first { vec![] } else { Keys::open() },
+            keyboards: if first { None } else { Some(Keys::open(self.uid)) },
         });
         Ok(())
     }
@@ -1314,20 +1350,25 @@ impl Seat {
             n.why = Some("did not start in time".into());
             let log = fs::read_to_string(format!("/run/luma-swap/{}.log", n.d.unit)).unwrap_or_default();
             let last: Vec<&str> = log.lines().rev().filter(|l| !l.trim().is_empty()).take(12).collect();
-            let how = run(Command::new("systemctl").args(["show", &n.d.unit, "-p", "ActiveState", "-p", "SubState", "-p", "Result"])).unwrap_or_default();
+            let how = run(Command::new("systemctl").args(["show", &n.d.unit, "-p", "ActiveState", "-p", "SubState", "-p", "Result"]))
+                .unwrap_or_default();
             eprintln!("{}: told {}, ready {}, {}; its last words:", n.d.name, n.told, n.ready, how.trim().replace('\n', " "));
             for l in last.iter().rev() {
                 eprintln!("  {}", l.chars().take(200).collect::<String>())
             }
             // the youngest programs of the person: how far it came
-            let ps = run(Command::new("ps").args(["-u", &self.uid.to_string(), "-o", "etimes=,wchan:24=,args=", "--sort=etimes"])).unwrap_or_default();
+            let ps = run(Command::new("ps").args(["-u", &self.uid.to_string(), "-o", "etimes=,wchan:24=,args=", "--sort=etimes"]))
+                .unwrap_or_default();
             for l in ps.lines().take(12) {
                 eprintln!("  {}", l.chars().take(140).collect::<String>())
             }
         }
 
         // one that ended is not waited for (its message is read only after this change)
-        if n.why.is_none() && n.t0.elapsed().as_millis() > 300 && !Path::new(&format!("/sys/fs/cgroup/system.slice/{}.service", n.d.unit)).exists() {
+        if n.why.is_none()
+            && n.t0.elapsed().as_millis() > 300
+            && !Path::new(&format!("/sys/fs/cgroup/system.slice/{}.service", n.d.unit)).exists()
+        {
             n.why = Some("ended by itself".into())
         }
         if n.why.is_none() && !n.ready {
@@ -1521,7 +1562,10 @@ impl Seat {
                 self.seen.insert(o.name.clone(), l);
                 self.last = o.name.clone();
             }
-            keys = Some(Keys::start(self.uid, keyboards));
+            keys = keyboards;
+            if let Some(k) = &keys {
+                k.start()
+            }
             mark!("places")
         }
         // the last picture goes over everything in the new desktop, and that one takes the screen at once: it wakes up while the apps move in under the picture
@@ -1589,10 +1633,22 @@ impl Seat {
                     }
                     self.tell_parts(&[o]);
                     self.environment(o, None);
-                    let _ =
-                        hold(self.uid, &format!("swap {}{}", o.sock, if grows { asker.as_deref().unwrap_or("") } else { "" }), None, 6000);
+                    let _ = hold(
+                        self.uid,
+                        &format!(
+                            "swap {}{}{}",
+                            o.sock,
+                            if grows { asker.as_deref().unwrap_or("") } else { "" },
+                            if keys.is_some() { " keys" } else { "" }
+                        ),
+                        None,
+                        6000,
+                    );
+                    if let Some(k) = keys {
+                        let lock = self.lock_of(o);
+                        std::thread::spawn(move || k.finish(&lock, || {}));
+                    }
                 } // the apps had begun to move
-                drop(keys);
                 self.end(d);
                 self.cur = old;
                 return Err(format!("{name}: {e}"));
@@ -1621,8 +1677,17 @@ impl Seat {
                     }
                     self.tell_parts(&[o]);
                     self.environment(o, None);
-                    let _ =
-                        hold(self.uid, &format!("swap {}{}", o.sock, if grows { asker.as_deref().unwrap_or("") } else { "" }), None, 6000);
+                    let _ = hold(
+                        self.uid,
+                        &format!(
+                            "swap {}{}{}",
+                            o.sock,
+                            if grows { asker.as_deref().unwrap_or("") } else { "" },
+                            if keys.is_some() { " keys" } else { "" }
+                        ),
+                        None,
+                        6000,
+                    );
                 }
                 drop(keys);
                 self.end(d);
@@ -1718,18 +1783,21 @@ impl Seat {
             _ => None,
         };
         let uid = self.uid;
-        let agreed = move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
+        let agreed =
+            move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
         // Hyprland and COSMIC run no script of ours: they are asked like a taskbar asks, when they have not done it by themselves
         let ask = used.filter(|_| !d.conf.contains_key("helper")).map(|(a, t)| (self.who.clone(), d.sock.clone(), a, t));
-        if let Some(mut k) = keys {
+        if let Some(k) = keys {
             let lock = self.lock_of(&d);
-            std::thread::spawn(move || {
-                let t0 = Instant::now();
-                if let Some((who, sock, app, title)) = ask {
-                    for _ in 0..12 {
+            if let Some((who, sock, app, title)) = ask {
+                // and again when it changes its mind, until it is the desktop's keyboard for good
+                let on = k.on.clone();
+                std::thread::spawn(move || {
+                    let t0 = Instant::now();
+                    while t0.elapsed().as_millis() < 6000 && on.load(SeqCst) {
                         std::thread::sleep(Duration::from_millis(80));
-                        if agreed() {
-                            break;
+                        if agreed() || !on.load(SeqCst) {
+                            continue;
                         }
                         if let Err(e) =
                             run(Command::new(format!("{LIB}/curtain")).args(["use", &sock, &app, &title]).uid(who.uid).gid(who.gid))
@@ -1737,32 +1805,15 @@ impl Seat {
                             eprintln!("{e}")
                         }
                     }
-                }
-                while t0.elapsed().as_millis() < 1200 && k.on.load(SeqCst) {
-                    if lock.maybe() {
-                        k.cut()
+                });
+            }
+            std::thread::spawn(move || {
+                // a script that kept the window in use in front ends when the desktop agrees; the keys end when the hold has seen the desktop deliver one
+                k.finish(&lock, move || {
+                    if let Some(mut c) = over {
+                        let _ = run(&mut c);
                     }
-                    std::thread::sleep(Duration::from_millis(30))
-                }
-                // not before the desktop has given the keyboard to the window in use: until then the keys would go elsewhere
-                let mut why = String::new();
-                let t = Instant::now();
-                while t.elapsed().as_millis() < 2500 && k.on.load(SeqCst) && !agreed() {
-                    if lock.maybe() {
-                        k.cut()
-                    }
-                    if why.is_empty() {
-                        why = hold(uid, "focus", None, 500).unwrap_or_default().lines().nth(2).unwrap_or("").to_string()
-                    }
-                    std::thread::sleep(Duration::from_millis(40))
-                }
-                if t.elapsed().as_millis() > 60 {
-                    eprintln!("the keyboard settled {} ms late: {why}", t.elapsed().as_millis())
-                }
-                if let Some(mut c) = over {
-                    let _ = run(&mut c);
-                }
-                k.end()
+                })
             });
         }
         if let Some(mut c) = curtain {
@@ -2104,16 +2155,34 @@ fn key(e: &[u8]) -> Option<(u32, u16, i32)> {
     let q = |i: usize| i64::from_ne_bytes(e[i..i + 8].try_into().unwrap());
     let (t, k, x) =
         (u16::from_ne_bytes([e[16], e[17]]), u16::from_ne_bytes([e[18], e[19]]), i32::from_ne_bytes(e[20..24].try_into().unwrap()));
-    (t == 1 && k < 256 && (x == 0 || x == 1)).then_some(((q(0) * 1000 + q(8) / 1000) as u32, k, x))
+    (t == 1 && k < 256 && (0..=2).contains(&x)).then_some(((q(0) * 1000 + q(8) / 1000) as u32, k, x))
 }
-/// Reads the keyboards while the desktops change and hands every key to the hold, with the kernel's own time.
+/// Reads the keyboards from the moment a desktop is started ahead, so that nothing waits in the kernel until it is too much, and remembers the last ten
+/// seconds, never longer than until the change or its end. With the change every key goes to the hold with the kernel's own time, first those ten
+/// seconds: the hold knows which of them the desktop before has delivered. It says when it has seen the next desktop deliver one, by closing the line;
+/// see src/keys.rs.
 struct Keys {
     on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    go: std::sync::Arc<std::sync::Mutex<Option<UnixStream>>>,
     uid: u32,
 }
 impl Keys {
-    /// Opening them can take a while, so it is done before the click; nothing is read until then.
-    fn open() -> Vec<fs::File> {
+    fn open(uid: u32) -> Keys {
+        let k = Keys { on: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)), go: Default::default(), uid };
+        let (on, go) = (k.on.clone(), k.go.clone());
+        let v = Keys::boards();
+        std::thread::spawn(move || {
+            unsafe {
+                // whoever reads must not be the one that is late
+                let p = 1i32;
+                libc::syscall(libc::SYS_sched_setscheduler, 0, libc::SCHED_RR | 0x4000_0000, &p);
+                // not for its children
+            }
+            Keys::read(uid, v, &on, &go)
+        });
+        k
+    }
+    fn boards() -> Vec<fs::File> {
         let mut v = vec![];
         for e in fs::read_dir("/dev/input").into_iter().flatten().flatten() {
             if !e.file_name().to_string_lossy().starts_with("event") {
@@ -2134,72 +2203,122 @@ impl Keys {
         }
         v
     }
-    fn start(uid: u32, mut v: Vec<fs::File>) -> Keys {
-        // from before the click: the desktop had them. Only what came up since then is passed on, for a slow desktop may not have told the app yet, and the key would seem held down
-        let mut up = String::new();
-        for f in &mut v {
-            let mut b = [0u8; 24 * 64];
-            while let Ok(n) = f.read(&mut b) {
-                if n == 0 {
+    fn read(uid: u32, mut v: Vec<fs::File>, on: &std::sync::atomic::AtomicBool, go: &std::sync::Mutex<Option<UnixStream>>) {
+        let mut last: std::collections::VecDeque<(Instant, u32, u16, i32)> = Default::default();
+        let mut line: Option<UnixStream> = None;
+        while on.load(SeqCst) {
+            let mut new = false;
+            if line.is_none() {
+                line = go.lock().unwrap_or_else(|e| e.into_inner()).take();
+                new = line.is_some()
+            }
+            let mut p: Vec<libc::pollfd> = v.iter().map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+            if let Some(l) = &line {
+                p.push(libc::pollfd { fd: l.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 })
+            }
+            unsafe {
+                libc::poll(
+                    p.as_mut_ptr(),
+                    p.len() as _,
+                    if new {
+                        0
+                    } else if line.is_none() {
+                        15
+                    } else {
+                        50
+                    },
+                )
+            };
+            if line.is_some() && p.last().map(|p| p.revents != 0).unwrap_or(false) {
+                break; // the hold needs no more
+            }
+            // one that is pulled out would be ready for ever
+            let mut k = 0;
+            v.retain(|_| {
+                k += 1;
+                p[k - 1].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) == 0
+            });
+            let from = last.len();
+            for f in &mut v {
+                let mut b = [0u8; 24 * 64];
+                while let Ok(n) = f.read(&mut b) {
+                    if n == 0 {
+                        break;
+                    }
+                    last.extend(b[..n].chunks_exact(24).filter_map(key).map(|(t, k, x)| (Instant::now(), t, k, x)))
+                }
+            }
+            let Some(l) = &mut line else {
+                last.retain(|k| k.0.elapsed().as_secs() < 10);
+                continue;
+            };
+            let mut all = String::new();
+            let mut over = false;
+            for (n, (_, t, k, x)) in last.drain(..).enumerate() {
+                if for_the_desktop(k) && x == 1 && (!new || n >= from) {
+                    over = true;
                     break;
                 }
-                for e in b[..n].chunks_exact(24) {
-                    if let Some((t, k, 0)) = key(e) {
-                        up += &format!("key {t} {k} 0\n")
-                    }
-                }
+                all += &format!("key {t} {k} {x}\n")
+            }
+            if l.write_all(all.as_bytes()).is_err() {
+                break;
+            }
+            if over {
+                let _ = hold(uid, "keys-end", None, 1000);
+                break;
             }
         }
-        let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let o = on.clone();
-        let Ok(mut s) = UnixStream::connect(format!("/run/luma-swap/hold-{uid}.ctl")) else { return Keys { on, uid } };
-        let _ = s.write_all(up.as_bytes());
-        std::thread::spawn(move || {
-            let mut p: Vec<libc::pollfd> = v.iter().map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
-            while o.load(std::sync::atomic::Ordering::SeqCst) {
-                unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, 50) };
-                for f in &mut v {
-                    let mut b = [0u8; 24 * 64];
-                    while let Ok(n) = f.read(&mut b) {
-                        if n == 0 {
-                            break;
-                        }
-                        for e in b[..n].chunks_exact(24) {
-                            if let Some((t, k, x)) = key(e) {
-                                if for_the_desktop(k) && x == 1 && o.swap(false, SeqCst) {
-                                    over(uid, 0);
-                                    return;
-                                }
-                                let _ = s.write_all(format!("key {t} {k} {x}\n").as_bytes());
-                            }
-                        }
+        on.store(false, SeqCst)
+    }
+    /// No app keeps a letter down from here on, every app's process has said so; then the desktop may lose the screen, and the keys go to the hold.
+    fn start(&self) {
+        if let Err(e) = hold(self.uid, "keys-begin", None, 6000) {
+            eprintln!("{e}")
+        }
+        match UnixStream::connect(format!("/run/luma-swap/hold-{}.ctl", self.uid)) {
+            Ok(s) => *self.go.lock().unwrap_or_else(|e| e.into_inner()) = Some(s),
+            Err(_) => self.on.store(false, SeqCst),
+        }
+    }
+    /// Until the hold has seen the desktop deliver a key; at once when the screen is locked; and not longer than it takes a desktop to give the
+    /// keyboard to the window in use, or, when nothing is typed, eight seconds. `calm`: when the desktop has given it.
+    fn finish(self, lock: &Lock, calm: impl FnOnce()) {
+        let agreed =
+            || hold(self.uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
+        let (t, mut calm, mut why) = (Instant::now(), Some(calm), String::new());
+        let ms = || t.elapsed().as_millis();
+        while ms() < 8000 {
+            if self.on.load(SeqCst) && lock.maybe() {
+                self.cut()
+            }
+            if calm.is_some() && ms() >= 1200 {
+                let a = agreed();
+                if a || ms() >= 6000 {
+                    calm.take().unwrap()();
+                    if ms() > 1300 {
+                        eprintln!("the keyboard settled {} ms late: {why}", ms() - 1200)
                     }
+                    if !a {
+                        break;
+                    }
+                } else if why.is_empty() {
+                    why = hold(self.uid, "focus", None, 500).unwrap_or_default().lines().nth(2).unwrap_or("").to_string()
                 }
             }
-        });
-        Keys { on, uid }
-    }
-    /// First the moment from which on the desktop has the keyboard, then a little time for keys from before it, then the end.
-    fn end(&mut self) {
-        if self.on.load(SeqCst) {
-            over(self.uid, 120)
+            if calm.is_none() && !self.on.load(SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(30))
         }
-        self.on.store(false, SeqCst);
+        self.cut()
     }
-    /// At once, and what was read and not yet given is for nobody: the screen is locked.
-    fn cut(&mut self) {
+    /// At once: from now on the desktop has the keyboard, wherever it gives it.
+    fn cut(&self) {
         if self.on.swap(false, SeqCst) {
-            over(self.uid, 0)
+            let _ = hold(self.uid, "keys-end", None, 1000);
         }
     }
-}
-fn over(uid: u32, wait: u64) {
-    let mut t: libc::timespec = unsafe { std::mem::zeroed() };
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
-    let t = (t.tv_sec * 1000 + t.tv_nsec / 1_000_000) as u32;
-    let _ = hold(uid, &format!("keys-end {t}"), None, 1000);
-    std::thread::sleep(Duration::from_millis(wait));
-    let _ = hold(uid, &format!("keys-over {t}"), None, 1000);
 }
 /// Super (which locks the screen, opens the overview, starts apps) is never for the app: from it on the desktop has the keyboard, and a password typed next goes nowhere else.
 fn for_the_desktop(k: u16) -> bool {
@@ -2207,7 +2326,7 @@ fn for_the_desktop(k: u16) -> bool {
 }
 impl Drop for Keys {
     fn drop(&mut self) {
-        self.end()
+        self.on.store(false, SeqCst)
     }
 }
 fn esc(s: &str) -> String {
@@ -2340,7 +2459,9 @@ fn tell(uid: u32, name: &str) {
     let d = "/var/lib/luma/mod-notices";
     let p = format!("{d}/{uid}.json");
     let _ = fs::create_dir_all(d);
-    let l = format!("{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{title} didn't start, so you're in Prairie. Nothing was removed.\"}}\n");
+    let l = format!(
+        "{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{title} didn't start, so you're in Prairie. Nothing was removed.\"}}\n"
+    );
     if let Err(e) = fs::write(&p, l).and_then(|_| fs::set_permissions(&p, fs::Permissions::from_mode(0o644))) {
         eprintln!("{p}: {e}")
     }
@@ -2413,14 +2534,16 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     Ok(s)
 }
 /// Tells when the hold ends: to go on as a new program (the apps stay), or by a fault (they are gone).
+/// Only the hold watched last counts: that of a sign-in that didn't come about ends too, and its word comes late.
+static WATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn watch(uid: u32, tx: &Sender<Msg>) {
-    let tx = tx.clone();
+    let (tx, n) = (tx.clone(), WATCHED.fetch_add(1, SeqCst) + 1);
     std::thread::spawn(move || {
         if let Ok(mut s) = UnixStream::connect(format!("/run/luma-swap/hold-{uid}.ctl")) {
             let mut b = [0u8; 64];
             while matches!(s.read(&mut b), Ok(n) if n > 0) {}
         }
-        let _ = tx.send(Msg::HoldGone(uid));
+        let _ = tx.send(Msg::HoldGone(uid, n));
     });
 }
 /// Changes to the person's own units count for one session: they live in the runtime directory and are gone with it.
@@ -2445,7 +2568,7 @@ fn close_seat(mut s: Seat) {
         s.finish(&d)
     }
     s.settle(|_| true);
-    let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service"));
+    let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service; rm -f /tmp/.X0-lock"));
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{}.socket", s.uid), &format!("luma-hold@{}.service", s.uid)]));
     {
         let _me = s.theirs();
@@ -2544,6 +2667,22 @@ fn main() {
             });
         }
     });
+    // who comes back through the login screen is brought to the place of the sign-in, where nothing is drawn: the desktop has its own
+    let t = tx.clone();
+    std::thread::spawn(move || {
+        let Ok(mut f) = fs::File::open("/sys/class/tty/tty0/active") else { return };
+        let mut b = [0u8; 16];
+        loop {
+            let _ = f.seek(std::io::SeekFrom::Start(0));
+            let _ = f.read(&mut b);
+            let mut p = libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLPRI | libc::POLLERR, revents: 0 };
+            if unsafe { libc::poll(&mut p, 1, -1) } < 1 {
+                std::thread::sleep(Duration::from_secs(1))
+            } else if t.send(Msg::Screen).is_err() {
+                return;
+            }
+        }
+    });
     let mut seat: Option<Seat> = None;
     loop {
         let busy = seat
@@ -2569,7 +2708,16 @@ fn main() {
         }
         match msg {
             None => {}
-            Some(Msg::HoldGone(uid)) => {
+            Some(Msg::Screen) => {
+                if let Some((s, d)) = seat.as_ref().and_then(|s| Some((s, s.cur.as_ref()?))) {
+                    let v = vt_now();
+                    if v != d.vt && vt_of(&s.login) == Some(v) {
+                        vt_to(d.vt)
+                    }
+                }
+            }
+            Some(Msg::HoldGone(_, k)) if k != WATCHED.load(SeqCst) => {}
+            Some(Msg::HoldGone(uid, _)) => {
                 if let Some(n) = seat.as_mut().filter(|n| n.uid == uid) {
                     let kept = hold(uid, "kept", None, 4000).map(|s| s.starts_with("kept")).unwrap_or(false);
                     watch(uid, &tx);
@@ -2602,7 +2750,11 @@ fn main() {
             }
             Some(Msg::Ended) => {
                 if let Some(s) = &mut seat {
-                    s.mend()
+                    s.mend();
+                    // some leave their own address behind as they go
+                    if let (None, Some(d)) = (&s.next, &s.cur) {
+                        s.environment(d, None)
+                    }
                 }
             }
             Some(Msg::Left(id)) => {
@@ -2712,7 +2864,9 @@ fn main() {
                         say(&mut s, &format!("now {} {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or("none"), l.join(" ")))
                     }
                     // what is on the screen now, for Mods alone: its gallery opens out of it. Nobody else gets the screen without being asked for it
-                    ("screen", Some(n)) if uid == n.uid && is_mods(peer(&s).0) && !n.cur.as_ref().map(|c| n.lock_of(c).maybe()).unwrap_or(true) => {
+                    ("screen", Some(n))
+                        if uid == n.uid && is_mods(peer(&s).0) && !n.cur.as_ref().map(|c| n.lock_of(c).maybe()).unwrap_or(true) =>
+                    {
                         let mut c = Seat::camera();
                         let p = n.grab(c.as_mut());
                         if let Some(mut c) = c {
