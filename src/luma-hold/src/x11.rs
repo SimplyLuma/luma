@@ -99,6 +99,12 @@ pub fn end_one() -> Option<()> {
     let mut l = String::new();
     std::io::stdin().take(8192).read_to_string(&mut l).ok()?;
     let (title, class) = l.trim_end_matches('\n').split_once('\t')?;
+    if title.is_empty() && class.is_empty() {
+        let text = ["Luma can’t tell which app you want to end", "Close it with its own close button first. If it doesn’t answer, end it again."];
+        let to = ["--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify"];
+        let _ = std::process::Command::new("busctl").args(to).args(["susssasa{sv}i", "Luma", "0", "dialog-information", text[0], text[1], "0", "0", "-1"]).status();
+        return None;
+    }
     let mut x = X::new(&std::env::var("DISPLAY").unwrap_or(":0".into()))?;
     let name = x.named(16, "_NET_WM_NAME").map(|r| n32(&r, 8)).unwrap_or(0);
     let root = x.root;
