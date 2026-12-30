@@ -492,8 +492,11 @@ class WineEngine:
             return manifest, (start or self.launch)(app_id)
         root = self._prepare_capsule(app_id)
         self.prepare(app_id)
-        if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
-            if base.may_share_program_folder(path.parent):
+        shares = base.may_share_program_folder(path.parent)
+        sees = str(manifest.get("executable", "")).startswith("/relay/") or not shares or any(
+            grant.get("path") == str(path.parent.resolve()) for grant in manifest.get("grants", []))
+        if manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest) or not sees:
+            if shares:
                 grants, executable = base.person_grants(path.parent), str(path.parent.resolve() / path.name)
             else:
                 # It lies loose in the home folder, on a stick or among hidden

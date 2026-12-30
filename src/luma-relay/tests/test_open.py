@@ -290,6 +290,13 @@ class Reach(Files):
                 self.assertEqual([item.name for item in own.iterdir()], ["tool.exe"])
                 (folder / "tool.exe").unlink()
 
+    def test_opening_the_file_again_gives_it_its_own_folder_again(self):
+        apps = self.home / "Apps"
+        manifest = self.open(apps)
+        manifest["grants"] = [grant for grant in manifest["grants"] if grant["path"] != str(apps)]
+        registry.write_manifest(manifest["app_id"], manifest)  # taken over while its stick was away
+        self.assertIn(apps, self.safe(self.open(apps))[1])
+
     def test_beside_its_own_files(self):
         for body, folder in enumerate((self.home / "Downloads", self.home / "Apps", self.stick / "Tool",
                                        self.home / "Apps/../Apps")):
