@@ -141,7 +141,6 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
 
     let (ask_tx, mut ask) = mpsc::channel(64);
     session.object_server().at(bus::PATH, bus::Service { shown: Default::default(), ask: ask_tx }).await.map_err(|e| e.to_string())?;
-    session.request_name(bus::NAME).await.map_err(|e| e.to_string())?;
 
     // Everything slow or outside goes on beside the loop and arrives as news.
     let (news_tx, mut news) = mpsc::channel(4);
@@ -155,15 +154,15 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let mut idle = idle::Idle::new(paths.state.join("used"));
     let mut tick = tokio::time::interval(Duration::from_secs(30));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
+    // The name comes last. Who waits for it asks for everything the moment it is there, and a change in that same moment
+    // would reach him before the answer that is older than it: a Shell that then believes nothing can be shown.
+    if let Ok(Some(n)) = tokio::time::timeout(Duration::from_secs(2), news.recv()).await { m.news(n, &me_tx); }
+    bus::update(&session, m.shown()).await.map_err(|e| e.to_string())?;
+    session.request_name(bus::NAME).await.map_err(|e| e.to_string())?;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
-            Some(n) = news.recv() => {
-                let n: account::News = n;
-                if let Some(me) = n.me { grants.set_account(&me.0); me_tx.send_if_modified(|o| *o != me && { *o = me; true }); }
-                if let Some(all) = n.members { grants.set_members(&all.keys().cloned().collect(), boottime()); m.members = all; }
-                if let Some(o) = n.offers { m.offers(o); }
-            }
+            Some(n) = news.recv() => m.news(n, &me_tx),
             Some(a) = ask.recv() => { if a.person() { idle.asked(); } m.ask(a, &session).await }
             Some(i) = invites.recv() => {
                 let i: serve::Invite = i;
@@ -292,6 +291,12 @@ async fn accept(node: Node, shared: Arc<serve::Shared>) {
 }
 
 impl Main {
+    fn news(&mut self, n: account::News, me_tx: &watch::Sender<(String, String)>) {
+        if let Some(me) = n.me { self.grants.set_account(&me.0); me_tx.send_if_modified(|o| *o != me && { *o = me; true }); }
+        if let Some(all) = n.members { self.grants.set_members(&all.keys().cloned().collect(), boottime()); self.members = all; }
+        if let Some(o) = n.offers { self.offers(o); }
+    }
+
     fn offers(&mut self, v: Vec<account::Offer>) {
         self.grants.set_keys(&v.iter().map(|o| (o.device.clone(), o.key.0)).collect::<Vec<_>>());
         for o in v {

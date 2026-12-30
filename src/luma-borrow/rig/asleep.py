@@ -41,7 +41,7 @@ for a in sys.argv[2:]:
         time.sleep(4); root(who, "nmcli -t con mod line ipv4.addresses 10.77.0.%d/24 && nmcli con %s line; true" % (20 + n % 50, "down" if how == "x" else "up")); print("     network changed", flush=True)
         if how == "x":
             time.sleep(50); root("surface", "loginctl unlock-session $(loginctl show-user tester -p Display --value); true"); time.sleep(3)
-            assert states("surface") == ["waiting"], states("surface"); shot("surface", "away"); shot("pc", "away-pc"); print("     it waits, and says so:", v.tabs("surface")); time.sleep(45); root(who, "nmcli con up line"); t = time.time()
+            assert states("surface") == ["waiting"], states("surface"); hands("surface", "move", 300, 300, "wait", .5, "move", 340, 320); time.sleep(3); shot("surface", "away"); shot("pc", "away-pc"); print("     it waits, and says so:", v.tabs("surface")); time.sleep(45); root(who, "nmcli con up line"); t = time.time()
     until(f"after {n} s: shown again", back, 90); print(f"     {time.time() - t:.1f} s after the wake-up", flush=True)
     for m in ("pc", "surface"): root(m, "loginctl unlock-session $(loginctl show-user tester -p Display --value); true")
     time.sleep(1); s = shown("One"); hands("surface", "click", s["x"] + 300, s["y"] + 330, "key", "end", "type", f" after{n}"); want += f" after{n}"
