@@ -561,16 +561,31 @@ struct Lock {
     uid: u32,
 }
 impl Lock {
+    fn programs(&self) -> Vec<i32> {
+        let Some(l) = &self.locker else { return vec![] };
+        let mine = |e: &fs::DirEntry| {
+            e.metadata().map(|m| m.uid() == self.uid).unwrap_or(false)
+                && fs::read_link(e.path().join("exe")).map(|x| x == Path::new(l)).unwrap_or(false)
+        };
+        fs::read_dir("/proc").into_iter().flatten().flatten().filter(mine).filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+    }
     fn there(&self) -> bool {
-        self.locker
-            .as_ref()
-            .map(|l| {
-                fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
-                    e.metadata().map(|m| m.uid() == self.uid).unwrap_or(false)
-                        && fs::read_link(e.path().join("exe")).map(|x| x == Path::new(l)).unwrap_or(false)
-                })
-            })
-            .unwrap_or(false)
+        !self.programs().is_empty()
+    }
+    /// Two that were asked for at once: only one gets the lock, the other one stays for ever, and as long as it does nothing locks any more.
+    fn one_only(&self) {
+        let l = self.programs();
+        if l.len() > 1 {
+            let began = |p: &i32| {
+                let s = fs::read_to_string(format!("/proc/{p}/stat")).unwrap_or_default();
+                (s.rsplit(')').next().and_then(|x| x.split_whitespace().nth(19)?.parse::<u64>().ok()).unwrap_or(u64::MAX), *p)
+            };
+            let first = l.iter().min_by_key(|p| began(p)).copied();
+            for p in l.iter().filter(|p| Some(**p) != first) {
+                eprintln!("a second lock program: ended");
+                unsafe { libc::kill(*p, libc::SIGKILL) };
+            }
+        }
     }
     fn on(&self) -> bool {
         is_locked(&self.session) == Some(true) || self.locker.is_some() && (is_locked(&self.login) == Some(true) || self.there())
@@ -590,9 +605,13 @@ impl Lock {
         // the sign-in may still be marked from before a fault: only the lock screen itself counts. A desktop that has just started may not hear the first word
         let locked = || self.on() && (self.locker.is_none() || self.there());
         for _ in 0..turns {
-            let _ = run(Command::new("loginctl").args(&l));
+            // one that is on its way is enough
+            if !self.there() {
+                let _ = run(Command::new("loginctl").args(&l));
+            }
             let t = Instant::now();
             while t.elapsed().as_millis() < 900 {
+                self.one_only();
                 if locked() {
                     return true;
                 }
@@ -1663,6 +1682,7 @@ impl Seat {
         let stands = |ms| {
             let t = Instant::now();
             loop {
+                l.one_only();
                 if l.on()
                     && (l.locker.is_none() || l.there())
                     && self.covered(d, 0)
@@ -1683,6 +1703,10 @@ impl Seat {
         let mut ok = !hidden() && stands(0);
         if !ok {
             let t = Instant::now();
+            // the desktop has heard it too, and starts the lock program itself
+            while l.locker.is_some() && !l.there() && t.elapsed().as_millis() < 300 {
+                std::thread::sleep(Duration::from_millis(20))
+            }
             while !ok && t.elapsed().as_secs() < 8 && !hidden() {
                 l.close_in(1);
                 ok = stands(700);
