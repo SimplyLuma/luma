@@ -264,7 +264,9 @@ impl App {
         }
         (self.cut, self.wire) = (None, None);
         if let Some((title, class)) = self.c.meant() {
-            log(format_args!("[{} {}] one window's app is ended, the others stay", self.c.id, self.c.comm));
+            if !class.is_empty() {
+                log(format_args!("[{} {}] one window's app is ended, the others stay", self.c.id, self.c.comm))
+            }
             let at = std::path::Path::new(&self.sh.at).with_file_name("x11-end");
             if let Ok(mut s) = std::os::unix::net::UnixStream::connect(at) {
                 let one = |s: &str| s.replace(['\t', '\n'], " ");
