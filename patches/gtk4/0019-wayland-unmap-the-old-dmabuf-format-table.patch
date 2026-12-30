@@ -1,0 +1,26 @@
+From: Project Luma
+Subject: [PATCH] wayland: Unmap the old dmabuf format table
+
+A compositor may send new dmabuf feedback at any time, with a new format
+table. linux_dmabuf_format_table() then unmapped info->dmabuf_formats, a heap
+object, instead of info->dmabuf_format_table. munmap() fails with EINVAL
+unless the object happens to start on a page boundary; when it does, a page
+of the heap disappears and the app crashes later, in linux_dmabuf_done() or
+wherever that memory is used next. The old table leaks either way.
+
+Unmap the table. Backport of upstream a8a5692ce3c3; drop the patch when the
+package moves to a release that has it.
+
+--- a/gdk/wayland/gdkdmabuf-wayland.c
++++ b/gdk/wayland/gdkdmabuf-wayland.c
+@@ -117,8 +117,8 @@
+ {
+   DmabufFormatsInfo *info = data;
+ 
+-  if (info->dmabuf_formats)
+-    munmap (info->dmabuf_formats, sizeof (DmabufFormat) * info->n_dmabuf_formats);
++  if (info->dmabuf_format_table)
++    munmap (info->dmabuf_format_table, sizeof (DmabufFormat) * info->n_dmabuf_formats);
+ 
+   info->n_dmabuf_formats = size / 16;
+   info->dmabuf_format_table = mmap (NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
