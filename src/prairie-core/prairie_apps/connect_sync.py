@@ -24,6 +24,7 @@ except ImportError:  # not on Linux; the lock is best effort
     fcntl = None
 from datetime import datetime, timezone
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -248,6 +249,12 @@ def load_identity(environment: dict[str, str] | None = None) -> DeviceIdentity |
     )
 
 
+def _unreachable(url: str, error: Exception) -> ConnectError:
+    """In a person's words (the sign-in shows them); what exactly failed is in the journal."""
+    logging.getLogger(__name__).warning("%s: %s", url, getattr(error, "reason", error))
+    return ConnectError("Luma could not be reached. Check your internet connection, then try again.")
+
+
 def send_json(url: str, payload: dict[str, object], *, token: str = "",
               timeout: float = REQUEST_TIMEOUT) -> dict[str, object]:
     """POST JSON and return the decoded reply. Never logs the payload."""
@@ -263,11 +270,7 @@ def send_json(url: str, payload: dict[str, object], *, token: str = "",
     except HTTPError as error:
         raise _response_error(error) from None
     except (URLError, TimeoutError, OSError) as error:
-        reason = getattr(error, "reason", error)
-        raise ConnectError(
-            f"The hub at {url} could not be reached ({reason}). Check the address, "
-            "the network, and that the hub is running."
-        ) from None
+        raise _unreachable(url, error) from None
     if not text.strip():
         return {}
     try:
@@ -289,8 +292,7 @@ class HubClient:
         except HTTPError as error:
             raise _response_error(error) from None
         except (URLError, TimeoutError, OSError) as error:
-            reason = getattr(error, "reason", error)
-            raise ConnectError(f"The hub at {request.full_url} could not be reached ({reason}).") from None
+            raise _unreachable(request.full_url, error) from None
 
     @staticmethod
     def _headers(token: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -478,7 +480,7 @@ def _check_item_count(service: str, items: list) -> None:
 
 
 def enrol(*, code: str, hub: str, name: str = "", environment: dict[str, str] | None = None,
-          transport=send_json, force: bool = False, out=None) -> DeviceIdentity:
+          transport=send_json, force: bool = False, asked: bool = False, out=None) -> DeviceIdentity:
     """Register this device once and store the returned bearer token privately."""
     stream = sys.stdout if out is None else out
     # Hub codes use A-Z and 2-7 only, so the digits people mistake for letters
@@ -512,13 +514,77 @@ def enrol(*, code: str, hub: str, name: str = "", environment: dict[str, str] | 
     )
     path = save_identity(identity, environment)
     print(f"Enrolled as {identity.device_id} with {address}.", file=stream)
+    _decide_start(identity, environment, asked=asked)
+    _start_units()
+    print(f"The device token is stored in {path} (mode 0600).", file=stream)
+    return identity
+
+
+def _start_units() -> None:
     for unit in ("luma-connect-sync.path", "luma-connect-sync.timer", "luma-connect-sync-watch.service"):
         try:
             subprocess.run(["systemctl", "--user", "start", unit], capture_output=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
             pass
-    print(f"The device token is stored in {path} (mode 0600).", file=stream)
-    return identity
+
+
+def _decide_start(identity: DeviceIdentity, environment: dict[str, str] | None, http=None, *, asked: bool = True) -> None:
+    """What this sign-in's services start as, before Luma Connect asks about them and before the first pass (which does it
+    where this can't: nothing is sent until then). ``asked``: somebody will ask (Luma Connect's page or a notification)."""
+    from .connect_photo_files import locks_first
+    from .connect_start import first, settle
+    http, address = http or HubClient(), hub_url(identity.hub)
+
+    def locked() -> bool:
+        try:
+            return locks_first(http, address, identity.token)
+        except ConnectError:
+            return False            # it can't say: photos wait, and are asked about again
+
+    def report(service: str, on: bool) -> None:
+        try:
+            http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": on}, token=identity.token)
+        except ConnectError:
+            pass
+    try:
+        with _sync_lock(environment):
+            state = _load_state(environment)
+            how = {"environment": environment, "report": report, "save": lambda: _save_state(state, environment), "locked": locked}
+            place = (state, f"{address}|{identity.device_id}", connect_data_directory(environment))
+            if asked and not state:             # nobody ever signed in here
+                first(*place, **how)
+            else:
+                settle(*place, account=lambda: _account(http, identity, address), **how)
+    except (ConnectError, ValueError, OSError):
+        pass
+
+
+def register(*, hub: str, access_token: str, device_id: str, name: str, environment: dict[str, str] | None = None,
+             http=None, start=_start_units) -> bool:
+    """This device's place in the person's own list, after a NEW sign-in on it. The Hub is told a name and a random id,
+    nothing else; what syncs is asked afterwards (connect_start). True when it was made now, False when it is there.
+
+    ``access_token``: the sign-in's own. The same ``device_id`` asked again (an answer that got lost) is the same device.
+    A registration from before that still works stays as it is; one that was removed gives way to the new sign-in.
+    """
+    http, address = http or HubClient(), hub_url(hub)
+    existing = load_identity(environment)
+    if existing is not None:
+        try:
+            _account(http, existing, hub_url(existing.hub))
+            return False
+        except AuthorisationError:
+            pass
+    reply = http.post_json(f"{address}/api/hub/connect/devices/self", {"name": name, "device_id": device_id}, token=access_token)
+    token = str(reply.get("token") or "")
+    if not token:
+        raise ConnectError("The hub registered this device but returned no device token.")
+    identity = DeviceIdentity(str(reply.get("device_id") or device_id), token, address, name,
+                              datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    save_identity(identity, environment)
+    _decide_start(identity, environment, http)
+    start()
+    return True
 
 
 def _summarise(payload: dict[str, object], service: str, fields: tuple[str, ...], out) -> None:
@@ -652,7 +718,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     scope = f"{address}|{identity.device_id}"
     notes_store = notes_path or notes_store_path(environment)
     waiting = float(state.get(f"{scope}|backoff-until", 0) or 0) - time.time()
-    if waiting > 0 and not dry_run and not force:
+    if 0 < waiting < 7200 and not dry_run and not force:         # longer than a Hub asks for: this clock was wrong then
         # The hub asked for quiet (429 or 503 with Retry-After). Nothing is
         # sent until then; the edits wait on disk and go in the next sync.
         raise ConnectError(f"The hub asked this device to wait; syncing again in {int(waiting) + 1}s.")
@@ -673,6 +739,25 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         except ConnectError as error:
             problems.append(error)
     from .connect_services import enabled_services
+    undecided = False
+    if http is not None and not dry_run and transport is send_json:
+        from .connect_photo_files import locks_first
+        from .connect_start import settle
+
+        def report(service: str, on: bool) -> None:
+            try:
+                http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": on}, token=identity.token)
+            except ConnectError:
+                pass        # only what the Hub shows of this device; nothing is sent either way
+        try:
+            settle(state, scope, connect_data_directory(environment), environment=environment, report=report,
+                   account=lambda: _account(http, identity, address), save=lambda: _save_state(state, environment),
+                   locked=lambda: locks_first(http, address, identity.token))
+        except (ConnectError, ValueError) as error:
+            if isinstance(error, HubResponseError) and error.status == 401:
+                raise _reauthorise(address) from None
+            undecided = True
+            problems.append(ConnectError(f"Can’t tell yet what this account syncs ({error}). Nothing was sent."))
     enabled = enabled_services(connect_data_directory(environment))
     from .collaboration_ownership import profile_ready
     if not profile_ready(NOTES, environment):
@@ -697,6 +782,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         _save_state(state, environment)
         from . import connect_notice
         connect_notice.tell(libraries, stopped, environment)
+    if undecided:
+        enabled = {service: False for service in enabled}
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
@@ -1033,7 +1120,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
                  enabled: dict[str, bool], libraries) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
-    from .connect_photos import PhotoSyncError, sync_photos
+    from .connect_photo_files import sync as sync_photos
+    from .connect_photo_library import PhotoLibrarySyncError
+    from .connect_photos import PhotoSyncError
     try:
         revision = (_event_revision(http.get_json(f"{address}/api/hub/sync/events?after=0&wait=0",
                                                  token=identity.token))
@@ -1091,7 +1180,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         environment=environment, remote_changed=remote_changed)))
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
-        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
+        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force,
+        signed_in=lambda: getattr(load_identity(environment), "device_id", "") == identity.device_id,
+        save=lambda: _save_state(state, environment))))
     services = [SERVICE_OF.get(label, label) for label, _task in tasks]
     finished: list[str] = []
     for label, task in tasks:
@@ -1111,13 +1202,15 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             _note_backoff(state, scope, error, environment)
             complete = False
             problems.append(ConnectError(f"The hub refused {label}: {error}"))
-        except (ConnectError, PhotoSyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
+        except (ConnectError, PhotoSyncError, PhotoLibrarySyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
             complete = False
             problems.append(ConnectError(f"{label}: {error}"))
         except Exception as error:  # one service failing must not stop the others
             complete = False
             problems.append(ConnectError(f"{label}: unexpected {type(error).__name__}: {getattr(error, 'message', error)}"))
         _save_state(state, environment)
+    from .connect_photo_files import tell as tell_photos
+    tell_photos(state, scope, environment, bool(enabled.get("photos")))
     if complete:
         # The revision read before pulling, so a change made meanwhile is
         # still seen as new next time.
@@ -1149,6 +1242,7 @@ def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotoni
 def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sleep=wake_aware_sleep,
           rounds: int | None = None) -> int:
     """Wait on the hub for account changes and sync as soon as one lands."""
+    from .connect_photo_files import goes_on as photos_go_on
     from .connect_services import enabled_services
     stream = sys.stdout if out is None else out
     http = http or HubClient()
@@ -1157,6 +1251,11 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
         raise ConnectError("This device is not enrolled with a Connect hub.")
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
+    if rounds is None:
+        import threading
+        from .connect_photo_files import wakes
+        threading.Thread(target=wakes, args=(environment, scope, lambda: push(environment=environment, http=http, out=stream), threading.Event()),
+                         name="photos", daemon=True).start()
     after = -1
     delay = 5.0
     retry_pending = more = False
@@ -1194,7 +1293,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 seen = _seen_revision(now, scope)
                 after = max(after, revision if collaboration_only or not isinstance(seen, int) else seen)
                 if not collaboration_only:
-                    retry_pending = more = bool(now.get(f"{scope}|photos-more")) and enabled_services(
+                    retry_pending = more = photos_go_on(now, scope) and enabled_services(
                         connect_data_directory(environment)).get("photos", False)
             delay = 5.0
         except AuthorisationError:
@@ -1236,7 +1335,7 @@ def _account(http, identity: DeviceIdentity, address: str) -> dict:
 
 def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
     """Everything a settings screen shows, as data. Works offline, with less."""
-    from .connect_services import SERVICES, enabled_services
+    from .connect_services import PHOTOS_LOCKED_OFF, PHOTOS_LOCKED_ON, SERVICES, enabled_services
     identity = load_identity(environment)
     enabled = enabled_services(connect_data_directory(environment))
     result: dict[str, object] = {"signed_in": identity is not None, "hub": None, "account": None,
@@ -1269,10 +1368,67 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
                          "on": service.on, "off": service.off,
                          "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
                          **(held_row(service.id, environment) if enabled[service.id] else {"held": ""})})
+        if service.id == "photos" and enabled["photos"]:
+            from .connect_photo_files import all_locked, current
+            services[-1]["notice"] = current(environment)
+            services[-1]["locked"] = identity is not None and all_locked(_load_state(environment), f"{result['hub']}|{identity.device_id}")
+        elif service.id == "photos" and result["reachable"]:
+            from .connect_photo_files import locks_first
+            try:            # what turning them on here would mean
+                services[-1]["locks"] = locks_first(http or HubClient(), address, identity.token)
+            except ConnectError:
+                pass
+        if service.id == "photos" and (services[-1].get("locked") or services[-1].get("locks")):
+            services[-1].update(on=PHOTOS_LOCKED_ON, off=PHOTOS_LOCKED_OFF)
     result["services"] = services
     from .connect_adopt import question
     result["library_question"] = question(environment, identity)
+    from .connect_start import question as start_question
+    result["start_question"] = (start_question(_load_state(environment), f"{result['hub']}|{identity.device_id}")
+                                if identity is not None and result["signed_in"] else None)
+    from .connect_start import decided
+    result["start_pending"] = bool(identity is not None and result["signed_in"]
+                                   and not decided(_load_state(environment), f"{result['hub']}|{identity.device_id}"))
     return result
+
+
+def answer_start(on: bool, *, environment: dict[str, str] | None = None, http=None, out=None) -> int:
+    """The answer to "Bring your things to your other devices?": everything it names, on or left off. Asked for later
+    (Turn On, after a Not Now), on is the same; left off is an answer only while there is a question."""
+    from .connect_services import enabled_services, save_enabled
+    from .connect_start import ASKED, answered, question
+    stream = sys.stdout if out is None else out
+    identity = load_identity(environment)
+    if identity is None:
+        raise ConnectError("This device is not signed in to Luma Connect.")
+    http = http or HubClient()
+    address = hub_url(identity.hub)
+    scope = f"{address}|{identity.device_id}"
+    with _sync_lock(environment):
+        state = _load_state(environment)
+        asked = question(state, scope)
+        if asked is None and not on:
+            raise ConnectError("That was answered already. The switches are in Luma Connect.")
+        if on:
+            enabled = enabled_services(connect_data_directory(environment))
+            for service in ASKED:
+                http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": True}, token=identity.token)
+                enabled[service] = True
+            save_enabled(connect_data_directory(environment), enabled)
+        answered(state, scope, on)
+        _save_state(state, environment)
+    print("start: " + ("on" if on else "not now"), file=stream)
+    if on:
+        # What it brings along takes its time and can fail for one service: neither belongs to the answer.
+        sync_soon()
+    return 0
+
+
+def sync_soon() -> None:
+    try:
+        subprocess.run(["systemctl", "--user", "--no-block", "start", "luma-connect-sync.service"], capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass            # its timer comes
 
 
 # The account profile. The hub validates and normalizes every field (a phone
@@ -1393,6 +1549,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
     identity = load_identity(environment)
     if identity is None:
         raise ConnectError("This device is not signed in to Luma Connect.")
+    first = sync_soon if http is None else lambda: push(environment=environment, http=http, out=stream)
     http = http or HubClient()
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
@@ -1425,10 +1582,17 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
                 forget_cloud_history(service, environment)
         enabled[service] = on
         save_enabled(data_directory, enabled)
+        from .connect_start import ASKED, answered
+        if service == "photos":
+            state.pop(f"{scope}|start-photos", None)        # theirs to decide from now on
+            _save_state(state, environment)
+        if service in ASKED:
+            answered(state, scope)          # a switch is an answer
+            _save_state(state, environment)
     message = f"{service}: {'on' if on else 'off'}" + (f" ({detail})" if detail else "")
     print(message, file=stream)
     if on:
-        push(environment=environment, http=http, out=stream)
+        first()         # its first sync takes its time and says itself what is wrong with it: the switch is on
     return message
 
 
@@ -1472,6 +1636,9 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
             signed_out(environment)
             _save_state(after_sign_out(state), environment)
             device_file(environment).unlink(missing_ok=True)
+            from .connect_photo_files import write_words
+            from .connect_photo_library import catalog_path
+            write_words(catalog_path(environment).parent / "sync.json", {})
             # The cache of other devices' history is cloud data, not this device's.
             from .connect_messages import forget_cloud_history
             forget_cloud_history("all", environment)
@@ -1498,6 +1665,8 @@ def build_parser() -> argparse.ArgumentParser:
     enrolment.add_argument("--code", required=True, help="enrolment code shown by the hub")
     enrolment.add_argument("--hub", required=True, help="hub base URL, https:// unless local")
     enrolment.add_argument("--name", default="", help="device name to show in the hub")
+    enrolment.add_argument("--asks", action="store_true",
+                           help="the caller asks the person what this device sends, so nothing is on before that")
     enrolment.add_argument("--force", action="store_true",
                            help="replace an existing registration")
     for name, text in (("adopt", "merge libraries of no known account into the account signed in now"),
@@ -1505,6 +1674,8 @@ def build_parser() -> argparse.ArgumentParser:
         choice = commands.add_parser(name, help=text)
         for option in ("account", "device", "services"):
             choice.add_argument(f"--{option}", required=True)
+    photos = commands.add_parser("photos", help="answer a question about syncing photos (status names it)")
+    photos.add_argument("answer", choices=("lock", "not-now", "delete", "keep"))
     pushing = commands.add_parser("push", help="push full Contacts and Notes snapshots")
     pushing.add_argument("--hub", default="", help="override the enrolled hub URL")
     pushing.add_argument("--dry-run", action="store_true",
@@ -1512,6 +1683,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("watch", help="stay connected and sync as soon as the hub changes")
     reporting = commands.add_parser("status", help="this device, its account, devices and services")
     reporting.add_argument("--json", action="store_true", help="machine-readable output")
+    starting = commands.add_parser("start", help="answer once what a new account's first device sends")
+    starting.add_argument("state", choices=("on", "later"))
     switching = commands.add_parser("service", help="turn one service on or off on this device")
     switching.add_argument("name", help="calendar, notes, contacts, photos, world-clocks, weather-places, tide-sources, messages or calls")
     switching.add_argument("state", choices=("on", "off"))
@@ -1548,7 +1721,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command == "enrol":
             enrol(code=arguments.code, hub=arguments.hub, name=arguments.name,
-                  force=arguments.force)
+                  force=arguments.force, asked=arguments.asks)
             return 0
         if arguments.command in ("adopt", "keep"):
             from .connect_adopt import answer
@@ -1556,6 +1729,11 @@ def main(argv: list[str] | None = None) -> int:
                           services=arguments.services.split(",")):
                 raise ConnectError("What isn’t syncing has changed since you were asked. Nothing was changed.")
             return push() if arguments.command == "adopt" else 0
+        if arguments.command == "photos":
+            from .connect_photo_files import answer as answer_photos
+            if not answer_photos(arguments.answer):
+                raise ConnectError("This isn’t being asked any more. Nothing was changed.")
+            return 0 if arguments.answer == "not-now" else push()
         if arguments.command == "watch":
             return watch()
         if arguments.command == "status":
@@ -1574,6 +1752,8 @@ def main(argv: list[str] | None = None) -> int:
                 for device in report["devices"]:
                     print(f"  device {device['name']} ({device['id']}){' · signed out' if device.get('revoked') else ''}")
             return 0
+        if arguments.command == "start":
+            return answer_start(arguments.state == "on")
         if arguments.command == "service":
             set_service(arguments.name, arguments.state == "on")
             return 0

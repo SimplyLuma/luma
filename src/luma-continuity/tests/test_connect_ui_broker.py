@@ -25,6 +25,7 @@ class ConnectUI(unittest.TestCase):
         self.assertEqual(command_plan({'operation':'service','values':{'id':'notes','enabled':False}})[0],['service','notes','off'])
         plan=command_plan({'operation':'profile','values':{'name':'Owned name','discoverable_by_phone':True}})
         self.assertEqual(plan[0],['profile','set','--stdin','--json']); self.assertEqual(json.loads(plan[2])['name'],'Owned name')
+        self.assertEqual(command_plan({'operation':'photos','values':{'answer':'keep'}})[0],['photos','keep'])
         plan=command_plan({'operation':'connect','values':{'code':'ABCD-1234','name':'Laptop'}})
         self.assertEqual(plan[0][2],'https://hub.simplyluma.com')
         for invalid in ({'operation':'status','values':{'path':'/etc/passwd'}},
@@ -33,7 +34,7 @@ class ConnectUI(unittest.TestCase):
             {'operation':'profile','values':{'token':'secret'}},
             {'operation':'profile','values':{'phone':'x'*257}},
             {'operation':'connect','values':{'code':'CODE','name':'Laptop','hub':'https://evil.invalid'}},
-            {'operation':'shell','values':{}}, {'operation':'sign-out','values':{'device':'x\n--force'}}):
+            {'operation':'photos','values':{'answer':'--force'}},{'operation':'shell','values':{}}, {'operation':'sign-out','values':{'device':'x\n--force'}}):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):command_plan(invalid)
 
     def test_auth_before_work_bounded_queue_and_reply_never_exposes_failure_detail(self):

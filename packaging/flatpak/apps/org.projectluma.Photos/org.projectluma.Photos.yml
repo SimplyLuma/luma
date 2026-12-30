@@ -17,6 +17,7 @@
     "--socket=pulseaudio",
     "--device=dri",
     "--share=network",
+    "--talk-name=org.projectluma.ConnectSync1",
     "--talk-name=org.projectluma.AppData1",
     "--filesystem=xdg-data/luma-photos:create",
     "--filesystem=xdg-pictures:create",

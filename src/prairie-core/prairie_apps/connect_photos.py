@@ -20,6 +20,10 @@ Safety rules:
   MAX_DOWNLOAD_BYTES_PER_ROUND bytes; the rest follows.
 - A photo keeps the time it was taken: the account's time for one that
   arrived (its file gets that time), else EXIF, else the file's time.
+- A photo another device deleted (``skip``, connect_photo_library.py) is not
+  downloaded.
+- Once an account's photos are locked nothing goes this way any more: the Hub
+  refuses it, and connect_photo_files.py never asks for it again.
 - A photo kept back (``photos-withheld`` in the sync state, connect_adopt.py) is
   never sent, as long as the account doesn't have it.
 """
@@ -182,7 +186,7 @@ def _mtime_taken(mtime: float) -> str:
 
 
 def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None, *, whole: bool = False,
-         until: float | None = None) -> tuple[list[dict], dict[str, list]]:
+         until: float | None = None, largest: int = MAX_PHOTO_BYTES, too_big: list | None = None) -> tuple[list[dict], dict[str, list]]:
     """Manifest items for every photo under ``root``, and the refreshed hash cache.
 
     A photo's time is the one the account already has for it (a photo that
@@ -203,7 +207,9 @@ def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None
             if whole:
                 raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
             continue
-        if not 0 < stat.st_size <= MAX_PHOTO_BYTES:
+        if not 0 < stat.st_size <= largest:
+            if stat.st_size and too_big is not None:
+                too_big.append(str(path))
             continue
         key = str(path)
         cached = cache.get(key)
@@ -290,6 +296,11 @@ def fetch(item: dict, folder: Path, *, address: str, token: str, http) -> Path:
     return target
 
 
+def full_line(left: int) -> str:
+    what = "1 photo stays" if left == 1 else f"{left:,} photos stay"
+    return f"Your Luma Connect photo storage is full. {what} on this device only, and photos from your other devices still arrive."
+
+
 def manifest_mark(shas) -> str:
     return hashlib.sha256(json.dumps(sorted(shas)).encode()).hexdigest()
 
@@ -332,6 +343,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         gone = held - local
         trashed = trashed_paths(environment)
         explained = {entry[2] for path, entry in previous.items() if entry[2] in gone and path in trashed}
+        # In Photos' own Recently Deleted (its Flatpak's Trash), as connect_photo_library.py read it.
+        explained |= gone & set(record.get("skip", []))
         unexplained = len(gone - explained)
         if mass_drop(len(held), len(held) - unexplained) and not accept_drop:
             raise PhotoSyncError(refusal("photos", unexplained, len(held), "without going to the Trash"))
@@ -351,17 +364,40 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     carried = [{field: by_listing[sha][field] for field in ("sha256", "name", "size", "mime", "taken_at")}
                for sha in sorted(carry)]
     manifest_print = manifest_mark(local | carry)
-    if manifest_print != record.get("manifest") or record.get("pending"):
+    waits = record.get("full_until", 0) > time.time()       # there was no room a moment ago: not asked for every photo again
+    left = refused = 0
+    if manifest_print != record.get("manifest") or record.get("pending") and not waits:
         reply = http.post_json(f"{address}/api/hub/sync/photos/manifest",
                                {"device_id": device_id, "items": items + carried}, token=token)
         by_sha = {item["sha256"]: item for item in items}
         paths = {entry[2]: path for path, entry in cache.items()}
         pending = [sha for sha in reply.get("missing", []) if sha in by_sha]
-        for sha in pending:
+        for number, sha in enumerate(pending):
+            if waits:
+                left = len(pending)
+                break
             path = Path(paths[sha])
-            http.put_file(f"{address}/api/hub/sync/photos/blob/{sha}", path, by_sha[sha]["size"], token=token)
+            try:
+                http.put_file(f"{address}/api/hub/sync/photos/blob/{sha}", path, by_sha[sha]["size"], token=token)
+            except Exception as error:  # noqa: BLE001 - the HTTP layer's own class; anything it doesn't answer for goes on
+                status = getattr(error, "status", 0)
+                if status in (413, 415, 422):       # this one can't sync; the others can
+                    refused += 1
+                    continue
+                if status != 507:
+                    raise
+                left = len(pending) - number
+                record["full_tries"] = min(record.get("full_tries", 0) + 1, 4)
+                record["full_until"] = time.time() + 3600 * record["full_tries"]
+                break
             uploaded += 1
-        record["pending"] = False
+        record["pending"] = bool(left)
+        if left:
+            record["left"] = left
+        else:
+            for name in ("full_until", "full_tries", "left"):
+                record.pop(name, None)
+    deleted = set(record.get("skip", []))
     # Everything this device has ever held, not only what it downloaded.
     downloaded_before |= local
     more = False
@@ -370,7 +406,7 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         budget = MAX_DOWNLOAD_BYTES_PER_ROUND
         for item in listing:
             sha = str(item.get("sha256", ""))
-            if sha in local or sha in downloaded_before or sha in withheld or len(sha) != 64:
+            if sha in local or sha in downloaded_before or sha in deleted or sha in withheld or len(sha) != 64:
                 continue
             size = int(item.get("size", 0) or 0)
             if downloaded >= MAX_DOWNLOADS_PER_ROUND or (downloaded and size > budget):
@@ -394,5 +430,9 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         if signed := _load(environment):
             look(signed, environment)       # this account's, also when their drive goes before the next pass
     state[key] = record
+    if left := record.get("left", 0):
+        raise PhotoSyncError(full_line(left))       # after what came in was noted: only sending waits
+    if refused:
+        note += f", {refused} can’t sync"
     return f"photos: {len(items)} in library, uploaded {uploaded}, downloaded {downloaded}" + (
         ", more next round" if more else "") + note

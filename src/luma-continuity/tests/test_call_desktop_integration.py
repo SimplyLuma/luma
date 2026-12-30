@@ -2,6 +2,7 @@
 import math
 import os
 from pathlib import Path
+import queue
 import struct
 import subprocess
 import tempfile
@@ -15,7 +16,18 @@ from luma_continuity.call_audio_session import CallAudioSession
 from luma_continuity.call_audio_lease import NativeAudioLease
 
 
+class SlowQueue(queue.SimpleQueue):
+    """The media thread's work, begun a second late: an audio server slow to answer."""
+    began=False
+    def get(self,*args,**kwargs):
+        if not self.began:self.began=True;time.sleep(1)
+        return super().get(*args,**kwargs)
+
+
 class DesktopCallIntegrationTests(unittest.TestCase):
+    def test_an_offer_before_the_audio_server_answers(self):
+        with patch('queue.SimpleQueue',SlowQueue):self.test_native_to_desktop_roundtrip_and_revocation()
+
     def test_native_to_desktop_roundtrip_and_revocation(self):
         self.assertFalse(Path('/dev/snd').exists())
         fixture=lease_fixture.AudioLeaseTests();fixture.setUp()

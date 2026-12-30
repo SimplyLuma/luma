@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 07:00:00 -0600
+Subject: [PATCH] Settings: the window test waits for the window, not for half
+ a second
+
+On a busy builder a new layout isn't drawn 500 ms after the window was made
+wider: "gtk_widget_get_mapped (sidebar) should be TRUE".
+---
+ shell/test-luma-window.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+--- a/shell/test-luma-window.c
++++ b/shell/test-luma-window.c
+@@ -53,9 +53,18 @@
+ static void resize (GtkWidget *window, int width)
+ {
+   gtk_window_set_default_size (GTK_WINDOW (window), width, 844);
++  for (guint n = 0; n < 200 && gtk_widget_get_width (window) != width; n++) wait_ms (50);
+   wait_ms (500);
+ }
+ 
++/* libadwaita takes a window's content off the screen for the frame in which its layout changes; on a busy builder that
++ * frame is long. */
++static gboolean on_screen (GtkWidget *widget)
++{
++  for (guint n = 0; n < 200 && !gtk_widget_get_mapped (widget); n++) wait_ms (50);
++  return gtk_widget_get_mapped (widget);
++}
++
+ static void assert_list_first (GtkWidget *window, const char *showing)
+ {
+   GtkWidget *body = body_of (window);
+@@ -72,8 +81,8 @@
+   g_assert_false (LUMA_IS_LIST_FIRST (body));
+   g_assert_true (gtk_widget_get_parent (sidebar) == body);
+   g_assert_true (gtk_widget_get_parent (island) == body);
+-  g_assert_true (gtk_widget_get_mapped (sidebar));
+-  g_assert_true (gtk_widget_get_mapped (island));
++  g_assert_true (on_screen (sidebar));
++  g_assert_true (on_screen (island));
+ }
+ 
+ static GtkWidget *open_window (GtkApplication *app, CcLumaFixture *model, int width)
+-- 
+2.54.0

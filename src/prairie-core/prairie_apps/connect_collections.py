@@ -32,7 +32,7 @@ from typing import Callable
 
 from .app_installs import CLOCK, LEAF, WEATHER, app_environment
 from .connect_device import DEVICE_CLASSES, device_class
-from .connect_guard import file_identity, mass_drop, recreated
+from .connect_guard import file_identity, mass_drop, recreated, same_file
 
 
 def _data_home(environment: dict[str, str] | None) -> Path:
@@ -355,7 +355,7 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
         # Read as an empty list against the old base, it would delete every item from every device.
         record = None
     identity = file_identity(path) if collection.stable_file else None
-    if record and identity and record.get("file") and list(record["file"]) != identity:
+    if record and identity and record.get("file") and not same_file(record["file"], identity):
         record = None   # the app made its store again: a new device
     base = [(uid, data) for uid, data in record["items"]] if record else None
     note = ""

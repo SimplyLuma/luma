@@ -294,7 +294,7 @@ class Dav(ret.DavReturn):
         self.start(); self.switch("B"); self.sync(fails=True)
         scope = f"{base.HUB}|{sync.load_identity(self.env).device_id}"
         mine = {key[len(scope) + 1:] for key in json.loads(sync.state_file(self.env).read_text()) if key.startswith(scope)}
-        self.assertLessEqual(mine, {"account-id", "returning", "revision-held", "pulled-at", "capabilities"})
+        self.assertLessEqual(mine, {"account-id", "returning", "revision-held", "pulled-at", "capabilities", "start"})
 
 
 class CutOff(Dav):

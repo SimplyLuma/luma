@@ -8,10 +8,11 @@ the /proc reads, so a pid that exits and is reused mid-check is refused, not mis
 pidfd (an old bus) the start time stands in, and the methods that hand out keys are refused outright.
 
 What this keeps out: apps in a sandbox (Flatpak, Luma's app sandboxes, snaps), which reach the session bus through
-a filtering proxy and are refused on every method. For the methods that hand out keys or take a recovery key it
+a filtering proxy and are refused on every method but the few named for an app (service.SANDBOXED_CALLERS). For the methods that hand out keys or take a recovery key it
 also turns away other host programs that simply call in, such as a script in a terminal or over SSH.
 
-What it cannot keep out: the person's own unsandboxed programs run as the same user. Besides reading the keystore
+What it cannot keep out: the person's own unsandboxed programs run as the same user. One can also start a sandbox
+that says it is Luma Connect (its own bwrap, scope and .flatpak-info). Besides reading the keystore
 directly, one can send a call and then exec the Shell or Settings under the same pid (keeping the socket in a
 child), so a pid-based check sees the trusted program. The bus names below make that harder: the Settings name is
 held without replacement while Settings runs, and a second gnome-shell can't start. Only an OS-level identity (an

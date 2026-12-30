@@ -145,6 +145,7 @@ __all__ = [
     "DetailsRow",
     "FactRow",
     "FilterHeading",
+    "OffHere",
     "SidebarFoot",
     "SidebarToggle",
     "Column",
@@ -494,6 +495,9 @@ def __getattr__(name: str):
     if name in {"DetailsFacts", "AddRow", "DetailsItem", "DetailsPane", "DetailsPhotos", "DetailsRow", "FactRow"}:
         from . import structure_details
         return getattr(structure_details, name)
+    if name == "OffHere":
+        from . import off_here
+        return off_here.OffHere
     if name in {"FilterHeading", "SidebarFoot", "SidebarToggle"}:
         from . import structure_sidebar
         return getattr(structure_sidebar, name)

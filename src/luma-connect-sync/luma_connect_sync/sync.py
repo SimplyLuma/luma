@@ -21,10 +21,10 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, camera, clipboard, crypto, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
-from .crypto import CryptoError
+from .crypto import CryptoError, b64
 from .engine import Engine, LocalState, state_directory
 from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
@@ -1183,6 +1183,13 @@ class Sync:
                 "categories": record.get("categories", []), "headline": headline(record, name),
                 "keys": [change["name"] for change in record.get("changes", [])]}
 
+    def take_account_settings(self) -> None:
+        """This device joined on a page that says that the person's settings follow them: the account's look at once, not
+        after CHOICE_SECONDS of a question nobody shows. The notification of the first pass has Undo."""
+        choices = self.system_settings.choices
+        if not choices.join_state():
+            choices.answer("account")
+
     def set_join_choice(self, choice: str) -> None:
         """The answer to the one question at join: "account" (use the account's look) or "device" (keep this one's)."""
         with self.exclusive():
@@ -1353,6 +1360,78 @@ class Sync:
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         return {"set_up": bool(hub.get("epoch")), "member": bool(mine and mine.get("state") == "member")}
 
+    def turn_on(self) -> dict:
+        """One button for whoever is signed in (Luma Connect's sheet, an app that says Sync is off): what is left to do here.
+
+        next: "done" | "key" (this device set the account's Sync up now: words is its recovery key, given only this once;
+        Sync works already, recovery.saved_at stays empty until RecoveryKeySaved) | "join" (the account has Sync: another
+        device is asked, or the recovery key; the code is compared in Settings). Safe to repeat."""
+        self.set_setting(enabled=True)
+        hub = self.account.state()
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        if mine and mine.get("state") == "member" and self.account.bundle() is not None:
+            self.account.activate()
+            return {"next": "done"}
+        if not hub.get("epoch"):
+            setup = self.account.begin_setup()
+            try:
+                self.account.setup(setup.entropy)
+                self.local.put("recovery_made", self._key_id())     # nobody has it yet (recovery_owed)
+                self.local.put("recovery_later", True)              # photos the server can read aren't locked before it is kept
+                self._starts_as("syncing")
+                return {"next": "key", "words": setup.words}
+            except SyncStateError as error:
+                if error.code != "already_set_up":          # another device of the account was quicker: join it
+                    raise
+        view = self.account.request_join()
+        self._starts_as("pending")
+        return {"next": "join", "state": view.state, "approvers": view.approvers}
+
+    def _starts_as(self, state: str) -> None:
+        """GetState right after turning Sync on, before the first cycle has ended, no longer says that it's off."""
+        self.account.state()
+        self.local.put("last", {**self.local.get("last", {}), "state": state, "detail": "", "code": None})
+
+    def recovery_key_saved(self, words: list[str]) -> None:
+        """The person has the key: whoever says so says the words too."""
+        if crypto.normalise_words(" ".join(words)) != self.account.recovery_words():
+            raise SyncStateError("check_failed", "Those words don't match your recovery key.")
+        self.key_is_kept()
+
+    def key_is_kept(self) -> None:
+        self.local.put("recovery_saved_at", int(time.time()))
+        self.local.put("recovery_kept", self._key_id())
+        self.local.delete("recovery_replaced")
+        self.local.delete("recovery_later")
+        self.emit("StateChanged")
+
+    def _key_id(self) -> str:
+        """Which recovery key the account has, without the key: the first half of its public part."""
+        bundle = self.account.bundle()
+        return b64(bundle.recovery_auth_pub)[:22] if bundle is not None else ""
+
+    def recovery_owed(self) -> bool:
+        """Sync was turned on with "Later" for the recovery key, and nobody has said since that they have it, on any device
+        of the account: each device's own record says which key it made and which one was kept there. What a device that is
+        gone said is remembered here. An account whose record says nothing (older than this) owes nothing."""
+        try:
+            if getattr(self, "engine", None):
+                self.account.bundle_to_show()       # remembers for a while that they can't be opened, so nothing waits again and again
+            said = [entry.get("recovery") or {} for entry in profile.read_all(self, fetch=False).values()] if getattr(self, "engine", None) else []
+        except KeystoreError:
+            return False                    # this device's keys can't be opened: the state says that, and it comes first
+        if not self.local.get("recovery_made") and not any(one.get("made") for one in said):
+            return False                    # nobody chose Later: no look into the keystore for that
+        try:
+            key = Sync._key_id(self)
+        except KeystoreError:
+            return False
+        if not key or key == self.local.get("recovery_kept") or any(key == one.get("kept") for one in said):
+            return False
+        if key != self.local.get("recovery_made") and any(key == one.get("made") for one in said):
+            self.local.put("recovery_made", key)
+        return key == self.local.get("recovery_made")
+
     def state(self) -> dict:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
@@ -1411,7 +1490,8 @@ class Sync:
                 "join": asked or None,
                 "device_name": self.hub.registration.name,
                 # due: a device that is gone knew the recovery key ("removed" here by the person, or "left"). It still works.
-                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why")},
+                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why"),
+                             "owed": bool(mine and mine.get("state") == "member") and not asked and Sync.recovery_owed(self)},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
                 **_whose(getattr(self, "owners", None)),

@@ -85,6 +85,10 @@ install -D -m 0644 data/org.projectluma.Connect1.service %{buildroot}%{_datadir}
 install -D -m 0644 data/client.json %{buildroot}%{_sysconfdir}/luma-connect/client.json
 # D-Bus activation runs the daemon under systemd, never beside it.
 install -D -m 0644 data/luma-connect.service %{buildroot}%{_userunitdir}/luma-connect.service
+# A sign-in from first-time setup starts it by itself; without one nothing runs (its conditions).
+install -D -m 0644 data/luma-connect-sign-in.service %{buildroot}%{_userunitdir}/luma-connect-sign-in.service
+install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../luma-connect-sign-in.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-connect-sign-in.service
 # ADR-033: the daemon is Luma Connect's background agent, declared for luma-background;
 # the autostart entry starts it until that service is installed.
 install -D -m 0644 data/org.projectluma.Connect.toml %{buildroot}%{_datadir}/luma/background/org.projectluma.Connect.toml
@@ -134,6 +138,9 @@ node shell/test-notification-export.mjs
 %dir %{_sysconfdir}/luma-connect
 %config(noreplace) %{_sysconfdir}/luma-connect/client.json
 %{_userunitdir}/luma-connect.service
+%{_userunitdir}/luma-connect-sign-in.service
+%dir %{_userunitdir}/graphical-session.target.wants
+%{_userunitdir}/graphical-session.target.wants/luma-connect-sign-in.service
 %dir %{_datadir}/luma
 %dir %{_datadir}/luma/background
 %{_datadir}/luma/background/org.projectluma.Connect.toml

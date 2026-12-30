@@ -1580,3 +1580,18 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0487-devices-says-why-its-list-is-empty.patch`: Quick Options > Devices is
+there while Connect Sync is off too, and says so with Turn On (ConnectSync1
+OpenConnect, Luma Connect's page). While this computer doesn't let the person's
+other devices in (HopAuth1 `Enabled` false) a line over the list says it; Turn
+On is `SetEnabled`, with its password question. Close is kept in
+`~/.local/state/luma-off-here.json`, the file of LumaUI's OffHere.
+
+`0486-seal-says-what-luma-connect-asks-for.patch`: Seal's table (0146) has the
+three questions of Luma Connect: letting the person's other devices use this
+computer (`org.projectluma.hop.enable`), showing the recovery key and changing
+which devices sync (`org.projectluma.connect-sync.*`). They asked for
+"administrator access". Asked by the Shell (Quick Options, Approve on a new
+device's card) nobody is named: it is no app. A sentence of one line stands in
+the middle, not at the left edge. Test: `tests/gnome-shell/seal-conversations.js`.

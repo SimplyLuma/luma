@@ -4412,6 +4412,10 @@ msgstr "Tylko Twoje urządzenia mogą odczytać to, co się tu synchronizuje. Lu
 msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
 msgstr "Zdjęcia, notatki, kontakty, kalendarze i inne listy aplikacji Lumy też się synchronizują, ale na razie bez szyfrowania end-to-end: są na serwerze Lumy i Luma mogłaby je odczytać."
 
+#: shell/cc-luma-view-sync.c:19
+msgid "Notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
+msgstr "Notatki, kontakty, kalendarze i inne listy aplikacji Lumy też się synchronizują, ale na razie bez szyfrowania end-to-end: są na serwerze Lumy i Luma mogłaby je odczytać."
+
 #: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
 msgid "Synced just now"
 msgstr "Zsynchronizowano przed chwilą"
@@ -6413,6 +6417,22 @@ msgstr "Zaloguj się…"
 #: shell/cc-luma-view-sync.c
 msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
 msgstr "Jeśli to urządzenie jest na liście na drugim urządzeniu, usuń je tam, a potem włącz synchronizację."
+
+#: shell/cc-luma-view-sync.c
+msgid "Not kept yet · the only way back if you lose every device"
+msgstr "Jeszcze niezachowany · jedyny sposób na odzyskanie danych, gdy stracisz wszystkie urządzenia"
+
+#: shell/cc-luma-view-sync.c
+msgid "You haven’t kept your recovery key yet. Without it, what you synced can’t come back once your devices are gone."
+msgstr "Nie masz jeszcze zachowanego klucza odzyskiwania. Bez niego zsynchronizowanych danych nie da się przywrócić, gdy zabraknie Twoich urządzeń."
+
+#: shell/cc-luma-said.c
+msgid "That key was replaced by a newer one. Show it again"
+msgstr "Ten klucz zastąpiono nowszym. Pokaż go ponownie"
+
+#: shell/cc-luma-view-sync.c
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them. If you wrote down earlier words, throw them away."
+msgstr "Jeśli stracisz wszystkie urządzenia, tylko te 24 słowa pozwolą odzyskać zsynchronizowane dane. Luma nigdy ich nie widzi. Jeśli wcześniej zapisano inne słowa, wyrzuć je."
 
 #: shell/cc-luma-view-sync.c
 msgid "It’s lost or stolen: your recovery key changes now"

@@ -15,12 +15,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import struct
 import tempfile
+import time
 from urllib.parse import quote, unquote, urlparse
 import uuid
 
@@ -1307,6 +1309,40 @@ class PhotoLibrary:
                    )""",
                 (row["asset_id"], row["asset_id"]),
             )
+            # The photo's edit settings go with its last copy (album
+            # memberships follow the asset by cascade).
+            connection.execute(
+                """DELETE FROM metadata WHERE key=? AND NOT EXISTS(
+                     SELECT 1 FROM assets WHERE id=?
+                   )""",
+                (f"photos.adjustments.{row['asset_id']}", row["asset_id"]),
+            )
+
+    def trashed_copy_ids(self) -> tuple[str, ...]:
+        """Every copy in Recently Deleted."""
+        with self._connect() as connection:
+            return tuple(row["id"] for row in connection.execute(
+                "SELECT id FROM copies WHERE trashed=1 ORDER BY deleted_at, id"))
+
+    def empty_trash(self) -> TransferResult:
+        """Destroy everything in Recently Deleted (Empty Recently Deleted). How many it was is kept: the person was
+        asked, so sync doesn't ask again (connect_photo_files.py). And which: deleted and emptied between two passes,
+        sync would never learn of it, and the photo would stay on every other device."""
+        copies, now, which = self.trashed_copy_ids(), time.time(), []
+        with self._connect() as connection:
+            for row in connection.execute("SELECT id,uri,original_uri FROM copies WHERE trashed=1").fetchall():
+                try:
+                    which.append([row["id"], _sha256(_path_from_uri(row["uri"])), int(now * 1000), row["original_uri"]])
+                except (OSError, ValueError):
+                    pass
+            said = connection.execute("SELECT value FROM metadata WHERE key='photos.emptied'").fetchone()
+            try:
+                which = [entry for entry in json.loads(said[0]).get("photos", []) if now * 1000 - entry[2] < 90 * 86_400_000] + which
+            except (TypeError, ValueError, AttributeError, IndexError):
+                pass
+            connection.execute("INSERT INTO metadata(key,value) VALUES('photos.emptied',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                               (json.dumps({"at": now, "count": len(copies), "photos": which}),))
+        return self.delete_copies_permanently(copies)
 
     def delete_copies_permanently(
         self, copy_ids: Iterable[str]

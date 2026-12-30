@@ -61,6 +61,7 @@ class BrowserLogin:
     def __init__(self, config, api, tokens, *, http_transport=None):
         self.config, self.api, self.tokens = config, api, tokens
         self.http_transport = http_transport  # isolated protocol tests only
+        self.new_sign_in = None  # new_sign_in.NewSignIn.begin, for a sign-in the person makes now
         self.server = None
         self.client = None
         self.response = None
@@ -198,6 +199,7 @@ class BrowserLogin:
                     raise AccountError('persistent_login_unavailable')
             token['_identity'] = {key:identity[key] for key in ('issuer','subject','session_id')}
             token['_nonce'] = self.nonce
+            if expected_identity is None and self.new_sign_in is not None: self.new_sign_in(token['_identity'])
             self.tokens.set(dict(token))
             return identity
         finally: self.close()
@@ -293,10 +295,11 @@ class DeviceHandoff:
     PERMANENT_GRANT_ERRORS = frozenset({'invalid_grant', 'invalid_client', 'unauthorized_client',
                                         'invalid_scope'})
 
-    def __init__(self, config, api, tokens, *, path=None, unseal=unseal_token, http_transport=None):
+    def __init__(self, config, api, tokens, *, path=None, unseal=unseal_token, http_transport=None, new_sign_in=None):
         self.config, self.api, self.tokens = config, api, tokens
         self.path = Path(path) if path else sealed_token_path()
         self.unseal = unseal
+        self.new_sign_in = new_sign_in  # new_sign_in.NewSignIn.begin
         self.http_transport = http_transport  # isolated protocol tests only
 
     def pending(self):
@@ -357,6 +360,7 @@ class DeviceHandoff:
             token = dict(token, _identity=binding, _nonce=None, _client_id=client_id, _pending_verification=True)
             token.setdefault('refresh_token', sealed['refresh_token'])
             if 'scope' in sealed: token.setdefault('scope', sealed['scope'])
+            if self.new_sign_in is not None: self.new_sign_in(binding)
             self.tokens.set(token)
             self.discard()
             return login._verify_replacement(token, metadata)

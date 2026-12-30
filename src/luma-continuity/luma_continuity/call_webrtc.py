@@ -82,6 +82,10 @@ class WebRTCAudio:
         self.bus=self.pipeline.get_bus();self.bus.add_signal_watch();self.bus_handler=self.bus.connect('message',self._message)
         if offer:self.rtc.connect('on-negotiation-needed',lambda *_:self.dispatch(self._create_offer))
         if endpoint=='desktop':
+            # Ready before the devices are: while the audio server is slow to
+            # answer, the other side's offer came to a closed webrtcbin, which
+            # turned it down, and the call had no sound.
+            self.rtc.set_state(self.Gst.State.READY)
             # Audio server negotiation can wait tens of seconds when policy
             # cannot link a device. Never block the daemon's main context on it;
             # start and teardown are ordered on one dedicated state thread.

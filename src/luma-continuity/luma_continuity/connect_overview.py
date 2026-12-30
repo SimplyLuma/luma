@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import time
 
+from .i18n import _
+
 KIND = {"desktop": "Computer", "laptop": "Computer", "tablet": "Tablet", "phone": "Phone", "tv": "TV", "handheld": "Handheld"}
 CLASS_KIND = {"computer": "Computer", "handheld": "Handheld", "tv": "TV"}
 NOUN = {"desktop": "computer", "laptop": "computer", "tablet": "tablet", "phone": "phone", "tv": "TV", "handheld": "device"}
@@ -24,6 +26,19 @@ CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-w
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
                  "tasks": "list-checks", "dock": "panel-bottom"}
 ONLINE_SECONDS = 15 * 60
+# What Connect Sync carries is end-to-end encrypted; what Luma's own apps send to the Hub another way isn't yet
+# (prairie_apps/connect_services.py). Both are listed in this app, so both are said.
+OPEN_LINE = ("Photos, notes, contacts, calendars and the other lists of Luma’s apps aren’t end-to-end encrypted yet: "
+             "they are on Luma’s server, and Luma could read them.")
+
+
+def open_line(photos_locked: bool = False) -> str:
+    return OPEN_LINE.replace("Photos, notes,", "Notes,") if photos_locked else OPEN_LINE
+
+
+def lock_line(count: int, photos_locked: bool = False) -> str:
+    return (f"{count} {'device' if count == 1 else 'devices'} · only they can read your synced "
+            f"{'photos, ' if photos_locked else ''}settings, app data and passwords")
 
 
 def ago(at: int | float | None, now: float | None = None) -> str:
@@ -126,6 +141,9 @@ def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dic
     elif reason:
         out.append({"k": "bad", "icon": "cloud-alert", "title": "Sync needs a look", "detail": attention.get("detail", ""),
                     "action": "Settings", "do": ("settings", None)})
+    if (state.get("recovery") or {}).get("owed"):
+        out.append({"k": "warn", "icon": "key-round", "title": _("Keep your recovery key"),
+                    "detail": _("If you lose all your devices, it’s the only way back."), "action": _("Show Key…"), "do": ("key", None)})
     for row in categories:
         waiting = row.get("waiting_count")
         if waiting and row.get("enabled"):
@@ -139,19 +157,23 @@ def sync_on(state: dict | None) -> bool:
     return bool((state or {}).get("member", True))
 
 
-def hero(state: dict, progress: dict, issue_count: int, now: float | None = None, here: str = "this computer") -> dict:
-    """What Sync does here. ``action``: (button, Settings page) when only the person can go on."""
+def hero(state: dict, progress: dict, issue_count: int, now: float | None = None, here: str = "this computer",
+         services: list | None = None) -> dict:
+    """What Sync does here. ``action``: (button, Settings page) when only the person can go on. ``services``: the account's
+    own (notes, contacts, calendar, lists), which can be on without Sync: things that go out aren't "only on this device"."""
     synced = ago(state.get("last_sync"), now)
     if not sync_on(state) and (state.get("attention") or {}).get("reason") != "revoked":
         if state.get("join") == "compare":
-            return {"icon": "key-round", "tone": "warn", "title": "One step left",
-                    "line": f"Your other device approved {here}. Compare the code here, then Sync starts.", "action": ("Compare…", "join")}
+            return {"icon": "key-round", "tone": "warn", "title": _("One step left"),
+                    "line": _("Your other device approved. Compare the code here, then Sync starts."), "action": (_("Compare…"), "welcome")}
         if state.get("state") == "joining":
-            return {"icon": "refresh-cw", "tone": "", "title": "Waiting for approval",
-                    "line": "Choose Approve on one of your other devices.", "action": ("Show code…", "join")}
-        return {"icon": "cloud-off", "tone": "", "title": "Sync is off",
-                "line": f"Turn it on and your apps, settings and passwords follow you. Until then they stay on {here}.",
-                "action": ("Turn On…", "join")}
+            return {"icon": "refresh-cw", "tone": "", "title": _("Waiting for approval"),
+                    "line": _("Choose Approve on one of your other devices."), "action": (_("Show Code…"), "welcome")}
+        return {"icon": "cloud-off", "tone": "", "title": _("Sync is off"),
+                "line": _("Turn it on and your apps, settings and passwords follow you too.")
+                if any(row.get("enabled") for row in services or [] if isinstance(row, dict))
+                else _("Your things are only on this device."),
+                "action": (_("Turn On"), "welcome")}
     if state.get("state") == "syncing" or progress.get("items"):
         left = (progress.get("bytes_total") or 0) - (progress.get("bytes_done") or 0)
         return {"icon": "refresh-cw", "tone": "spin", "title": "Syncing", "line": f"{size(left)} left" if left > 0 else "Bringing everything up to date"}
@@ -168,17 +190,13 @@ KIND_NAMES = {"things": "Your things", "app_data": "App data", "app_sync": "Apps
               "continue": "Continue", "devices": "Devices"}
 
 
-def reads_line(devices: list[dict]) -> str:
-    """Under the hero: what is end-to-end encrypted (ADR-054). Photos, notes, contacts and calendars are not part of it."""
-    count = len(devices)
-    return f"{count} {'device' if count == 1 else 'devices'} · only they can read your synced apps, settings and passwords"
-
-
 def storage_line(storage: dict) -> dict:
+    """``apart``: photos have room of their own, so they aren't in the bar."""
     used, quota = storage.get("used") or 0, storage.get("quota") or 0
     return {"used": size(used), "quota": size(quota), "fraction": min(1.0, used / quota) if quota else 0.0,
             "kinds": [(KIND_NAMES.get(k["kind"], k["kind"]), size(k["bytes"]), k["bytes"] / quota if quota else 0)
-                      for k in storage.get("kinds", [])]}
+                      for k in storage.get("kinds", [])],
+            "apart": f"Photos {size(storage['photos'])}, counted separately" if storage.get("photos") else ""}
 
 
 def category_line(row: dict, devices: list[dict], now: float | None = None) -> tuple[str, str]:

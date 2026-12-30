@@ -33,10 +33,14 @@ class OverviewWords(unittest.TestCase):
 
     def test_signed_in_with_sync_off_never_says_up_to_date(self):
         off = V.hero({"state": "off", "member": False}, {}, 0, NOW)
-        self.assertEqual((off["title"], off["action"]), ("Sync is off", ("Turn On…", "join")))
+        self.assertEqual((off["title"], off["action"]), ("Sync is off", ("Turn On", "welcome")))
+        here = [{"id": "notes", "enabled": False}]
+        self.assertEqual(V.hero({"state": "off", "member": False}, {}, 0, NOW, services=here)["line"], "Your things are only on this device.")
+        goes_out = [{"id": "notes", "enabled": True}, {"id": "photos", "enabled": False}]      # signed in again: notes never stopped
+        self.assertNotIn("only on this device", V.hero({"state": "off", "member": False}, {}, 0, NOW, services=goes_out)["line"])
         waiting = {"state": "joining", "member": False, "join": "waiting"}
         self.assertEqual(V.hero(waiting, {}, 0, NOW)["title"], "Waiting for approval")
-        self.assertEqual(V.hero({**waiting, "join": "compare"}, {}, 0, NOW, "this laptop")["action"], ("Compare…", "join"))
+        self.assertEqual(V.hero({**waiting, "join": "compare"}, {}, 0, NOW, "this laptop")["action"], ("Compare…", "welcome"))
         self.assertNotIn("action", V.hero({"state": "up_to_date", "member": True}, {}, 0, NOW))
 
     def test_issues_and_hero(self):
@@ -74,6 +78,8 @@ class OverviewWords(unittest.TestCase):
     def test_storage(self):
         line = V.storage_line({"used": 1618461597, "quota": 10737418240, "kinds": [{"kind": "app_data", "bytes": 545259520}]})
         self.assertEqual((line["used"], line["quota"], line["kinds"][0][:2]), ("1.5 GB", "10 GB", ("App data", "520 MB")))
+        self.assertEqual(line["apart"], "")
+        self.assertEqual(V.storage_line({"used": 1, "quota": 2, "photos": 2469606195})["apart"], "Photos 2.3 GB, counted separately")
 
     def test_tv_device_line(self):
         other, me = DEVICES

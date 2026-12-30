@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 18:20:00 -0600
+Subject: [PATCH] Settings: the Sync page leaves photos out of what Luma could
+ read once they are encrypted
+
+luma-connect-sync's GetState says so for this account (photos_locked); without
+it the line stays as it was.
+---
+ shell/cc-luma-view-sync.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -16,6 +16,7 @@
+ #define LOCK_LINE N_("Only your devices can read what syncs here. Luma can’t.")
+ /* What Luma's own apps send to the Hub outside Connect Sync (connect_services.py): true until each has moved. */
+ #define OPEN_LINE N_("Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them.")
++#define OPEN_LINE_PHOTOS_LOCKED N_("Notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them.")
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+@@ -2227,7 +2228,7 @@
+ }
+ 
+ static void
+-lock_line (View *v)
++lock_line (View *v, gboolean photos_locked)
+ {
+   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
+   gtk_widget_add_css_class (line, "cs-lock");
+@@ -2238,7 +2239,7 @@
+   line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
+   gtk_widget_add_css_class (line, "cs-lock");
+   gtk_box_append (GTK_BOX (line), glyph ("info", NULL));
+-  gtk_box_append (GTK_BOX (line), wrap (label (_(OPEN_LINE), NULL)));
++  gtk_box_append (GTK_BOX (line), wrap (label (photos_locked ? _(OPEN_LINE_PHOTOS_LOCKED) : _(OPEN_LINE), NULL)));
+   gtk_box_append (v->body, line);
+ }
+ 
+@@ -2707,7 +2708,7 @@
+       return;
+     }
+   GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
+-  lock_line (v);
++  lock_line (v, flag (st, "photos_locked", FALSE));
+   if (key_owed (st)) recovery_group (v, st, now);
+   JsonObject *cats = obj (st, "categories");
+   GtkBox *card = cf_group (v, _("What syncs"), NULL);
+-- 
+2.54.0

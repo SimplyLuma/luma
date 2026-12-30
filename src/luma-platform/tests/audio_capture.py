@@ -11,6 +11,7 @@ closing the session and the descriptor.
 
 import os
 import sys
+import time
 
 import gi
 
@@ -139,8 +140,10 @@ def main():
     fd = capture.fd
     capture.close()
     context = GLib.MainContext.default()
-    for _ in range(50):
+    end = time.monotonic() + 10         # the call crosses the bus: a busy builder needs longer than some empty turns
+    while not portal.closed and time.monotonic() < end:
         context.iteration(False)
+        time.sleep(0.005)
     assert capture.fd == -1
     try:
         os.fstat(fd)

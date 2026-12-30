@@ -743,6 +743,12 @@ another one is not "Up to date" before the code was compared here (GetState's
 request nobody answered says so. The signed-out page has Sign In…. The join
 sheet was read after closing had freed it.
 
+`0204-settings-the-key-left-for-later-is-asked-for.patch`: Sync can be turned on
+with Later for the recovery key. While `recovery.owed` is true the key's group
+stands right under the state, its Show… makes new words (ReplaceRecoveryKey,
+never RevealRecoveryKey), and stopping Sync or removing a device says what is
+missing.
+
 `0205-settings-remove-a-lost-device.patch`: Remove… on the Sync page has "It's
 lost or stolen": the old recovery words end at once (`RemoveDevice`'s second
 argument), the new ones are shown and count already.
@@ -751,3 +757,9 @@ argument), the new ones are shown and count already.
 Bluetooth page, so nothing after it was tested. The test waits for the page's
 100 ms, for the lock screen's record to reach the disk, and knows Dark before
 Light. In the sample data a device being paired says so again.
+
+`0207-settings-sync-line-follows-locked-photos.patch`: the second line of `0200` leaves
+photos out for an account whose photos are encrypted (GetState, photos_locked).
+
+`0208-settings-window-test-waits-for-the-window.patch`: the test of the narrow window
+waits until the new layout is on the screen, at most ten seconds.

@@ -32,23 +32,27 @@ class Service:
 
 SERVICES = (
     Service("calendar", "Calendar",
-            "Your Luma calendar and tasks stay in step with your other devices and Luma Cloud.",
+            "Your Luma calendar and tasks stay in step with your other devices through Luma’s server. They aren’t "
+            "end-to-end encrypted yet, so Luma could read them.",
             "Your Luma events and tasks are copied into Personal on this device, then the Luma "
             "calendar and task list are disconnected here. Nothing is deleted from Luma Cloud or your "
             "other devices."),
     Service("notes", "Notes",
-            "Notes on this device are kept in Luma Cloud.",
-            "Notes from this device are removed from Luma Cloud. They stay on this device, and your "
-            "other devices keep theirs."),
+            "Notes on this device are kept on Luma’s server and appear on your other devices. They aren’t "
+            "end-to-end encrypted yet, so Luma could read them.",
+            "This device stops sending and receiving notes. Its notes no longer show in Luma Connect, but "
+            "their text stays on Luma’s server for now. They stay on this device, and your other devices "
+            "keep theirs."),
     Service("contacts", "Contacts",
-            "Your Luma contacts stay in step with your other devices and Luma Cloud.",
+            "Your Luma contacts stay in step with your other devices through Luma’s server. They aren’t "
+            "end-to-end encrypted yet, so Luma could read them.",
             "Your Luma contacts are copied into Personal on this device, then the Luma address book "
             "is disconnected here. Nothing is deleted from Luma Cloud or your other devices."),
     Service("photos", "Photos",
-            "Photos from this device go to Luma Cloud, and photos from your other devices arrive in "
-            "Pictures › Luma Hub.",
+            "Photos from this device are kept on Luma’s server, and photos from your other devices arrive in "
+            "Pictures › Luma Hub. They aren’t end-to-end encrypted yet, so Luma could see them.",
             "This device stops sending and receiving photos. Photos only this device had are hidden "
-            "in Luma Cloud and kept for recovery. Nothing is deleted here or on your other devices."),
+            "in Luma Connect and stay on Luma’s server. Nothing is deleted here or on your other devices."),
     Service("world-clocks", "Clocks",
             "Cities you add in Clock appear on your other devices. On a phone, alarms follow you to your other phones.",
             "This device stops sharing clocks and alarms. They stay as they are, here and elsewhere."),
@@ -79,10 +83,14 @@ SERVICES = (
             "This device stops sharing music servers, playlists and favourites. What is already here stays, "
             "with its passwords."),
 )
+# Photos, once nothing of the account's goes up readable any more (connect_photo_files.py).
+PHOTOS_LOCKED_ON = ("Photos are encrypted before they leave this device, and photos from your other devices arrive in "
+                    "Pictures › Luma Hub. Only your devices can open them.")
+PHOTOS_LOCKED_OFF = "This device stops sending and receiving photos. Nothing is deleted here or on your other devices."
 SERVICE_IDS = tuple(service.id for service in SERVICES)
 # Sync steps that ride another service's switch: tasks share the calendar's
 # account; alarms are Clock's, like world clocks.
-SERVICE_OF = {"tasks": "calendar", "tide-library": "tide-sources",
+SERVICE_OF = {"tasks": "calendar", "photo-library": "photos", "tide-library": "tide-sources",
               **{f"clock-alarms-{klass}": "world-clocks" for klass in ("computer", "handheld", "tv")}}
 
 
