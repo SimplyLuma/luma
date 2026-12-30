@@ -2,7 +2,7 @@
 
 Name:           luma-hold
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Changes the desktop while apps stay open
 License:        Apache-2.0 AND MIT AND (MIT OR Apache-2.0)
 URL:            https://projectluma.org
