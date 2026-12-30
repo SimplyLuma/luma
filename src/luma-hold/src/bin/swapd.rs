@@ -1807,19 +1807,27 @@ impl Seat {
                 std::thread::spawn(move || {
                     let t0 = Instant::now();
                     let known = names(&hold(uid, "status", None, 500).unwrap_or_default());
-                    while t0.elapsed().as_millis() < 6000 && on.load(SeqCst) {
+                    // apps whose windows come only now, and when that was so last: a new window takes the keyboard, and nobody has asked it to
+                    let mut late: BTreeMap<String, Instant> = Default::default();
+                    while t0.elapsed().as_millis() < 6000 {
                         std::thread::sleep(Duration::from_millis(80));
+                        late.extend(missing(uid).into_iter().map(|n| (n, Instant::now())));
+                        late.retain(|_, t| t.elapsed().as_millis() < 1500);
+                        if late.is_empty() && !on.load(SeqCst) {
+                            break;
+                        }
                         let f = hold(uid, "focus", None, 500).unwrap_or_default();
                         if f.is_empty() || f.contains("\nagreed\n") || f.contains("it belongs to None") {
                             continue;
                         }
                         // a program that has only now opened a window wants an answer, a password maybe: nobody takes the keyboard from it
-                        if f.split("gave it to Some(\"").nth(1).is_some_and(|w| !known.iter().any(|n| w.starts_with(&format!("{n} ")))) {
+                        let to = f.split("gave it to Some(\"").nth(1).unwrap_or("");
+                        if !to.is_empty() && !known.iter().any(|n| to.starts_with(&format!("{n} "))) {
                             break;
                         }
                         // taken away because the person opened something: then the hold has just ended this, and it stays taken away
                         std::thread::sleep(Duration::from_millis(30));
-                        if !on.load(SeqCst) {
+                        if !on.load(SeqCst) && !late.keys().any(|n| to.starts_with(&format!("{n} "))) {
                             break;
                         }
                         if let Err(e) =
@@ -2350,13 +2358,14 @@ impl Keys {
                 return;
             }
             if calm.is_some() && ms() >= 1200 {
-                let a = agreed();
+                // on a busy computer an app's window may come seconds later, and a new window takes the keyboard: so not before all are there
+                let a = agreed() && missing(self.uid).is_empty();
                 if a || ms() >= 6000 {
                     calm.take().unwrap()();
                     if ms() > 1300 {
                         eprintln!("the keyboard settled {} ms late: {why}", ms() - 1200)
                     }
-                    if !a {
+                    if !a && !agreed() {
                         break;
                     }
                 } else if why.is_empty() {
@@ -2376,6 +2385,11 @@ impl Keys {
             let _ = hold(self.uid, "keys-end", None, 1000);
         }
     }
+}
+/// The programs that have windows which are not there yet in this desktop.
+fn missing(uid: u32) -> Vec<String> {
+    let s = hold(uid, "status", None, 500).unwrap_or_default();
+    names(&s.lines().filter(|l| !l.starts_with("win ") && !l.ends_with(" waiting=0")).collect::<Vec<_>>().join("\n"))
 }
 /// The programs in the hold's list: "ID pid=PID NAME objects=.."
 fn names(status: &str) -> Vec<String> {

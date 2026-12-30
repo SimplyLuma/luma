@@ -63,7 +63,7 @@ export default class {
         this._rows && this._put(this._rows); const rows = this._rows; this._rows = null; GLib.timeout_add(0, 120, () => { rows && this._put(rows); return false; }); const m = rows && global.window_manager.connect('map', () => { this._put(rows, true, true); }); if (m) GLib.timeout_add(0, 2500, () => { global.window_manager.disconnect(m); return false; });
         for (const t of [400, 900, 1600, 2500]) GLib.timeout_add(0, t, () => { rows && this._put(rows, true, true); return false; }); // only windows that came even later
         if (this._still) { this._still = false; St.Settings.get().uninhibit_animations(); }
-        GLib.timeout_add(0, 3700, () => { this._keep?.(); this._keep = null; return false; }); // the controller ends it before, as soon as the keyboard is where it belongs: see Settled
+        GLib.timeout_add(0, 6500, () => { this._keep?.(); this._keep = null; return false; }); // the controller ends it before, as soon as the keyboard is where it belongs: see Settled
         const l = this._covers; if (!l) return; this._covers = null; if (!l.length) { global.compositor.enable_unredirect?.(); return; } let t0 = 0; // counts from the first picture that is really shown
         const id = global.stage.connect('after-paint', () => { const now = GLib.get_monotonic_time(); t0 ||= now; const t = Math.min(1, (now - t0) / 550000); for (const a of l) a._fx.set(t * t * (3 - 2 * t));
             if (t >= 1) { global.stage.disconnect(id); GLib.idle_add(0, () => { for (const a of l) a.destroy(); global.compositor.enable_unredirect?.(); return false; }); } });

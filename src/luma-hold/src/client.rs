@@ -156,11 +156,6 @@ fn shape(states: &[u8]) -> Vec<u8> {
     states.chunks_exact(4).filter(|c| matches!(u32::from_ne_bytes((*c).try_into().unwrap()), 1 | 2 | 5..=8)).flatten().copied().collect()
 }
 /// Nobody is told where the keyboard is: the desktops change and the window in use keeps it.
-/// Does this letter go down and up at once? While a change is about to begin; and when the desktop brings it a third of a second after it was
-/// typed or later: it is behind, its next word may take just as long, and the app would repeat the letter by itself until then.
-fn tapped(sh: &Shared, x: Ev) -> bool {
-    x.2 == 1 && modifier(x.1) == 0 && (sh.taps.is_some() || (300..5000).contains(&now().wrapping_sub(x.0)))
-}
 fn passing(sh: &Shared) -> bool {
     sh.passing.is_some()
 }
@@ -2816,7 +2811,7 @@ impl Client {
             return;
         }
         self.pressed.retain(|x| *x != k);
-        if v == 1 && !tapped(sh, x) {
+        if v == 1 && !self.tapped(sh, x) {
             self.pressed.push(k)
         }
         if let Some(t) = self.t_swap.filter(|_| !self.key_seen) {
@@ -2827,8 +2822,15 @@ impl Client {
         self.down_ev(o, "key", a);
         self.tap(sh, o, a, x)
     }
+    /// Does this letter go down and up at once? While a change is about to begin; and, soon after one, when the desktop brings it a third of a
+    /// second after it was typed or later: it is behind, its next word may take just as long, and the app would repeat the letter by itself until
+    /// then. Only then: a key that is held down in a game has to stay down.
+    fn tapped(&self, sh: &Shared, x: Ev) -> bool {
+        let soon = self.t_swap.map(|t| t.elapsed().as_secs() < 30).unwrap_or(false);
+        x.2 == 1 && modifier(x.1) == 0 && (sh.taps.is_some() || soon && (300..5000).contains(&now().wrapping_sub(x.0)))
+    }
     fn tap(&mut self, sh: &Shared, o: &ORef, a: &[R], x: Ev) {
-        if tapped(sh, x) {
+        if self.tapped(sh, x) {
             self.down_ev(o, "key", &[a[0].clone(), a[1].clone(), a[2].clone(), i(0)])
         }
     }
