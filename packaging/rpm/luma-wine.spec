@@ -227,7 +227,7 @@ test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
   any number of arguments passes them on correctly to x86-64 code
 - The Wine server no longer crashes when a program ends its own console
 
-* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.4
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.3
 - Installers of Electron programs get past asking PowerShell
 - No white edge around windows with their own title bar
 

@@ -35,7 +35,7 @@
       "pending": {
         "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168), My devices (0169), Windows programs never go to Terminal (0170); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "bb20d6fcfee08279a8e0272526839729812efe1bfb683b4b4c6f9db9bb267dcb"
+        "source_sha256": "16a14b22f7b355431cf2591843f6e2436bd2745742d8b9ec2781943f07cb2c42"
       }
     },
     "org.projectluma.Ari": {
@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "a8d0468d9c6f71e7f12644ed2764b1745364e02e404f68b849fefe1e4931ad2c"
+        "source_sha256": "4a8d5ead85c789f83d39ce4ed491e3774e1bca75b85472fc5c887670b5b06aa8"
       }
     },
     "org.projectluma.Imager": {
