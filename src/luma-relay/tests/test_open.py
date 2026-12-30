@@ -132,10 +132,27 @@ class DoubleClick(Files):
 
 
     def test_the_first_time_is_said_at_once_and_only_then(self):
-        for longer, said in (("minute", 1), ("seconds", 1), ("", 0)):
+        for longer, asked in (("minute", 0), ("seconds", 0), ("", 1)):
             with mock.patch.object(opening, "say_it_takes_longer", return_value=7) as first:
                 self.click("tool.exe", program(), longer=longer)
-                self.assertEqual(first.call_count, said)
+                self.assertEqual((first.call_args.args[1], len(first.call_args.args[3:])), (longer, asked))
+
+    def test_a_program_without_a_window_is_told_about_after_a_moment(self):
+        import subprocess
+        relay = mock.Mock(); relay.takes_longer.return_value = ""
+        for command, windows, said in (("sleep 9", [{1}, {1}], True), ("sleep 9", [{1}, {1, 2}], False),
+                                       ("exit 0", [{1}, {1}], False), ("sleep 9", [None, None], False)):
+            process = subprocess.Popen(["/bin/sh", "-c", f"exec {command}" if "sleep" in command else command])
+            self.addCleanup(process.kill)
+            relay.launch.return_value = process
+            relay.open_program.side_effect = lambda _package, start: ({}, start("a"))
+            with self.subTest(command=command, windows=windows), mock.patch.object(opening, "SLOW_SECONDS", 0.3), \
+                    mock.patch.object(opening.on_screen, "windows", side_effect=windows), \
+                    mock.patch.object(opening, "say_it_takes_longer") as first:
+                opening.open_and_say(relay, mock.Mock())
+                self.assertEqual(first.call_args.args[3](), said)
+        self.assertEqual(process.poll(), None)
+
 
     def test_the_first_time_says_so_until_there_is_a_window(self):
         with mock.patch.object(opening.on_screen, "windows", return_value={1}):

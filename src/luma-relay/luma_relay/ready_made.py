@@ -2,7 +2,8 @@
 
 Made while an image is put together (image/luma-desktop/scripts/configure-system.sh),
 when Wine is installed. A person's first program then starts from a copy of it
-instead of waiting for Wine to compute its registry. On ARM luma-wine brings one.
+instead of waiting for Wine to compute its registry. On ARM luma-wine brings one;
+what it lacks is added here.
 """
 from __future__ import annotations
 
@@ -60,9 +61,22 @@ def _wine_beside(inf: Path, folder: Path) -> Path:
     return unix / "wine"
 
 
+def _add_short_inf(destination: Path) -> bool:
+    """Beside luma-wine's environment: its first program would otherwise read all of Wine to write this."""
+    if not base.available() or not (destination / "system.reg").is_file():
+        return False
+    fresh = destination / (base.SHORT_INF + ".new")
+    base._short_inf(fresh, base.version(), base._registered())
+    fresh.chmod(0o644)
+    os.replace(fresh, destination / base.SHORT_INF)
+    return True
+
+
 def make(destination: Path | None = None) -> bool:
     """Make it anew where the system keeps it; False when there is nothing to do here."""
     destination = destination or base.SHIPPED
+    if platform.machine() == "aarch64":
+        return _add_short_inf(destination)
     if platform.machine() != "x86_64" or not base.available():
         return False
     stamp, before = base.version(), _state()

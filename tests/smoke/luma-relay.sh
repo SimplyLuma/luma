@@ -22,6 +22,7 @@ if [ "$(uname -m)" = aarch64 ]; then
   check 'x86 programs can be translated' bash -c \
     'luma-relay doctor | python3 -c "import json,sys; assert json.load(sys.stdin)[\"translated_windows_processors\"] == [\"x86_64\", \"x86\"]"'
   check 'prepared Windows environment' test -s /usr/share/luma-relay/windows-template/system.reg
+  check 'its short inf' test -s /usr/share/luma-relay/windows-template/.luma-wine.inf
   check 'Wine WoW64 PE files may be relocated (#611)' bash -c \
     'for f in /usr/lib64/wine-wow64/wine/i386-windows/ntdll.dll /usr/lib64/wine-wow64/wine/aarch64-unix/ntdll.so; do
        stat -c %C "$f" | grep -q ":textrel_shlib_t:" || exit 1
