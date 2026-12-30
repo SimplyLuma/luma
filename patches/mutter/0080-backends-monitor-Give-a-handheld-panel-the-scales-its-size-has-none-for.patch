@@ -11,14 +11,14 @@ about 275-300%, so everything was drawn a third too small.
 
 With LUMA_DEVICE_CLASS=handheld the scales in such gaps are offered as well:
 those that no exact scale is within an eighth of, and whose logical size
-rounds up. The stage then covers the whole panel and less than one logical
+rounds up and is at least 360 wide. The stage then covers the whole panel and less than one logical
 pixel lies past its right or bottom edge. Panels with exact scales in that
 range, and all desktops, keep the list they had.
 ---
  clutter/clutter/clutter-stage-view.c       |  6 ++-
  src/backends/meta-monitor-config-manager.c |  7 +++
- src/backends/meta-monitor.c                | 69 +++++++++++++++++++++++++++---
- 3 files changed, 75 insertions(+), 7 deletions(-)
+ src/backends/meta-monitor.c                | 74 ++++++++++++++++++++++++++++--
+ 3 files changed, 80 insertions(+), 7 deletions(-)
 
 diff --git a/clutter/clutter/clutter-stage-view.c b/clutter/clutter/clutter-stage-view.c
 index e808863..09f49af 100644
@@ -57,10 +57,18 @@ index 641d01d..63fc2f4 100644
              floorf (scaled_height) != scaled_height)
            {
 diff --git a/src/backends/meta-monitor.c b/src/backends/meta-monitor.c
-index e7348ec..c8020b2 100644
+index e7348ec..3dc622b 100644
 --- a/src/backends/meta-monitor.c
 +++ b/src/backends/meta-monitor.c
-@@ -2507,6 +2507,64 @@ typedef void (* ForEachScaleFunc) (float  scale,
+@@ -35,6 +35,7 @@
+ #define MAX_INTEGER_SCALE 4
+ #define MINIMUM_LOGICAL_AREA (600 * 600)
+ #define MINIMUM_HANDHELD_LOGICAL_AREA (240 * 600)
++#define MINIMUM_HANDHELD_LOGICAL_WIDTH 360
+ #define MAXIMUM_REFRESH_RATE_DIFF 0.001f
+ 
+ typedef struct _MetaMonitorModePrivate
+@@ -2507,6 +2508,68 @@ typedef void (* ForEachScaleFunc) (float  scale,
                                     void  *arg1,
                                     void  *arg2);
  
@@ -117,6 +125,10 @@ index e7348ec..c8020b2 100644
 +  if (g_strcmp0 (g_getenv ("LUMA_DEVICE_CLASS"), "handheld") != 0)
 +    return FALSE;
 +
++  /* No application window is narrower than that */
++  if (MIN (logical_width, logical_height) < MINIMUM_HANDHELD_LOGICAL_WIDTH)
++    return FALSE;
++
 +  return roundf (logical_width) >= logical_width &&
 +         roundf (logical_height) >= logical_height &&
 +         !has_exact_scale_near (width, height, scale);
@@ -125,7 +137,7 @@ index e7348ec..c8020b2 100644
  static void
  for_each_scale (unsigned int      width,
                  unsigned int      height,
-@@ -2527,17 +2585,18 @@ for_each_scale (unsigned int      width,
+@@ -2527,17 +2590,18 @@ for_each_scale (unsigned int      width,
          {
            float scale;
  
