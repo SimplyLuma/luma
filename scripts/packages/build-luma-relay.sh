@@ -32,7 +32,8 @@ source_dir="$work_dir/luma-relay"
 chmod 0755 "$work_dir"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir/config"
 cp -R "$repo_root/src/luma-relay/luma_relay" "$repo_root/src/luma-relay/tests" "$source_dir/"
-cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" "$source_dir/"
+cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" \
+  "$repo_root/src/luma-relay/systemd" "$source_dir/"
 cp "$repo_root/config/relay/relay.conf" "$repo_root/config/relay/fex.json" "$source_dir/config/"
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/luma-relay.tar.gz" luma-relay
 install -m 0644 "$repo_root/LICENSE.md" "$rpmbuild_dir/SOURCES/LICENSE.md"
@@ -45,7 +46,7 @@ chmod -R a+rX "$rpmbuild_dir"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$FEDORA_RPM_BUILD_CONTAINER" '
     set -euo pipefail
-    dnf5 -y install desktop-file-utils rpm-build shared-mime-info python3-devel \
+    dnf5 -y install desktop-file-utils rpm-build shared-mime-info systemd-rpm-macros python3-devel \
       dbus-daemon xorg-x11-server-Xvfb python3-gobject-base \
       platform/*.rpm
     rpmbuild -ba --define "_topdir $PWD" SPECS/luma-relay.spec
@@ -58,6 +59,8 @@ chmod -R a+rX "$rpmbuild_dir"
     test -x usr/bin/luma-relay
     test -x usr/bin/luma-relay-installer
     test -x usr/bin/luma-relay-session
+    test -x usr/lib/systemd/user-generators/luma-windows-ready-downloads
+    test -L usr/lib/systemd/user/graphical-session.target.wants/luma-windows-ready.path
     grep -Fq "application/x-ms-dos-executable" \
       usr/share/applications/org.projectluma.RelayInstaller.desktop
     test ! -e etc/xdg/mimeapps.list

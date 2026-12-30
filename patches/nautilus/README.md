@@ -299,3 +299,9 @@ still there. `test-filer-application-updates` runs against a stand-in service.
 main thread, for the chip in the action bar. The chip wears the thumbnail, and
 gets it when it is ready (`nautilus-file-face.c`).
 `test-filer-selected-photo` counts what the main thread opens.
+
+`0170-filer-windows-programs.patch`: the execute bit made Filer run a Windows
+program in Terminal, where it only gave an error. Programs, installers and
+batch files for Windows are never launched; they open in the application that
+handles them, with or without the bit (`nautilus_file_is_windows_program`).
+`test-filer-windows-programs` checks every kind with both modes.
