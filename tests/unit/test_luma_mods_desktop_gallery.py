@@ -64,6 +64,17 @@ class Gallery(unittest.TestCase):
             thread.join()
             server.close()
 
+    def test_only_a_system_that_can_do_it_has_the_gallery(self):
+        try:
+            from luma_mods import desktops_view as view
+        except (ImportError, ValueError):
+            self.skipTest("no LumaUI here")
+        one = lambda keeps: desktops.Desktop(name="gnome", title="GNOME", summary="", on=True, size=0, keeps_apps=keeps)
+        self.assertFalse(view.has_gallery(False, "", (one(False),)))
+        self.assertTrue(view.has_gallery(False, "", (one(False), one(True))))
+        self.assertTrue(view.has_gallery(False, "gnome", ()))
+        self.assertFalse(view.has_gallery(True, "gnome", (one(True),)))
+
     def test_apps_that_are_not_saved_are_named(self):
         known = {"org.example.Letters": "Letters"}
         name = lambda identifier: known.get(identifier, "")
