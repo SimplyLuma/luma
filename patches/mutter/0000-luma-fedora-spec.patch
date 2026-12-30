@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,78 @@
+@@ -37,6 +37,80 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -18,6 +18,7 @@
 +Source3:       luma-window-shape-v1.xml
 +Source4:       luma-window-capture-v1.xml
 +Source5:       wlr-layer-shell-unstable-v1.xml
++Source6:       luma-borrow-host-v1.xml
 +Patch1000:     0001-luma-handheld-scales.patch
 +Patch1001:     0002-clutter-Add-blur-node-support-for-framebuffer-region.patch
 +Patch1002:     0003-compositor-Add-background-blur-support.patch
@@ -82,13 +83,14 @@
 +Patch1072:     0073-monitor-config-manager-Restore-the-layout-saved-for-the-same-displays.patch
 +Patch1073:     0074-wayland-Find-the-window-under-a-fingers-compositor-drag.patch
 +Patch1074:     0075-clutter-blur-Do-without-a-blur-the-driver-has-no-framebuffer-for.patch
++Patch1075:     0076-wayland-Show-a-window-on-another-device.patch
 +Patch1076:     0077-place-Place-an-X11-window-that-left-its-position-open.patch
 +Patch1077:     0078-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
 +Patch1078:     0079-background-Load-images-at-the-size-the-monitors-need.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +242,14 @@
+@@ -170,6 +244,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -100,10 +102,12 @@
 +  src/wayland/protocol/luma-window-capture-v1.xml
 +install -D -m 0644 %{SOURCE5} \
 +  src/wayland/protocol/wlr-layer-shell-unstable-v1.xml
++install -D -m 0644 %{SOURCE6} \
++  src/wayland/protocol/luma-borrow-host-v1.xml
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +260,50 @@
+@@ -180,6 +264,52 @@
  
  %find_lang %{name}
  
@@ -149,12 +153,14 @@
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:background-scale
 +# Luma: no file descriptor is closed twice (0071).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:descriptors
++# Luma: a window shown on another device, with a second focus (0076).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:borrow
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 +
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +325,7 @@
+@@ -201,6 +331,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

@@ -24,6 +24,9 @@ const compositor = global.context.get_wayland_compositor();
 const seat = Clutter.get_default_backend().get_default_seat();
 const virtualKeyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
 const virtualPointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+// Nothing else refers to them: without this the garbage collector takes the
+// devices, the seat has no keyboard any more and no client gets the focus.
+globalThis.layerTestDevices = [virtualKeyboard, virtualPointer];
 const overlayGroup = global.compositor.get_layer_overlay_group();
 
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -206,8 +209,10 @@ async function run() {
     const bg = new Client(['--layer', 'background', '--anchor', 'tblr', '--size', '0x0',
         '--colour', '223322']);
     const bgWindow = await bg.waitWindow();
-    const children = global.window_group.get_children();
-    const index = w => children.indexOf(w?.get_compositor_private());
+    const index = w => global.window_group.get_children().indexOf(w?.get_compositor_private());
+    // A new actor is on top until the stacking is applied, before the next frame.
+    for (let t = 0; t < 2000 && index(bgWindow) > index(normal); t += 50)
+        await sleep(50);
     check('background surface is a desktop window', bgWindow?.get_window_type() === Meta.WindowType.DESKTOP);
     check('background below the normal window', index(bgWindow) >= 0 && index(bgWindow) < index(normal),
         `${index(bgWindow)} < ${index(normal)}`);
@@ -238,6 +243,8 @@ async function run() {
     const overlay = new Client(['--layer', 'overlay', '--anchor', 'tr', '--size', '300x200',
         '--keyboard', 'exclusive', '--colour', '00aa88']);
     await overlay.waitWindow();
+    check('the seat still has its keyboard', seat.list_devices().some(d =>
+        d.get_capabilities() & Clutter.InputCapabilities.KEYBOARD));
     check('granted overlay in the overlay group', overlay.actor()?.get_parent() === overlayGroup);
     check('granted exclusive keyboard focused on map', await overlay.waitFor('keyboard-enter'),
         overlay.lines().join('|'));

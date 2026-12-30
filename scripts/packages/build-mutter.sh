@@ -18,6 +18,7 @@ shape_protocol_sha256=a91d4786df709b563614c127ded9e1fe25fa3c515bf06e72836603c46c
 capture_protocol_sha256=0f8c54615183658ea91b265196f9bec545f235c9f337060e379ac30e5351bdee
 # wlroots' wlr-layer-shell-unstable-v1 (version 5), vendored as published.
 layer_shell_protocol_sha256=87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8
+borrow_protocol_sha256=460046bd56d591c1daaf16c4a57c03e7ab3ecf5c293bf60c6efaad3a4c117f46
 
 for tool in cpio curl git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -72,6 +73,12 @@ printf '%s  %s\n' "$layer_shell_protocol_sha256" "$layer_shell_protocol" | sha25
   exit 1
 }
 
+borrow_protocol="$repo_root/src/luma-borrow/protocols/luma-borrow-host-v1.xml"
+printf '%s  %s\n' "$borrow_protocol_sha256" "$borrow_protocol" | sha256sum --check --status || {
+  printf 'error: luma-borrow-host-v1 protocol checksum mismatch\n' >&2
+  exit 1
+}
+
 work_dir=$(mktemp -d "$output_dir/work.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT INT TERM
 extract_dir="$work_dir/srpm"
@@ -88,6 +95,7 @@ install -m 0644 "$protocol" "$rpmbuild_dir/SOURCES/ext-background-effect-v1.xml"
 install -m 0644 "$shape_protocol" "$rpmbuild_dir/SOURCES/luma-window-shape-v1.xml"
 install -m 0644 "$capture_protocol" "$rpmbuild_dir/SOURCES/luma-window-capture-v1.xml"
 install -m 0644 "$layer_shell_protocol" "$rpmbuild_dir/SOURCES/wlr-layer-shell-unstable-v1.xml"
+install -m 0644 "$borrow_protocol" "$rpmbuild_dir/SOURCES/luma-borrow-host-v1.xml"
 install -m 0644 "$repo_root/tests/mutter/default-monitor-scale.py" "$rpmbuild_dir/SOURCES/"
 for patch in "$repo_root"/patches/mutter/00[0-9][0-9]-*.patch; do
   install -m 0644 "$patch" "$rpmbuild_dir/SOURCES/"
@@ -177,6 +185,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/mutter.spec" \
       grep -aFq "Double tap on a dark screen" \
         ./usr/lib64/libmutter-18.so.0.0.0
       grep -aFq "its tools draw no cursor" \
+        ./usr/lib64/libmutter-18.so.0.0.0
+      grep -aFq "luma_borrow_manager_v1" \
         ./usr/lib64/libmutter-18.so.0.0.0
       if grep -aFq "Dropped %u key event" ./usr/lib64/libmutter-18.so.0.0.0; then
         echo "error: this Mutter still drops keys typed during a focus handover" >&2

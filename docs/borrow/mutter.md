@@ -64,6 +64,14 @@ When a menu closes under the pointer, the pointer is on what was below without a
 **A move over the edge.** `global.display.cancel_window_drag()` ends the ongoing move or resize as Escape does: the window
 is back in its place, size, tile or maximized state. False: nothing was moved.
 
+**What the viewer took it gives back.** While its keys or pointer are in one window of an application, this computer's are
+in none of that application's windows. When they leave, or the window, the session or `luma-borrowd` ends, the other
+window that had them has them again. A finger or pen that was down lifts.
+
+**Tests:** `mutter:borrow`. `BORROW_ENDS=1234` picks the parts of `what-ends`; `BORROW_STORM=ROUNDS:SEED` makes `storm`
+longer. Both belong under AddressSanitizer too (`-Db_sanitize=address -Db_lundef=false`,
+`ASAN_OPTIONS=detect_leaks=0:verify_asan_link_order=0`).
+
 **What nobody else pays:** all hooks test `meta_borrow_active` or `window->borrow` first, both zero.
 
 Order on the wire to `luma-borrowd`: `window`, `title`, `app_id`, `size_limits`, then per state: `surface`, `shm_buffer`
