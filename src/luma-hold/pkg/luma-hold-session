@@ -13,4 +13,7 @@ mkdir -p "$(dirname "$f")"; date >> "$f" # before it is tried: a sign-in that ha
 try "$n" && exit 0
 if [ "$n" != prairie ] && try prairie; then exit 0; fi
 if [ -e "$f.other" ]; then rm -f "$f.other"; sed -i '$d' "$f"; else echo "luma-hold did not start: the usual session" >&2; fi # beside another person: no fault, not counted
+# the controller takes back what it began; when it was ended by force in the middle, that is done here: the usual session needs its own units
+u=${LUMA_HOLD_ROOT:-}/usr/share/luma/hold/user; r=${XDG_RUNTIME_DIR:-/nowhere}/systemd/user
+if [ -d "$u" ] && [ -d "$r" ]; then (cd "$u" && find . -type f -printf '%P\0') | (cd "$r" && xargs -0r rm -f --); systemctl --user daemon-reload; fi
 exec "$usual"
