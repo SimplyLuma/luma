@@ -3134,6 +3134,8 @@ msgstr ""
 
 #: js/ui/lumaSealCopy.js
 msgid "Your password makes sure that it’s you."
+msgstr ""
+
 #: js/ui/lumaBorrowStrings.js:10
 #, javascript-format
 msgid "From %s"
