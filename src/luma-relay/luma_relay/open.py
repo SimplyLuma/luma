@@ -129,12 +129,19 @@ def stay(engine, manifest: dict, process: subprocess.Popen, note: Note | None = 
         loop.quit()
 
     def offer():
-        if waiting and state["running"] and _still_opening(before, began):
-            return GLib.SOURCE_CONTINUE
+        nonlocal waiting
+        if waiting and state["running"]:
+            if _still_opening(before, began):
+                return GLib.SOURCE_CONTINUE
+            # The offer never takes the place of "Cancel": a click that comes late would say yes to it.
+            notes.close(waiting)
+            waiting = 0
+            GLib.timeout_add_seconds(SETTLE_SECONDS, offer)
+            return GLib.SOURCE_REMOVE
         if state["running"] and not manifest.get("kept") and not manifest.get("offered"):
             try:
                 state["id"] = notes.send(icon, name, _("Opened from its file."),
-                                         ["default", "", "keep", _("Keep in Applications")], waiting)
+                                         ["default", "", "keep", _("Keep in Applications")])
                 engine.note_offered(manifest["app_id"])
             except GLib.Error:
                 loop.quit()
