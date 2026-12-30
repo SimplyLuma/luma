@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# hyprland Mod: hypridle's lock_cmd. One lock screen at a time; but one that is just being opened doesn't count, or the
+# computer would go to sleep unlocked when the lid is closed right after the password was typed.
+locked() { HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(ls -td "$XDG_RUNTIME_DIR"/hypr/*/ | head -1)") hyprctl locked | grep -qi true; }
+sleeps() { [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForSleep 2>/dev/null)" = "b true" ]; }
+exec 9>"$XDG_RUNTIME_DIR/luma-hyprlock"
+for _ in {1..100}; do
+  # two that ask at the same moment: the one that gets the file starts it, and it is hyprlock's as long as that runs
+  if ! pidof -q hyprlock; then flock -n 9 && exec hyprlock; elif locked && ! sleeps; then exit 0; fi
+  sleep 0.05
+done
