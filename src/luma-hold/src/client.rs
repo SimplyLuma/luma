@@ -1,14 +1,13 @@
 //! One app connection: objects, their recorded state, and the replay into a new compositor.
 use crate::proto::{Iface, Protos, K};
 use crate::record::Rec;
-use crate::wire::{decode, encode, fds_of, Conn, R};
+use crate::talk::{from, W};
+use crate::wire::{decode, encode, fds_of, log, Conn, R};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::fd::OwnedFd;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
-#[path = "state.rs"]
-pub mod state;
 
 pub type ORef = Rc<RefCell<Obj>>;
 
@@ -55,11 +54,13 @@ pub struct Surf {
     pub sorted: bool,
     pub wants: (i32, i32),
     pub asked: Option<u32>,
-    pub agreed: u32,   // a size the desktop asked for and the app has not shown yet; the last one it agreed to
+    pub acked: u32, // the number up to which the desktop has its answers: one it has already, or passed over, it does not take again
+    pub agreed: u32, // a size the desktop asked for and the app has not shown yet; the last one it agreed to
     pub said: Vec<u8>, // how the desktop last wanted it: maximized, tiled, in use
     pub homes: Vec<(String, (i32, i32), Vec<u8>)>, // the size it had in each desktop it was in, for the way back
     pub hint: Option<((i32, i32), u32)>, // told ahead of the desktop: the size, and under which number
     pub kept: Option<(Vec<R>, u32, Instant)>, // the desktop asked for something else, maybe only until all windows are there: what, its number, when
+    pub early: Vec<(ORef, Req)>,              // committed before the desktop said yes to the window: goes with its first picture there
     pub no_min: bool, // the desktop has not heard its smallest size: what it was in a narrow tile says nothing about the size it is getting
 }
 pub struct Obj {
@@ -73,11 +74,11 @@ pub struct Obj {
     pub state: Vec<Req>,
     pub dead: bool,
     pub surf: Option<Box<Surf>>,
-    pub link: Option<ORef>,                          // the wl_surface this object belongs to
-    pub cur: u32,                                    // wl_buffer: surfaces showing it
-    pub held: bool,                                  // wl_buffer: release held back
-    pub mimes: Vec<Vec<u8>>,                         // data sources
-    pub offer_of: Option<(u64, Weak<RefCell<Obj>>)>, // broker made offer: (client, source)
+    pub link: Option<ORef>,             // the wl_surface this object belongs to
+    pub cur: u32,                       // wl_buffer: surfaces showing it
+    pub held: bool,                     // wl_buffer: release held back
+    pub mimes: Vec<Vec<u8>>,            // data sources
+    pub offer_of: Option<(usize, u64)>, // an offer the hold made: which clipboard, which generation
     pub tiled: bool,
     pub loose: u8, // wl_data_source: 1 while it is dragged; wl_data_device: 1 while something is dragged over the app; xdg_popup: 1 closes on a click elsewhere, 2 no desktop watches for that click any more
     pub acks: u32, // seat: capabilities given; wl_buffer: given to the compositor; text input: commits
@@ -91,46 +92,57 @@ pub struct Global {
     pub iface: &'static str,
     pub ver: u32,
     pub index: u32,
+    pub gone: bool,
 }
+/// What is on the clipboard, as the keeper tells every app. `foreign`: the desktop itself owns it and gives it to the apps.
 #[derive(Clone, Default)]
 pub struct Selection {
-    pub owner: Option<(u64, Weak<RefCell<Obj>>)>,
+    pub is: bool,
+    pub foreign: bool,
     pub mimes: Vec<Vec<u8>>,
     pub gen: u64,
 }
+pub type Said = (u8, W, Option<Rc<OwnedFd>>);
 
 pub struct Shared {
     pub protos: Protos,
     pub globals: Vec<Global>,
     pub epoch: u32,
-    pub sel: [Selection; 2],                                         // clipboard, primary
-    pub sends: Vec<(u64, Weak<RefCell<Obj>>, Vec<u8>, Rc<OwnedFd>)>, // paste requests between apps
-    pub cancels: Vec<(u64, Weak<RefCell<Obj>>)>,
-    pub sel_dirty: bool,
-    pub focus_dirty: Option<u64>,
+    pub sel: [Selection; 2], // clipboard, primary
+    pub out: Vec<Said>,      // for the keeper
     pub debug: bool,
     pub record: Option<String>,
     pub feed: Option<Feed>,
-    pub keys: VecDeque<(u32, u32, u32)>, // keys the desktop delivered
-    pub border: Option<u32>,             // no key from before this moment comes from a desktop any more
+    pub passing: Option<Instant>,        // the desktops change, nobody is told where the keyboard is, since when
+    pub arrived: Option<Instant>,        // all apps are in the new desktop: from now on what it does with the keyboard is meant
+    pub keys: VecDeque<(u32, u32, u32)>, // keys the desktop delivered in the last seconds
+    pub border: Option<(u32, Instant)>,  // no key from before this moment comes from a desktop any more
     pub locks: (u32, u32),               // caps and number lock, and the layout in use
     pub gpu: Option<std::fs::File>,
-    pub tiles: bool,                     // the desktop before gave every window the size of a tile
-    pub at: String,                      // the desktop in use, by its socket
-    pub leaving: Option<(i32, Instant)>, // the gallery the change was asked in: it closes, so the next desktop never sees it
-    pub staying: Option<u64>,            // the gallery that goes on in the desktop before until the next one is on the screen
+    pub tiles: bool,   // the desktop before gave every window the size of a tile
+    pub at: String,    // the desktop in use, by its socket
+    pub stays: bool,   // this is the gallery that goes on in the desktop before
+    pub leaving: bool, // the gallery the change was asked in closes with it
+    pub ordered: bool, // the keeper says whose turn it is
 }
 /// While the desktops change, the keyboard belongs to the app that had it: the controller reads the keys, that app gets them, and what the
 /// desktops say about the same keys counts for nobody. The border on both sides is a time of the kernel's clock, so no key is lost or doubled.
 /// `down`: held down as far as the app knows; `held`: the same as far as the new desktop knows.
 pub struct Feed {
-    pub client: u64,
     pub mods: u32,
     pub down: Vec<u32>,
     pub held: Vec<u32>,
     pub end: Option<u32>,
     pub count: u32,
+    pub start: u32,
+    pub agreed: bool, // the desktop has given the keyboard to the same window: when it takes it away now, that counts
 }
+/// The feed's own end, should nobody say it.
+pub const FEED: u128 = 8000;
+/// The same for a change of which nothing is heard any more.
+const PASSING: u128 = 14000;
+/// How long a key is remembered, and how long the border counts.
+const KEYS: u32 = 10_000;
 pub fn modifier(k: u32) -> u32 {
     match k {
         42 | 54 => 1,
@@ -144,22 +156,39 @@ pub fn modifier(k: u32) -> u32 {
 impl Feed {
     pub fn new(c: &mut Client) -> Feed {
         let down = std::mem::take(&mut c.pressed);
-        Feed { client: c.id, mods: down.iter().fold(0, |m, k| m | modifier(*k)), down, held: vec![], end: None, count: 0 }
+        Feed { mods: down.iter().fold(0, |m, k| m | modifier(*k)), down, held: vec![], end: None, count: 0, start: now(), agreed: false }
     }
 }
 /// The kernel's time of a key, seen by two readers, may be rounded differently.
 pub fn same(l: &VecDeque<(u32, u32, u32)>, t: u32, k: u32, v: u32) -> bool {
-    l.iter().any(|x| x.1 == k && x.2 == v && x.0.abs_diff(t) <= 3)
+    l.iter().any(|x| x.1 == k && x.2 == v && (x.0.wrapping_sub(t) as i32).unsigned_abs() <= 3)
 }
 pub fn note(l: &mut VecDeque<(u32, u32, u32)>, x: (u32, u32, u32)) {
     l.push_back(x);
     if l.len() > 128 {
         l.pop_front();
     }
+    forget(l)
+}
+/// What was typed is remembered no longer than it can come twice.
+pub fn forget(l: &mut VecDeque<(u32, u32, u32)>) {
+    let t = now();
+    l.retain(|k| t.wrapping_sub(k.0) < KEYS || k.0.wrapping_sub(t) < 1000)
+}
+/// Is `a` later than `b` on a clock that starts again after 49 days?
+pub fn later(a: u32, b: u32) -> bool {
+    a.wrapping_sub(b) as i32 > 0
+}
+/// Keys that a desktop takes for itself, by what is held down with them: after one of these the keyboard may be somewhere else.
+fn for_desktop(k: u32, mods: u32) -> bool {
+    let (ctrl, alt, logo) = (mods & 4 != 0, mods & 8 != 0, mods & 64 != 0);
+    let own = matches!(k, 116 | 142 | 152 | 205); // power, sleep, lock
+    let moves = matches!(k, 1 | 15 | 28 | 41 | 57 | 59..=68 | 87 | 88 | 99); // escape, tab, enter, the key above tab, space, F1 to F12, print
+    own || logo || modifier(k) == 64 || (alt && (ctrl && modifier(k) == 0 || moves))
 }
 
 /// The kernel's clock in milliseconds.
-fn now() -> u32 {
+pub fn now() -> u32 {
     unsafe {
         let mut t: libc::timespec = std::mem::zeroed();
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t);
@@ -172,7 +201,7 @@ fn shape(states: &[u8]) -> Vec<u8> {
 }
 /// Nobody is told where the keyboard is: the desktops change and the window in use keeps it.
 fn passing(sh: &Shared) -> bool {
-    sh.feed.as_ref().map(|f| f.end.is_none()).unwrap_or(false)
+    sh.passing.is_some()
 }
 
 pub struct Client {
@@ -213,6 +242,14 @@ pub struct Client {
     pub asked_at: Option<Instant>,
     pub menus_at: Option<Instant>,
     pub keeps: bool,
+    pub replay_at: Option<Instant>, // the desktop has said what it can do; waits for its turn
+    pub maps: Vec<(ORef, u32)>,     // windows the desktop said yes to, waiting for their turn, with the number of its word
+    pub maps_at: Option<Instant>,
+    pub free_to_map: bool,
+    pub said_mapped: bool,
+    pub owns: [(u64, Vec<Vec<u8>>); 2], // what of this app is on the clipboards: its number and kinds
+    pub saving: Vec<Saving>,            // what was copied is read at once, so that it is there when the app is not
+    depth: u32,
     pub dismiss_at: Option<Instant>,
     rec: Option<Rec>,
     pub fence: Option<OwnedFd>,
@@ -223,8 +260,20 @@ pub struct Client {
     fmt_ready: bool, // a desktop with an older dmabuf protocol: its formats, told the app the new way
 }
 
+pub struct Saving {
+    pub file: std::fs::File,
+    pub mime: Vec<u8>,
+    pub from: u64,
+    pub got: Vec<u8>,
+    pub since: Instant,
+}
+/// The most that is kept of what an app copied.
+const SAVED: usize = 8 << 20;
+/// Windows on windows on windows: deeper than this nobody means it.
+const DEPTH: u32 = 200;
+
 pub fn comm(pid: i32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().into()
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().replace(|c: char| c.is_control(), "?")
 }
 
 const TRANSIENT: &[(&str, &[&str])] = &[
@@ -327,6 +376,14 @@ impl Client {
             asked_at: None,
             menus_at: None,
             keeps: false,
+            replay_at: None,
+            maps: vec![],
+            maps_at: None,
+            free_to_map: true,
+            said_mapped: true,
+            owns: Default::default(),
+            saving: vec![],
+            depth: 0,
         };
         c.objs.insert(1, d.clone());
         c.live.insert(0, d);
@@ -409,12 +466,22 @@ impl Client {
     /// The compositor is about to go: tell the app what it needs to know, forget the compositor's ids.
     pub fn detach(&mut self, sh: &Shared) {
         self.said_mods = None;
+        for g in self.ghosts.drain(..) {
+            g.borrow_mut().sid = 0
+        }
         self.old = self.up.take();
         self.ready = false;
         self.t_swap = Some(Instant::now());
         self.key_seen = false;
         self.t_mapped = None;
         self.unmapped = 0;
+        self.said_mapped = false;
+        self.replay_at = None;
+        self.maps.clear();
+        self.maps_at = None;
+        self.free_to_map = !sh.ordered;
+        self.fence = None;
+        self.fenced = false;
         let objs: Vec<ORef> = self.live.values().cloned().collect();
         let mut kb = vec![];
         let mut pt = vec![];
@@ -433,7 +500,7 @@ impl Client {
         let ser = self.serial;
         let held = std::mem::take(&mut self.buttons);
         let now = now();
-        let keep = sh.feed.as_ref().map(|f| f.client == self.id).unwrap_or(false); // the window in use keeps the keyboard through a change
+        let keep = sh.feed.is_some(); // the window in use keeps the keyboard through a change
         for o in &objs {
             let (name, ver) = {
                 let b = o.borrow();
@@ -514,16 +581,16 @@ impl Client {
                                 s.float_size = s.size
                             }
                         }
-                        if s.mapped
-                            && s.role == "xdg_toplevel"
-                            && s.size.0 > 0
-                            && !(sh.leaving.is_some() && s.homes.iter().any(|h| h.0 == sh.at))
-                        {
+                        if s.mapped && s.role == "xdg_toplevel" && s.size.0 > 0 && !(sh.leaving && s.homes.iter().any(|h| h.0 == sh.at)) {
                             s.homes.retain(|h| h.0 != sh.at);
+                            if s.homes.len() > 16 {
+                                s.homes.remove(0);
+                            }
                             s.homes.push((sh.at.clone(), if s.wants.0 > 0 && s.wants.1 > 0 { s.wants } else { s.size }, shape(&s.said)))
                         }
                         s.hint = None;
                         s.kept = None;
+                        s.early.clear();
                         s.wants = (0, 0);
                         s.asked = None;
                         s.no_min = false;
@@ -695,6 +762,15 @@ impl Client {
         if o.borrow().sid != 0 {
             return true;
         }
+        if self.depth > DEPTH {
+            return false;
+        }
+        self.depth += 1;
+        let r = self.make_it(sh, o);
+        self.depth -= 1;
+        r
+    }
+    fn make_it(&mut self, sh: &Shared, o: &ORef) -> bool {
         let (name, ver) = {
             let b = o.borrow();
             (b.iface.name, b.ver)
@@ -722,6 +798,9 @@ impl Client {
                     b.upver = v
                 }
                 self.bysid.insert(id, o.clone());
+                if name == "wl_output" {
+                    o.borrow_mut().acks = gn
+                }
                 let mut s = g.iface.as_bytes().to_vec();
                 s.push(0);
                 let (b, f) = encode(self.reg_sid, 0, &[i(gn), R::NewGen(s, v, id)]);
@@ -751,7 +830,7 @@ impl Client {
                 if m.since > p.borrow().upver {
                     return false;
                 }
-                let Some(args) = self.args_up(sh, &r) else { return false };
+                let Some(args) = self.args_up(sh, m.name, &r) else { return false };
                 let id = self.alloc();
                 {
                     let mut b = o.borrow_mut();
@@ -784,7 +863,7 @@ impl Client {
         }
         true
     }
-    fn args_up(&mut self, sh: &Shared, r: &Req) -> Option<Vec<Option<R>>> {
+    fn args_up(&mut self, sh: &Shared, req: &str, r: &Req) -> Option<Vec<Option<R>>> {
         let mut v = vec![];
         for a in &r.args {
             v.push(match a {
@@ -792,7 +871,8 @@ impl Client {
                 A::N => None,
                 A::O(None) => Some(R::Id(0)),
                 A::O(Some(o)) => {
-                    if !self.make(sh, o) {
+                    // a screen that is not there any more: the desktop chooses one
+                    if !self.make(sh, o) && !(o.borrow().iface.name == "wl_output" && matches!(req, "set_fullscreen" | "set_maximized")) {
                         return None;
                     }
                     Some(R::Id(o.borrow().sid))
@@ -819,7 +899,7 @@ impl Client {
             if ifc.name == "zwp_linux_buffer_params_v1" && ifc.req[r.op as usize].name == "create" {
                 continue;
             }
-            if let Some(a) = self.args_up(sh, &r) {
+            if let Some(a) = self.args_up(sh, ifc.req[r.op as usize].name, &r) {
                 let a: Vec<R> = a.into_iter().flatten().collect();
                 self.up_op(o, r.op, &a)
             }
@@ -920,46 +1000,44 @@ impl Client {
         }
         self.start_popups(sh);
         self.drop_ghosts();
-        // requests the app had made but not committed
+        // requests the app had made but not committed; those of a window the desktop has not said yes to wait for that
         for o in &objs {
-            let p = {
-                let mut b = o.borrow_mut();
-                match b.surf.as_mut() {
-                    Some(s) => std::mem::take(&mut s.pending),
-                    None => continue,
-                }
-            };
-            for (t, r) in &p {
-                if let Some(a) = self.args_up(sh, r) {
-                    let a: Vec<R> = a.into_iter().flatten().collect();
-                    self.up_op(t, r.op, &a)
-                }
-            }
-            let pf = o.borrow().surf.as_ref().unwrap().pend_frames.clone();
-            for f in &pf {
-                self.make(sh, f);
-            }
-            let pa = {
-                let mut b = o.borrow_mut();
-                let s = b.surf.as_mut().unwrap();
-                s.pending = p;
-                s.pend_attach.clone()
-            };
-            if let Some(a) = pa {
-                let id = a
-                    .map(|x| {
-                        self.make(sh, &x);
-                        let i = x.borrow().sid;
-                        i
-                    })
-                    .unwrap_or(0);
-                self.up_req(o, "attach", &[R::Id(id), i(0), i(0)])
+            if o.borrow().surf.as_ref().map(|s| !s.needs_map).unwrap_or(false) {
+                self.uncommitted(sh, o)
             }
         }
         self.drop_ghosts();
         self.ready = true;
         if self.unmapped == 0 {
             self.t_mapped = Some(Instant::now())
+        }
+    }
+    /// Requests as they were made, for a compositor that has not heard them.
+    fn again(&mut self, sh: &Shared, l: &[(ORef, Req)]) {
+        for (t, r) in l {
+            if t.borrow().dead {
+                continue;
+            }
+            let ifc = t.borrow().iface;
+            if let Some(a) = self.args_up(sh, ifc.req[r.op as usize].name, r) {
+                let a: Vec<R> = a.into_iter().flatten().collect();
+                self.up_op(t, r.op, &a)
+            }
+        }
+    }
+    fn uncommitted(&mut self, sh: &Shared, o: &ORef) {
+        let (p, f, a) = {
+            let b = o.borrow();
+            let s = b.surf.as_ref().unwrap();
+            (s.pending.clone(), s.pend_frames.clone(), s.pend_attach.clone())
+        };
+        self.again(sh, &p);
+        for f in &f {
+            self.make(sh, f);
+        }
+        if let Some(a) = a {
+            let id = a.map(|x| if self.make(sh, &x) { x.borrow().sid } else { 0 }).unwrap_or(0);
+            self.up_req(o, "attach", &[R::Id(id), i(0), i(0)])
         }
     }
     fn drop_ghosts(&mut self) {
@@ -983,7 +1061,7 @@ impl Client {
     pub fn give_up_popups(&mut self) {
         let l: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "xdg_popup").cloned().collect();
         for p in l {
-            let s = p.borrow().link.clone().unwrap();
+            let Some(s) = p.borrow().link.clone() else { continue };
             let w = std::mem::take(&mut s.borrow_mut().surf.as_mut().unwrap().needs_map);
             if w {
                 s.borrow_mut().surf.as_mut().unwrap().refused = true;
@@ -1015,9 +1093,10 @@ impl Client {
                     }),
                     _ => None,
                 };
-                (b.link.clone().unwrap(), par)
+                (b.link.clone(), par)
             };
-            let ok = parent.map(|x| x.borrow().link.as_ref().unwrap().borrow().surf.as_ref().unwrap().mapped).unwrap_or(true);
+            let Some(sf) = sf else { continue };
+            let ok = parent.and_then(|x| x.borrow().link.as_ref().and_then(|l| l.borrow().surf.as_ref().map(|s| s.mapped))).unwrap_or(true);
             let mut go = false;
             {
                 let mut b = sf.borrow_mut();
@@ -1069,12 +1148,20 @@ impl Client {
         for f in fr {
             self.make(sh, &f);
         }
+        let e = std::mem::take(&mut o.borrow_mut().surf.as_mut().unwrap().early);
+        self.again(sh, &e);
         self.up_req(o, "commit", &[]);
-        let mut x = o.borrow_mut();
-        let s = x.surf.as_mut().unwrap();
-        s.mapped = b.is_some();
-        s.needs_map = false;
-        x.tiled = false;
+        let waited = {
+            let mut x = o.borrow_mut();
+            let s = x.surf.as_mut().unwrap();
+            s.mapped = b.is_some();
+            let w = std::mem::take(&mut s.needs_map);
+            x.tiled = false;
+            w
+        };
+        if waited {
+            self.uncommitted(sh, o)
+        }
     }
     /// Answers for things this compositor does not have.
     fn stub(&mut self, o: &ORef) {
@@ -1173,7 +1260,7 @@ impl Client {
                     .iter()
                     .find(|r| b.iface.req[r.op as usize].name == n)
                     .and_then(|r| match &r.args[..] {
-                        [A::V(R::S(Some(s)))] => Some(String::from_utf8_lossy(&s[..s.len() - 1]).to_string()),
+                        [A::V(R::S(Some(s)))] => Some(String::from_utf8_lossy(&s[..s.len() - 1]).replace(|c: char| c.is_control(), " ")),
                         _ => None,
                     })
                     .filter(|s| !s.is_empty())
@@ -1249,7 +1336,7 @@ impl Client {
     }
     /// The app broke the rules of the protocol: it is told so and let go, as a compositor does.
     fn broken(&mut self, why: &str) {
-        eprintln!("[{} {}] BROKEN: {why}", self.id, self.comm);
+        log(format_args!("[{} {}] BROKEN: {why}", self.id, self.comm));
         let d = self.objs[&1].clone();
         self.down_ev(&d, "error", &[R::Id(1), i(1), R::S(Some(format!("{why}\0").into_bytes()))]);
         self.down.flush();
@@ -1270,58 +1357,94 @@ impl Client {
 
     // ---- app -> compositor ----
     pub fn from_app(&mut self, sh: &mut Shared) {
-        loop {
-            if !self.ready || self.dead || self.fence.is_some() {
-                return;
+        let mut at = 0;
+        while self.app_says(sh, &mut at) {}
+        self.down.inb.drain(..at.min(self.down.inb.len()));
+        if self.down.flood && !self.dead {
+            self.broken("too many files at once")
+        }
+        self.drop_ghosts()
+    }
+    /// One message, from `at` on; false when there is none that can be handled now.
+    fn app_says(&mut self, sh: &mut Shared, at: &mut usize) -> bool {
+        if !self.ready || self.dead || self.fence.is_some() {
+            return false;
+        }
+        let b = &self.down.inb[*at..];
+        if b.len() < 8 {
+            return false;
+        }
+        let id = u32::from_ne_bytes(b[0..4].try_into().unwrap());
+        let w = u32::from_ne_bytes(b[4..8].try_into().unwrap());
+        let (len, op) = ((w >> 16) as usize, (w & 0xffff) as u16);
+        if len < 8 || len % 4 != 0 {
+            self.broken("message too short");
+            return false;
+        }
+        if b.len() < len {
+            return false;
+        }
+        let Some(o) = self.objs.get(&id).cloned() else {
+            self.broken(&format!("request to unknown object {id}"));
+            return false;
+        };
+        let ifc = o.borrow().iface;
+        let Some(m) = ifc.req.get(op as usize) else {
+            self.broken("unknown request");
+            return false;
+        };
+        if o.borrow().dead {
+            self.broken(&format!("request to {} {id}, which is gone", ifc.name));
+            return false;
+        }
+        if self.down.infd.len() < fds_of(m) {
+            self.broken("file descriptor missing");
+            return false;
+        }
+        if m.name == "commit" && !self.fenced && ifc.name == "wl_surface" {
+            if let Some(f) = unfinished(sh, &o) {
+                self.fence = Some(f);
+                return false;
             }
-            if self.down.inb.len() < 8 {
-                return;
-            }
-            let id = u32::from_ne_bytes(self.down.inb[0..4].try_into().unwrap());
-            let w = u32::from_ne_bytes(self.down.inb[4..8].try_into().unwrap());
-            let (len, op) = ((w >> 16) as usize, (w & 0xffff) as u16);
-            if len < 8 {
-                self.broken("message too short");
-                return;
-            }
-            if self.down.inb.len() < len {
-                return;
-            }
-            let Some(o) = self.objs.get(&id).cloned() else {
-                self.broken(&format!("request to unknown object {id}"));
-                return;
-            };
-            let ifc = o.borrow().iface;
-            let Some(m) = ifc.req.get(op as usize) else {
-                self.broken("unknown request");
-                return;
-            };
-            if self.down.infd.len() < fds_of(m) {
-                self.broken("file descriptor missing");
-                return;
-            }
-            if m.name == "commit" && !self.fenced && ifc.name == "wl_surface" {
-                if let Some(f) = unfinished(sh, &o) {
-                    self.fence = Some(f);
-                    return;
+        }
+        self.fenced = false;
+        let body: Vec<u8> = b[8..len].to_vec();
+        let Some(a) = decode(m, &body, &mut self.down.infd) else {
+            self.broken("malformed request");
+            return false;
+        };
+        if let Some(r) = &mut self.rec {
+            let f: Vec<Rc<OwnedFd>> = a.iter().filter_map(|x| if let R::F(f) = x { Some(f.clone()) } else { None }).collect();
+            r.put(0, &self.down.inb[*at..*at + len], &f)
+        }
+        *at += len;
+        if sh.debug {
+            log(format_args!("[{} {}] -> {}#{}.{} {:?}", self.id, self.comm, ifc.name, id, m.name, a))
+        }
+        // objects must be what the protocol says they are
+        for ((x, (k, ifn, an)), must) in a.iter().zip(&m.args).zip(&m.must) {
+            let R::Id(n) = x else { continue };
+            if *k == K::New {
+                let ok = *n != 0 && *n < 0xff00_0000 && !self.objs.contains_key(n);
+                if !ok {
+                    self.broken("object number in use");
+                    return false;
+                }
+            } else if *n == 0 {
+                if *must {
+                    self.broken(&format!("{}.{}: {an} is missing", ifc.name, m.name));
+                    return false;
+                }
+            } else {
+                let ok = self.objs.get(n).map(|t| !t.borrow().dead && ifn.map(|i| i == t.borrow().iface.name).unwrap_or(true));
+                if ok != Some(true) {
+                    self.broken(&format!("{}.{}: {an} is not what it has to be", ifc.name, m.name));
+                    return false;
                 }
             }
-            self.fenced = false;
-            let body: Vec<u8> = self.down.inb[8..len].to_vec();
-            let Some(a) = decode(m, &body, &mut self.down.infd) else {
-                self.broken("malformed request");
-                return;
-            };
-            if let Some(r) = &mut self.rec {
-                let f: Vec<Rc<OwnedFd>> = a.iter().filter_map(|x| if let R::F(f) = x { Some(f.clone()) } else { None }).collect();
-                r.put(0, &self.down.inb[..len], &f)
-            }
-            self.down.inb.drain(..len);
-            if sh.debug {
-                eprintln!("[{} {}] -> {}#{}.{} {:?}", self.id, self.comm, ifc.name, id, m.name, a)
-            }
-            self.request(sh, &o, op, a);
         }
+        self.request(sh, &o, op, a);
+        true
     }
     /// The picture is finished: the message that waited for it goes on.
     pub fn go_on(&mut self, sh: &mut Shared) {
@@ -1353,13 +1476,16 @@ impl Client {
         match (iname, name) {
             ("xdg_surface", "ack_configure") => {
                 if let (R::I(s), Some(l)) = (&a[0], o.borrow().link.clone()) {
-                    l.borrow_mut().surf.as_mut().unwrap().agreed = *s
+                    if let Some(f) = l.borrow_mut().surf.as_mut() {
+                        f.agreed = *s
+                    }
                 }
             }
             ("wl_display", "get_registry") => {
                 let R::Id(n) = a[0] else { return };
+                self.screens(sh);
                 let r = self.add(new_obj(n, sh.protos.get("wl_registry"), 1, 0, Ctor::Server));
-                for (k, g) in sh.globals.iter().enumerate() {
+                for (k, g) in sh.globals.iter().enumerate().filter(|g| !g.1.gone) {
                     let mut s = g.iface.as_bytes().to_vec();
                     s.push(0);
                     self.down_ev(&r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(g.ver)])
@@ -1367,40 +1493,59 @@ impl Client {
                 return;
             }
             ("wl_registry", "bind") => {
-                let (R::I(n), R::NewGen(_, v, id)) = (&a[0], &a[1]) else { return };
-                let Some(g) = sh.globals.get(*n as usize - 1) else {
-                    self.dead = true;
+                let (R::I(n), R::NewGen(name, v, id)) = (&a[0], &a[1]) else { return };
+                let k = (*n as usize).wrapping_sub(1);
+                let Some(g) = sh.globals.get(k) else {
+                    self.broken("no such global");
                     return;
                 };
-                let x = self.add(new_obj(*id, sh.protos.get(g.iface), *v, 0, Ctor::Global(*n as usize - 1)));
+                if name.split_last().map(|n| n.1) != Some(g.iface.as_bytes()) || *v == 0 || *v > g.ver {
+                    self.broken("the global is another one");
+                    return;
+                }
+                if *id == 0 || *id >= 0xff00_0000 || self.objs.contains_key(id) {
+                    self.broken("object number in use");
+                    return;
+                }
+                let x = self.add(new_obj(*id, sh.protos.get(g.iface), *v, 0, Ctor::Global(k)));
                 self.make(sh, &x);
                 return;
             }
             ("wl_data_device" | "zwp_primary_selection_device_v1", "set_selection") => {
                 let k = (iname != "wl_data_device") as usize;
-                let R::Id(s) = a[0] else { return };
-                let src = self.objs.get(&s).cloned();
-                if let Some((c, w)) = sh.sel[k].owner.take() {
-                    sh.cancels.push((c, w))
+                let (R::Id(s), Some(R::I(ser))) = (&a[0], a.get(1)) else { return };
+                let src = self.objs.get(s).cloned();
+                // only the app in use may, or the one whose it is already; one that was in use a moment ago needs a number it was given then
+                let lately = self.focus_at.map(|t| t.elapsed().as_secs() < 10).unwrap_or(false) || self.under_pointer();
+                let here = self.kb_client_focus || self.typed_into().is_some() || self.owns[k].0 != 0;
+                if !here && !(lately && self.smap.contains_key(ser)) {
+                    if let Some(s) = src {
+                        self.down_ev(&s, "cancelled", &[])
+                    }
+                    return;
                 }
-                let g = sh.sel[k].gen + 1;
-                sh.sel[k] = Selection {
-                    mimes: src.as_ref().map(|s| s.borrow().mimes.clone()).unwrap_or_default(),
-                    owner: src.map(|s| (self.id, Rc::downgrade(&s))),
-                    gen: g,
-                };
-                sh.sel_dirty = true;
+                let (seq, mimes) = src.as_ref().map(|s| (s.borrow().seq, s.borrow().mimes.clone())).unwrap_or_default();
+                sh.out.push((from::COPIED, W::new().n(k as u64).n(seq).l(&mimes, |w, m| w.s(m)), None));
+                self.saving.clear();
+                self.owns[k] = (seq, mimes.clone());
+                if let (0, Some(s)) = (k, src) {
+                    self.save(&s, &mimes)
+                }
                 return;
             }
             ("wl_data_offer" | "zwp_primary_selection_offer_v1", "receive") if o.borrow().offer_of.is_some() => {
                 let (R::S(Some(mt)), R::F(fd)) = (&a[0], &a[1]) else { return };
-                let (c, w) = o.borrow().offer_of.clone().unwrap();
-                sh.sends.push((c, w, mt.clone(), fd.clone()));
+                if let Some((k, g)) = o.borrow().offer_of {
+                    sh.out.push((from::WANTS, W::new().n(k as u64).n(g).s(mt), Some(fd.clone())))
+                }
                 return;
             }
             ("wl_data_source" | "zwp_primary_selection_source_v1", "offer") => {
                 if let R::S(Some(s)) = &a[0] {
-                    o.borrow_mut().mimes.push(s.clone())
+                    let mut b = o.borrow_mut();
+                    if b.mimes.len() < 256 && s.len() < 256 {
+                        b.mimes.push(s.clone())
+                    }
                 }
             }
             _ => {}
@@ -1410,6 +1555,13 @@ impl Client {
         let mut newobj = None;
         let mut held = vec![];
         let mut up = vec![];
+        if let ("ack_configure", Some(R::I(s)), Some(l)) = (name, a.first(), o.borrow().link.clone()) {
+            if let Some(f) = l.borrow_mut().surf.as_mut().filter(|_| self.smap.contains_key(s)) {
+                // while the window waits for its turn the hold says yes for it
+                stale = *s <= f.acked || f.needs_map;
+                f.acked = f.acked.max(*s)
+            }
+        }
         let mut link = o.borrow().link.clone();
         if iname == "wl_surface" {
             link = Some(o.clone())
@@ -1425,7 +1577,7 @@ impl Client {
                     let t = if n == 0 { None } else { self.objs.get(&n).cloned() };
                     if let Some(t) = &t {
                         let b = t.borrow();
-                        if b.sid == 0 {
+                        if b.sid == 0 && b.iface.name != "wl_output" {
                             stale = true
                         }
                         if link.is_none() {
@@ -1475,11 +1627,11 @@ impl Client {
             x.borrow_mut().link = link.clone();
             match (iname, name) {
                 ("xdg_wm_base", "get_xdg_surface") => {
-                    let s = link.clone().unwrap();
+                    let Some(s) = link.clone() else { return };
                     s.borrow_mut().surf.as_mut().unwrap().xdg = Rc::downgrade(&x);
                 }
                 ("xdg_surface", _) => {
-                    let s = link.clone().unwrap();
+                    let Some(s) = link.clone() else { return };
                     let mut b = s.borrow_mut();
                     let f = b.surf.as_mut().unwrap();
                     f.role = ni.name;
@@ -1507,6 +1659,9 @@ impl Client {
             return;
         }
         // state
+        // what counts only with the next picture waits here with it, as long as the desktop has not said yes to the window
+        let waits = link.as_ref().map(|l| l.borrow().surf.as_ref().map(|s| s.needs_map || s.refused).unwrap_or(false)).unwrap_or(false);
+        let mut own = false;
         let transient = TRANSIENT.iter().any(|(n, l)| *n == iname && l.contains(&name));
         if m.destructor {
             if iname == "wl_surface" {
@@ -1516,6 +1671,7 @@ impl Client {
                     s.frames.clear();
                     s.pend_frames.clear();
                     s.pending.clear();
+                    s.early.clear();
                     s.pend_attach = None;
                 }
                 if let Some(b) = {
@@ -1532,9 +1688,19 @@ impl Client {
                     s.mapped = false;
                     s.commits = 0;
                     s.refused = false;
+                    s.early.clear();
                     if s.needs_map {
                         s.needs_map = false;
                         self.unmapped = self.unmapped.saturating_sub(1)
+                    }
+                }
+            }
+            if matches!(iname, "wl_data_source" | "zwp_primary_selection_source_v1") {
+                let n = o.borrow().seq;
+                for k in 0..2 {
+                    if self.owns[k].0 == n {
+                        self.owns[k] = Default::default();
+                        sh.out.push((from::GIVES_UP, W::new().n(k as u64).n(n), None))
                     }
                 }
             }
@@ -1565,7 +1731,7 @@ impl Client {
             return;
         }
         if !transient {
-            let own = link.is_some()
+            own = link.is_some()
                 && !matches!(
                     name,
                     "set_title" | "set_app_id" | "set_parent" | "set_maximized" | "unset_maximized" | "set_fullscreen" | "unset_fullscreen"
@@ -1656,7 +1822,7 @@ impl Client {
                 }
             }
         }
-        if !stale && !refused {
+        if !stale && !refused && !(own && waits) {
             self.up_op(o, op, &up)
         }
     }
@@ -1701,7 +1867,13 @@ impl Client {
                     self.owed.drain(..256);
                 }
             }
-            fold(&t, &r)
+            fold(&t, &r);
+            let mut b = o.borrow_mut();
+            let s = b.surf.as_mut().unwrap();
+            if s.needs_map {
+                s.early.retain(|(x, q)| q.op != r.op || !Rc::ptr_eq(x, &t) || APPEND.contains(&t.borrow().iface.name));
+                s.early.push((t, r))
+            }
         }
         if let Some(a) = att {
             if let Some(n) = &a {
@@ -1739,89 +1911,119 @@ impl Client {
 
     // ---- compositor -> app ----
     pub fn from_comp(&mut self, sh: &mut Shared) {
-        loop {
-            let Some(u) = &mut self.up else { return };
-            if u.inb.len() < 8 {
-                return;
-            }
-            let sid = u32::from_ne_bytes(u.inb[0..4].try_into().unwrap());
-            let w = u32::from_ne_bytes(u.inb[4..8].try_into().unwrap());
-            let (len, op) = ((w >> 16) as usize, (w & 0xffff) as u16);
-            if len < 8 {
-                u.eof = true;
-                return;
-            }
-            if u.inb.len() < len {
-                return;
-            }
-            let body: Vec<u8> = u.inb[8..len].to_vec();
-            let reg = sid == self.reg_sid;
-            let ifc = if reg {
-                sh.protos.get("wl_registry")
-            } else if sid == self.probe_sid {
-                sh.protos.get("wl_callback")
-            } else if sid == self.fmt_sid {
-                sh.protos.get("wl_callback")
-            } else {
-                match self.bysid.get(&sid) {
-                    Some(o) => o.borrow().iface,
-                    None => {
-                        eprintln!("[{} {}] event for unknown {sid}", self.id, self.comm);
-                        u.inb.drain(..len);
-                        continue;
-                    }
-                }
-            };
-            // a compositor that talks nonsense is as good as gone: the app waits for the next one
-            let Some(ev) = ifc.ev.get(op as usize).filter(|e| u.infd.len() >= fds_of(e)) else {
-                eprintln!("[{} {}] compositor: bad event {}.{op}", self.id, self.comm, ifc.name);
-                u.eof = true;
-                return;
-            };
-            let Some(a) = decode(ev, &body, &mut u.infd) else {
-                eprintln!("[{} {}] compositor: malformed {}.{}", self.id, self.comm, ifc.name, ev.name);
-                u.eof = true;
-                return;
-            };
-            u.inb.drain(..len);
-            if sh.debug {
-                eprintln!("[{} {}] <- {}#{}.{} {:?}", self.id, self.comm, ifc.name, sid, ifc.ev[op as usize].name, a)
-            }
-            if reg {
-                if op == 0 {
-                    if let (R::I(n), R::S(Some(s)), R::I(v)) = (&a[0], &a[1], &a[2]) {
-                        self.upglob.push((*n, String::from_utf8_lossy(&s[..s.len() - 1]).into(), *v))
-                    }
-                }
-                continue;
-            }
-            if sid == self.fmt_sid {
-                self.fmt_sid = u32::MAX;
-                self.fmt_ready = true;
-                self.fmts.sort();
-                self.fmts.dedup();
-                let l: Vec<ORef> = self
-                    .live
-                    .values()
-                    .filter(|o| {
-                        let o = o.borrow();
-                        o.iface.name == "zwp_linux_dmabuf_feedback_v1" && o.sid == 0
-                    })
-                    .cloned()
-                    .collect();
-                for o in l {
-                    self.formats(&o)
-                }
-                continue;
-            }
-            if sid == self.probe_sid {
-                self.probe_sid = u32::MAX;
-                self.replay(sh);
-                continue;
-            }
-            let o = self.bysid[&sid].clone();
-            self.event(sh, &o, op, a);
+        let mut at = 0;
+        while self.comp_says(sh, &mut at) {}
+        if let Some(u) = &mut self.up {
+            u.inb.drain(..at.min(u.inb.len()));
+            u.eof |= u.flood
         }
+        self.drop_ghosts()
+    }
+    fn comp_says(&mut self, sh: &mut Shared, at: &mut usize) -> bool {
+        // what comes before the replay is of no use yet
+        if self.replay_at.is_some() || self.dead {
+            return false;
+        }
+        let Some(u) = &mut self.up else { return false };
+        if u.eof && u.inb.is_empty() || u.inb.len() < *at + 8 {
+            return false;
+        }
+        let sid = u32::from_ne_bytes(u.inb[*at..*at + 4].try_into().unwrap());
+        let w = u32::from_ne_bytes(u.inb[*at + 4..*at + 8].try_into().unwrap());
+        let (len, op) = ((w >> 16) as usize, (w & 0xffff) as u16);
+        if len < 8 || len % 4 != 0 {
+            u.inb.clear();
+            *at = 0;
+            u.eof = true;
+            return false;
+        }
+        if u.inb.len() < *at + len {
+            return false;
+        }
+        let body: Vec<u8> = u.inb[*at + 8..*at + len].to_vec();
+        let reg = sid == self.reg_sid;
+        let ifc = if reg {
+            sh.protos.get("wl_registry")
+        } else if sid == self.probe_sid {
+            sh.protos.get("wl_callback")
+        } else if sid == self.fmt_sid {
+            sh.protos.get("wl_callback")
+        } else {
+            match self.bysid.get(&sid) {
+                Some(o) => o.borrow().iface,
+                None => {
+                    log(format_args!("[{} {}] event for unknown {sid}", self.id, self.comm));
+                    *at += len;
+                    return true;
+                }
+            }
+        };
+        // a compositor that talks nonsense is as good as gone: the app waits for the next one
+        let Some(ev) = ifc.ev.get(op as usize).filter(|e| u.infd.len() >= fds_of(e)) else {
+            log(format_args!("[{} {}] compositor: bad event {}.{op}", self.id, self.comm, ifc.name));
+            u.eof = true;
+            return false;
+        };
+        let Some(a) = decode(ev, &body, &mut u.infd) else {
+            log(format_args!("[{} {}] compositor: malformed {}.{}", self.id, self.comm, ifc.name, ev.name));
+            u.eof = true;
+            return false;
+        };
+        *at += len;
+        if sh.debug {
+            log(format_args!("[{} {}] <- {}#{}.{} {:?}", self.id, self.comm, ifc.name, sid, ifc.ev[op as usize].name, a))
+        }
+        if reg {
+            if op == 1 {
+                if let R::I(n) = &a[0] {
+                    self.upglob.retain(|g| g.0 != *n);
+                    if self.ready {
+                        self.screens(sh)
+                    }
+                }
+            } else if op == 0 {
+                if let (R::I(n), R::S(Some(s)), R::I(v)) = (&a[0], &a[1], &a[2]) {
+                    self.upglob.push((*n, String::from_utf8_lossy(&s[..s.len() - 1]).into(), *v));
+                    if self.ready {
+                        self.screens(sh)
+                    }
+                }
+            }
+            return true;
+        }
+        if sid == self.fmt_sid {
+            self.fmt_sid = u32::MAX;
+            self.fmt_ready = true;
+            self.fmts.sort();
+            self.fmts.dedup();
+            let l: Vec<ORef> = self
+                .live
+                .values()
+                .filter(|o| {
+                    let o = o.borrow();
+                    o.iface.name == "zwp_linux_dmabuf_feedback_v1" && o.sid == 0
+                })
+                .cloned()
+                .collect();
+            for o in l {
+                self.formats(&o)
+            }
+            return true;
+        }
+        if sid == self.probe_sid {
+            self.probe_sid = u32::MAX;
+            if sh.ordered {
+                sh.out.push((from::WANT, W::new().n(0), None));
+                self.replay_at = Some(Instant::now());
+                return false;
+            }
+            self.replay(sh);
+            self.screens(sh);
+            return true;
+        }
+        let o = self.bysid[&sid].clone();
+        self.event(sh, &o, op, a);
+        true
     }
     fn event(&mut self, sh: &mut Shared, o: &ORef, op: u16, mut a: Vec<R>) {
         let ifc = o.borrow().iface;
@@ -1831,12 +2033,12 @@ impl Client {
             if op == 0 {
                 let (R::Id(t), R::I(c), R::S(s)) = (&a[0], &a[1], &a[2]) else { return };
                 let on = self.bysid.get(t).map(|o| (o.borrow().iface.name, o.borrow().cid));
-                eprintln!(
+                log(format_args!(
                     "[{} {}] COMPOSITOR ERROR on {on:?} code {c}: {}",
                     self.id,
                     self.comm,
                     String::from_utf8_lossy(s.as_deref().unwrap_or(b""))
-                );
+                ));
                 let d = self.objs[&1].clone();
                 let cid = on.map(|x| x.1).unwrap_or(1);
                 a[0] = R::Id(cid);
@@ -1859,7 +2061,7 @@ impl Client {
             }
             return;
         }
-        if iname == "wl_keyboard" {
+        if iname == "wl_keyboard" && !passing(sh) {
             if let ("key", R::I(k), R::I(v)) = (name, a.get(2).unwrap_or(&R::I(0)).clone(), a.get(3).unwrap_or(&R::I(0)).clone()) {
                 self.pressed.retain(|x| *x != k);
                 if v == 1 {
@@ -1990,6 +2192,14 @@ impl Client {
                 }
                 self.kb_client_focus = true;
                 if passing(sh) {
+                    if let (Some(f), Some(_)) = (&mut sh.feed, sh.arrived) {
+                        let mine = |k: &ORef| k.borrow().link.as_ref().zip(x.as_ref()).map(|(a, b)| Rc::ptr_eq(a, b)).unwrap_or(false);
+                        if mine(o) {
+                            f.agreed = true
+                        } else if f.agreed {
+                            self.stop_feed(sh, now())
+                        }
+                    }
                     return;
                 } // while the desktops change nobody is told: see settle_focus
                 self.now_in_use(sh, x.as_ref());
@@ -2002,7 +2212,7 @@ impl Client {
             }
             ("wl_keyboard", "keymap") => {
                 self.down_ev(o, name, &a);
-                if let Some(f) = sh.feed.as_ref().filter(|f| f.client == self.id) {
+                if let Some(f) = &sh.feed {
                     let z = self.serial;
                     self.down_ev(o, "modifiers", &[i(z), i(f.mods), i(0), i(sh.locks.0), i(sh.locks.1)])
                 }
@@ -2016,14 +2226,17 @@ impl Client {
                         f.held.push(*k)
                     }
                 }
-                if sh.border.map(|e| (*t as i32).wrapping_sub(e as i32) <= 0).unwrap_or(false) {
+                if sh.border.map(|e| e.1.elapsed().as_millis() < KEYS as u128 && !later(*t, e.0)).unwrap_or(false) {
                     return;
                 } // from before the change was over: it has been given already, a slow desktop tells it late
+                if passing(sh) {
+                    return;
+                }
                 if let Some(f) = &mut sh.feed {
-                    if f.end.map(|e| *t as i32 - e as i32 <= 0).unwrap_or(true) {
+                    if f.end.map(|e| !later(*t, e)).unwrap_or(true) {
                         return;
                     }
-                    if *v == 0 && f.client == self.id {
+                    if *v == 0 {
                         f.down.retain(|x| x != k)
                     }
                 }
@@ -2031,22 +2244,18 @@ impl Client {
                 if let Some(t) = self.t_swap {
                     if !self.key_seen {
                         self.key_seen = true;
-                        eprintln!("[{} {}] first key {} ms after the apps moved", self.id, self.comm, t.elapsed().as_millis())
+                        log(format_args!("[{} {}] first key {} ms after the apps moved", self.id, self.comm, t.elapsed().as_millis()))
                     }
                 }
             }
             ("wl_keyboard", "modifiers") => {
-                if sh.feed.as_ref().map(|f| f.end.map(|_| f.client == self.id).unwrap_or(false)).unwrap_or(true) {
-                    if let (R::I(l), R::I(g)) = (&a[3], &a[4]) {
-                        sh.locks = (*l, *g)
-                    }
-                }
-                if sh.feed.as_ref().map(|f| f.client == self.id && f.end.is_none()).unwrap_or(false) {
-                    let q = |k: usize| if let R::I(x) = &a[k] { *x } else { 0 };
+                let q = |k: usize| if let R::I(x) = &a[k] { *x } else { 0 };
+                if passing(sh) {
                     sh.locks.1 = q(4);
                     self.said_mods = Some([q(1), q(2), q(3), q(4)]);
                     return;
                 }
+                sh.locks = (q(3), q(4));
                 self.said_mods = None
             } // of keys from before the change: what is held down now is known here
             ("wl_keyboard", "leave") => {
@@ -2056,6 +2265,9 @@ impl Client {
                 }
                 self.kb_client_focus = false;
                 if passing(sh) {
+                    if sh.feed.as_ref().map(|f| f.agreed).unwrap_or(false) && sh.arrived.is_some() {
+                        self.stop_feed(sh, now())
+                    }
                     return;
                 }
                 if self.live.values().any(|o| o.borrow().loose == 2) {
@@ -2069,11 +2281,19 @@ impl Client {
                 }
             }
             ("wl_pointer", "button") => {
+                if let (R::I(t), R::I(1)) = (&a[1], &a[3]) {
+                    self.elsewhere(sh, *t)
+                }
                 if let (R::I(b), R::I(v)) = (&a[2], &a[3]) {
                     self.buttons.retain(|x| x != b);
                     if *v == 1 {
                         self.buttons.push(*b)
                     }
+                }
+            }
+            ("wl_touch", "down") => {
+                if let R::I(t) = &a[1] {
+                    self.elsewhere(sh, *t)
                 }
             }
             ("wl_data_device", "enter") => o.borrow_mut().loose = 1,
@@ -2121,8 +2341,9 @@ impl Client {
                 if let R::Id(0) = a[0] {
                     return;
                 } // nothing copied in the shell: the broker's clipboard stands
-                if let Some((c, w)) = sh.sel[k].owner.take() {
-                    sh.cancels.push((c, w))
+                if !sh.sel[k].foreign {
+                    sh.sel[k] = Selection { is: false, foreign: true, mimes: vec![], gen: sh.sel[k].gen };
+                    sh.out.push((from::FOREIGN, W::new().n(k as u64), None))
                 }
             }
             ("xdg_toplevel", "configure") => {
@@ -2195,32 +2416,13 @@ impl Client {
                 }
                 if l.borrow().surf.as_ref().unwrap().needs_map {
                     let R::I(s) = a[0] else { return };
-                    let e = self.smap.get_mut(&s).unwrap();
-                    e.2 = true;
-                    let u = e.1;
-                    self.up_req(o, "ack_configure", &[i(u)]);
-                    self.put(sh, &l);
-                    self.start_popups(sh);
-                    let me = l.borrow().surf.as_ref().unwrap().top.upgrade();
-                    let kids: Vec<ORef> = self
-                        .live
-                        .values()
-                        .filter(|k| {
-                            k.borrow().iface.name == "xdg_toplevel"
-                                && k.borrow()
-                                    .state
-                                    .iter()
-                                    .any(|r| matches!((&r.args[..], &me), ([A::O(Some(p))], Some(m)) if Rc::ptr_eq(p, m)))
-                        })
-                        .cloned()
-                        .collect();
-                    for k in kids {
-                        let id = me.as_ref().unwrap().borrow().sid;
-                        self.up_req(&k, "set_parent", &[R::Id(id)])
-                    }
-                    self.unmapped = self.unmapped.saturating_sub(1);
-                    if self.unmapped == 0 {
-                        self.t_mapped = Some(Instant::now())
+                    self.maps.retain(|m| !Rc::ptr_eq(&m.0, o));
+                    self.maps.push((o.clone(), s));
+                    if self.free_to_map {
+                        self.map(sh)
+                    } else if self.maps_at.is_none() {
+                        self.maps_at = Some(Instant::now());
+                        sh.out.push((from::WANT, W::new().n(1), None))
                     }
                 }
                 return;
@@ -2248,6 +2450,178 @@ impl Client {
         }
         self.down_ev(o, name, &a);
     }
+    /// Windows the desktop said yes to get their picture.
+    pub fn map(&mut self, sh: &Shared) {
+        self.free_to_map = true;
+        self.maps_at = None;
+        for (o, s) in std::mem::take(&mut self.maps) {
+            let Some(l) = o.borrow().link.clone() else { continue };
+            if o.borrow().dead || o.borrow().sid == 0 || !l.borrow().surf.as_ref().map(|s| s.needs_map).unwrap_or(false) {
+                continue;
+            }
+            let Some(e) = self.smap.get_mut(&s) else { continue };
+            e.2 = true;
+            let u = e.1;
+            l.borrow_mut().surf.as_mut().unwrap().acked = s;
+            self.up_req(&o, "ack_configure", &[i(u)]);
+            self.put(sh, &l);
+            self.start_popups(sh);
+            let Some(me) = l.borrow().surf.as_ref().and_then(|s| s.top.upgrade()) else { continue };
+            let kids: Vec<ORef> = self
+                .live
+                .values()
+                .filter(|k| {
+                    k.borrow().iface.name == "xdg_toplevel"
+                        && k.borrow().state.iter().any(|r| matches!(&r.args[..], [A::O(Some(p))] if Rc::ptr_eq(p, &me)))
+                })
+                .cloned()
+                .collect();
+            for k in kids {
+                let id = me.borrow().sid;
+                if me.borrow().iface.name == "xdg_toplevel" {
+                    self.up_req(&k, "set_parent", &[R::Id(id)])
+                }
+            }
+            self.unmapped = self.unmapped.saturating_sub(1);
+            if self.unmapped == 0 {
+                self.t_mapped = Some(Instant::now())
+            }
+        }
+        self.drop_ghosts()
+    }
+    /// Screens come and go. Apps see the first one always and the others as long as they are there; which one of the desktop's it is may change.
+    pub fn screens(&mut self, sh: &mut Shared) {
+        if !self.ready {
+            return;
+        }
+        let there: Vec<u32> = self.upglob.iter().filter(|g| g.1 == "wl_output").map(|g| g.0).collect();
+        let regs: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "wl_registry").cloned().collect();
+        let known = sh.globals.iter().filter(|g| g.iface == "wl_output").count();
+        for k in known..there.len().min(32) {
+            sh.globals.push(Global { iface: "wl_output", ver: 4, index: k as u32, gone: true })
+        }
+        let mut news = vec![];
+        for (n, g) in sh.globals.iter_mut().enumerate().filter(|g| g.1.iface == "wl_output") {
+            let is = g.index == 0 || (g.index as usize) < there.len();
+            if g.gone == is {
+                g.gone = !is;
+                news.push((n as u32 + 1, is, g.ver))
+            }
+        }
+        for (n, is, ver) in news {
+            for r in &regs {
+                if is {
+                    self.down_ev(r, "global", &[i(n), R::S(Some(b"wl_output\0".to_vec())), i(ver)])
+                } else {
+                    self.down_ev(r, "global_remove", &[i(n)])
+                }
+            }
+        }
+        // what the app has of a screen belongs to the one that is in its place now
+        let outs: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "wl_output").cloned().collect();
+        for o in outs {
+            let k = match &o.borrow().ctor {
+                Ctor::Global(g) => sh.globals.get(*g).map(|g| g.index as usize).unwrap_or(0),
+                _ => continue,
+            };
+            let want = there.get(k).copied().unwrap_or(0);
+            if o.borrow().acks == want && o.borrow().sid != 0 {
+                continue;
+            }
+            let on: Vec<ORef> = self
+                .live
+                .values()
+                .filter(|x| match &x.borrow().ctor {
+                    Ctor::Req(_, r) => {
+                        x.borrow().iface.name == "zxdg_output_v1" && r.args.iter().any(|a| matches!(a, A::O(Some(p)) if Rc::ptr_eq(p, &o)))
+                    }
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            if o.borrow().sid != 0 {
+                for x in on.iter().filter(|x| x.borrow().sid != 0) {
+                    self.up_req(x, "destroy", &[]);
+                    let s = std::mem::take(&mut x.borrow_mut().sid);
+                    self.bysid.remove(&s);
+                }
+                self.up_req(&o, "release", &[]);
+                let s = std::mem::take(&mut o.borrow_mut().sid);
+                self.bysid.remove(&s);
+                let was: Vec<ORef> = self
+                    .live
+                    .values()
+                    .filter(|s| s.borrow().surf.as_ref().map(|s| s.outputs.iter().any(|x| Rc::ptr_eq(x, &o))).unwrap_or(false))
+                    .cloned()
+                    .collect();
+                for s in was {
+                    s.borrow_mut().surf.as_mut().unwrap().outputs.retain(|x| !Rc::ptr_eq(x, &o));
+                    let c = o.borrow().cid;
+                    self.down_ev(&s, "leave", &[R::Id(c)])
+                }
+            }
+            if want != 0 {
+                self.make(sh, &o);
+                for x in &on {
+                    self.make(sh, x);
+                }
+            }
+        }
+    }
+    /// Reads what was copied, one text and one picture, so that it can still be pasted when the app is gone. Passwords are left alone.
+    fn save(&mut self, s: &ORef, mimes: &[Vec<u8>]) {
+        let has = |m: &str| mimes.iter().find(|x| x.strip_suffix(b"\0").unwrap_or(x).eq_ignore_ascii_case(m.as_bytes())).cloned();
+        if mimes.iter().any(|m| {
+            let m = String::from_utf8_lossy(m).to_lowercase();
+            m.contains("password") || m.contains("secret")
+        }) {
+            return;
+        }
+        let text = ["text/plain;charset=utf-8", "utf8_string", "text/plain"].iter().find_map(|m| has(m));
+        for m in [text, has("image/png")].into_iter().flatten() {
+            use std::os::fd::FromRawFd;
+            let mut p = [0i32; 2];
+            if unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+                return;
+            }
+            let [r, w] = p.map(|p| unsafe { OwnedFd::from_raw_fd(p) });
+            unsafe { libc::fcntl(p[0], libc::F_SETFL, libc::O_NONBLOCK) };
+            self.down_ev(s, "send", &[R::S(Some(m.clone())), R::F(Rc::new(w))]);
+            let from = s.borrow().seq;
+            self.saving.push(Saving { file: r.into(), mime: m, from, got: vec![], since: Instant::now() })
+        }
+    }
+    pub fn save_on(&mut self, sh: &mut Shared) {
+        use std::io::{Read, Write};
+        use std::os::fd::FromRawFd;
+        self.saving.retain_mut(|s| {
+            let mut b = [0u8; 65536];
+            for _ in 0..16 {
+                match s.file.read(&mut b) {
+                    Ok(0) => {
+                        let m = unsafe { libc::memfd_create(c"copied".as_ptr(), libc::MFD_CLOEXEC) };
+                        if m >= 0 && !s.got.is_empty() {
+                            let mut m = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(m) });
+                            if m.write_all(&s.got).is_ok() {
+                                sh.out.push((from::SAVED, W::new().n(s.from).s(&s.mime), Some(Rc::new(m.into()))))
+                            }
+                        }
+                        return false;
+                    }
+                    Ok(n) => s.got.extend(&b[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => return false,
+                }
+                if s.got.len() > SAVED {
+                    return false;
+                }
+            }
+            s.since.elapsed().as_secs() < 10
+        })
+    }
+    fn under_pointer(&self) -> bool {
+        self.live.values().any(|o| o.borrow().surf.as_ref().map(|s| s.ptr_focus).unwrap_or(false))
+    }
     /// Tell the focused app what is on the clipboard.
     pub fn give_selection(&mut self, sh: &Shared) {
         if !self.kb_client_focus {
@@ -2261,16 +2635,19 @@ impl Client {
                 continue;
             }
             self.seen_sel[k] = s.gen;
+            if s.foreign {
+                continue;
+            }
             let devs: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == dn).cloned().collect();
             for d in devs {
-                let Some(ow) = &s.owner else {
+                if !s.is {
                     self.down_ev(&d, "selection", &[R::Id(0)]);
                     continue;
-                };
+                }
                 let c = self.alloc_down();
                 let ver = d.borrow().ver;
                 let f = self.add(new_obj(c, sh.protos.get(on), ver, 0, Ctor::Server));
-                f.borrow_mut().offer_of = Some(ow.clone());
+                f.borrow_mut().offer_of = Some((k, s.gen));
                 self.down_ev(&d, "data_offer", &[R::Id(c)]);
                 for m in &s.mimes {
                     self.down_ev(&f, "offer", &[R::S(Some(m.clone()))])
@@ -2308,7 +2685,6 @@ impl Client {
         }
         self.focus_at = t;
         self.dismiss_at = None;
-        sh.focus_dirty = Some(self.id);
         self.give_selection(sh)
     }
     /// The desktop is in charge again: whatever it did with the keyboard while nobody was told counts now. Usually that is nothing.
@@ -2350,12 +2726,13 @@ impl Client {
         let t = t.borrow();
         Some((s.focus_at?, format!("{}\t{}", word(&t, "set_app_id"), word(&t, "set_title"))))
     }
-    /// Has this app a window with that name for itself?
-    pub fn is_app(&self, name: &str) -> bool {
-        self.live.values().any(|o| {
-            let b = o.borrow();
-            b.iface.name == "xdg_toplevel" && word(&b, "set_app_id") == name
-        })
+    /// The names its windows have for themselves.
+    pub fn apps(&self) -> Vec<String> {
+        let mut v: Vec<String> =
+            self.live.values().filter(|o| o.borrow().iface.name == "xdg_toplevel").map(|o| word(&o.borrow(), "set_app_id")).collect();
+        v.sort();
+        v.dedup();
+        v
     }
     /// The window with the keyboard closes with this change: the one before it has it from now on.
     pub fn take_over(&mut self, sh: &Shared) {
@@ -2371,7 +2748,87 @@ impl Client {
             self.down_ev(&k, "modifiers", &[i(z), i(0), i(0), i(sh.locks.0), i(sh.locks.1)])
         }
     }
-    /// A key read by the controller.
+    /// A key read by the controller goes to the window that had the keyboard before the change; one the desktop before had delivered already doesn't.
+    pub fn feed_key(&mut self, sh: &mut Shared, t: u32, k: u32, v: u32) {
+        let Some(f) = &mut sh.feed else { return };
+        let bit = modifier(k);
+        if v == 1 {
+            f.mods |= bit
+        } else {
+            f.mods &= !bit
+        }
+        if v == 1 && later(t, f.start) && for_desktop(k, f.mods) {
+            // the desktop takes this one, and then the keyboard may be anywhere: a lock, a menu, another window
+            return self.stop_feed(sh, t);
+        }
+        if same(&sh.keys, t, k, v) || f.end.map(|e| later(t, e)).unwrap_or(false) {
+            return;
+        }
+        if if v == 0 { !f.down.contains(&k) } else { f.mods & 64 != 0 } {
+            return;
+        } // with the logo key it is the desktop's
+        f.count += 1;
+        f.down.retain(|x| *x != k);
+        if v == 1 {
+            f.down.push(k);
+            match k {
+                58 => sh.locks.0 ^= 2,
+                69 => sh.locks.0 ^= 16,
+                _ => {}
+            }
+        }
+        let m = (bit != 0 || k == 58 || k == 69).then_some((f.mods, sh.locks.0, sh.locks.1));
+        self.fed_key(t, k, v, m);
+    }
+    /// The feed ends here and now: nothing that was typed after `t`, and nothing that is still on its way, goes to this app.
+    pub fn stop_feed(&mut self, sh: &mut Shared, t: u32) {
+        if let Some(f) = sh.feed.take() {
+            log(format_args!(
+                "[{} {}] {} keys came past the desktops, then the keyboard was wanted elsewhere",
+                self.id, self.comm, f.count
+            ));
+            self.end_feed(&f, t, sh.locks)
+        }
+        sh.out.push((from::STOP_KEYS, W::new().n(t as u64), None));
+        self.keys_end(sh, t)
+    }
+    /// Keys after this moment are the desktop's again, wherever it has the keyboard.
+    pub fn keys_end(&mut self, sh: &mut Shared, t: u32) {
+        if let Some(f) = &mut sh.feed {
+            f.end = Some(t)
+        }
+        sh.border = Some((t, Instant::now()));
+        if sh.passing.take().is_some() {
+            self.settle_focus(sh)
+        }
+    }
+    pub fn keys_over(&mut self, sh: &mut Shared, t: u32) {
+        if let Some(f) = sh.feed.take() {
+            log(format_args!("[{} {}] {} keys came past the desktops", self.id, self.comm, f.count));
+            self.end_feed(&f, t, sh.locks)
+        }
+    }
+    /// A click or a touch in the new desktop: the person has chosen where they are.
+    fn elsewhere(&mut self, sh: &mut Shared, t: u32) {
+        if passing(sh) && !sh.stays {
+            let n = now();
+            self.stop_feed(sh, if n.wrapping_sub(t) < 2000 { t } else { n })
+        }
+    }
+    /// Limits of its own, whatever happened to the keeper or the controller.
+    pub fn overdue(&mut self, sh: &mut Shared) {
+        let ms = |t: &Option<Instant>| t.map(|t| t.elapsed().as_millis()).unwrap_or(0);
+        if ms(&sh.arrived) > FEED || ms(&sh.passing) > PASSING {
+            sh.arrived = None;
+            if passing(sh) || sh.feed.is_some() {
+                self.stop_feed(sh, now())
+            }
+        }
+        if sh.border.map(|b| b.1.elapsed().as_millis() > KEYS as u128).unwrap_or(false) {
+            sh.border = None
+        }
+        forget(&mut sh.keys)
+    }
     pub fn fed_key(&mut self, t: u32, k: u32, v: u32, mods: Option<(u32, u32, u32)>) {
         for o in self.keyboards() {
             if o.borrow().link.as_ref().map(|s| s.borrow().dead).unwrap_or(true) {
@@ -2407,8 +2864,13 @@ impl Client {
             }
         }
     }
-    pub fn source_ev(&mut self, w: &Weak<RefCell<Obj>>, name: &str, a: &[R]) {
-        if let Some(o) = w.upgrade() {
+    /// To the source of something copied, by the number the keeper knows it under.
+    pub fn source_ev(&mut self, n: u64, name: &str, a: &[R]) {
+        if name == "cancelled" {
+            self.owns.iter_mut().filter(|w| w.0 == n).for_each(|w| *w = Default::default())
+        }
+        let Some(o) = self.live.get(&n).cloned() else { return };
+        if matches!(o.borrow().iface.name, "wl_data_source" | "zwp_primary_selection_source_v1") {
             self.down_ev(&o, name, a)
         }
     }

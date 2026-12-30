@@ -1,19 +1,28 @@
 //! luma-hold: keeps the apps' Wayland connections while desktops come and go.
+//! This is the keeper. It owns the sockets, hears the controller, knows whose the clipboard is, and has a process of its own for every app (app.rs):
+//! what goes wrong with one app ends in that process. The keeper itself holds no app: when it ends, by a fault or to go on as a newer program,
+//! the service manager keeps the lines to those processes (FDSTORE), the next keeper finds them again and the apps notice nothing.
 //! Started by the controller with its sockets passed in (LISTEN_FDS: "app", "ctl"), or for tests: luma-hold APP_SOCKET CONTROL_SOCKET [COMPOSITOR_SOCKET]
 //! control: "swap PATH" | "listen" + socket | "shell EXE..." | "drop-old" | "renew" | "status" | "debug 0|1" | "record DIR"
+mod app;
 mod client;
 mod proto;
 mod record;
-mod renew;
 mod sync;
+mod talk;
+#[cfg(test)]
+mod tests;
 mod wire;
+use app::{change, pf};
 use client::*;
-use std::io::Write;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 use std::time::Instant;
-use wire::{Conn, R};
+use talk::*;
+use wire::{log, Conn};
 
 /// What apps are always promised, whatever desktop runs. Missing pieces are answered here.
 const PROMISED: &[(&str, u32)] = &[
@@ -47,26 +56,134 @@ const PROMISED: &[(&str, u32)] = &[
     ("zwp_keyboard_shortcuts_inhibit_manager_v1", 1),
     ("xdg_system_bell_v1", 1),
 ];
-/// An app that stops reading is let go when this much waits for it, as a compositor does.
-const BACKLOG: usize = 16 << 20;
+/// The exit code that asks to be started again at once, as the program that is installed now.
+const AGAIN: i32 = 75;
+/// How long an app's process may take to answer: one that hangs is left out, the others don't wait for it.
+const ANSWER: u128 = 250;
+/// Connections of one program, and of all.
+const EACH: usize = 200;
+const ALL: usize = 3000;
+/// The service manager starts the keeper again when it hears nothing for longer than WatchdogSec.
+const ALIVE: u64 = 10_000;
 
 struct Ctl {
+    id: u64,
     c: Conn,
-    wait: Option<Instant>,
+    /// It has sent keys: when it goes, nobody reads them any more.
     keys: bool,
+    /// Its keys go nowhere: the desktop has the keyboard.
+    deaf: bool,
 }
-impl Ctl {
-    fn say(&mut self, s: String) {
-        self.c.push((s + "\n").into_bytes(), vec![]);
-        self.c.flush()
+/// The process of one app.
+struct Kid {
+    k: Chan,
+    pid: i32,
+    comm: String,
+    relay: bool,
+    /// Known to the service manager.
+    stored: bool,
+    moving: bool,
+    mapped: Option<Instant>,
+    /// It said that it ends.
+    bye: bool,
+    /// The app itself.
+    who: Option<OwnedFd>,
+}
+enum What {
+    Swap(Vec<String>),
+    Focus(i32),
+    Behind,
+    Status,
+    Quiet,
+}
+struct Question {
+    n: u64,
+    ctl: u64,
+    what: What,
+    left: HashSet<u64>,
+    got: BTreeMap<u64, Info>,
+    since: Instant,
+}
+/// Whose turn it is: windows come back in the order in which they were used, though every app has a process of its own.
+struct Turns {
+    order: Vec<u64>,
+    waiting: Vec<u64>,
+    now: Option<(u64, Instant)>,
+    since: Instant,
+}
+impl Turns {
+    fn new(order: Vec<u64>) -> Turns {
+        Turns { order, waiting: vec![], now: None, since: Instant::now() }
+    }
+    fn did(&mut self, id: u64) {
+        if self.now.map(|n| n.0 == id).unwrap_or(false) {
+            self.now = None
+        }
+        self.order.retain(|x| *x != id);
+        self.waiting.retain(|x| *x != id);
+        self.since = Instant::now()
+    }
+    fn next(&mut self) -> Option<u64> {
+        if self.waiting.is_empty() || self.now.map(|n| n.1.elapsed().as_millis() < 100).unwrap_or(false) {
+            return None;
+        }
+        let first = self.order.first().copied();
+        let id = match first {
+            Some(f) if self.waiting.contains(&f) => f,
+            Some(_) if self.since.elapsed().as_millis() < 60 => return None, // it is on its way
+            _ => self.order.iter().find(|x| self.waiting.contains(x)).copied().unwrap_or(self.waiting[0]),
+        };
+        // who was before it and is not ready has lost its place, and is not waited for again
+        let k = self.order.iter().position(|x| *x == id).map(|k| k + 1).unwrap_or(0);
+        self.order.drain(..k);
+        self.waiting.retain(|x| *x != id);
+        self.now = Some((id, Instant::now()));
+        self.since = Instant::now();
+        Some(id)
     }
 }
-/// A part of the desktop itself (panel, wallpaper): joined to its own compositor directly and gone with it.
-struct Relay {
-    app: Conn,
-    comp: Conn,
-    comm: String,
-    busy: Instant,
+struct Move {
+    ctl: u64,
+    since: Instant,
+    turns: [Turns; 2],
+    last: Option<u64>,
+}
+struct Feeding {
+    id: u64,
+    ended: bool,
+}
+#[derive(Default)]
+struct Clip {
+    owner: Option<(u64, u64)>,
+    foreign: bool,
+    mimes: Vec<Vec<u8>>,
+    saved: Vec<(Vec<u8>, Rc<OwnedFd>)>,
+    gen: u64,
+}
+struct Keeper {
+    sh: Option<Shared>,
+    kids: BTreeMap<u64, Kid>,
+    ctls: Vec<Ctl>,
+    listen: Vec<(UnixListener, Option<String>)>,
+    desks: Vec<String>,
+    target: Option<String>,
+    shell: Vec<(u64, u64)>,
+    next: u64,
+    asked: Vec<Question>,
+    count: u64,
+    moving: Option<Move>,
+    feed: Option<Feeding>,
+    early: VecDeque<(u32, u32, u32)>,
+    clip: [Clip; 2],
+    leaving: Option<(i32, Instant)>,
+    staying: Option<u64>,
+    kept: bool,
+    leave: bool,
+    pause: Option<Instant>,
+    state: Option<std::fs::File>,
+    writes: u64,
+    /// Apps the desktop ended, and since when.
+    ended: Vec<(OwnedFd, i32, Instant)>,
 }
 
 fn peer(s: &UnixStream) -> (i32, u32) {
@@ -101,997 +218,988 @@ fn is_shell(pid: i32, l: &[(u64, u64)]) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(format!("/proc/{pid}/exe")).map(|m| l.contains(&(m.dev(), m.ino()))).unwrap_or(false)
 }
-fn dial(path: &str) -> Option<OwnedFd> {
-    match UnixStream::connect(path) {
-        Ok(s) => {
-            s.set_nonblocking(true).ok()?;
-            Some(OwnedFd::from(s))
-        }
-        Err(e) => {
-            eprintln!("connect {path}: {e}");
-            None
-        }
-    }
-}
-fn join(c: &mut Client, path: &str) {
-    if let Some(f) = dial(path) {
-        c.connect(f)
-    }
-}
-/// A fault in the handling of one app must never reach another one.
-fn guard(c: &mut Client, sh: &mut Shared, f: impl FnOnce(&mut Client, &mut Shared)) {
-    if catch_unwind(AssertUnwindSafe(|| f(c, sh))).is_err() {
-        eprintln!("[{} {}] FAULT: let go", c.id, c.comm);
-        c.dead = true
-    }
-}
-fn pass(a: &mut Conn, b: &mut Conn) {
-    if !a.inb.is_empty() {
-        b.push_raw(std::mem::take(&mut a.inb), std::mem::take(&mut a.infd))
-    }
+/// A process as a file: it never becomes another one, as a number does.
+fn process(pid: i32) -> Option<OwnedFd> {
+    let f = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+    (f >= 0).then(|| unsafe { OwnedFd::from_raw_fd(f) })
 }
 fn listener(f: OwnedFd) -> UnixListener {
     let l = UnixListener::from(f);
-    l.set_nonblocking(true).unwrap();
+    let _ = l.set_nonblocking(true);
     l
 }
-fn sockets(av: &[String]) -> (Vec<UnixListener>, UnixListener, Option<(OwnedFd, OwnedFd)>) {
-    if let (Ok(n), Ok(names)) = (std::env::var("LISTEN_FDS"), std::env::var("LISTEN_FDNAMES")) {
-        let (mut a, mut c, mut s, mut t) = (vec![], None, None, None);
-        for (i, name) in names.split(':').take(n.parse().unwrap()).enumerate() {
-            let f = unsafe {
-                libc::fcntl(3 + i as i32, libc::F_SETFD, libc::FD_CLOEXEC);
-                OwnedFd::from_raw_fd(3 + i as i32)
-            };
-            match name {
-                "ctl" => c = Some(listener(f)),
-                "state" => s = Some(f),
-                "files" => t = Some(f),
-                _ => a.push(listener(f)),
-            }
-        }
-        return (a, c.expect("no control socket"), s.zip(t));
-    }
-    let _ = std::fs::remove_file(&av[1]);
-    let _ = std::fs::remove_file(&av[2]);
-    let b = |p: &str| {
-        let l = UnixListener::bind(p).unwrap();
-        l.set_nonblocking(true).unwrap();
-        l
-    };
-    (vec![b(&av[1])], b(&av[2]), None)
-}
-
-/// Keys read by the controller go to the app that has the keyboard through the change; the ones the desktop before had delivered already don't.
-fn feed(cl: &mut [Client], sh: &mut Shared, early: &mut std::collections::VecDeque<(u32, u32, u32)>) {
-    let Some(f) = &mut sh.feed else {
-        early.clear();
-        return;
-    };
-    let Some(c) = cl.iter_mut().find(|c| c.id == f.client) else { return };
-    while let Some((t, k, v)) = early.pop_front() {
-        let bit = client::modifier(k);
-        if v == 1 {
-            f.mods |= bit
-        } else {
-            f.mods &= !bit
-        }
-        if same(&sh.keys, t, k, v) || f.end.map(|e| t as i32 - e as i32 > 0).unwrap_or(false) {
-            continue;
-        }
-        if if v == 0 { !f.down.contains(&k) } else { f.mods & 64 != 0 } {
-            continue;
-        } // with the logo key it is the desktop's
-        f.count += 1;
-        f.down.retain(|x| *x != k);
-        if v == 1 {
-            f.down.push(k)
-        }
-        if v == 1 {
-            match k {
-                58 => sh.locks.0 ^= 2,
-                69 => sh.locks.0 ^= 16,
-                _ => {}
-            }
-        }
-        c.fed_key(t, k, v, (bit != 0 || k == 58 || k == 69).then_some((f.mods, sh.locks.0, sh.locks.1)));
-    }
-}
-
 const SYNC: &str = "wp_linux_drm_syncobj_manager_v1";
 /// Apps may say when a picture is finished: promised once a graphics card is known that can tell. A desktop that does not know it gets the pictures when they are.
 fn promise_sync(sh: &mut Shared) {
     if !sh.globals.iter().any(|g| g.iface == SYNC) {
-        sh.globals.push(Global { iface: SYNC, ver: 1, index: 0 })
+        sh.globals.push(Global { iface: SYNC, ver: 1, index: 0, gone: false })
     }
 }
-/// The way this program writes its state down, as a number: another one can't be read, and the apps would be lost.
-fn format() -> u64 {
-    std::iter::once(include_str!("state.rs"))
-        .chain(std::iter::once(include_str!("renew.rs")))
-        .chain(proto::XML.iter().copied())
-        .flat_map(|s| s.bytes())
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
-}
-/// The hold's own things, next to the apps.
-struct Mine {
-    target: Option<String>,
-    shell: Vec<(u64, u64)>,
-    listen: Vec<(UnixListener, Option<String>)>,
-    next: u64,
-}
-fn write_all(cl: &[Client], rl: &[Relay], m: &Mine, sh: &Shared) -> Result<(Vec<u8>, Vec<std::rc::Rc<OwnedFd>>), String> {
-    let mut w = state::Out::new();
-    let mut lost = None;
-    let mut file = |w: &mut state::Out, f: std::io::Result<OwnedFd>| match f {
-        Ok(f) => w.fd(&std::rc::Rc::new(f)),
-        Err(e) => lost = Some(e.to_string()),
-    };
-    w.list(&sh.globals, |w, g| {
-        w.bytes(g.iface.as_bytes());
-        w.n(g.ver as u64)
-    }); // first: the apps' objects refer to them
-    w.list(cl, |w, c| w.client(c));
-    w.list(rl, |w, r| w.relay(&r.app, &r.comp, &r.comm));
-    w.bytes(m.target.as_deref().unwrap_or("").as_bytes());
-    w.list(&m.shell, |w, s| {
-        w.n(s.0);
-        w.n(s.1)
-    });
-    w.list(&m.listen, |w, l| {
-        file(w, l.0.try_clone().map(OwnedFd::from));
-        w.bytes(l.1.as_deref().unwrap_or("").as_bytes())
-    });
-    w.n(m.next);
-    w.n(sh.epoch as u64);
-    w.flag(sh.tiles);
-    for s in &sh.sel {
-        w.selection(s)
-    }
-    w.flag(sh.gpu.is_some());
-    if let Some(g) = &sh.gpu {
-        file(&mut w, g.try_clone().map(OwnedFd::from))
-    }
-    match lost {
-        Some(e) => Err(e),
-        None => {
-            let (b, f) = w.done();
-            let sync = sh.globals.iter().any(|g| g.iface == SYNC);
-            Ok(([vec![sync as u8], b].concat(), f))
-        }
-    } // what was promised later than at the start comes first: the apps' objects refer to it
-}
-type Whole = (Vec<Client>, Vec<Relay>, Mine);
-fn read_all(b: &[u8], fds: Vec<std::rc::Rc<OwnedFd>>, sh: &mut Shared) -> Result<Whole, String> {
-    let (first, b) = b.split_first().ok_or("empty")?;
-    if *first == 1 {
-        promise_sync(sh)
-    }
-    let mut r = state::In::new(b, fds, sh)?;
-    // what the apps were promised keeps its number: the list only grows at its end
-    let old = r.list(|r| Ok((r.text()?, r.n()? as u32)))?;
-    if old.len() > sh.globals.len() || old.iter().zip(&sh.globals).any(|(o, g)| o.0 != g.iface || o.1 > g.ver) {
-        return Err("other promises".into());
-    }
-    let cl = r.list(|r| r.client(sh))?;
-    let rl = r.list(|r| r.relay())?.into_iter().map(|(app, comp, comm)| Relay { app, comp, comm, busy: Instant::now() }).collect();
-    let some = |s: String| if s.is_empty() { None } else { Some(s) };
-    let target = some(r.text()?);
-    let shell = r.list(|r| Ok((r.n()?, r.n()?)))?;
-    let listen = r.list(|r| Ok((listener(r.file()?), some(r.text()?))))?;
-    let next = r.n()?;
-    sh.epoch = r.n()? as u32;
-    sh.tiles = r.flag()?;
-    sh.sel = [r.selection()?, r.selection()?];
-    if r.flag()? {
-        sh.gpu = Some(r.file()?.into())
-    }
-    r.end()?;
-    Ok((cl, rl, Mine { target, shell, listen, next }))
-}
-
-fn main() {
-    let av: Vec<String> = std::env::args().collect();
-    if av.get(1).map(|a| a == "--format").unwrap_or(false) {
-        println!("{:x}", format());
-        return;
-    }
-    unsafe {
-        libc::umask(0o077);
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        let mut r: libc::rlimit = std::mem::zeroed();
-        libc::getrlimit(libc::RLIMIT_NOFILE, &mut r);
-        r.rlim_cur = r.rlim_max;
-        libc::setrlimit(libc::RLIMIT_NOFILE, &r);
-    };
-    let (ls, ctl, before) = sockets(&av);
-    let me = unsafe { libc::getuid() }; // sockets, some with the desktop their name belongs to
-    let mut m = Mine { target: av.get(3).cloned(), shell: vec![], listen: ls.into_iter().map(|l| (l, None)).collect(), next: 0 };
-    let mut sh = Shared {
+fn shared() -> Shared {
+    Shared {
         protos: proto::Protos::load(),
-        globals: PROMISED.iter().map(|(n, v)| Global { iface: n, ver: *v, index: 0 }).collect(),
+        globals: PROMISED.iter().map(|(n, v)| Global { iface: n, ver: *v, index: 0, gone: false }).collect(),
         epoch: 1,
         sel: Default::default(),
-        sends: vec![],
-        cancels: vec![],
-        sel_dirty: false,
-        focus_dirty: None,
-        debug: std::env::var("LUMA_HOLD_DEBUG").map(|v| v == "1").unwrap_or(false),
-        record: std::env::var("LUMA_HOLD_RECORD").ok(),
+        out: vec![],
+        debug: false,
+        record: None,
         feed: None,
+        passing: None,
+        arrived: None,
         keys: Default::default(),
         border: None,
         locks: (0, 0),
         tiles: false,
-        gpu: sync::open(),
-        at: av.get(3).cloned().unwrap_or_default(),
-        leaving: None,
-        staying: None,
-    };
-    if sh.gpu.as_ref().map(sync::able).unwrap_or(false) && std::env::var("LUMA_HOLD_SYNC").as_deref() != Ok("0") {
-        promise_sync(&mut sh)
+        gpu: None,
+        at: String::new(),
+        stays: false,
+        leaving: false,
+        ordered: false,
     }
-    let mut cl: Vec<Client> = vec![];
-    let mut rl: Vec<Relay> = vec![];
-    let mut kept = false;
-    let mut leave = false;
-    if let Some((s, f)) = before {
-        let t = Instant::now();
-        renew::forget();
-        match renew::unpack(s, f).and_then(|(b, f)| read_all(&b, f, &mut sh)) {
-            Ok(x) => {
-                (cl, rl, m) = x;
-                kept = true;
-                sh.at = m.target.clone().unwrap_or_default();
-                eprintln!("goes on with {} apps after {} ms", cl.len(), t.elapsed().as_millis())
+}
+/// What is pasted when the app it was copied in is gone. A process of its own, so that nobody waits for a slow reader.
+fn serve(from: &OwnedFd, to: OwnedFd) {
+    app::fork(&[from.as_raw_fd(), to.as_raw_fd()], || {
+        unsafe { libc::alarm(30) };
+        let f = std::fs::File::from(from.try_clone().unwrap());
+        let mut b = [0u8; 65536];
+        let mut at = 0u64;
+        while let Ok(n) = f.read_at(&mut b, at) {
+            if n == 0 {
+                break;
             }
-            Err(e) => eprintln!("the state can't be read, the apps are lost: {e}"),
+            let mut p = pf(to.as_raw_fd(), libc::POLLOUT);
+            unsafe { libc::poll(&mut p, 1, 30000) };
+            let w = unsafe { libc::write(to.as_raw_fd(), b.as_ptr() as _, n) };
+            if w > 0 {
+                at += w as u64
+            } else if std::io::Error::last_os_error().raw_os_error() != Some(libc::EAGAIN) {
+                break;
+            }
+        }
+    });
+}
+
+impl Keeper {
+    fn new(sh: Shared) -> Keeper {
+        Keeper {
+            sh: Some(sh),
+            kids: BTreeMap::new(),
+            ctls: vec![],
+            listen: vec![],
+            desks: vec![],
+            target: None,
+            shell: vec![],
+            next: 0,
+            asked: vec![],
+            count: 0,
+            moving: None,
+            feed: None,
+            early: VecDeque::new(),
+            clip: Default::default(),
+            leaving: None,
+            staying: None,
+            kept: false,
+            leave: false,
+            pause: None,
+            state: None,
+            writes: 0,
+            ended: vec![],
         }
     }
-    let mut ctls: Vec<Ctl> = vec![];
-    let mut early = std::collections::VecDeque::new();
-    let mut last: Option<u64> = None;
-    let pf = |fd: i32, ev: i16| libc::pollfd { fd, events: ev, revents: 0 };
-    let out = |c: &Conn| if c.pending() { libc::POLLOUT } else { 0 };
-    loop {
-        let mut p: Vec<libc::pollfd> = vec![pf(ctl.as_raw_fd(), libc::POLLIN)];
-        for l in &m.listen {
-            p.push(pf(l.0.as_raw_fd(), libc::POLLIN))
+    fn sh(&mut self) -> &mut Shared {
+        self.sh.as_mut().unwrap()
+    }
+    // ---- what the next keeper has to know ----
+    /// Written twice in turn, with a number behind it: one that ends in the middle of writing leaves the one before.
+    fn note(&mut self) {
+        let Some(f) = &self.state else { return };
+        self.writes += 1;
+        let w = W::new().n(self.next).s(self.target.as_deref().unwrap_or("").as_bytes());
+        let w = w.l(&self.shell, |w, s| w.n(s.0).n(s.1)).l(&self.desks, |w, d| w.s(d.as_bytes()));
+        let at = (self.writes % 2) << 20;
+        let b = W::new().s(&w.0).n(self.writes).0;
+        if b.len() > 1 << 20 || f.write_all_at(&b, at).is_err() {
+            log(format_args!("the state is not written"))
         }
-        let c0 = p.len();
-        for c in &cl {
-            // until the next desktop answers the app's requests wait in its socket; also while the compositor is behind
-            let dn =
-                if c.ready && c.fence.is_none() && c.up.as_ref().map(|u| u.queued() < BACKLOG).unwrap_or(true) { libc::POLLIN } else { 0 };
-            p.push(pf(c.down.raw(), dn | out(&c.down)));
-            p.push(match &c.up {
-                Some(u) => pf(u.raw(), libc::POLLIN | out(u)),
-                None => pf(-1, 0),
-            });
+    }
+    fn recall(&mut self, f: std::fs::File) {
+        let mut best = None;
+        for k in 0..2u64 {
+            let mut b = vec![0; 1 << 20];
+            let n = f.read_at(&mut b, k << 20).unwrap_or(0);
+            let mut r = Rd(&b[..n]);
+            let (Some(s), Some(w)) = (r.s(), r.n()) else { continue };
+            if w > 0 && best.as_ref().map(|b: &(u64, Vec<u8>)| b.0 < w).unwrap_or(true) {
+                best = Some((w, s))
+            }
         }
-        let r0 = p.len();
-        for r in &rl {
-            p.push(pf(r.app.raw(), if r.comp.queued() < BACKLOG { libc::POLLIN } else { 0 } | out(&r.app)));
-            p.push(pf(r.comp.raw(), libc::POLLIN | out(&r.comp)))
+        self.state = Some(f);
+        let Some((w, s)) = best else { return };
+        self.writes = w;
+        let mut r = Rd(&s);
+        let mut read = || Some((r.n()?, r.text()?, r.l(|r| Some((r.n()?, r.n()?)))?, r.l(|r| r.text())?));
+        if let Some((n, t, p, d)) = read() {
+            self.next = n;
+            self.target = Some(t).filter(|t| !t.is_empty());
+            self.shell = p;
+            self.desks = d;
+            self.kept = true
         }
-        let t0 = p.len();
-        for c in &ctls {
-            p.push(pf(c.c.raw(), libc::POLLIN))
-        }
-        let f0 = p.len();
-        for c in &cl {
-            p.push(pf(c.fence.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1), libc::POLLIN))
-        }
-        let to = if sh.leaving.is_some() || ctls.iter().any(|c| c.wait.is_some()) || cl.iter().any(|c| c.dismiss_at.is_some() || c.keeps) {
-            5
-        } else {
-            -1
-        };
-        if unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, to) } < 0 {
-            continue;
-        }
-        for (k, c) in cl.iter_mut().enumerate() {
-            let (d, u) = (p[c0 + 2 * k].revents, p[c0 + 1 + 2 * k].revents);
-            guard(c, &mut sh, |c, sh| {
-                if d & libc::POLLIN != 0 {
-                    c.down.read();
-                }
-                if d & (libc::POLLHUP | libc::POLLERR) != 0 && d & libc::POLLIN == 0 {
-                    c.down.eof = true
-                }
-                if u & (libc::POLLIN | libc::POLLHUP) != 0 {
-                    if let Some(x) = &mut c.up {
-                        x.read()
+    }
+    fn sockets(&mut self, av: &[String]) -> UnixListener {
+        let mut ctl = None;
+        if let (Ok(n), Ok(names)) = (std::env::var("LISTEN_FDS"), std::env::var("LISTEN_FDNAMES")) {
+            let mut at: Vec<(usize, UnixListener)> = vec![];
+            let mut lines = vec![];
+            for (i, name) in names.split(':').take(n.parse().unwrap_or(0)).enumerate() {
+                let f = unsafe {
+                    libc::fcntl(3 + i as i32, libc::F_SETFD, libc::FD_CLOEXEC);
+                    OwnedFd::from_raw_fd(3 + i as i32)
+                };
+                match name {
+                    "ctl" => ctl = Some(listener(f)),
+                    "state" => self.recall(f.into()),
+                    "line" => lines.push(f),
+                    "gpu" => {
+                        self.gpu(f, true);
                     }
-                    c.from_comp(sh);
+                    _ => match name.strip_prefix("at-").and_then(|k| k.parse().ok()) {
+                        Some(k) => at.push((k, listener(f))),
+                        None => self.listen.push((listener(f), None)),
+                    },
                 }
-                if f0 + k < p.len() && p[f0 + k].revents != 0 {
-                    c.go_on(sh)
-                } else if d != 0 || u != 0 {
-                    c.from_app(sh)
+            }
+            for (k, l) in at {
+                let d = self.desks.get(k).cloned().filter(|d| !d.is_empty());
+                self.listen.push((l, d))
+            }
+            if !lines.is_empty() {
+                self.kept = true;
+                log(format_args!("goes on with {} apps", lines.len()))
+            }
+            // who they are they say themselves; until then they have a number above all others
+            for (k, f) in lines.into_iter().enumerate() {
+                let kid = Kid {
+                    k: Chan::new(f),
+                    pid: 0,
+                    comm: String::new(),
+                    relay: false,
+                    stored: true,
+                    moving: false,
+                    mapped: None,
+                    bye: false,
+                    who: None,
+                };
+                let id = u64::MAX - k as u64;
+                self.kids.insert(id, kid);
+                self.say(id, to::HELLO, W::new(), None)
+            }
+        } else if av.len() > 2 {
+            let b = |p: &str| {
+                let _ = std::fs::remove_file(p);
+                let l = UnixListener::bind(p).unwrap();
+                l.set_nonblocking(true).unwrap();
+                l
+            };
+            self.listen.push((b(&av[1]), None));
+            ctl = Some(b(&av[2]));
+            self.target = av.get(3).cloned()
+        }
+        if self.state.is_none() {
+            let m = unsafe { libc::memfd_create(c"luma-hold".as_ptr(), libc::MFD_CLOEXEC) };
+            if m >= 0 {
+                let f = unsafe { OwnedFd::from_raw_fd(m) };
+                tell("FDSTORE=1\nFDNAME=state\nFDPOLL=0", Some(f.as_raw_fd()));
+                self.state = Some(f.into())
+            }
+            self.note()
+        }
+        ctl.expect("no control socket")
+    }
+    fn gpu(&mut self, f: OwnedFd, stored: bool) -> bool {
+        let able = sync::able_fd(&f) && std::env::var("LUMA_HOLD_SYNC").as_deref() != Ok("0");
+        if !stored {
+            tell("FDSTOREREMOVE=1\nFDNAME=gpu", None);
+            tell("FDSTORE=1\nFDNAME=gpu\nFDPOLL=0", Some(f.as_raw_fd()));
+            if let Ok(f) = f.try_clone() {
+                let f = Rc::new(f);
+                for id in self.ids() {
+                    self.say(id, to::GPU, W::new(), Some(f.clone()))
                 }
-                if c.up.as_ref().map(|u| u.eof).unwrap_or(false) {
-                    eprintln!("[{} {}] compositor gone; holding", c.id, c.comm);
-                    c.detach(sh);
-                    c.old = None;
+            }
+        }
+        let sh = self.sh();
+        sh.gpu = Some(f.into());
+        if able {
+            promise_sync(sh)
+        }
+        able
+    }
+
+    // ---- the apps' processes ----
+    fn ids(&self) -> Vec<u64> {
+        self.kids.keys().copied().collect()
+    }
+    fn say(&mut self, id: u64, kind: u8, w: W, f: Option<Rc<OwnedFd>>) {
+        if let Some(k) = self.kids.get_mut(&id) {
+            if !k.k.say(kind, w, f) {
+                log(format_args!("[{id} {}] does not listen", k.comm))
+            }
+        }
+    }
+    fn all(&mut self, kind: u8, w: impl Fn() -> W) {
+        for id in self.ids() {
+            self.say(id, kind, w(), None)
+        }
+    }
+    fn join(&mut self, id: u64) {
+        if let Some(t) = self.target.clone() {
+            self.say(id, to::JOIN, W::new().s(t.as_bytes()), None)
+        }
+    }
+    fn accept(&mut self, l: usize) {
+        while let Ok((s, _)) = self.listen[l].0.accept().inspect_err(|e| {
+            if e.kind() != std::io::ErrorKind::WouldBlock {
+                log(format_args!("no app can be taken in: {e}"));
+                self.pause = Some(Instant::now())
+            }
+        }) {
+            let (pid, uid) = peer(&s);
+            let me = unsafe { libc::getuid() };
+            if uid != me && uid != 0 || s.set_nonblocking(true).is_err() {
+                continue;
+            }
+            if self.kids.len() >= ALL || self.kids.values().filter(|k| k.pid == pid).count() >= EACH {
+                log(format_args!("too many connections: pid {pid} is turned away"));
+                continue;
+            }
+            let relay = is_shell(pid, &self.shell);
+            let own = self.listen[l].1.clone().filter(|p| std::path::Path::new(p).exists());
+            let path = if relay { own.or(self.target.clone()) } else { self.target.clone() };
+            if relay && path.is_none() {
+                continue;
+            }
+            let Ok((a, b)) = Chan::pair() else { continue };
+            self.next += 1;
+            let id = self.next;
+            let comm = comm(pid);
+            let gpu = self.sh().gpu.as_ref().map(|g| g.as_raw_fd()).unwrap_or(0);
+            let keep = [s.as_raw_fd(), b.fd.as_raw_fd(), gpu];
+            // what the clipboard holds
+            for k in 0..2 {
+                let c = &self.clip[k];
+                self.sh.as_mut().unwrap().sel[k] =
+                    Selection { is: c.owner.is_some() || !c.saved.is_empty(), foreign: c.foreign, mimes: c.mimes.clone(), gen: c.gen }
+            }
+            let passing = self.feed.as_ref().map(|f| !f.ended).unwrap_or(false).then(Instant::now);
+            self.sh().passing = passing;
+            let (sh, early) = (&mut self.sh, &mut self.early);
+            let done = app::fork(&keep, || {
+                early.iter_mut().for_each(|k| *k = (0, 0, 0));
+                if relay {
+                    app::relay(b, s.into(), id, pid, &path.unwrap_or_default())
+                } else {
+                    app::App::new(b, s.into(), id, pid, sh.take().unwrap(), path).run()
                 }
-                c.tick(sh);
-                c.pass_on();
             });
-            if c.down.queued() > BACKLOG {
-                eprintln!("[{} {}] does not read any more: let go", c.id, c.comm);
-                c.dead = true
+            if done.is_none() {
+                continue;
+            }
+            let who = process(pid);
+            self.kids.insert(id, Kid { k: a, pid, comm, relay, stored: false, moving: false, mapped: None, bye: false, who });
+            self.note();
+            self.store()
+        }
+    }
+    /// The service manager keeps the lines; when an app's process ends it forgets its line by itself.
+    fn store(&mut self) {
+        for k in self.kids.values_mut().filter(|k| !k.stored) {
+            if !tell("FDSTORE=1\nFDNAME=line", Some(k.k.fd.as_raw_fd())) {
+                break;
+            }
+            k.stored = true
+        }
+    }
+    fn heard(&mut self, id: u64) {
+        while let Some((kind, b, f)) = self.kids.get_mut(&id).and_then(|k| k.k.next()) {
+            let mut r = Rd(&b);
+            if kind == from::HELLO {
+                self.hello(id, &mut r);
+                if !self.kids.contains_key(&id) {
+                    return; // it has its own number now
+                }
+            } else if self.word(id, kind, &mut r, f).is_none() {
+                log(format_args!("[{id}] says {kind}, which can't be understood"))
             }
         }
-        for (k, r) in rl.iter_mut().enumerate() {
-            if p[r0 + 2 * k].revents & !libc::POLLOUT != 0 {
-                r.app.read()
-            }
-            if p[r0 + 2 * k + 1].revents & !libc::POLLOUT != 0 {
-                r.comp.read()
-            }
-            if !r.app.inb.is_empty() {
-                r.busy = Instant::now()
-            }
-            pass(&mut r.app, &mut r.comp);
-            pass(&mut r.comp, &mut r.app);
-            r.app.flush();
-            r.comp.flush();
+    }
+    fn hello(&mut self, was: u64, r: &mut Rd) -> Option<()> {
+        let (id, pid, comm, relay, joined) = (r.n()?, r.n()? as i32, r.text()?, r.n()? != 0, r.n()? != 0);
+        if self.kids.contains_key(&id) && id != was {
+            return None;
         }
-        rl.retain(|r| {
-            let g = r.app.eof || r.comp.eof || r.app.queued() > BACKLOG;
-            if g {
-                eprintln!("[shell {}] closed", r.comm)
+        let mut k = self.kids.remove(&was)?;
+        (k.pid, k.comm, k.relay, k.who) = (pid, comm, relay, process(pid));
+        self.kids.insert(id, k);
+        self.next = self.next.max(id);
+        if !joined {
+            self.join(id)
+        }
+        for c in 0..2 {
+            let (gen, own, mimes) = (r.n()?, r.n()?, r.l(|r| r.s())?);
+            let c = &mut self.clip[c];
+            c.gen = c.gen.max(gen);
+            if own != 0 {
+                c.owner = Some((id, own));
+                c.mimes = mimes
             }
-            !g
-        });
-        for i in (0..ctls.len()).rev() {
-            if p[t0 + i].revents != 0 {
-                ctls[i].c.read();
-                if ctls[i].c.eof || ctls[i].c.inb.len() > 65536 {
-                    // the controller is gone in the middle of a change: the desktop has the keyboard, or nobody would
-                    if ctls.remove(i).keys && sh.feed.as_ref().map(|f| f.end.is_none()).unwrap_or(false) {
-                        sh.feed = None;
-                        early.clear();
-                        for c in cl.iter_mut() {
-                            c.settle_focus(&mut sh)
+        }
+        self.heard(id);
+        Some(())
+    }
+    fn word(&mut self, id: u64, kind: u8, r: &mut Rd, f: Option<OwnedFd>) -> Option<()> {
+        match kind {
+            from::INFO => {
+                let n = r.n()?;
+                let i = Info::read(r)?;
+                if let Some(q) = self.asked.iter_mut().find(|q| q.n == n) {
+                    if q.left.remove(&id) {
+                        q.got.insert(id, i);
+                    }
+                }
+            }
+            from::BYE => self.kids.get_mut(&id)?.bye = true,
+            from::WANT => {
+                let s = r.n()? as usize;
+                match &mut self.moving {
+                    Some(m) => m.turns.get_mut(s)?.waiting.push(id),
+                    None => self.say(id, to::TURN, W::new().n(s as u64), None),
+                }
+            }
+            from::DID => {
+                let s = r.n()? as usize;
+                if let Some(m) = &mut self.moving {
+                    m.turns.get_mut(s)?.did(id)
+                }
+            }
+            from::MAPPED => {
+                self.kids.get_mut(&id)?.mapped = Some(Instant::now());
+            }
+            from::COPIED => {
+                let (k, o, mimes) = (r.n()? as usize, r.n()?, r.l(|r| r.s())?);
+                self.clip.get(k)?;
+                self.disown(k);
+                let c = &mut self.clip[k];
+                *c = Clip { owner: (o != 0).then_some((id, o)), foreign: false, mimes, saved: vec![], gen: c.gen + 1 };
+                self.announce(k)
+            }
+            from::FOREIGN => {
+                let k = r.n()? as usize;
+                self.clip.get(k)?;
+                self.disown(k);
+                let c = &mut self.clip[k];
+                *c = Clip { foreign: true, gen: c.gen + 1, ..Default::default() };
+                self.announce(k)
+            }
+            from::WANTS => {
+                let (k, gen, mime) = (r.n()? as usize, r.n()?, r.s()?);
+                let (c, f) = (self.clip.get(k)?, f?);
+                if c.gen != gen {
+                    return Some(());
+                }
+                match c.owner {
+                    Some((o, n)) => self.say(o, to::PASTE, W::new().n(n).s(&mime), Some(Rc::new(f))),
+                    None => {
+                        if let Some(s) = c.saved.iter().find(|s| s.0 == mime) {
+                            serve(&s.1, f)
                         }
                     }
+                }
+            }
+            from::SAVED => {
+                let (o, mime) = (r.n()?, r.s()?);
+                let c = &mut self.clip[0];
+                if c.owner == Some((id, o)) && c.saved.len() < 4 {
+                    c.saved.push((mime, Rc::new(f?)))
+                }
+            }
+            from::GIVES_UP => {
+                let (k, o) = (r.n()? as usize, r.n()?);
+                if self.clip.get(k)?.owner == Some((id, o)) {
+                    self.inherit(k)
+                }
+            }
+            from::STOP_KEYS => {
+                let t = r.n()?;
+                if self.feed.take().is_some() {
+                    log(format_args!("the keyboard is the desktop's again"));
+                    self.early.clear();
+                    for c in self.ctls.iter_mut().filter(|c| c.keys) {
+                        c.deaf = true
+                    }
+                    for i in self.ids().into_iter().filter(|i| *i != id) {
+                        self.say(i, to::KEYS_END, W::new().n(t), None);
+                        self.say(i, to::KEYS_OVER, W::new().n(t), None)
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+    fn disown(&mut self, k: usize) {
+        if let Some((c, o)) = self.clip[k].owner.take() {
+            self.say(c, to::CANCEL, W::new().n(o), None)
+        }
+    }
+    fn announce(&mut self, k: usize) {
+        for id in self.ids() {
+            let c = &self.clip[k];
+            let is = c.owner.is_some() || !c.saved.is_empty();
+            let w = W::new().n(k as u64).n(c.gen).n(c.foreign as u64).n(is as u64).l(&c.mimes, |w, m| w.s(m));
+            self.say(id, to::SELECTION, w, None)
+        }
+    }
+    fn bury(&mut self) {
+        let dead: Vec<u64> = self.kids.iter().filter(|k| k.1.k.gone).map(|k| *k.0).collect();
+        for id in dead {
+            if let Some(Kid { bye: false, relay: false, who: Some(w), pid, comm, .. }) = self.kids.remove(&id) {
+                log(format_args!("[{id} {comm}] was ended"));
+                self.ended.push((w, pid, Instant::now()))
+            }
+            for q in &mut self.asked {
+                q.left.remove(&id);
+            }
+            if let Some(m) = &mut self.moving {
+                m.turns.iter_mut().for_each(|t| t.did(id));
+                if m.last == Some(id) {
+                    m.last = None
+                }
+            }
+            if self.staying == Some(id) {
+                self.staying = None
+            }
+            if self.feed.as_ref().map(|f| f.id == id).unwrap_or(false) {
+                // the window that got the keys is gone: the desktop decides
+                self.feed_ends(app::now64() as u32)
+            }
+            for k in 0..2 {
+                if self.clip[k].owner.map(|o| o.0 == id).unwrap_or(false) {
+                    self.inherit(k)
+                }
+            }
+        }
+    }
+    /// The app something was copied in is gone: what was read of it in time stays.
+    fn inherit(&mut self, k: usize) {
+        let c = &mut self.clip[k];
+        c.owner = None;
+        c.mimes = c.saved.iter().map(|s| s.0.clone()).collect();
+        c.gen += 1;
+        self.announce(k)
+    }
+    /// The desktop ended what it took for the app. One that hangs would go on without a window: it is ended for real, after a moment to do it by itself.
+    fn finish(&mut self) {
+        let kids = &self.kids;
+        self.ended.retain(|(f, pid, t)| {
+            if t.elapsed().as_millis() < 1500 {
+                return true;
+            }
+            if !kids.values().any(|k| k.pid == *pid) {
+                unsafe { libc::syscall(libc::SYS_pidfd_send_signal, f.as_raw_fd(), libc::SIGKILL, 0, 0) };
+            }
+            false
+        })
+    }
+    fn feed_ends(&mut self, t: u32) {
+        self.early.clear();
+        if self.feed.take().is_some() {
+            self.all(to::KEYS_END, || W::new().n(t as u64));
+            self.all(to::KEYS_OVER, || W::new().n(t as u64))
+        }
+    }
+
+    // ---- the controller ----
+    fn answer(&mut self, ctl: u64, s: String) {
+        if let Some(c) = self.ctls.iter_mut().find(|c| c.id == ctl) {
+            c.c.push((s + "\n").into_bytes(), vec![]);
+            c.c.flush()
+        }
+    }
+    fn ask(&mut self, ctl: u64, what: What) {
+        self.count += 1;
+        let n = self.count;
+        let left: HashSet<u64> = self.ids().into_iter().collect();
+        self.asked.push(Question { n, ctl, what, left, got: BTreeMap::new(), since: Instant::now() });
+        self.all(to::ASK, || W::new().n(n))
+    }
+    fn control(&mut self, i: usize) {
+        self.ctls[i].c.read();
+        let id = self.ctls[i].id;
+        while let Some(e) = self.ctls[i].c.inb.iter().position(|c| *c == b'\n') {
+            let line = String::from_utf8_lossy(&self.ctls[i].c.inb.drain(..=e).collect::<Vec<_>>()).trim().to_string();
+            if let Some(a) = self.line(i, id, &line) {
+                self.answer(id, a)
+            }
+        }
+        if self.ctls[i].c.inb.len() > 65536 || self.ctls[i].c.flood {
+            self.ctls[i].c.eof = true
+        }
+    }
+    fn line(&mut self, i: usize, id: u64, line: &str) -> Option<String> {
+        let mut w = line.split_whitespace();
+        let ok = || Some("ok".to_string());
+        match (w.next(), w.next()) {
+            (Some("swap"), Some(path)) => {
+                if matches!(app::dial(path), app::Dial::No) {
+                    return Some(format!("error {path}: nobody is there"));
+                }
+                self.ask(id, What::Swap(std::iter::once(path).chain(w).map(String::from).collect()));
+                None
+            }
+            (Some("key"), Some(t)) => {
+                let n: Vec<u32> = std::iter::once(t).chain(w).filter_map(|x| x.parse().ok()).collect();
+                self.ctls[i].keys = true;
+                if n.len() != 3 || self.ctls[i].deaf {
+                    return None;
+                }
+                match &self.feed {
+                    Some(f) => {
+                        let f = f.id;
+                        self.say(f, to::KEY, W::new().n(n[0] as u64).n(n[1] as u64).n(n[2] as u64), None)
+                    }
+                    None => note(&mut self.early, (n[0], n[1], n[2])),
+                }
+                None
+            }
+            // keys after this moment are the desktop's again
+            (Some("keys-end"), Some(t)) => {
+                let t = t.parse::<u32>().ok()?;
+                if let Some(f) = &mut self.feed {
+                    f.ended = true;
+                    self.all(to::KEYS_END, || W::new().n(t as u64))
+                }
+                ok()
+            }
+            (Some("keys-over"), Some(t)) => {
+                let t = t.parse::<u32>().ok()?;
+                if self.feed.as_ref().map(|f| !f.ended).unwrap_or(false) {
+                    self.all(to::KEYS_END, || W::new().n(t as u64))
+                }
+                if self.feed.take().is_some() {
+                    self.all(to::KEYS_OVER, || W::new().n(t as u64))
+                }
+                self.early.clear();
+                ok()
+            }
+            (Some("focus"), not) => {
+                self.ask(id, What::Focus(not.and_then(|n| n.parse().ok()).unwrap_or(0)));
+                None
+            }
+            (Some("behind"), _) => {
+                self.ask(id, What::Behind);
+                None
+            }
+            (Some("quiet"), _) => {
+                self.ask(id, What::Quiet);
+                None
+            }
+            (Some("status"), _) => {
+                self.ask(id, What::Status);
+                None
+            }
+            (Some("format"), _) => Some(format!("{FORMAT:x}\nok")),
+            (Some("where"), _) => Some(format!("{}\nok", self.target.as_deref().unwrap_or(""))),
+            (Some("drop-old"), _) => {
+                let t = self.target.clone().unwrap_or_default();
+                self.staying = None;
+                self.all(to::DROP_OLD, || W::new().s(t.as_bytes()));
+                ok()
+            }
+            (Some("listen"), d) => match self.ctls[i].c.infd.pop_front() {
+                Some(f) => {
+                    let k = self.desks.len();
+                    tell(&format!("FDSTORE=1\nFDNAME=at-{k}\nFDPOLL=0"), Some(f.as_raw_fd()));
+                    self.desks.push(d.unwrap_or("").into());
+                    self.listen.push((listener(f), d.map(String::from)));
+                    self.note();
+                    ok()
+                }
+                None => Some("error no socket".into()),
+            },
+            (Some("shell"), _) => {
+                self.shell = programs(line[5..].trim());
+                self.note();
+                Some(format!("{}\nok", self.shell.len()))
+            }
+            (Some("gpu"), _) => match self.ctls[i].c.infd.pop_front() {
+                Some(f) => Some(format!("{}ok", if self.gpu(f, false) { "sync " } else { "" })),
+                None => Some("error no file".into()),
+            }, // the hold itself can open no device
+            (Some("renew"), _) => {
+                if self.feed.is_some() || self.moving.is_some() || self.kids.values().any(|k| !k.stored) {
+                    Some("error busy".into())
+                } else {
+                    self.leave = true;
+                    ok()
+                }
+            }
+            (Some("kept"), _) => Some(if self.kept { "kept\nok" } else { "new\nok" }.into()),
+            (Some("debug"), v) => {
+                let v = v == Some("1");
+                self.sh().debug = v;
+                self.all(to::DEBUG, || W::new().n(v as u64));
+                ok()
+            }
+            (Some("record"), v) => {
+                self.sh().record = v.map(String::from);
+                self.all(to::RECORD, || W::new().s(v.unwrap_or("").as_bytes()));
+                ok()
+            }
+            _ => Some("error unknown".into()),
+        }
+    }
+    /// Everybody has answered, or has had the time to.
+    fn answers(&mut self) {
+        while let Some(k) = self.asked.iter().position(|q| q.left.is_empty() || q.since.elapsed().as_millis() > ANSWER) {
+            let q = self.asked.remove(k);
+            for id in &q.left {
+                log(format_args!("[{id} {}] does not answer", self.kids.get(id).map(|k| k.comm.as_str()).unwrap_or("")))
+            }
+            let (ctl, got) = (q.ctl, &q.got);
+            let apps = || got.iter().filter(|g| !g.1.relay);
+            let s = match q.what {
+                What::Swap(w) => {
+                    self.swap(ctl, &w, &q.got);
                     continue;
                 }
-                while let Some(e) = ctls[i].c.inb.iter().position(|c| *c == b'\n') {
-                    let line = String::from_utf8_lossy(&ctls[i].c.inb.drain(..=e).collect::<Vec<_>>()).trim().to_string();
-                    let mut w = line.split_whitespace();
-                    let ans = match (w.next(), w.next()) {
-                        (Some("swap"), Some(path)) => {
-                            if let Err(e) = UnixStream::connect(path) {
-                                ctls[i].say(format!("error {e}"));
-                                continue;
-                            }
-                            m.target = Some(path.into());
-                            sh.epoch += 1;
-                            for c in cl.iter_mut() {
-                                guard(c, &mut sh, |c, sh| {
-                                    c.from_comp(sh);
-                                    c.from_app(sh)
-                                })
-                            }
-                            let more: Vec<&str> = w.collect();
-                            sh.tiles = more.contains(&"tiles");
-                            sh.border = None;
-                            if !more.contains(&"keys") {
-                                sh.feed = None
-                            }
-                            sh.leaving = more.iter().find_map(|m| m.strip_prefix("without=")?.parse().ok()).map(|p| (p, Instant::now()));
-                            // "staying=app:ID" or a process: the gallery the change was asked in stays in the desktop before, on the screen, until it closes
-                            let stays = more.iter().find_map(|m| m.strip_prefix("staying="));
-                            sh.staying = stays.and_then(|w| match w.strip_prefix("app:") {
-                                Some(a) => cl.iter().filter(|c| c.is_app(a)).max_by_key(|c| c.focus_at).map(|c| c.id),
-                                None => cl.iter().find(|c| w.parse() == Ok(c.pid)).map(|c| c.id),
-                            });
-                            let gallery = sh.leaving.map(|l| l.0).or(cl.iter().find(|c| Some(c.id) == sh.staying).map(|c| c.pid));
-                            if let Some(p) = gallery {
-                                sh.feed = None;
-                                if let Some(c) = cl
-                                    .iter_mut()
-                                    .filter(|c| c.pid != p && c.used_last().is_some())
-                                    .max_by_key(|c| c.used_last().map(|x| x.0))
-                                {
-                                    guard(c, &mut sh, |c, sh| c.take_over(sh));
-                                    if more.contains(&"keys") {
-                                        sh.feed = Some(Feed::new(c))
-                                    }
-                                }
-                            }
-                            if more.contains(&"keys") && sh.feed.is_none() {
-                                sh.feed =
-                                    cl.iter_mut().filter(|c| c.typed_into().is_some()).max_by_key(|c| c.focus_at).map(|c| Feed::new(c))
-                            }
-                            let stays = sh.staying;
-                            for c in cl.iter_mut().filter(|c| Some(c.id) != stays) {
-                                guard(c, &mut sh, |c, sh| c.detach(sh))
-                            }
-                            sh.at = path.into();
-                            for c in cl.iter_mut().filter(|c| Some(c.id) != stays) {
-                                guard(c, &mut sh, |c, sh| {
-                                    c.foresee(sh);
-                                    c.down.flush();
-                                })
-                            }
-                            feed(&mut cl, &mut sh, &mut early);
-                            cl.sort_by_key(|c| c.focus_at);
-                            if more.contains(&"largest") {
-                                cl.reverse()
-                            } // where windows share the screen the first one gets the most of it: the one in use
-                            let n = cl.len();
-                            for (k, c) in cl.iter_mut().enumerate() {
-                                if sh.leaving.map(|l| l.0 == c.pid).unwrap_or(false) || Some(c.id) == sh.staying {
-                                    continue;
-                                }
-                                if k + 1 < n || n == 1 || more.contains(&"together") {
-                                    join(c, path)
-                                } else {
-                                    last = Some(c.id)
-                                }
-                            } // the app in use comes last, on top, where nobody puts it there
-                            ctls[i].wait = Some(Instant::now());
-                            continue;
-                        }
-                        (Some("listen"), d) => match ctls[i].c.infd.pop_front() {
-                            Some(f) => {
-                                m.listen.push((listener(f), d.map(String::from)));
-                                "ok".into()
-                            }
-                            None => "error no socket".into(),
-                        },
-                        (Some("shell"), _) => {
-                            m.shell = programs(line[5..].trim());
-                            format!("{}\nok", m.shell.len())
-                        }
-                        (Some("key"), Some(t)) => {
-                            let n: Vec<u32> = w.filter_map(|x| x.parse().ok()).collect();
-                            if n.len() != 2 {
-                                continue;
-                            }
-                            ctls[i].keys = true;
-                            let Ok(t) = t.parse::<u32>() else { continue };
-                            early.push_back((t, n[0], n[1]));
-                            if early.len() > 128 {
-                                early.pop_front();
-                            }
-                            if sh.feed.is_some() {
-                                feed(&mut cl, &mut sh, &mut early)
-                            }
-                            continue;
-                        }
-                        (Some("keys-begin"), _) => {
-                            sh.feed = cl.iter_mut().filter(|c| c.typed_into().is_some()).max_by_key(|c| c.focus_at).map(|c| Feed::new(c));
-                            "ok".into()
-                        } // the desktop before can't read them any more
-                        (Some("keys-end"), Some(t)) => {
-                            if sh.feed.is_some() {
-                                feed(&mut cl, &mut sh, &mut early);
-                                if let Some(f) = &mut sh.feed {
-                                    f.end = t.parse().ok();
-                                    sh.border = f.end
-                                }
-                                for c in cl.iter_mut() {
-                                    c.settle_focus(&mut sh)
-                                }
-                            }
-                            "ok".into()
-                        } // keys after this moment are the desktop's again
-                        (Some("keys-over"), Some(t)) => {
-                            feed(&mut cl, &mut sh, &mut early);
-                            early.clear();
-                            if let Some(f) = sh.feed.take() {
-                                eprintln!("{} keys came past the desktops", f.count);
-                                if let Some(c) = cl.iter_mut().find(|c| c.id == f.client) {
-                                    c.end_feed(&f, t.parse().unwrap_or(0), sh.locks)
-                                }
-                            }
-                            "ok".into()
-                        }
-                        (Some("focus"), not) => {
-                            let not: i32 = not.and_then(|n| n.parse().ok()).unwrap_or(0);
-                            let f = |k| {
-                                cl.iter()
-                                    .filter(|c| c.pid != not && !(not < 0 && Some(c.id) == sh.staying))
-                                    .filter_map(|c| c.in_use(k).map(|t| (c.focus_at, t)))
-                                    .max_by_key(|x| x.0)
-                                    .map(|x| x.1)
-                                    .unwrap_or_default()
-                            };
-                            let agreed = cl.iter().filter(|c| Some(c.id) != sh.staying).any(|c| match (c.typed_into(), c.given()) {
-                                (Some(a), Some(b)) => std::rc::Rc::ptr_eq(&a, &b),
-                                _ => false,
-                            });
-                            let first = if not == 0 {
-                                f(0)
-                            } else {
-                                cl.iter()
-                                    .filter(|c| c.pid != not && !(not < 0 && Some(c.id) == sh.staying))
-                                    .filter_map(|c| c.used_last())
-                                    .max_by_key(|x| x.0)
-                                    .map(|x| x.1)
-                                    .unwrap_or_default()
-                            };
-                            format!(
-                                "{}\n{}\n{}\nok",
-                                first,
-                                f(1),
-                                if agreed {
-                                    "agreed".to_string()
-                                } else {
-                                    format!(
-                                        "- the desktop gave it to {:?}, it belongs to {:?}",
-                                        cl.iter().find_map(|c| c.given().map(|w| c.named(&w))),
-                                        cl.iter().find_map(|c| c.typed_into().map(|w| c.named(&w)))
-                                    )
-                                }
-                            )
-                        } // the window with the keyboard, the window under the pointer
-                        (Some("format"), _) => format!("{:x}\nok", self::format()),
-                        (Some("where"), _) => format!("{}\nok", m.target.as_deref().unwrap_or("")),
-                        (Some("drop-old"), _) => {
-                            for c in cl.iter_mut() {
-                                c.old = None
-                            }
-                            // a gallery that did not close is an app like the others now
-                            let s = sh.staying.take();
-                            if let Some(c) = cl.iter_mut().find(|c| Some(c.id) == s) {
-                                guard(c, &mut sh, |c, sh| c.detach(sh));
-                                c.old = None;
-                                if let Some(t) = &m.target {
-                                    join(c, t)
-                                }
-                            }
-                            "ok".into()
-                        }
-                        (Some("quiet"), _) => {
-                            format!("{} {}\nok", rl.len(), rl.iter().map(|r| r.busy.elapsed().as_millis()).min().unwrap_or(0))
-                        } // is the desktop itself still drawing?
-                        (Some("behind"), _) => {
-                            format!(
-                                "{} {}\n",
-                                cl.iter().map(|c| c.behind()).sum::<usize>(),
-                                cl.iter().filter_map(|c| c.asked_at).map(|t| t.elapsed().as_millis()).min().unwrap_or(9999)
-                            ) + &cl.iter().map(|c| c.late()).collect::<String>()
-                                + "ok"
-                        } // windows not yet as the desktop wants them, and how long ago it wanted something
-                        (Some("gpu"), _) => match ctls[i].c.infd.pop_front() {
-                            Some(f) => {
-                                let f: std::fs::File = f.into();
-                                let able = sync::able(&f) && std::env::var("LUMA_HOLD_SYNC").as_deref() != Ok("0");
-                                sh.gpu = Some(f);
-                                if able {
-                                    promise_sync(&mut sh)
-                                }
-                                format!("{}ok", if able { "sync " } else { "" })
-                            }
-                            None => "error no file".into(),
-                        }, // the hold itself can open no device
-                        (Some("renew"), _) => {
-                            if sh.feed.is_some() || ctls.iter().any(|c| c.wait.is_some()) {
-                                "error busy".into()
-                            } else {
-                                leave = true;
-                                "ok".into()
-                            }
-                        } // go on as the program that is installed now
-                        (Some("kept"), _) => if kept { "kept\nok" } else { "new\nok" }.into(),
-                        (Some("debug"), v) => {
-                            sh.debug = v == Some("1");
-                            "ok".into()
-                        }
-                        (Some("record"), v) => {
-                            sh.record = v.map(String::from);
-                            "ok".into()
-                        }
-                        (Some("status"), _) => {
-                            let mut s = String::new();
-                            for c in &cl {
-                                s += &format!(
-                                    "{} pid={} {} objects={} ready={} waiting={}\n",
-                                    c.id,
-                                    c.pid,
-                                    c.comm,
-                                    c.live.len(),
-                                    c.ready,
-                                    c.unmapped
-                                )
-                            }
-                            for c in &cl {
-                                s += &c.windows()
-                            }
-                            for r in &rl {
-                                s += &format!("shell {}\n", r.comm)
-                            }
-                            s + "ok"
-                        }
-                        _ => "error unknown".into(),
+                What::Quiet => {
+                    let r = || got.values().filter(|g| g.relay);
+                    format!("{} {}\nok", r().count(), r().map(|r| r.busy).min().unwrap_or(0))
+                } // is the desktop itself still drawing?
+                What::Behind => {
+                    let n: u64 = apps().map(|g| g.1.behind).sum();
+                    let ago = apps().filter_map(|g| g.1.asked).min().unwrap_or(9999);
+                    format!("{n} {ago}\n") + &apps().map(|g| g.1.late.as_str()).collect::<String>() + "ok"
+                } // windows not yet as the desktop wants them, and how long ago it wanted something
+                What::Status => {
+                    let mut s = String::new();
+                    for (id, g) in apps() {
+                        let Some(k) = self.kids.get(id) else { continue };
+                        s += &format!("{id} pid={} {} objects={} ready={} waiting={}\n", k.pid, k.comm, g.objects, g.ready, g.unmapped)
+                    }
+                    for id in &q.left {
+                        let Some(k) = self.kids.get(id) else { continue };
+                        s += &format!("{id} pid={} {} does-not-answer\n", k.pid, k.comm)
+                    }
+                    s += &apps().map(|g| g.1.windows.as_str()).collect::<String>();
+                    for k in got.iter().filter(|g| g.1.relay).filter_map(|g| self.kids.get(g.0)) {
+                        s += &format!("shell {}\n", k.comm)
+                    }
+                    s + "ok"
+                }
+                // the window with the keyboard, the window under the pointer
+                What::Focus(not) => {
+                    let kids = &self.kids;
+                    let others = || {
+                        apps().filter(|g| kids.get(g.0).map(|k| k.pid != not).unwrap_or(false) && !(not < 0 && Some(*g.0) == self.staying))
                     };
-                    ctls[i].say(ans)
+                    let f = |k: usize| {
+                        others()
+                            .filter_map(|g| g.1.in_use[k].clone().map(|t| (g.1.focus_at, t)))
+                            .max_by_key(|x| x.0)
+                            .map(|x| x.1)
+                            .unwrap_or_default()
+                    };
+                    let first = if not == 0 {
+                        f(0)
+                    } else {
+                        others().filter_map(|g| g.1.used.clone()).max_by_key(|x| x.0).map(|x| x.1).unwrap_or_default()
+                    };
+                    let agreed = apps().any(|g| Some(*g.0) != self.staying && g.1.agreed);
+                    let name = |f: fn(&Info) -> &String| apps().map(|g| f(g.1).clone()).find(|s| !s.is_empty());
+                    let how = if agreed {
+                        "agreed".to_string()
+                    } else {
+                        format!("- the desktop gave it to {:?}, it belongs to {:?}", name(|i| &i.given), name(|i| &i.typed))
+                    };
+                    format!("{first}\n{}\n{how}\nok", f(1))
                 }
+            };
+            self.answer(ctl, s)
+        }
+    }
+    fn swap(&mut self, ctl: u64, w: &[String], got: &BTreeMap<u64, Info>) {
+        let path = &w[0];
+        let has = |s: &str| w[1..].iter().any(|x| x == s);
+        let after = |s: &str| w[1..].iter().find_map(|x| x.strip_prefix(s));
+        self.target = Some(path.clone());
+        self.note();
+        let apps: Vec<u64> = self.kids.iter().filter(|k| !k.1.relay).map(|k| *k.0).collect();
+        let pid = |k: &Keeper, id: u64| k.kids.get(&id).map(|k| k.pid).unwrap_or(0);
+        let info = |id: &u64| got.get(id);
+        self.leaving = after("without=").and_then(|p| p.parse().ok()).map(|p| (p, Instant::now()));
+        // "staying=app:ID" or a process: the gallery the change was asked in stays in the desktop before, on the screen, until it closes
+        self.staying = after("staying=").and_then(|w| match w.strip_prefix("app:") {
+            Some(a) => apps
+                .iter()
+                .filter(|i| info(i).map(|g| g.apps.iter().any(|x| x == a)).unwrap_or(false))
+                .max_by_key(|i| info(i).map(|g| g.focus_at))
+                .copied(),
+            None => apps.iter().find(|i| w.parse() == Ok(pid(self, **i))).copied(),
+        });
+        let gallery = self.leaving.map(|l| l.0).or(self.staying.map(|s| pid(self, s)));
+        let used = |i: &&u64| info(i).and_then(|g| g.used.as_ref()).map(|u| u.0);
+        let next = gallery.and_then(|p| apps.iter().filter(|i| pid(self, **i) != p && used(i).is_some()).max_by_key(used).copied());
+        self.feed = None;
+        let to_feed = if !has("keys") {
+            None
+        } else if gallery.is_some() && next.is_some() {
+            next
+        } else {
+            let typed = |i: &&u64| info(i).map(|g| !g.typed.is_empty()).unwrap_or(false);
+            apps.iter().filter(typed).max_by_key(|i| info(i).map(|g| g.focus_at)).copied()
+        };
+        let locks = got.values().max_by_key(|g| g.focus_at).map(|g| g.locks).unwrap_or((0, 0));
+        // what the desktop before has told anybody must not come again
+        let mut keys: Vec<(u32, u32, u32)> = got.values().flat_map(|g| g.keys.iter().copied()).collect();
+        keys.sort();
+        let keys = &keys[keys.len().saturating_sub(128)..];
+        let mut order = apps.clone();
+        order.sort_by_key(|i| info(i).map(|g| g.focus_at));
+        if has("largest") {
+            order.reverse()
+        } // where windows share the screen the first one gets the most of it: the one in use
+        let stays = self.staying;
+        for id in &apps {
+            let mut f = change::ORDERED;
+            for (is, b) in [
+                (has("tiles"), change::TILES),
+                (self.leaving.is_some(), change::LEAVING),
+                (Some(*id) == stays, change::STAYS),
+                (to_feed.is_some(), change::PASSING),
+                (Some(*id) == to_feed, change::FEED),
+                (Some(*id) == next, change::TAKES_OVER),
+            ] {
+                if is {
+                    f |= b
+                }
+            }
+            let k: &[_] = if Some(*id) == to_feed { keys } else { &[] };
+            let w = W::new().s(path.as_bytes()).n(f).l(k, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64));
+            self.say(*id, to::CHANGE, w.n(locks.0 as u64).n(locks.1 as u64), None);
+            if let Some(k) = self.kids.get_mut(id) {
+                k.mapped = None;
+                k.moving = Some(*id) != stays
             }
         }
-        if ctls.iter().any(|c| c.wait.is_some()) {
-            if let Some(k) = cl.iter().position(|c| Some(c.id) == last && c.up.is_none()) {
-                let others = cl.iter().all(|c| Some(c.id) == last || c.t_mapped.is_some() || c.t_swap.is_none());
-                if others || cl[k].t_swap.map(|t| t.elapsed().as_millis() > 600).unwrap_or(true) {
-                    last = None;
-                    if let Some(t) = &m.target {
-                        join(&mut cl[k], t)
-                    }
-                }
+        if let Some(f) = to_feed {
+            self.feed = Some(Feeding { id: f, ended: false });
+            for (t, k, v) in std::mem::take(&mut self.early) {
+                self.say(f, to::KEY, W::new().n(t as u64).n(k as u64).n(v as u64), None)
             }
-            for c in cl.iter_mut() {
-                if c.ready && c.unmapped > 0 && c.only_menus() {
-                    if c.menus_at.get_or_insert_with(Instant::now).elapsed().as_millis() > 150 {
-                        c.give_up_popups()
-                    }
-                } else {
-                    c.menus_at = None
-                }
+        } else {
+            self.early.clear()
+        }
+        order.retain(|i| Some(*i) != stays && self.leaving.map(|l| l.0 != pid(self, *i)).unwrap_or(true));
+        let shown: Vec<u64> = order.iter().filter(|i| info(i).map(|g| g.windows.contains(" shown ")).unwrap_or(false)).copied().collect();
+        // the app in use comes last, on top, where nobody puts it there
+        let last = if has("together") || order.len() < 2 { None } else { order.last().copied() };
+        for id in &order {
+            if Some(*id) != last {
+                self.join(*id)
             }
         }
-        for c in ctls.iter_mut() {
-            if let Some(t) = c.wait {
-                let left: Vec<String> = cl
-                    .iter()
-                    .filter(|c| {
-                        c.t_mapped.is_none()
-                            && c.t_swap.is_some()
-                            && sh.leaving.map(|l| l.0 != c.pid).unwrap_or(true)
-                            && Some(c.id) != sh.staying
-                    })
-                    .map(|c| format!("{}:{}", c.comm, c.unmapped))
-                    .collect();
-                if left.is_empty() || t.elapsed().as_millis() > 4000 {
-                    let each: Vec<String> = cl
-                        .iter()
-                        .filter_map(|c| {
-                            c.t_mapped.map(|m| format!("{}={:.0}ms", c.comm, m.saturating_duration_since(t).as_secs_f64() * 1e3))
-                        })
-                        .collect();
-                    c.say(format!(
-                        "swapped clients={} ms={:.1} left={:?} {}",
-                        cl.len(),
-                        t.elapsed().as_secs_f64() * 1e3,
-                        left,
-                        each.join(" ")
-                    ));
-                    c.wait = None;
-                }
-            }
+        if let Some(m) = self.moving.take() {
+            self.answer(m.ctl, "error another change".into())
         }
-        if let Some((p, t)) = sh.leaving {
+        self.moving = Some(Move { ctl, since: Instant::now(), turns: [Turns::new(order), Turns::new(shown)], last })
+    }
+    /// A change goes on: whose turn it is, and whether all are there.
+    fn moves(&mut self) {
+        if let Some((p, t)) = self.leaving {
             if t.elapsed().as_millis() > 1500 {
-                sh.leaving = None;
-                if let Some(t) = &m.target {
-                    for c in cl.iter_mut().filter(|c| c.pid == p && c.up.is_none()) {
-                        join(c, t)
-                    }
+                self.leaving = None;
+                let l: Vec<u64> = self.kids.iter().filter(|k| k.1.pid == p).map(|k| *k.0).collect();
+                for id in l {
+                    self.join(id)
                 }
             }
         } // it stayed after all
-          // paste requests, clipboard changes
-        for (c, w, m, fd) in std::mem::take(&mut sh.sends) {
-            if let Some(c) = cl.iter_mut().find(|x| x.id == c) {
-                c.source_ev(&w, "send", &[R::S(Some(m)), R::F(fd)])
+        let Some(m) = &mut self.moving else { return };
+        let mut go = vec![];
+        for (s, t) in m.turns.iter_mut().enumerate() {
+            if let Some(id) = t.next() {
+                go.push((id, s as u64))
             }
         }
-        for (c, w) in std::mem::take(&mut sh.cancels) {
-            if let Some(c) = cl.iter_mut().find(|x| x.id == c) {
-                c.source_ev(&w, "cancelled", &[])
+        let (ctl, since) = (m.ctl, m.since);
+        let gone = self.leaving.map(|l| l.0).unwrap_or(-1);
+        let left: Vec<u64> =
+            self.kids.iter().filter(|(_, k)| !k.relay && k.moving && k.mapped.is_none() && k.pid != gone).map(|k| *k.0).collect();
+        let last = m.last.filter(|l| left.iter().all(|x| x == l) || since.elapsed().as_millis() > 600);
+        if last.is_some() {
+            m.last = None
+        }
+        for (id, s) in go {
+            self.say(id, to::TURN, W::new().n(s), None)
+        }
+        if let Some(l) = last {
+            self.join(l)
+        }
+        if left.is_empty() || since.elapsed().as_millis() > 4000 {
+            let ms = |t: Instant| t.saturating_duration_since(since).as_secs_f64() * 1e3;
+            let each: Vec<String> =
+                self.kids.values().filter(|k| k.moving).filter_map(|k| k.mapped.map(|t| format!("{}={:.0}ms", k.comm, ms(t)))).collect();
+            let late: Vec<&str> = left.iter().filter_map(|i| self.kids.get(i)).map(|k| k.comm.as_str()).collect();
+            let n = self.kids.values().filter(|k| !k.relay).count();
+            let s = format!("swapped clients={n} ms={:.1} left={late:?} {}", ms(Instant::now()), each.join(" "));
+            // who still waits for its turn doesn't any more
+            let rest: Vec<(u64, u64)> = self
+                .moving
+                .take()
+                .map(|m| m.turns.iter().enumerate().flat_map(|(s, t)| t.waiting.iter().map(move |i| (*i, s as u64))).collect())
+                .unwrap_or_default();
+            for (id, s) in rest {
+                self.say(id, to::TURN, W::new().n(s), None)
+            }
+            self.kids.values_mut().for_each(|k| k.moving = false);
+            self.all(to::ARM, W::new);
+            self.answer(ctl, s)
+        }
+    }
+    /// One round. `sig`: the wish to end.
+    fn round(&mut self, ctl: &UnixListener, sig: i32, alive: &mut u64) {
+        let mut p = vec![pf(ctl.as_raw_fd(), libc::POLLIN), pf(sig, libc::POLLIN)];
+        if self.pause.map(|t| t.elapsed().as_millis() > 200).unwrap_or(false) {
+            self.pause = None
+        }
+        for l in &self.listen {
+            p.push(pf(if self.pause.is_some() { -1 } else { l.0.as_raw_fd() }, libc::POLLIN))
+        }
+        let k0 = p.len();
+        let ids = self.ids();
+        for id in &ids {
+            let k = &self.kids[id].k;
+            p.push(pf(k.fd.as_raw_fd(), libc::POLLIN | if k.pending() { libc::POLLOUT } else { 0 }))
+        }
+        let c0 = p.len();
+        for c in &self.ctls {
+            p.push(pf(c.c.raw(), libc::POLLIN | if c.c.pending() { libc::POLLOUT } else { 0 }))
+        }
+        let c1 = self.ctls.len();
+        let wait = if self.moving.is_some() {
+            5
+        } else if !self.asked.is_empty()
+            || self.leaving.is_some()
+            || self.pause.is_some()
+            || !self.ended.is_empty()
+            || self.kids.values().any(|k| !k.stored)
+        {
+            50
+        } else if !self.early.is_empty() {
+            1000
+        } else {
+            i32::MAX
+        };
+        let dog = std::env::var_os("WATCHDOG_USEC").is_some();
+        let rest = (*alive + ALIVE).saturating_sub(app::now64()) as i32;
+        let wait = if dog { wait.min(rest) } else { wait };
+        if unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, if wait == i32::MAX { -1 } else { wait }) } < 0 {
+            return;
+        }
+        if dog && app::now64() >= *alive + ALIVE {
+            *alive = app::now64();
+            tell("WATCHDOG=1", None);
+        }
+        if p[1].revents != 0 {
+            log(format_args!("ends, as it was asked to"));
+            self.all(to::END, W::new);
+            std::process::exit(0)
+        }
+        for (k, id) in ids.iter().enumerate() {
+            if p[k0 + k].revents != 0 {
+                if let Some(k) = self.kids.get_mut(id) {
+                    k.k.flush()
+                }
+                self.heard(*id)
             }
         }
-        if std::mem::take(&mut sh.sel_dirty) {
-            for c in cl.iter_mut() {
-                c.give_selection(&sh)
+        for i in 0..c1 {
+            if p[c0 + i].revents & !libc::POLLOUT != 0 {
+                self.control(i)
             }
+            self.ctls[i].c.flush()
         }
-        for c in cl.iter_mut() {
-            c.down.flush();
-            if let Some(u) = &mut c.up {
-                u.flush()
-            }
+        self.bury();
+        self.finish();
+        let n = self.ctls.iter().filter(|c| c.c.eof && c.keys && !c.deaf).count();
+        self.ctls.retain(|c| !c.c.eof);
+        if n > 0 && !self.ctls.iter().any(|c| c.keys && !c.deaf) {
+            // the controller is gone in the middle of a change: the desktop has the keyboard, or nobody would
+            self.feed_ends(app::now64() as u32)
         }
-        cl.retain_mut(|c| {
-            let gone = c.dead || c.down.eof;
-            if gone {
-                eprintln!("[{} {}] closed", c.id, format!("{}{}", c.comm, if c.dead { "" } else { " by itself" }));
-                for s in sh.sel.iter_mut() {
-                    if s.owner.as_ref().map(|o| o.0 == c.id).unwrap_or(false) {
-                        s.owner = None;
-                        s.mimes.clear();
-                        s.gen += 1;
-                        sh.sel_dirty = true
-                    }
-                }
-            }
-            !gone
-        });
-        for l in 0..c0 - 1 {
-            if p[1 + l].revents == 0 {
-                continue;
-            }
-            while let Ok((s, _)) = m.listen[l].0.accept() {
-                if s.set_nonblocking(true).is_err() {
-                    continue;
-                }
-                let (pid, uid) = peer(&s);
-                if uid != me && uid != 0 {
-                    continue;
-                }
-                if is_shell(pid, &m.shell) {
-                    if let Some(u) =
-                        m.listen[l].1.as_deref().filter(|p| std::path::Path::new(p).exists()).or(m.target.as_deref()).and_then(dial)
-                    {
-                        let comm = comm(pid);
-                        eprintln!("[shell {comm}] connected pid {pid}");
-                        rl.push(Relay { app: Conn::new(OwnedFd::from(s)), comp: Conn::new(u), comm, busy: Instant::now() })
-                    }
-                    continue;
-                }
-                m.next += 1;
-                let mut c = Client::new(m.next, OwnedFd::from(s), pid, &sh);
-                eprintln!("[{} {}] connected pid {}", c.id, c.comm, pid);
-                if let Some(t) = &m.target {
-                    join(&mut c, t)
-                }
-                cl.push(c);
+        forget(&mut self.early);
+        self.answers();
+        self.moves();
+        for l in 0..k0 - 2 {
+            if p[2 + l].revents != 0 {
+                self.accept(l)
             }
         }
         if p[0].revents != 0 {
             while let Ok((s, _)) = ctl.accept() {
                 let u = peer(&s).1;
-                if (u == me || u == 0) && s.set_nonblocking(true).is_ok() {
-                    ctls.push(Ctl { c: Conn::new(OwnedFd::from(s)), wait: None, keys: false })
+                if (u == unsafe { libc::getuid() } || u == 0) && s.set_nonblocking(true).is_ok() && self.ctls.len() < 64 {
+                    self.count += 1;
+                    self.ctls.push(Ctl { id: self.count, c: Conn::new(s.into()), keys: false, deaf: false })
                 }
             }
         }
-        std::io::stderr().flush().ok();
-        if std::mem::take(&mut leave) {
-            let t = Instant::now();
-            match write_all(&cl, &rl, &m, &sh).and_then(|(b, f)| renew::give(&b, &f).map(|_| (b.len(), f.len()))) {
-                Ok((b, f)) => {
-                    eprintln!("hands over {} apps: {b} bytes and {f} files in {} ms", cl.len(), t.elapsed().as_millis());
-                    std::process::exit(renew::AGAIN)
-                }
-                Err(e) => eprintln!("stays: {e}"),
-            }
+        self.store();
+        if std::mem::take(&mut self.leave) {
+            log(format_args!("goes on as the program that is installed now, {} apps", self.kids.len()));
+            std::process::exit(AGAIN)
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::wire::encode;
-    use std::rc::Rc;
-
-    fn shared() -> Shared {
-        Shared {
-            protos: proto::Protos::load(),
-            globals: PROMISED.iter().map(|(n, v)| Global { iface: n, ver: *v, index: 0 }).collect(),
-            epoch: 1,
-            sel: Default::default(),
-            sends: vec![],
-            cancels: vec![],
-            sel_dirty: false,
-            focus_dirty: None,
-            debug: false,
-            record: None,
-            feed: None,
-            keys: Default::default(),
-            border: None,
-            locks: (0, 0),
-            tiles: false,
-            gpu: None,
-            at: String::new(),
-            leaving: None,
-            staying: None,
-        }
+fn main() {
+    let av: Vec<String> = std::env::args().collect();
+    if av.get(1).map(|a| a == "--format").unwrap_or(false) {
+        println!("{FORMAT:x}");
+        return;
     }
-    fn pair() -> (OwnedFd, Conn) {
-        let (a, b) = UnixStream::pair().unwrap();
-        a.set_nonblocking(true).unwrap();
-        b.set_nonblocking(true).unwrap();
-        (a.into(), Conn::new(b.into()))
+    std::panic::set_hook(Box::new(|i| log(format_args!("FAULT of the keeper, the apps go on: {i}"))));
+    let sig = unsafe {
+        libc::umask(0o077);
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        libc::signal(libc::SIGCHLD, libc::SIG_IGN); // nobody has to be waited for
+        let mut r: libc::rlimit = std::mem::zeroed();
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut r);
+        r.rlim_cur = r.rlim_max;
+        libc::setrlimit(libc::RLIMIT_NOFILE, &r);
+        // its memory has what was typed and the titles of windows
+        libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+        let mut s: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut s);
+        libc::sigaddset(&mut s, libc::SIGTERM);
+        libc::sigaddset(&mut s, libc::SIGINT);
+        libc::sigprocmask(libc::SIG_BLOCK, &s, std::ptr::null_mut());
+        libc::signalfd(-1, &s, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK)
+    };
+    let mut sh = shared();
+    sh.debug = std::env::var("LUMA_HOLD_DEBUG").map(|v| v == "1").unwrap_or(false);
+    sh.record = std::env::var("LUMA_HOLD_RECORD").ok().filter(|r| !r.is_empty());
+    let mut k = Keeper::new(sh);
+    if let Some(g) = sync::open() {
+        k.gpu(g.into(), false);
     }
-    fn text(s: &str) -> Vec<u8> {
-        let mut v = s.as_bytes().to_vec();
-        v.push(0);
-        v
-    }
-    fn send(c: &mut Conn, id: u32, op: u16, a: &[R]) {
-        let (b, f) = encode(id, op, a);
-        c.push(b, f);
-        c.flush()
-    }
-    /// An app with a window, a picture and something copied, connected to a compositor that has the usual parts.
-    fn app(sh: &mut Shared) -> (Client, Conn, Conn) {
-        let (a, mut app) = pair();
-        let (u, mut comp) = pair();
-        let mut c = Client::new(7, a, 1, sh);
-        c.connect(u);
-        for (k, n) in ["wl_compositor", "wl_shm", "wl_seat", "xdg_wm_base", "wl_data_device_manager"].iter().enumerate() {
-            send(&mut comp, 2, 0, &[R::I(k as u32 + 1), R::S(Some(text(n))), R::I(3)])
-        }
-        send(&mut comp, 3, 0, &[R::I(0)]);
-        c.up.as_mut().unwrap().read();
-        c.from_comp(sh);
-        assert!(c.ready);
-        let n = |i: &str| PROMISED.iter().position(|p| p.0 == i).unwrap() as u32 + 1;
-        send(&mut app, 1, 1, &[R::Id(2)]);
-        for (id, i) in [(3, "wl_compositor"), (4, "wl_shm"), (5, "xdg_wm_base"), (6, "wl_data_device_manager")] {
-            send(&mut app, 2, 0, &[R::I(n(i)), R::NewGen(text(i), 3, id)])
-        }
-        let pool = unsafe { OwnedFd::from_raw_fd(libc::memfd_create(c"pool".as_ptr(), 0)) };
-        send(&mut app, 3, 0, &[R::Id(7)]);
-        send(&mut app, 5, 2, &[R::Id(8), R::Id(7)]);
-        send(&mut app, 8, 1, &[R::Id(9)]);
-        send(&mut app, 9, 2, &[R::S(Some(text("A letter")))]);
-        send(&mut app, 4, 0, &[R::Id(10), R::F(Rc::new(pool)), R::I(64)]);
-        send(&mut app, 10, 0, &[R::Id(11), R::I(0), R::I(4), R::I(4), R::I(16), R::I(0)]);
-        send(&mut app, 7, 1, &[R::Id(11), R::I(0), R::I(0)]);
-        send(&mut app, 7, 6, &[]);
-        send(&mut app, 6, 0, &[R::Id(12)]);
-        send(&mut app, 12, 0, &[R::S(Some(text("text/plain")))]);
-        for _ in 0..4 {
-            c.down.read();
-            c.from_app(sh)
-        }
-        assert!(!c.dead);
-        assert!(c.windows().contains("A letter"), "{}", c.windows());
-        (c, app, comp)
-    }
-    #[test]
-    fn the_state_survives_the_way_to_the_next_program() {
-        let mut sh = shared();
-        let (mut c, mut app, _comp) = app(&mut sh);
-        app.push(vec![1, 2, 3], vec![]);
-        app.flush();
-        c.down.read(); // half a message
-        let m = Mine { target: Some("/run/x".into()), shell: vec![(1, 2)], listen: vec![], next: 9 };
-        let l = vec![c];
-        let (b, f) = write_all(&l, &[], &m, &sh).unwrap();
-        let (s, t) = renew::pack(&b, &f).unwrap();
-        let (b2, f2) = renew::unpack(s, t).unwrap();
-        assert_eq!((b == b2, f.len()), (true, f2.len()));
-        let mut sh2 = shared();
-        let (cl, _, m2) = read_all(&b2, f2, &mut sh2).unwrap();
-        assert_eq!((m2.next, m2.target.as_deref(), cl[0].windows()), (9, Some("/run/x"), l[0].windows()));
-        assert_eq!(cl[0].down.inb, vec![1, 2, 3]);
-        assert_eq!(write_all(&cl, &[], &m2, &sh2).unwrap().0.len(), b.len());
-    }
-    #[test]
-    fn a_damaged_state_is_refused_and_never_a_fault() {
-        let mut sh = shared();
-        let (c, _a, _b) = app(&mut sh);
-        let m = Mine { target: None, shell: vec![], listen: vec![], next: 9 };
-        let (b, f) = write_all(&[c], &[], &m, &sh).unwrap();
-        for k in (0..b.len()).step_by(7) {
-            assert!(read_all(&b[..k], f.clone(), &mut sh).is_err());
-            let mut x = b.clone();
-            x[k] ^= 0x55;
-            let _ = read_all(&x, f.clone(), &mut sh);
-        }
-    }
-    #[test]
-    fn nonsense_from_an_app_ends_only_that_app() {
-        let mut seed = 0x2545_F491_4F6C_DD1Du64;
-        let mut r = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut sh = shared();
-        for _ in 0..300 {
-            let (mut c, mut a, _b) = app(&mut sh);
-            for _ in 0..20 {
-                let n = (r() % 9) as usize * 4 + 8;
-                let mut m: Vec<u8> = (0..n).map(|_| (r() % 14) as u8).collect();
-                m[0..4].copy_from_slice(&((r() % 14) as u32).to_ne_bytes());
-                m[4..8].copy_from_slice(&(((n as u32) << 16) | (r() % 12) as u32).to_ne_bytes());
-                a.push(m, vec![])
-            }
-            a.flush();
-            guard(&mut c, &mut sh, |c, sh| {
-                c.down.read();
-                c.from_app(sh)
-            });
-        }
-    }
-    #[test]
-    fn windows_come_back_in_the_next_desktop() {
-        let mut sh = shared();
-        let (mut c, _app, _old) = app(&mut sh);
-        sh.epoch += 1;
-        c.detach(&sh);
-        let (u, mut comp) = pair();
-        c.connect(u);
-        for (k, n) in ["wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"].iter().enumerate() {
-            send(&mut comp, 2, 0, &[R::I(k as u32 + 1), R::S(Some(text(n))), R::I(3)])
-        }
-        send(&mut comp, 3, 0, &[R::I(0)]);
-        c.up.as_mut().unwrap().read();
-        c.from_comp(&mut sh);
-        c.up.as_mut().unwrap().flush();
-        comp.read();
-        assert!(c.ready);
-        assert!(comp.inb.windows(8).any(|w| w == b"A letter"));
-        assert_eq!(comp.infd.len(), 1);
-    }
-    #[test]
-    fn a_window_draws_itself_for_the_next_desktop_while_that_one_wakes_up() {
-        let mut sh = shared();
-        let (mut c, mut app, _old) = app(&mut sh);
-        app.read();
-        app.inb.clear();
-        sh.epoch += 1;
-        c.detach(&sh);
-        sh.at = "/b".into();
-        let w = c.live.values().find(|o| o.borrow().surf.is_some()).unwrap().clone();
-        {
-            let mut b = w.borrow_mut();
-            let s = b.surf.as_mut().unwrap();
-            s.size = (100, 80);
-            s.homes.push(("/b".into(), (300, 200), vec![]))
-        }
-        c.foresee(&sh);
-        c.down.flush();
-        app.read();
-        let n = app.inb.len();
-        let (ser, _) = (
-            u32::from_ne_bytes(app.inb[n - 4..].try_into().unwrap()),
-            assert!(app.inb.windows(8).any(|x| x == [300u32.to_ne_bytes(), 200u32.to_ne_bytes()].concat())),
-        );
-        let (u, mut comp) = pair();
-        c.connect(u);
-        for (k, n) in ["wl_compositor", "wl_shm", "xdg_wm_base"].iter().enumerate() {
-            send(&mut comp, 2, 0, &[R::I(k as u32 + 1), R::S(Some(text(n))), R::I(3)])
-        }
-        send(&mut comp, 3, 0, &[R::I(0)]);
-        c.up.as_mut().unwrap().read();
-        c.from_comp(&mut sh);
-        assert!(c.ready && c.unmapped == 1);
-        send(&mut app, 8, 4, &[R::I(ser)]);
-        send(&mut app, 7, 1, &[R::Id(11), R::I(0), R::I(0)]);
-        send(&mut app, 7, 6, &[]);
-        c.down.read();
-        c.from_app(&mut sh);
-        assert!(!c.dead && c.unmapped == 1);
-        c.up.as_mut().unwrap().flush();
-        comp.read();
-        let sid = |o: &ORef| o.borrow().sid;
-        let (sf, xdg, top) = {
-            let b = w.borrow();
-            let s = b.surf.as_ref().unwrap();
-            (sid(&w), sid(&s.xdg.upgrade().unwrap()), sid(&s.top.upgrade().unwrap()))
-        };
-        let calls = |b: &[u8]| {
-            let mut v = vec![];
-            let mut i = 0;
-            while i + 8 <= b.len() {
-                let g = |k: usize| u32::from_ne_bytes(b[k..k + 4].try_into().unwrap());
-                v.push((g(i), g(i + 4) as u16));
-                i += (g(i + 4) >> 16) as usize
-            }
-            v
-        };
-        assert!(!calls(&comp.inb).contains(&(sf, 1)), "a picture before the desktop said yes");
-        comp.inb.clear();
-        send(&mut comp, top, 0, &[R::I(0), R::I(0), R::A(vec![])]);
-        send(&mut comp, xdg, 0, &[R::I(5)]);
-        c.up.as_mut().unwrap().read();
-        c.from_comp(&mut sh);
-        c.up.as_mut().unwrap().flush();
-        comp.read();
-        assert_eq!(c.unmapped, 0);
-        assert!(calls(&comp.inb).contains(&(sf, 1)));
-        assert!(calls(&comp.inb).contains(&(xdg, 4)));
+    let ctl = k.sockets(&av);
+    let mut alive = 0;
+    loop {
+        k.round(&ctl, sig, &mut alive)
     }
 }
