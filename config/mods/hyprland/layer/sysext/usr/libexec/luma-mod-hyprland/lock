@@ -2,11 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # hyprland Mod: hypridle's lock_cmd. One lock screen at a time; but one that is just being opened doesn't count, or the
 # computer would go to sleep unlocked when the lid is closed right after the password was typed.
+login=(org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager)
 locked() { HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(ls -td "$XDG_RUNTIME_DIR"/hypr/*/ | head -1)") hyprctl locked | grep -qi true; }
-sleeps() { [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForSleep 2>/dev/null)" = "b true" ]; }
+sleeps() { [ "$(busctl get-property "${login[@]}" PreparingForSleep 2>/dev/null)" = "b true" ]; }
+case ${1:-} in
+guard) # hypridle lets a locked computer sleep at once. As long as the lock screen is there the sleep also waits for this: it goes on when the lock has stayed for a moment
+  while pidof -q hyprlock; do systemd-inhibit --what=sleep --mode=delay --who=hyprlock --why="A lock that is just being opened comes back first" "$0" watch; while sleeps; do sleep 0.3; done; done
+  exit ;;
+watch)
+  busctl wait "${login[@]}" PrepareForSleep >/dev/null 2>&1 & pidwait -x -u "$UID" hyprlock & wait -n; kill %1 %2 2>/dev/null
+  for ((t = 0, n = 0; t < 40 && n < 6; t++)); do sleeps || exit 0; if pidof -q hyprlock && locked; then ((n++)); else n=0; fi; sleep 0.1; done
+  exit ;;
+esac
 exec 9>"$XDG_RUNTIME_DIR/luma-hyprlock"
 for _ in {1..100}; do
   # two that ask at the same moment: the one that gets the file starts it, and it is hyprlock's as long as that runs
-  if ! pidof -q hyprlock; then flock -n 9 && exec hyprlock; elif locked && ! sleeps; then exit 0; fi
+  if ! pidof -q hyprlock; then
+    flock -n 9 && { (sleep 0.5; exec "$0" guard) 9>&- >/dev/null 2>&1 & exec hyprlock; }
+  elif locked && ! sleeps; then exit 0; fi
   sleep 0.05
 done
