@@ -289,6 +289,7 @@ check 'the installed luma.conf is byte-identical to the image copy' guest 'cmp /
 check 'the mirror list holds exactly one URL line' guest '[ "$(wc -l < /etc/luma/update-mirrorlist)" = 1 ] && [ "$(stat -c "%U:%G %a" /etc/luma/update-mirrorlist)" = "root:root 600" ]'
 check 'the installer left the image remote as it is (kickstart log)' guest 'grep -rqs "the image.s luma.conf already reads /etc/luma/update-mirrorlist" /var/log/anaconda/ /root/anaconda-ks.cfg /tmp/ks-script-*.log'
 check 'the installer retired the fstab entry for /' guest '! grep -Eq "^[^#[:space:]]+[[:space:]]+/[[:space:]]" /etc/fstab'
+check 'the installer installed the apps: the first start imported none and no second copy is left' guest 'log=$(journalctl -u luma-app-baseline.service --no-pager -o cat); grep -Fxq already-handed-off <<<"$log" && ! grep -Fq "Importing luma:" <<<"$log" && [ ! -e /var/lib/luma/app-baseline/bundles ] && ! ostree refs --repo=/ostree/repo | grep -Fq /app-baseline/ && [ "$(flatpak list --system --app --columns=application | wc -l)" -ge "$(grep -o "\"app/" /usr/share/luma/app-baseline/manifest.json | wc -l)" ]'
 check 'no failed system units' guest '[ -z "$(systemctl list-units --state=failed --no-legend --plain)" ]'
 # A failed unit is evidence to keep, not only a line: its status and this
 # boot's journal for it, so a failure seen once can still be explained.

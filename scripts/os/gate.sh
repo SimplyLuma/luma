@@ -536,6 +536,16 @@ install_vm() {
 # removed again whatever the result.
 sudo_probe='set -u; useradd -m -G wheel luma-gate-sudo && printf "luma-gate-sudo ALL=(ALL) NOPASSWD: ALL\n" >/etc/sudoers.d/90-luma-gate && chmod 0440 /etc/sudoers.d/90-luma-gate; ls -l /usr/bin/sudo; runuser -u luma-gate-sudo -- sudo -n true; rc=$?; rm -f /etc/sudoers.d/90-luma-gate; userdel -r luma-gate-sudo >/dev/null 2>&1; exit $rc'
 
+# On the first start of a system whose installer installed the apps.
+apps_with_the_system='set -u
+journalctl -u luma-app-baseline.service --no-pager -o cat
+journalctl -u luma-app-baseline.service --no-pager -o cat | grep -Fxq already-handed-off || exit 1
+journalctl -u luma-app-baseline.service --no-pager -o cat | grep -F "Importing luma:" && exit 1
+ls -A /var/lib/luma/app-baseline; [ ! -e /var/lib/luma/app-baseline/bundles ] || exit 1
+ostree refs --repo=/ostree/repo | grep -F /app-baseline/ && exit 1
+ostree config --repo=/var/lib/flatpak/repo get core.fsync 2>/dev/null && exit 1
+[ -z "$(restorecon -Rnv /var/lib/flatpak/repo/config /var/lib/flatpak/app /var/lib/luma/app-baseline | head -n 5 | tee /dev/stderr)" ]'
+
 # evaluate DOMAIN STAGE EXPECTED_COMMIT: the checks every evaluated boot gets.
 evaluate() {
   local domain=$1 stage=$2 expected=$3 boots=${4:-all} verdict failures=0
@@ -743,6 +753,15 @@ elif install_vm fresh "$candidate"; then
   [ "$first_boot" = healthy ] &&
     record fresh-first-boot pass 'greenboot judged the first boot healthy' ||
     { record fresh-first-boot fail "greenboot verdict: $first_boot"; overall=fail; }
+  # The kickstart installed the apps with the system: the first start imports
+  # nothing, holds no login for them and keeps no second copy.
+  login_after=$(guest "$fresh" 'systemctl show -P ActiveEnterTimestampMonotonic gdm.service' 2>/dev/null || true)
+  if guest "$fresh" "$apps_with_the_system" >"$gate_dir/fresh-apps-with-the-system.log" 2>&1; then
+    record fresh-apps-with-the-system pass "login manager started ${login_after:+$((login_after / 1000000)) s }after the kernel; nothing imported at the first start"
+  else
+    record fresh-apps-with-the-system fail 'the first start still set up apps (see fresh-apps-with-the-system.log)'
+    overall=fail
+  fi
   apply_installer_boot_policy "$fresh" && reboot_vm "$fresh" ||
     { record fresh-boot-policy fail 'installer boot policy or reboot failed'; overall=fail; }
   evaluate "$fresh" fresh "$candidate" || overall=fail

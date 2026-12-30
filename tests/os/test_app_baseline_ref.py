@@ -47,6 +47,7 @@ def load(name, path):
 
 handoff = load('luma_app_baseline', LIBEXEC / 'luma-app-baseline')
 bundles = load('luma_app_baseline_bundles', LIBEXEC / 'luma-app-baseline-bundles')
+installer = load('luma_app_baseline_install', LIBEXEC / 'luma-app-baseline-install')
 REAL_STATE = handoff.STATE, bundles.VAR / bundles.STATE  # before the tests patch them
 builder = load('app_baseline_ref', REPO / 'scripts/os/lib/app_baseline_ref.py')
 
@@ -142,7 +143,7 @@ class FirstBoot(unittest.TestCase):
         return data_refs.ostree(repo, *args, **kwargs)
 
     def admin(self, *args, **_kwargs):
-        self.assertEqual(args, ('ostree', 'admin', 'cleanup'))
+        self.assertIn(args, (('ostree', 'admin', 'cleanup'), ('ostree', 'prune', f'--repo={self.system}', '--refs-only')))
         ostree('prune', f'--repo={self.system}', '--refs-only')
 
     # The build side ---------------------------------------------------------
@@ -264,10 +265,98 @@ class FirstBoot(unittest.TestCase):
         marker = self.state / 'installed-v1.json'
         source = handoff.BASELINE if marker.exists() else handoff.bundle_source(
             lambda: self.started.append('login'), self.start, wait or offline)
-        result = handoff.handoff(source, self.state, 'x86_64', lambda: dict(self.installed), lambda ref, name: None,
-                                 install or put, historical=source != handoff.BASELINE)
+        result = handoff.handoff(
+            source, self.state, 'x86_64', lambda: dict(self.installed), lambda ref, name: None,
+            lambda root, rows: {row['ref']: (install or put)(root / row['file'], root / 'luma-depot.gpg', row) for row in rows},
+            historical=source != handoff.BASELINE)
         handoff.release_bundles(self.start)
         return result
+
+    def install_apps(self, fail=None):
+        """luma-app-baseline-install in the new system, before anything started."""
+        test, lines, flushed = self, [], []
+
+        class Flatpaks:
+            repository = 'the new system'
+
+            def __init__(self, key, jobs, unpacked):
+                test.assertTrue(key.is_file())
+                test.assertGreaterEqual(jobs(), 1)
+                self.unpacked = unpacked
+
+            def installed(self):
+                return dict(test.installed)
+
+            def verify(self, ref, name):
+                test.assertEqual(ref, test.installed[name])
+
+            def install(self, root, rows):
+                for row in rows:
+                    test.assertEqual(hashlib.sha256((root / row['file']).read_bytes()).hexdigest(), row['sha256'])
+                    self.unpacked(row)
+                    if fail:
+                        raise fail
+                    test.installed[row['ref']] = Ref(row['commit'])
+                return dict(test.installed)
+
+        def program(command):
+            state = bundles.new_system_state()
+            if command == 'prepare':
+                return 0 if bundles.prepare(self.system, state, 'luma', 'x86_64', self.log.append, list) else 75
+            bundles.cleanup(self.system, state, 'x86_64', ('ostree', 'prune', f'--repo={self.system}', '--refs-only'))
+            return 0
+        deploy = self.home / 'deploy'
+        (deploy / 'luma').mkdir(parents=True, exist_ok=True)
+        if not (deploy / 'luma/var').is_symlink():
+            (deploy / 'luma/var').symlink_to(self.home / 'stateroot-var')
+        with mock.patch.object(handoff, 'Flatpaks', Flatpaks), mock.patch.object(bundles, 'DEPLOY', deploy), \
+                mock.patch.object(installer.platform, 'machine', lambda: 'x86_64'):
+            try:
+                result = installer.install(vars(handoff), program, lambda _repo, on: flushed.append(on), lines.append)
+            finally:
+                self.assertIn(flushed, ([], [False, True]), 'the installed system flushes as it always does')
+        return result, lines
+
+    def test_the_installer_leaves_the_first_start_nothing_to_do(self):
+        folder = self.folder('baseline')
+        data = self.new_system(folder)
+        result, lines = self.install_apps()
+        self.assertEqual(result, 'installed')
+        self.assert_all_installed(folder)
+        total = sum(row['bytes'] for row in json.loads((folder / 'manifest.json').read_text())['bundles'])
+        self.assertEqual((lines[0], lines[-1]), (f'progress 0 {total}', f'progress {total} {total}'))
+        self.assertEqual((self.refs(), self.bundle_objects(), (self.state / 'bundles').exists()), ([], set(), False))
+        self.assertNotEqual(subprocess.run(['ostree', 'show', f'--repo={self.system}', data],
+                                           capture_output=True).returncode, 0)
+        self.assertEqual(self.install_apps(), ('already there', []))
+        removed = next(ref for ref in self.installed if ref.startswith('app/'))
+        del self.installed[removed]
+        self.assertEqual(self.boot(), 'already-handed-off')
+        self.assertEqual((self.started, self.calls), ([], []))
+        self.assertNotIn(removed, self.installed)
+
+    def test_what_the_installer_could_not_finish_the_first_start_does(self):
+        folder = self.folder('baseline')
+        self.new_system(folder)
+        with self.assertRaisesRegex(OSError, 'full'):
+            self.install_apps(OSError('the disk is full'))
+        self.assertTrue(self.refs())
+        self.assertFalse((self.state / 'installed-v1.json').exists())
+        self.assertEqual(self.boot(), 'completed')
+        self.assert_all_installed(folder)
+        self.assertEqual(self.refs(), [])
+
+    def test_the_installer_uses_no_unsigned_or_missing_set(self):
+        folder = self.folder('baseline')
+        self.new_system(folder, with_apps=False)
+        with self.assertRaisesRegex(RuntimeError, 'no complete set'):
+            self.install_apps()
+        commit = self.data_commit(self.folder('foreign', ' foreign'), sign='foreign')
+        ostree('pull-local', f'--repo={self.system}', self.published, commit)
+        ostree('refs', f'--repo={self.system}', f'--create=luma:{DATA_REF}', '--force', commit)
+        with self.assertRaisesRegex(RuntimeError, 'no complete set'):
+            self.install_apps()
+        self.assertEqual(self.installed, {})
 
     def refs(self):
         return [ref for ref in ostree('refs', f'--repo={self.system}').split() if 'app-baseline' in ref]
@@ -597,6 +686,19 @@ class Contracts(unittest.TestCase):
         self.assertIn('NOT_YET = 75', (LIBEXEC / 'luma-app-baseline-bundles').read_text())
         for name in (handoff.PREPARE, handoff.FETCH, handoff.CLEANUP):
             self.assertNotIn('[Install]', (UNITS / name).read_text(), 'only luma-app-baseline starts them')
+
+    def test_the_installers_install_the_apps(self):
+        atlas = (REPO / 'config/install/atlas/interactive-defaults.ks').read_text()
+        gate = (REPO / 'tests/os/gate/luma-gate.ks.in').read_text()
+        program = LIBEXEC / 'luma-app-baseline-install'
+        self.assertTrue(os.access(program, os.X_OK))
+        for text in (atlas, gate):
+            self.assertIn('/usr/libexec/' + program.name, text)
+        section = next(part for part in atlas.split('%end') if program.name in part)
+        self.assertNotIn('--erroronfail', section, 'the first start completes what is missing')
+        self.assertLess(atlas.index('Mod data $data_ref from'), atlas.index(program.name))
+        # The remote, its key and its trust are final before the apps' commit is checked.
+        self.assertLess(atlas.index('atlas: updates follow'), atlas.index(program.name))
 
     def test_every_image_builder_places_the_set(self):
         for name in ('scripts/devices/build-rpi5-disk-image.sh', 'scripts/devices/build-titan2e-sd-image.sh',

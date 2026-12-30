@@ -92,6 +92,17 @@ export const holdSuspendInhibitor = () => new Promise(resolve => {
     }, 700);
 });
 
+/** The kickstart's own report while it sets the apps up (model/progress.js, applyApps). */
+export const watchApps = (report) => cockpit.file("/run/luma-atlas/apps.json", { superuser: "try" }).watch(content => {
+    if (content) {
+        try {
+            report(JSON.parse(content));
+        } catch (exception) {
+            logError("atlas: the apps' progress could not be read", exception?.message);
+        }
+    }
+});
+
 export const ejectMedium = () => spawnJson([`${LIBEXEC}/atlas-media`, "eject"]);
 
 export const saveLogs = (targetDisks = []) => spawnJson([`${LIBEXEC}/atlas-media`, "save-logs", ...targetDisks]);

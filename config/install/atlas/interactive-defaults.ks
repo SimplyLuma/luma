@@ -721,6 +721,37 @@ print("atlas: appended " + (" ".join(added) if added else "nothing (all were alr
 print("atlas: boot entry options: " + " ".join(after))
 %end
 
+# Luma's apps, with the system: the new system's own program unpacks the signed
+# bundles copied above, so its first start has nothing left to do. It takes
+# about half a minute on a fast drive and minutes on a slow one, so what it
+# reports goes to the installer's window (Atlas watches apps.json). It never
+# stops the installation: the first start completes what is missing. An older
+# release has no such program and sets its apps up at its first start.
+%post --nochroot --interpreter=/usr/bin/bash
+set -u
+root=${ANA_INSTALL_PATH:-/mnt/sysroot}
+program=/usr/libexec/luma-app-baseline-install
+status=/run/luma-atlas/apps.json
+[ -x "$root$program" ] || exit 0
+say() {  # STATE DONE TOTAL
+    printf '{"state": "%s", "done": %s, "total": %s}\n' "$1" "$2" "$3" >"$status.new" && mv -f "$status.new" "$status"
+}
+mkdir -p "${status%/*}"
+say installing 0 0
+timeout --kill-after=1m 45m chroot "$root" "$program" 2>&1 |
+    while IFS= read -r line; do
+        if [[ $line =~ ^progress\ ([0-9]+)\ ([0-9]+)$ ]]; then
+            say installing "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        else
+            printf 'atlas: apps: %s\n' "$line"
+        fi
+    done
+result=${PIPESTATUS[0]}
+say finished 0 0
+[ "$result" = 0 ] || echo "atlas: the apps were not set up here ($result); the first start does it" >&2
+exit 0
+%end
+
 # A staff medium's preview credential must not stay in the installation logs
 # Anaconda copies to the installed system (/var/log/anaconda, including its
 # journal dump, and the kickstarts in /root). None of Atlas's steps prints it,

@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Install only missing signed OS app bundles at the first baseline handoff.
 
+The installer does this while it sets the computer up (luma-app-baseline-install,
+the same code): then the marker is there at the first start and nothing is left
+to do. This service is for what comes without its apps, such as an installation
+from the network that did not get them.
+
 Normal Flatpak transactions keep app state outside the OSTree OS deployment.
 The durable completion marker prevents reseeding a user's later uninstall or
 replacing an independently updated app when the OS updates or rolls back.
@@ -19,6 +24,8 @@ BUNDLES=STATE/'bundles'
 BUNDLE_REFS=(Path('/ostree/repo/refs'),'**/mods/*/*/app-baseline/*')
 PREPARE,FETCH,CLEANUP=(f'luma-app-baseline-{name}.service' for name in ('bundles','fetch','cleanup'))
 RETRY=30
+LOGIN_WAIT=15  # seconds the login screen waits for apps the installer did not install
+JOBS=4  # bundles unpacked at a time while nobody waits for the disk
 OPTIONAL={'org.projectluma.Write','org.projectluma.Grid','org.projectluma.Stage','org.projectluma.Session','org.projectluma.Reel','org.projectluma.Darkroom'}
 RETIRED={'org.projectluma.Displays'}
 RUNTIMES={'org.projectluma.Platform','org.projectluma.Platform.GL.default','org.projectluma.Platform.Locale'}
@@ -138,16 +145,19 @@ def handoff(root,state,architecture,installation,verify,install,progress=lambda 
         if row['ref'] in existing_refs:verify(existing_refs[row['ref']],row['ref'])
     apps=sum(row['ref'].startswith('app/') for row in rows);ready=0
     progress(ready,apps)
+    missing=[row for row in rows if row['ref'] not in existing_refs]
+    installed=install(root,missing) if missing else {}
     for row in rows:
         existing=existing_refs.get(row['ref'])
         if existing is None:
-            existing=install(root/row['file'],root/'luma-depot.gpg',row)
+            existing=installed.get(row['ref'])
             if existing is None or existing.get_commit()!=row['commit']:raise ValueError('Normal Flatpak install did not deploy the exact signed bundle.')
         # Existing signed deployments are preserved, including newer independent
         # updates. Conflicting origins or signature failures abort the handoff.
         verify(existing,row['ref'])
         commits[row['ref']]=existing.get_commit()
-        if row['ref'].startswith('app/'):ready+=1;progress(ready,apps)
+        if row['ref'].startswith('app/'):ready+=1
+    progress(ready,apps)
     finish(state,digest(root/'manifest.json'),commits)
     return 'completed'
 
@@ -187,12 +197,91 @@ def release_bundles(start=start_unit):
     if BUNDLES.exists() or any(root.glob(pattern)):start(CLEANUP,'--no-block')
 
 
+def run_together(commands,jobs,done=lambda key:None,*,popen=subprocess.Popen,sleep=time.sleep):
+    """Run (key, command) pairs, at most jobs() at a time, and call done(key)
+    after each. Started from this thread: they inherit the priority it has just
+    then. After a failure nothing further starts, and what runs may end."""
+    waiting=list(commands);running={};failed=None
+    while running or (waiting and failed is None):
+        while waiting and failed is None and len(running)<max(1,jobs()):
+            key,command=waiting.pop(0);running[key]=(popen(command),command)
+        for key,(process,command) in list(running.items()):
+            status=process.poll()
+            if status is None:continue
+            del running[key]
+            if status==0:done(key)
+            elif failed is None:failed=subprocess.CalledProcessError(status,command)
+        if running:sleep(0.1)
+    if failed is not None:raise failed
+
+
+class Flatpaks:
+    """The signed bundles through Flatpak's normal named remote, in as few
+    steps as it has: every import unpacks into the same repository, then one
+    transaction for the runtimes and one for the applications. A transaction
+    each took one export and trigger round, and one change signal, per app."""
+    def __init__(self,key,jobs,unpacked=lambda row:None,prefix=lambda:[]):
+        import gi
+        gi.require_version('Flatpak','1.0')
+        from gi.repository import Flatpak,Gio
+        from luma_installer.native_app_roles import verify_deployed_commit
+        from luma_installer.depot_flatpak import validate_remote
+        self.Flatpak,self.Gio,self.verify_commit=Flatpak,Gio,verify_deployed_commit
+        self.jobs,self.unpacked,self.prefix=jobs,unpacked,prefix
+        trust_remote(key)
+        self.instance=Flatpak.Installation.new_system(None)
+        self.repository=self.instance.get_path().get_child('repo').get_path()
+        validate_remote(self.instance.get_remote_by_name('luma',None),'luma')
+
+    def installed(self):
+        self.instance.drop_caches(None)
+        result={}
+        for ref in self.instance.list_installed_refs(None):
+            if ref.format_ref() in result:raise ValueError('Ambiguous system installation.')
+            result[ref.format_ref()]=ref
+        return result
+
+    def verify(self,ref,expected):
+        if ref.get_origin()!='luma' or ref.format_ref()!=expected:raise ValueError('Existing baseline ref has a foreign identity.')
+        self.verify_commit(self.instance,ref,exact_ref=expected)
+
+    def imported(self,row):
+        """From an interrupted handoff: the whole commit, on its ref."""
+        def ostree(*args):return subprocess.run(['ostree','--repo='+self.repository,*args],capture_output=True,text=True)
+        return (ostree('rev-parse','luma:'+row['ref']).stdout.strip()==row['commit']
+                and not Path(self.repository,'state',row['commit']+'.commitpartial').exists())
+
+    def install(self,root,rows):
+        bundles={}
+        for row in rows:
+            bundle=self.Flatpak.BundleRef.new(self.Gio.File.new_for_path(str(root/row['file'])))
+            if bundle.format_ref()!=row['ref'] or bundle.get_commit()!=row['commit']:raise ValueError('Supported bundle has a different identity.')
+            bundles[row['ref']]=(row,bundle)
+        # A direct first-time bundle installation creates its own *-origin
+        # remote. Import into the configured source, authenticate the actual
+        # imported commit, then deploy through Flatpak's normal named remote.
+        # --no-pull keeps the first handoff available without network access.
+        commands=[]
+        for row in sorted(rows,key=lambda row:-row['bytes']):  # the largest alone would end last
+            if self.imported(row):self.unpacked(row);continue
+            commands.append((row['ref'],[*self.prefix(),'flatpak','build-import-bundle','--no-update-summary',
+                                         '--ref=luma:'+row['ref'],self.repository,str(root/row['file'])]))
+        run_together(commands,self.jobs,lambda ref:self.unpacked(bundles[ref][0]))
+        for row,bundle in bundles.values():self.verify_commit(self.instance,bundle,commit=row['commit'],exact_ref=row['ref'])
+        for kind in ('runtime/','app/'):
+            refs=[row['ref'] for row in rows if row['ref'].startswith(kind)]
+            if refs:subprocess.run([*self.prefix(),'flatpak','install','--system','--noninteractive',
+                                    '--no-pull','--no-deps','--no-related','luma',*refs],check=True)
+        found=self.installed()
+        return {row['ref']:found.get(row['ref']) for row in rows}
+
+
 def main():
     if os.geteuid()!=0:raise PermissionError('The OS baseline handoff requires root.')
     from luma_installer.app_baseline_progress import Progress
     # The display manager waits for READY at most Progress.wait seconds; the
     # import then continues in the background and resumes after a reboot.
-    progress=Progress();progress.arm()
+    progress=Progress(wait=LOGIN_WAIT);progress.arm()
     try:
         result=run(progress)
     except BaseException:
@@ -210,45 +299,16 @@ def run(progress):
         release_bundles();return result
     progress.begin()
     source=bundle_source(lambda:progress.release(background=True));historical=source!=BASELINE
-    validate(source,platform.machine(),historical=historical)
-    import gi
-    gi.require_version('Flatpak','1.0')
-    from gi.repository import Flatpak,Gio
-    from luma_installer.native_app_roles import verify_deployed_commit
-    from luma_installer.depot_flatpak import validate_remote
-    key=source/'luma-depot.gpg'
-    trust_remote(key)
-    instance=Flatpak.Installation.new_system(None)
-    validate_remote(instance.get_remote_by_name('luma',None),'luma')
-    def installed():
-        instance.drop_caches(None)
-        result={}
-        for ref in instance.list_installed_refs(None):
-            if ref.format_ref() in result:raise ValueError('Ambiguous system installation.')
-            result[ref.format_ref()]=ref
-        return result
-    def verify(ref,expected):
-        if ref.get_origin()!='luma' or ref.format_ref()!=expected:raise ValueError('Existing baseline ref has a foreign identity.')
-        verify_deployed_commit(instance,ref,exact_ref=expected)
-    def install(bundle,public,row):
-        actual=Flatpak.BundleRef.new(Gio.File.new_for_path(str(bundle)))
-        if actual.format_ref()!=row['ref'] or actual.get_commit()!=row['commit']:raise ValueError('Supported bundle has a different identity.')
-        # A direct first-time bundle installation creates its own *-origin
-        # remote. Import into the configured source, authenticate the actual
-        # imported commit, then deploy through Flatpak's normal named remote.
-        # --no-pull keeps the first handoff available without network access.
-        repository=instance.get_path().get_child('repo').get_path()
-        subprocess.run(['flatpak','build-import-bundle','--no-update-summary',
-                        '--ref=luma:'+row['ref'],repository,str(bundle)],check=True)
-        verify_deployed_commit(instance,actual,commit=row['commit'],exact_ref=row['ref'])
-        subprocess.run(['flatpak','install','--system','--noninteractive',
-                        '--no-pull','--no-deps','--no-related','luma',row['ref']],check=True)
-        instance.drop_caches(None)
-        kind,name,arch,branch=row['ref'].split('/')
-        return instance.get_installed_ref(
-            Flatpak.RefKind.APP if kind=='app' else Flatpak.RefKind.RUNTIME,
-            name,arch,branch,None)
-    result=handoff(source,STATE,platform.machine(),installed,verify,install,progress.step,historical)
+    # The key and the inventory; the handoff reads the bundles themselves.
+    manifest=validate(source,platform.machine(),hash_bundles=False,historical=historical)
+    # Once the login screen is up, the person's own work comes first: one at a
+    # time, and the disk when nobody else wants it (release() lowered the rest).
+    waiting={row['ref'] for row in manifest['bundles'] if row['ref'].startswith('app/') and row['ref'].split('/')[1] not in RETIRED}
+    apps=len(waiting)
+    def unpacked(row):waiting.discard(row['ref']);progress.step(apps-len(waiting),apps)
+    flatpaks=Flatpaks(source/'luma-depot.gpg',lambda:1 if progress.released else min(JOBS,os.cpu_count() or 1),unpacked,
+                      prefix=lambda:['ionice','-c3'] if progress.released else [])
+    result=handoff(source,STATE,platform.machine(),flatpaks.installed,flatpaks.verify,flatpaks.install,progress.step,historical)
     release_bundles();return result
 
 

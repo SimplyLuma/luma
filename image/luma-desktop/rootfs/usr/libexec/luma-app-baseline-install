@@ -1,0 +1,96 @@
+#!/usr/bin/python3 -B
+# SPDX-License-Identifier: Apache-2.0
+"""Install Luma's apps while Luma itself is installed.
+
+Run by the installer's kickstart in the chroot of the system it just wrote,
+with the signed app-baseline data commit in the new system's repository. This
+is luma-app-baseline, before the first start instead of during it: the same
+bundles, the same checks of each signature, the same completion marker, so an
+app the person removes later stays removed. The bundles, 0.8 GB, are gone
+from the new system when this ends.
+
+It never stops an installation. Whatever is missing when it fails, the first
+start completes: the marker is written last and the bundles stay until then.
+
+Each "progress DONE TOTAL" line (bytes of bundles) is for the installer's
+window.
+"""
+import os
+from pathlib import Path
+import platform
+import runpy
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+BASELINE = runpy.run_path(str(HERE / 'luma-app-baseline'), run_name='luma_app_baseline')
+FLATPAK = Path('/var/lib/flatpak')
+
+
+def bundles_program(command):
+    return subprocess.run([str(HERE / 'luma-app-baseline-bundles'), command, '--new-system']).returncode
+
+
+def flush(repository, on):
+    """The new system is worth nothing until its installation ends, so one flush
+    at the end replaces one after each of the 28 imports (minutes on a slow
+    disk). The installed system keeps OSTree's default."""
+    if on:
+        subprocess.run(['ostree', 'config', f'--repo={repository}', 'unset', 'core.fsync'], check=True)
+        os.sync()
+    else:
+        subprocess.run(['ostree', 'config', f'--repo={repository}', 'set', 'core.fsync', 'false'], check=True)
+
+
+def install(baseline=BASELINE, bundles=bundles_program, flush=flush, report=lambda line: print(line, flush=True)):
+    marker = baseline['STATE'] / 'installed-v1.json'
+    if marker.exists():
+        return 'already there'
+    if baseline['carries_bundles'](baseline['BASELINE']):
+        source = baseline['BASELINE']
+    elif bundles('prepare') == 0 and (baseline['BUNDLES'] / 'manifest.json').is_file():
+        source = baseline['BUNDLES']
+    else:
+        raise RuntimeError('this installation has no complete set of apps')
+    historical, architecture = source != baseline['BASELINE'], platform.machine()
+    # The key and the inventory; the handoff reads the bundles themselves.
+    manifest = baseline['validate'](source, architecture, hash_bundles=False, historical=historical)
+    total, done = sum(row['bytes'] for row in manifest['bundles']), 0
+    report(f'progress 0 {total}')
+
+    def unpacked(row):
+        nonlocal done
+        done += row['bytes']
+        report(f'progress {done} {total}')
+    flatpaks = baseline['Flatpaks'](source / 'luma-depot.gpg', lambda: min(baseline['JOBS'], os.cpu_count() or 1), unpacked)
+    flush(flatpaks.repository, False)
+    try:
+        baseline['handoff'](source, baseline['STATE'], architecture, flatpaks.installed, flatpaks.verify,
+                            flatpaks.install, historical=historical)
+    finally:
+        flush(flatpaks.repository, True)
+    # The checkout and the data commit it came from: there is no second copy.
+    bundles('cleanup')
+    return 'installed'
+
+
+def main():
+    if os.geteuid() != 0:
+        raise PermissionError('Installing the apps requires root.')
+    os.umask(0o022)
+    # Like the service at the first start: Flatpak would ask the server about
+    # its remote, and wait for one that a medium's installation doesn't have.
+    os.unshare(os.CLONE_NEWNET)
+    try:
+        print(install())
+    finally:
+        # Also after a failure: the first start goes on from what is there.
+        subprocess.run(['restorecon', '-R', '-T0', *(str(path) for path in (FLATPAK, BASELINE['STATE']) if path.exists())])
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print(f'luma-app-baseline-install: {error}', file=sys.stderr)
+        raise SystemExit(1) from None

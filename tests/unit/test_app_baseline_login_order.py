@@ -72,6 +72,11 @@ class LoginOrder(unittest.TestCase):
         self.assertNotIn('RuntimeMaxSec', values)
         self.assertNotIn('TimeoutSec', values)
 
+    def test_a_login_waits_a_quarter_of_a_minute_at_most(self):
+        source = (REPO / 'image/luma-desktop/rootfs/usr/libexec/luma-app-baseline').read_text()
+        self.assertLessEqual(int(re.search(r'^LOGIN_WAIT=(\d+) ', source, re.M).group(1)), 15)
+        self.assertIn('Progress(wait=LOGIN_WAIT)', source)
+
     @unittest.skipUnless(shutil.which('systemd-analyze'), 'systemd-analyze is not installed')
     def test_systemd_loads_the_units_cleanly(self):
         with tempfile.TemporaryDirectory() as directory:

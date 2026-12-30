@@ -632,6 +632,26 @@ python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["source"]="o
 expect 'first-boot apps: an online installation goes on without them' \
     "run_first_apps && grep -q 'first boot downloads them' $t/first-apps.out"
 
+# The apps, installed with the system: what the program reports reaches the
+# installer's window, and no failure ends the installation.
+awk '/^%post /{body=""; on=1; next} on && /^%end/{on=0; if (body ~ /luma-app-baseline-install/) printf "%s", body; next} on {body=body $0 "\n"}' "$ks" > "$t/apps.sh"
+[ -s "$t/apps.sh" ] || { echo 'could not find the apps %post section' >&2; exit 1; }
+mkdir -p "$t/bin" "$t/apps-root/usr/libexec"
+printf '#!/bin/bash\nexec "$1$2"\n' > "$t/bin/chroot"
+chmod 755 "$t/bin/chroot"
+apps() {  # what the new system's program does
+    printf '#!/bin/bash\n%s\n' "$1" > "$t/apps-root/usr/libexec/luma-app-baseline-install"
+    chmod 755 "$t/apps-root/usr/libexec/luma-app-baseline-install"
+    rm -f /run/luma-atlas/apps.json
+    PATH="$t/bin:$PATH" ANA_INSTALL_PATH="$t/apps-root" bash "$t/apps.sh" > "$t/apps.log" 2>&1
+}
+expect 'the apps section succeeds' "apps 'echo progress 0 800; cat /run/luma-atlas/apps.json >&2; echo progress 400 800; sleep 1; cat /run/luma-atlas/apps.json >&2; echo installed'"
+expect 'the window learns that the apps are being set up' "grep -Fq '{\"state\": \"installing\", \"done\": 400, \"total\": 800}' '$t/apps.log'"
+expect 'and that they are finished' "grep -Fq '\"finished\"' /run/luma-atlas/apps.json && grep -Fxq 'atlas: apps: installed' '$t/apps.log'"
+expect 'a failure does not end the installation' "apps 'exit 1' && grep -Fq 'the first start does it' '$t/apps.log' && grep -Fq '\"finished\"' /run/luma-atlas/apps.json"
+rm -f "$t/apps-root/usr/libexec/luma-app-baseline-install" /run/luma-atlas/apps.json
+expect 'an older release is left to its first start' "PATH='$t/bin:$PATH' ANA_INSTALL_PATH='$t/apps-root' bash '$t/apps.sh' && [ ! -e /run/luma-atlas/apps.json ]"
+
 rm -rf "$t"
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
 [ "$failed" = 0 ]

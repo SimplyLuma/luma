@@ -134,4 +134,12 @@ if chroot "$root" flatpak remotes --system --columns=name 2>/dev/null | grep -Eq
   done
 fi
 chroot "$root" systemctl set-default graphical.target
+# The apps, with the system, the way Atlas installs them. Here a failure ends
+# the installation: the first start would hide it. (The previous release,
+# installed for the update stage, may not have the program yet.)
+if [ -x "$root/usr/libexec/luma-app-baseline-install" ]; then
+  chroot "$root" /usr/libexec/luma-app-baseline-install
+  test -s "$root/var/lib/luma/app-baseline/installed-v1.json"
+  if ostree refs --repo="$physical/ostree/repo" | grep -Fq app-baseline; then exit 1; fi
+fi
 %end

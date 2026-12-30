@@ -5,7 +5,8 @@
  * Step 5 · Setting up Luma.
  * Boss.InstallWithTasks and the task's ProgressChanged / CategoryChanged /
  * Succeeded / Failed signals, as anaconda-webui 68 InstallationProgress.jsx
- * uses them, mapped onto four phases (model/progress.js).
+ * uses them, mapped onto five phases (model/progress.js). The apps report
+ * themselves: for Anaconda they are part of one silent step.
  *
  * Two promises in the lede are kept honest:
  *  - duration: there is no payload-size estimate, so it says "usually under
@@ -26,18 +27,19 @@ import { durationSentence } from "../model/delivery.js";
 import { installationErrorDetails, missingInstallationError } from "../model/installation-error.js";
 import { taskCompletion } from "../model/task-finish.js";
 import {
-    applyCategory, applyFailed, applyProgress, applySteps, applySucceeded, failureSentence, initialProgress,
+    applyApps, applyCategory, applyFailed, applyProgress, applySteps, applySucceeded, failureSentence, initialProgress,
     percent, PHASES, phaseStates, remember,
 } from "../model/progress.js";
 
 import { ProbeContext, StorageContext } from "../contexts/Common.jsx";
 
 import { Actions, Button, Meter, MoreButton, Note, Phases, Spacer, Step, Warn } from "../atlas/components.jsx";
-import { ejectMedium, holdSuspendInhibitor, saveLogs } from "../system/host.js";
+import { ejectMedium, holdSuspendInhibitor, saveLogs, watchApps } from "../system/host.js";
 import { loadSession, saveSession } from "../system/session.js";
 
 const progressReducer = (state, action) => {
     switch (action.type) {
+    case "apps": return remember(applyApps(state, action.report));
     case "category": return remember(applyCategory(state, action.category));
     case "progress": return remember(applyProgress(state, action.step, action.message));
     case "steps": return applySteps(state, action.steps);
@@ -77,6 +79,13 @@ export const InstallingStep = ({ go, index, panelRef }) => {
     }, [progress]);
     useEffect(() => {
         session.status = status;
+    }, [status]);
+    useEffect(() => {
+        if (status !== "running") {
+            return undefined;
+        }
+        const watching = watchApps(report => dispatch({ report, type: "apps" }));
+        return () => watching.remove();
     }, [status]);
     useEffect(() => {
         if (status === "failed" && errorDetails) {
