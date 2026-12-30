@@ -531,7 +531,7 @@ class DesktopGallery(Gtk.Widget):
         alive = (crit(now - self.chosen_at - m.live, 8) if not still else float(waits)) if waits else 0.0
         t = now - self.ready_at if self.ready_at else -1.0
         grown = 0.0 if t < 0 else smooth(t / 0.18) if still else 1.0 if t >= m.done else min(1.0, crit(t, m.grow) * 1.004)
-        opened = 1.0 if still else crit(now - self.opened, m.open)
+        opened = 1.0 if still else crit(now - self.opened, m.open) if self.opened >= 0 else 0.0  # the first picture is the screen as it was
         size, ratio = 0.84 if self.narrow else 0.5, H / W if W > H else 0.62
         cy = H * (0.36 if self.narrow else 0.4426)
         at, count, frames = self._position(), len(self.items), []
@@ -546,6 +546,8 @@ class DesktopGallery(Gtk.Widget):
             x = W / 2 + s * (self._step() + (0 if me else 26 * alive)) - w / 2 + math.copysign(90 * (1 - opened), s) * (abs(s) > 0.01)
             y, r = cy - h / 2, 22.0 * min(1.0, W / 1200 + 0.35)
             a = (1.0 if me else lerp(1.0, 0.3, alive)) * smooth((now - self.opened) / 0.25)
+            if i == self.front and self.live:
+                a = 1.0  # it was on the screen before: it doesn't come out of the dark
             if i == self.front and not self.busy and opened < 1 and self.live:
                 x, y, w, h = lerp(0, x, opened), lerp(0, y, opened), lerp(W, w, opened), lerp(H, h, opened)
                 r, a = lerp(0, r, min(1.0, opened * 1.5)), 1.0
