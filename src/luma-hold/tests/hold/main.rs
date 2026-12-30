@@ -299,13 +299,15 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                 Err(_) => break,
             }
         }
-        let mut e = [libc::epoll_event { events: 0, u64: 0 }; 64];
-        let n = unsafe { libc::epoll_wait(ep.as_raw_fd(), e.as_mut_ptr(), 64, 0) }.max(0) as usize;
-        let place = |x: &Guest| e[..n].iter().position(|e| { e.u64 } == x.c.raw() as u64).unwrap_or(99);
-        let mut turn: Vec<usize> = (0..g.len()).collect();
-        turn.sort_by_key(|k| place(&g[*k]));
-        for k in turn {
-            let x = &mut g[k];
+        // one after the other, and asked anew each time: who speaks while another is being heard has its place behind those that spoke before
+        let mut heard = 0;
+        loop {
+            let mut e = libc::epoll_event { events: 0, u64: 0 };
+            heard += 1;
+            if heard > 256 || unsafe { libc::epoll_wait(ep.as_raw_fd(), &mut e, 1, 0) } < 1 {
+                break;
+            }
+            let Some(x) = g.iter_mut().find(|x| x.c.raw() as u64 == { e.u64 } && !x.c.eof && !x.over) else { continue };
             x.c.read();
             let mut wrong = vec![];
             while let Some(e) = request(&pr, x, &seen, screens, &focus) {
@@ -316,6 +318,9 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                     break;
                 }
             }
+            seen.lock().unwrap().wrong.extend(wrong)
+        }
+        for x in &mut g {
             for f in std::mem::take(&mut x.frames) {
                 if x.ob.contains_key(&f) {
                     x.ev(f, "done", &[R::I(now())]);
@@ -323,8 +328,7 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                     x.ev(1, "delete_id", &[R::I(f)])
                 }
             }
-            x.c.flush();
-            seen.lock().unwrap().wrong.extend(wrong)
+            x.c.flush()
         }
         g.retain(|x| !x.c.eof && !x.over);
         let mut s = seen.lock().unwrap();
@@ -907,6 +911,9 @@ fn start(dir: &std::path::Path, app: &UnixListener, ctl: &UnixListener, kept: &[
     let mut c = Command::new(bin());
     c.env("LISTEN_FDS", fds.len().to_string()).env("LISTEN_FDNAMES", names).env("NOTIFY_SOCKET", dir.join("notify"));
     c.env("LUMA_HOLD_DEBUG", "0");
+    if dir.to_string_lossy().contains("in-steps") {
+        c.env("LUMA_HOLD_STEPS", "");
+    }
     if dir.to_string_lossy().contains("-late-") {
         c.env("LUMA_HOLD_LATE", "500");
     }
@@ -1439,7 +1446,7 @@ fn an_app_whose_process_hangs_holds_nobody_up() {
 }
 #[test]
 fn windows_come_back_in_their_order_with_what_was_said_meanwhile() {
-    let (h, pr) = (Hold::new("order"), protos());
+    let (h, pr) = (Hold::new("in-steps"), protos());
     let (d, e) = (h.desk("d1"), h.desk("d2"));
     h.swap(&d, "");
     let mut l: Vec<App> = (0..8).map(|_| App::new(&h.app(), &pr)).collect();
@@ -1447,23 +1454,29 @@ fn windows_come_back_in_their_order_with_what_was_said_meanwhile() {
         window(a, &format!("w{k}"), 64);
         assert!(d.shows(&format!("w{k}")));
     }
-    if slow() > 1.2 {
-        return; // the hold waits 60 ms for the one whose turn it is, not for ever
-    }
     let want = [5, 2, 7, 0, 3, 1, 6, 4];
     for k in want {
         d.say(Do::Focus(format!("w{k}")));
         assert!(l[k].hears("wl_keyboard", "enter"));
         nap(80) // one that has the keyboard for no time at all was not used
     }
-    h.swap(&e, "together");
+    // the next one shows itself when the desktop has seen the one before: how fast this computer is doesn't matter
+    let swap = |d: &Desk, how: &str, names: &[String]| {
+        std::thread::scope(|s| {
+            let t = s.spawn(|| h.swap(d, how));
+            for k in names {
+                h.say("step");
+                assert!(wait(3000, || (d.see().shown.last() == Some(k)).then_some(())).is_some(), "{k} of {names:?}: {:?}", d.see().shown)
+            }
+            t.join().unwrap()
+        })
+    };
     let names: Vec<String> = want.iter().map(|k| format!("w{k}")).collect();
-    wait(1000, || (e.see().shown.len() == 8).then_some(()));
-    assert_eq!(e.see().shown, names);
-    h.swap(&d, "together largest");
-    let names: Vec<String> = want.iter().rev().map(|k| format!("w{k}")).collect();
-    wait(1000, || (d.see().shown.len() == 8).then_some(()));
-    assert_eq!(d.see().shown, names);
+    let said = swap(&e, "together", &names);
+    assert_eq!(e.see().shown, names, "{said}");
+    let names: Vec<String> = names.into_iter().rev().collect();
+    let said = swap(&d, "together largest", &names);
+    assert_eq!(d.see().shown, names, "{said}");
 }
 /// A day in minutes, or as long as LUMA_FUZZ says: windows by the thousand, changes, and clocks that jump.
 #[test]
