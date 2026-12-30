@@ -444,16 +444,17 @@ class WineEngine:
         """The address if it is for this program now; "" when another app has it by right, and has got it.
 
         An app of the desktop may have come after the program: a sign-in for it
-        must not end up in here.
+        must not end up in here. It is asked for first: the browser may have had
+        our entry from before the address was given back.
         """
         try:
-            address = addresses.answer(app_id, address)
-            scheme = address.partition(":")[0]
-            for other in addresses.others(scheme, app_id):
+            address = addresses.fit(address)
+            for other in addresses.others(address.partition(":")[0], app_id):
                 addresses.give_back(app_id)
                 self._write_launcher(read_manifest(app_id))
-                other.launch_uris([address], None)
+                addresses.hand_to(other, address)
                 return ""
+            address = addresses.answer(app_id, address)
             manifest = read_manifest(app_id)
             place = program_place(manifest)
             gone = place.startswith("/") and not place.startswith("/relay/") and not Path(place).is_file()

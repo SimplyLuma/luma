@@ -26,6 +26,7 @@ from .shortcuts import split_arguments
 LONGEST = 4000
 MOST = 20
 SETTLE_SECONDS, REST_SECONDS = 1, 20
+ANSWER_SECONDS = 20
 _MOVED_TO = 0x80
 _SCHEME = re.compile(r"[a-z][a-z0-9+.-]{1,39}")
 #: The web's, the desktop's and Luma's own, whether something opens them here or not.
@@ -136,13 +137,46 @@ def tell_desktop(applications: Path) -> None:
         pass
 
 
-def answer(app_id: str, address: str) -> str:
-    """An address for this program, fit to be handed to it; ValueError for any other."""
+def fit(address: str) -> str:
+    """An address a program may have for its own, fit to be handed on; ValueError for any other."""
     address = clean(address, LONGEST)
     scheme, colon, rest = address.partition(":")
-    if not colon or (scheme := scheme.lower()) not in of(app_id):
-        raise ValueError("not an address of this program")
+    scheme = scheme.lower()
+    if not colon or not _SCHEME.fullmatch(scheme) or _NEVER.fullmatch(scheme):
+        raise ValueError("not an address of a program")
     return f"{scheme}:{rest}"
+
+
+def answer(app_id: str, address: str) -> str:
+    """An address for this program, fit to be handed to it; ValueError for any other."""
+    address = fit(address)
+    if address.partition(":")[0] not in of(app_id):
+        raise ValueError("not an address of this program")
+    return address
+
+
+def hand_to(app: Any, address: str) -> None:
+    """Open an address with another app, and stay until it has it; GLib.Error (a RuntimeError) when it can't be opened.
+
+    An app started over the bus is only asked from the main loop: ending
+    before it answers can lose the address. One that takes longer has been asked.
+    """
+    from gi.repository import GLib
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    try:
+        loop = GLib.MainLoop.new(context, False)
+        answers: list[Any] = []
+        app.launch_uris_async([address], None, None, lambda _app, answer: (answers.append(answer), loop.quit()))
+        limit = GLib.timeout_source_new_seconds(ANSWER_SECONDS)
+        limit.set_callback(lambda *_: loop.quit())
+        limit.attach(context)
+        loop.run()
+        limit.destroy()
+        if answers:
+            app.launch_uris_finish(answers[0])
+    finally:
+        context.pop_thread_default()
 
 
 def prepare(app_id: str, prefix: Path, address: str, before: Callable[[str], list[str]]) -> str:

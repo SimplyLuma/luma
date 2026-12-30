@@ -33,6 +33,22 @@ def entries(*pairs):
     return "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1\n\n" + "".join(
         ENTRY.format(key=key, command=command) for key, command in pairs)
 
+BUS_APP = '''#!{python}
+import time
+from gi.repository import Gio, GLib
+loop = GLib.MainLoop()
+node = Gio.DBusNodeInfo.new_for_xml("""<node><interface name="org.freedesktop.Application">
+<method name="Open"><arg type="as" direction="in"/><arg type="a{{sv}}" direction="in"/></method></interface></node>""")
+def opened(_bus, _sender, _path, _interface, _method, arguments, call):
+    time.sleep(1)  # a slow start
+    open("{got}", "w").write(arguments.unpack()[0][0])
+    call.return_value(None)
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+bus.register_object("/org/example/Later", node.interfaces[0], opened, None, None)
+Gio.bus_own_name_on_connection(bus, "org.example.Later", Gio.BusNameOwnerFlags.NONE, None, None)
+loop.run()
+'''
+
 
 class Own(unittest.TestCase):
     def setUp(self):
@@ -181,45 +197,88 @@ class Own(unittest.TestCase):
 class AnotherAppLater(unittest.TestCase):
     """The desktop's app lies in a later folder, as one of the system or a Flatpak does: the person's own goes first."""
 
-    def test_it_gets_its_addresses_back(self):
-        folder = Path(tempfile.mkdtemp(dir="/tmp"))
+    def setUp(self):
+        self.folder = folder = Path(tempfile.mkdtemp(dir="/tmp"))
         self.addCleanup(shutil.rmtree, folder)
-        own, system = folder / "own", folder / "system"
-        (system / "applications").mkdir(parents=True)
-        environment = {**os.environ, "XDG_DATA_HOME": str(own), "XDG_DATA_DIRS": f"{system}:/usr/share", "XDG_CONFIG_HOME": str(folder / "config"),
-                       "XDG_CURRENT_DESKTOP": "GNOME", "HOME": str(folder), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
-        environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
-
-        def run(*words):
-            return subprocess.run(words, env=environment, capture_output=True, text=True, timeout=30)
-
-        with mock.patch.dict(os.environ, environment):
+        self.own, self.system = folder / "own", folder / "system"
+        (self.system / "applications").mkdir(parents=True)
+        self.environment = {
+            **os.environ, "XDG_DATA_HOME": str(self.own), "XDG_DATA_DIRS": f"{self.system}:/usr/share", "XDG_CONFIG_HOME": str(folder / "config"),
+            "XDG_CURRENT_DESKTOP": "GNOME", "HOME": str(folder), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
+        self.environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        with mock.patch.dict(os.environ, self.environment):
             prefix = registry.capsule_root(ID) / "prefix"
             prefix.mkdir(parents=True)
             (prefix / "user.reg").write_text(entries(("discord", DISCORD), ("figma", DISCORD)))
             registry.write_manifest(ID, {"name": "Discord", "executable": "C:\\Discord.exe"})
-        done = run(sys.executable, "-c", "from luma_relay import engine, config; "
-                   f"engine.WineEngine(config.load_config()).note_addresses({ID!r})")
+        self.look()
+        self.ours = f"org.projectluma.Relay.Windows.{ID}.desktop"
+        self.listed = self.own / "applications/mimeinfo.cache"
+        self.assertIn(f"x-scheme-handler/discord={self.ours}", self.listed.read_text())
+
+    def run_it(self, *words):
+        return subprocess.run(words, env=self.environment, capture_output=True, text=True, timeout=60)
+
+    def look(self):
+        done = self.run_it(sys.executable, "-c", "from luma_relay import engine, config; "
+                           f"engine.WineEngine(config.load_config()).note_addresses({ID!r})")
         self.assertEqual(done.stderr, "")
-        ours = f"org.projectluma.Relay.Windows.{ID}.desktop"
-        listed = own / "applications/mimeinfo.cache"
-        self.assertIn(f"x-scheme-handler/discord={ours}", listed.read_text())
-        script = folder / "app"
-        script.write_text(f'#!/bin/sh\nprintf "%s" "$1" > {folder}/got\n')
+
+    def other_app(self, name, *lines):
+        (self.system / f"applications/{name}.desktop").write_text("\n".join((
+            "[Desktop Entry]", "Type=Application", "Name=Later", *lines, "MimeType=x-scheme-handler/discord;", "")))
+        self.run_it("update-desktop-database", str(self.system / "applications"))
+
+    def plain_app(self):
+        script = self.folder / "app"
+        script.write_text(f'#!/bin/sh\nprintf "%s" "$1" > {self.folder}/got\n')
         script.chmod(0o755)
-        (system / "applications/later.desktop").write_text(
-            f"[Desktop Entry]\nType=Application\nName=Later\nExec={script} %u\nMimeType=x-scheme-handler/discord;\n")
-        run("update-desktop-database", str(system / "applications"))
-        done = run(sys.executable, "-m", "luma_relay.cli", "launch", ID, "discord://-/login?code=1")
-        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.other_app("later", f"Exec={script} %u")
+
+    def got(self):
         for _attempt in range(100):
-            if (folder / "got").exists() and (folder / "got").read_text():
+            if (self.folder / "got").exists() and (self.folder / "got").read_text():
                 break
             time.sleep(0.05)
-        self.assertEqual((folder / "got").read_text(), "discord://-/login?code=1")
-        self.assertNotIn("x-scheme-handler/discord", listed.read_text())
-        self.assertIn(f"x-scheme-handler/figma={ours}", listed.read_text())
-        self.assertFalse((own / "luma-relay/windows/state" / ID / "run/open-discord").exists())
+        return (self.folder / "got").read_text()
+
+    def opens(self, *before):
+        return self.run_it(*before, sys.executable, "-m", "luma_relay.cli", "launch", ID, "discord://-/login?code=1")
+
+    def test_it_gets_its_addresses_back(self):
+        self.plain_app()
+        done = self.opens()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.got(), "discord://-/login?code=1")
+        self.assertNotIn("x-scheme-handler/discord", self.listed.read_text())
+        self.assertIn(f"x-scheme-handler/figma={self.ours}", self.listed.read_text())
+        self.assertFalse((self.own / "luma-relay/windows/state" / ID / "run/open-discord").exists())
+
+    def test_a_click_from_before_they_were_given_back_reaches_it(self):
+        self.plain_app()
+        self.look()
+        self.assertNotIn("x-scheme-handler/discord", self.listed.read_text())
+        done = self.opens()  # as a browser does that still has our entry
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.got(), "discord://-/login?code=1")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session"), "needs a bus")
+    def test_one_started_over_the_bus_has_it_before_we_end(self):
+        service = self.folder / "service"
+        service.write_text(BUS_APP.format(python=sys.executable, got=self.folder / "got"))
+        service.chmod(0o755)
+        (self.system / "dbus-1/services").mkdir(parents=True)
+        (self.system / "dbus-1/services/org.example.Later.service").write_text(
+            f"[D-BUS Service]\nName=org.example.Later\nExec={service}\n")
+        self.other_app("org.example.Later", "Exec=/usr/bin/false %u", "DBusActivatable=true")
+        done = self.opens("dbus-run-session", "--")  # the bus ends with us, and what is still under way with it
+        self.assertEqual((done.returncode, (self.folder / "got").exists()), (0, True), done.stderr)
+        self.assertEqual((self.folder / "got").read_text(), "discord://-/login?code=1")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session"), "needs a bus")
+    def test_one_that_can_not_be_started_is_told(self):
+        self.other_app("org.example.Later", "Exec=/usr/bin/false %u", "DBusActivatable=true")
+        self.assertNotEqual(self.opens("dbus-run-session", "--").returncode, 0)
 
 
 if __name__ == "__main__":
