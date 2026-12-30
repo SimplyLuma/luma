@@ -2,6 +2,8 @@
 # ready once the bar is there. Hidden, Hyprland does not come to its own "start" step, which opens bar and wallpaper: it is asked for them here
 ( for i in $(seq 400); do s=$(ls -td $XDG_RUNTIME_DIR/hypr/*/ 2>/dev/null | head -1); [ -n "$s" ] && [ -S "$s/.socket.sock" ] && [ "$s" -nt /run/luma-swap/ask ] && pgrep -u $UID -x hypridle >/dev/null && break; sleep 0.02; done
   export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$s")
+  # the gallery of the desktops fills the screen at once: no place among the tiles first, and they stay where they are
+  hyprctl eval 'hl.window_rule({ name = "luma-desktops", match = { class = "^org\\.projectluma\\.Mods.*", title = "^Desktops$" }, float = true, no_anim = true, border_size = 0, no_shadow = true })' >/dev/null
   pgrep -u $UID -x waybar >/dev/null || hyprctl eval 'hl.exec_cmd("/usr/libexec/luma-mod-hyprland/waybar"); hl.exec_cmd("hyprpaper")'
   for i in $(seq 400); do pgrep -u $UID -x waybar >/dev/null && { sleep 0.25; echo LUMA-READY; break; }; sleep 0.01; done ) &
 export PATH=$LUMA_SWAP_LIB/shim:$PATH
