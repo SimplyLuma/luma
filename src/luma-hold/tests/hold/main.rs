@@ -1430,8 +1430,7 @@ fn windows_come_back_in_their_order_with_what_was_said_meanwhile() {
     }
     let want = [5, 2, 7, 0, 3, 1, 6, 4];
     for k in want {
-        d.say(Do::Focus(format!("w{k}")));
-        nap(80) // one that has the keyboard for no time at all was not used
+        d.say(Do::Focus(format!("w{k}")))
     }
     h.swap(&e, "together");
     let names: Vec<String> = want.iter().map(|k| format!("w{k}")).collect();
