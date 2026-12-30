@@ -1,0 +1,85 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Wed, 30 Dec 2026 14:00:00 -0600
+Subject: [PATCH] luma: a drag ends when the screen locks
+
+An icon was held with the mouse while the screen locked. The lock takes the
+pointer, so the drag never heard of the release: after the unlock its grab was
+the topmost again and the icon hung on the pointer until a click.
+
+Every drag of dnd.js (the Dock, the Well, windows and icons in the overview)
+ends when the session locks, at once and without its way back, which
+would be seen over the lock screen. The Dock's folders move without a grab;
+theirs ends as well.
+---
+ js/ui/dnd.js             | 23 +++++++++++++++++++++--
+ js/ui/lumaDockFolders.js |  6 +++++-
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/js/ui/dnd.js b/js/ui/dnd.js
+index 071dc1c0df..49f4ce0c58 100644
+--- a/js/ui/dnd.js
++++ b/js/ui/dnd.js
+@@ -118,9 +118,17 @@ class _Draggable extends Signals.EventEmitter {
+         const grab = Main.pushModal(_getEventHandlerActor());
+         this._grab = grab;
+         this._sprite = sprite;
++        // The lock takes the pointer: the release never gets here, and after
++        // the unlock the item would hang on it until a click.
++        this._lockId = Main.sessionMode.connect('updated', () => {
++            if (Main.sessionMode.isLocked)
++                this._endForLock();
++        });
+     }
+ 
+     _ungrabEvents() {
++        Main.sessionMode.disconnect(this._lockId);
++        this._lockId = 0;
+         Main.popModal(this._grab);
+         this._grab = null;
+         this._sprite = null;
+@@ -588,7 +596,18 @@ class _Draggable extends Signals.EventEmitter {
+         return Clutter.EVENT_PROPAGATE;
+     }
+ 
+-    _cancelDrag(eventTime) {
++    // At once: nothing of it is seen on its way back over the lock screen.
++    _endForLock() {
++        if (this._animationInProgress)
++            return;
++        // The end of its actor is not another cancel.
++        const cancellable = this._dragCancellable;
++        this._dragCancellable = false;
++        this._cancelDrag(global.get_current_time(), false);
++        this._dragCancellable = cancellable;
++    }
++
++    _cancelDrag(eventTime, animate = true) {
+         this.emit('drag-cancelled', eventTime);
+ 
+         if (!this._dragActor) {
+@@ -608,7 +627,7 @@ class _Draggable extends Signals.EventEmitter {
+             y: snapBackY,
+             scale_x: snapBackScale,
+             scale_y: snapBackScale,
+-            duration: SNAP_BACK_ANIMATION_TIME,
++            duration: animate ? SNAP_BACK_ANIMATION_TIME : 0,
+         });
+     }
+ 
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+index 49086a0b15..1d3a54bf39 100644
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -973,7 +973,11 @@ class DockFolders extends GObject.Object {
+         // A folder that was open when the screen locked is closed after it,
+         // also one that was put on the desktop.
+         Main.sessionMode.connectObject('updated', () => {
+-            if (!Main.sessionMode.isLocked || !this.openFolder)
++            if (!Main.sessionMode.isLocked)
++                return;
++            // The release goes to the lock screen.
++            this._endHeaderDrag();
++            if (!this.openFolder)
+                 return;
+             this._clearDetached();
+             this.close();
