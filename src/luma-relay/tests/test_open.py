@@ -369,6 +369,13 @@ class Install(Files):
                 commands.append(error.code)
         return commands
 
+    def test_a_program_its_installer_started_is_opened_again(self):
+        with mock.patch.object(engine.WineEngine, "launch") as launch:
+            for left, times in (["C:\\Windows\\system32\\services.exe"], 0), (["C:\\Ink.exe"], 1):
+                self.relay.left_open = left
+                self.assertEqual(self.install([0]), ["/S"])
+                self.assertEqual(launch.call_count, times, left)
+
     def test_ways_to_install(self):
         self.assertEqual(self.install([0]), ["/S"])
         self.assertEqual(self.install([3010 & 0xFF]), ["/S"])
