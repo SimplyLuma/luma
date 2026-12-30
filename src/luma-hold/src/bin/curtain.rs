@@ -397,7 +397,7 @@ impl C {
 /// luma-curtain use SOCKET APP TITLE: gives the keyboard to that window, in a desktop where no script of ours runs (Hyprland, COSMIC), the way a taskbar does it.
 fn use_window(sock: &str, app: &str, title: &str) -> Result<(), String> {
     let mut c = Conn::new(OwnedFd::from(std::os::unix::net::UnixStream::connect(sock).map_err(|e| e.to_string())?));
-    let mut send = |c: &mut Conn, o: u32, op: u16, a: &[R]| {
+    let send = |c: &mut Conn, o: u32, op: u16, a: &[R]| {
         let (b, f) = encode(o, op, a);
         c.push(b, f)
     };
@@ -410,7 +410,7 @@ fn use_window(sock: &str, app: &str, title: &str) -> Result<(), String> {
     let mut last = 3;
     let mut step = 0;
     let t = Instant::now();
-    while t.elapsed().as_millis() < 700 {
+    while t.elapsed().as_millis() < 2500 {
         c.flush();
         let mut p = libc::pollfd { fd: c.raw(), events: libc::POLLIN, revents: 0 };
         if unsafe { libc::poll(&mut p, 1, 100) } < 1 {

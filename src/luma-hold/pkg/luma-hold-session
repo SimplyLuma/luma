@@ -7,9 +7,10 @@ here() { [ -x "$(sed -n 's/^compositor //p' "$c/$1/conf" 2>/dev/null)" ]; }
 others=; for d in "$c"/*/; do d=$(basename "$d"); [ "$d" = prairie ] || ! here "$d" || others=1; done
 [ "$k" -nt "$f" ] && rm -f "$f" # chosen again in Mods since it failed: tried again
 if [ -z "$others" ] || [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || [ "$(cat "$f" 2>/dev/null | wc -l)" -ge 2 ]; then exec "$usual"; fi # twice in a row is enough
-try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
+try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; *"someone is signed in") : > "$f.other" ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
 n=$(cat "$k" 2>/dev/null); here "$n" || n=prairie
 mkdir -p "$(dirname "$f")"; date >> "$f" # before it is tried: a sign-in that hangs is counted too
 try "$n" && exit 0
 if [ "$n" != prairie ] && try prairie; then exit 0; fi
-echo "luma-hold did not start: the usual session" >&2; exec "$usual"
+if [ -e "$f.other" ]; then rm -f "$f.other"; sed -i '$d' "$f"; else echo "luma-hold did not start: the usual session" >&2; fi # beside another person: no fault, not counted
+exec "$usual"
