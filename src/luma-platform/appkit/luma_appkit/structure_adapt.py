@@ -32,8 +32,7 @@ from typing import Callable
 import gi
 
 gi.require_version("Gtk", "4.0")
-gi.require_version("LumaUI", "1")
-from gi.repository import Gdk, GLib, GObject, Gtk, LumaUI  # noqa: E402
+from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from . import icons  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
@@ -124,11 +123,14 @@ def tier(widget: Gtk.Widget) -> str:
 def keep_focus(widget: Gtk.Widget, change: Callable[[], None]) -> None:
     """Run `change`, which redraws part of `widget`'s window in another shape, so
     that typing goes on through it (C `luma_ui_keep_focus`)."""
-    keep = getattr(LumaUI, "ui_keep_focus", None)
-    if keep is None:  # a library older than this kit
+    try:
+        gi.require_versions({"LumaUI": "1"})
+        from gi.repository import LumaUI
+        keep = LumaUI.ui_keep_focus
+    except (AttributeError, ImportError, ValueError):  # stock GTK, or a library older than this kit
         change()
-    else:
-        keep(widget, lambda *_data: change())
+        return
+    keep(widget, lambda *_data: change())
 
 
 class WidthWatch(GObject.Object):
