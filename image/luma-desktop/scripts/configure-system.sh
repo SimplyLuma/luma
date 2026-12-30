@@ -334,7 +334,7 @@ done
 # its own). Without it the first Windows program of every account waits up to a
 # minute while its registry is computed, so an image without it is not finished.
 if [ "$(uname -m)" = x86_64 ] && [ -x /usr/bin/wine ] && [ -x /usr/bin/luma-relay ]; then
-  timeout -k 10 300 luma-relay ready-made || timeout -k 10 300 luma-relay ready-made ||
+  timeout -k 10 600 luma-relay ready-made || timeout -k 10 600 luma-relay ready-made ||
     fail 'the Windows environment could not be made'
   [ -s /usr/share/luma-relay/windows-template/system.reg ] || fail 'the Windows environment is missing'
 fi

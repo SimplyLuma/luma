@@ -12,10 +12,24 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from . import base
 from .errors import RelayError
 from .prefix import PERSON, person_name
+
+
+NOBODY = 65534
+
+
+def _state() -> list[tuple[str, int, int, int]]:
+    """What the system's Wine is made of; making an environment must leave it as it is."""
+    found = []
+    for place in (base._wine_tree(), base.WINE_DATA):
+        for path in sorted(place.rglob("*")) if place else ():
+            status = path.lstat()
+            found.append((str(path), status.st_ino, status.st_size, status.st_mtime_ns))
+    return found
 
 
 def _wine_beside(inf: Path, folder: Path) -> Path:
@@ -51,7 +65,7 @@ def make(destination: Path | None = None) -> bool:
     destination = destination or base.SHIPPED
     if platform.machine() != "x86_64" or not base.available():
         return False
-    stamp = base.version()
+    stamp, before = base.version(), _state()
     with tempfile.TemporaryDirectory(prefix="luma-relay-", dir="/var/tmp" if Path("/var/tmp").is_dir() else None) as name:
         work = Path(name)
         prefix, home = work / "prefix", work / "home"
@@ -62,12 +76,20 @@ def make(destination: Path | None = None) -> bool:
         for folder, own in base._system_folders(work, make=True):
             base._link_all(own, folder, leave=copied)
         wine = _wine_beside(work / "wine.inf", work / "wine")
+        # Not as root: Wine deletes and writes through links, and these lead to its own files in the system.
+        nobody: dict[str, Any] = {}
+        if os.getuid() == 0:
+            for path in (work, *work.rglob("*")):
+                os.chown(path, NOBODY, NOBODY, follow_symlinks=False)
+            nobody = {"user": NOBODY, "group": NOBODY, "extra_groups": []}
         result = subprocess.run(
             ["/bin/sh", "-c", '"$0" cmd.exe /c exit; status=$?; /usr/bin/wineserver -w; exit $status', str(wine)],
             env={"HOME": str(home), "USER": person_name(), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                  "WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all",
                  "WINEDLLOVERRIDES": "winemenubuilder.exe=d", "XDG_RUNTIME_DIR": str(home)},
-            check=False, capture_output=True, text=True, timeout=600)
+            check=False, capture_output=True, text=True, timeout=600, **nobody)
+        if _state() != before:
+            raise RelayError("Wine changed its own files in the system. This image can't be used.")
         if result.returncode or not (prefix / "system.reg").is_file():
             raise RelayError(f"The Windows environment could not be made. {result.stderr[-400:]}".strip())
         for folder, own in base._system_folders(work):
@@ -85,6 +107,7 @@ def make(destination: Path | None = None) -> bool:
                 raise RelayError(f"{path.name} names the folder it was made in.")
         (prefix / PERSON).write_text(person_name() + "\n", encoding="utf-8")
         (prefix / base.MADE_FOR).write_text(stamp + "\n", encoding="utf-8")
+        shutil.copyfile(work / "wine.inf", prefix / base.SHORT_INF)
         for path in (prefix, *prefix.rglob("*")):
             if not path.is_symlink():
                 path.chmod(0o755 if path.is_dir() else 0o644)

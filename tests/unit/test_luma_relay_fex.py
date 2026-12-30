@@ -116,10 +116,10 @@ class Environments(unittest.TestCase):
 
     def make(self):
         making = self.root
-        (making / "wine.inf").touch()
+        (self.template / base.SHORT_INF).touch()
         with mock.patch.object(prefix, "person_name", return_value="ada"), \
              mock.patch.object(base, "SHIPPED", self.template):
-            base._take_shipped(making)
+            base._take_shipped(making, "0" * 20)
 
     def set_up(self, documents, scale):
         grants = [{"path": str(documents), "mode": "read-write"}]

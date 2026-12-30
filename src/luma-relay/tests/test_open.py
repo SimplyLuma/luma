@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, commands, engine, fonts, icons, identify, inside, msi, open as opening, package, prefix, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, inside, look, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -154,6 +154,37 @@ class DoubleClick(Files):
                 self.assertIsNone(opening.main_for_open([str(self.make("tool.exe", program()))]))
             close.assert_called_once_with(7)
 
+    def test_cancel_ends_what_is_only_just_starting_and_starts_nothing_more(self):
+        import subprocess, threading, time
+        relay, noted, starting = mock.Mock(), [], threading.Event()
+        relay.takes_longer.return_value = "minute"
+
+        def launch(_app_id):
+            process = subprocess.Popen(["/bin/sh", "-c", "sleep 60 & wait"], start_new_session=True)
+            starting.set()
+            time.sleep(0.3)  # it runs, and nobody has been told yet
+            noted.append(process)
+            return process
+        relay.launch.side_effect = launch
+        relay.open_program.side_effect = lambda _package, start: ({}, start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            opened = threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True)
+            opened.start()
+            starting.wait(5)
+            said.call_args.args[2]()
+        self.assertEqual(noted[0].wait(5), -9)
+        with self.assertRaises(ProcessLookupError):  # what it started too
+            for _attempt in range(50):
+                os.killpg(noted[0].pid, 0)
+                time.sleep(0.1)
+
+        relay.launch.reset_mock()
+        relay.open_program.side_effect = lambda _package, start: (said.call_args.args[2](), start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True).start()
+            time.sleep(0.3)
+        relay.launch.assert_not_called()
+
     def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
         for ready, begun in ((False, 1), (True, 0)):
             with mock.patch.object(base, "ready", return_value=ready), \
@@ -259,6 +290,13 @@ class Reach(Files):
                 self.assertEqual(manifest["executable"], "/relay/payload/tool.exe")
                 self.assertEqual([item.name for item in own.iterdir()], ["tool.exe"])
                 (folder / "tool.exe").unlink()
+
+    def test_opening_the_file_again_gives_it_its_own_folder_again(self):
+        apps = self.home / "Apps"
+        manifest = self.open(apps)
+        manifest["grants"] = [grant for grant in manifest["grants"] if grant["path"] != str(apps)]
+        registry.write_manifest(manifest["app_id"], manifest)  # taken over while its stick was away
+        self.assertIn(apps, self.safe(self.open(apps))[1])
 
     def test_beside_its_own_files(self):
         for body, folder in enumerate((self.home / "Downloads", self.home / "Apps", self.stick / "Tool",
@@ -587,6 +625,23 @@ class Fonts(Files):
         value = bytes(int(part, 16) for part in fonts.links()[fonts.TYPEFACE].removeprefix("hex(7):").split(","))
         self.assertEqual(value.decode("utf-16-le").split("\0")[:2],
                          ["tahoma.ttf,LumaFb", "LiberationSans-Regular.ttf,Liberation Sans"])
+
+    def test_directwrite_finds_the_typeface_by_every_name_programs_ask_for(self):
+        faces, prefix_ = self.folder / "faces", self.folder / "prefix"
+        faces.mkdir(); prefix_.mkdir()
+        for name in ("user.reg", "system.reg"):
+            (prefix_ / name).write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+        (faces / "FigtreeUI-Regular.ttf").touch()
+        with mock.patch.object(fonts, "FACES", faces), mock.patch.object(look, "display_scale", return_value=1.0):
+            look.set_up(prefix_, [])
+        fonts_list = (prefix_ / "system.reg").read_text(encoding="utf-8")
+        self.assertIn('"Figtree UI (TrueType)"="FigtreeUI-Regular.ttf"', fonts_list)
+        self.assertIn('"Figtree UI Bold Italic (TrueType)"="FigtreeUI-BoldItalic.ttf"', fonts_list)
+        replaced = (prefix_ / "user.reg").read_text(encoding="utf-8").split(r"[Software\\Wine\\Fonts\\Replacements]")[1]
+        for name in ("Tahoma", "Arial", "Segoe UI"):
+            self.assertIn(f'"{name}"="{fonts.SUBSTITUTES[name]}"', replaced)
+        # Squirrel, which installs Discord and Slack, reads a value of this key without asking whether it is there.
+        self.assertIn(r"\\CurrentVersion\\TrayNotify]", (prefix_ / "user.reg").read_text(encoding="utf-8"))
 
     def test_a_program_sees_the_copies_and_nothing_else_changes(self):
         wine, liberation = self.folder / "wine", self.folder / "fonts"

@@ -18,6 +18,9 @@ Wine for ARM computers. Fedora builds none for aarch64 (rhbz#2339001).
 | `0003`, `0004` | lacamar/wine-arm64ec-rpm | translator ready before the first translated call; no fault inside the fault handler |
 | `0005` | Luma | the ARM libraries without 300 MB of padding |
 | `0006` | Luma | the web part is fetched without a question |
+| `0007` | Luma | Chromium's sandbox finds the ARM64 syscall functions it expects; Electron programs need no `--no-sandbox` |
+| `0008` | Luma | installers of Electron programs ask PowerShell whether the program is running; the answer is no |
+| `0009` | Luma | no white edge around windows with their own title bar |
 
 `make-template.py` runs `wineboot` once at build time and turns its copies of
 Wine's libraries into links. luma-relay copies that environment for each program.

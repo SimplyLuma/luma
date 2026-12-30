@@ -8,11 +8,13 @@ import platform
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, TextIO
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
@@ -115,6 +117,24 @@ def in_use(app_id: str) -> bool:
         return True
     lock.close()
     return False
+
+
+def _end(app_id: str) -> TextIO:
+    """Close what is open in an environment, helpers without a window too, and own it."""
+    root = os.fsencode(capsule_root(app_id).absolute())
+    for _attempt in range(100):
+        lock = lock_program(app_id)
+        if lock is not None:
+            return lock
+        for process in Path("/proc").glob("[0-9]*"):
+            try:
+                words = (process / "cmdline").read_bytes().split(b"\0")
+                if words[0].endswith(b"bwrap") and root in words:
+                    os.kill(int(process.name), signal.SIGKILL)
+            except OSError:
+                continue  # another's, or gone
+        time.sleep(0.1)
+    raise RelayError("Close the program first, then try again.")
 
 
 def _desktop_escape(value: str) -> str:
@@ -301,7 +321,7 @@ class WineEngine:
 
     def _fill(self, root: Path) -> None:
         inside.check(root)
-        made = inside.is_file(root, "prefix/.luma-initialized")
+        made = inside.is_file(root, f"prefix/{base.INITIALIZED}")
         if made:
             base.refresh(root)
             base.update(root)
@@ -312,15 +332,16 @@ class WineEngine:
             assert isinstance(result, subprocess.CompletedProcess)
             if result.returncode != 0:
                 raise RelayError("This program's own space could not be prepared.", "prepare-failed")
-        if not made:
-            inside.write(root, "prefix/.luma-initialized", b"schema=1\n")
+            inside.write(root, f"prefix/{base.INITIALIZED}", b"schema=1\n")
         sync_relay_bridge(root)
 
-    def _stage(self, package: WindowsPackage, root: Path) -> Path:
+    def _stage(self, package: WindowsPackage, root: Path, folder: str = "payload") -> Path:
+        """The checked copy of a file. An installer's goes to a folder of ours: what is open in the
+        environment could put something else in its place before the installer gets it."""
         temporary = f".{hashlib.sha256(package.filename.encode()).hexdigest()[:16]}.partial"
         digest = hashlib.sha256()
         try:
-            with inside.plain(Path(package.path)) as source, inside.enter(root, "payload") as payload:
+            with inside.plain(Path(package.path)) as source, inside.enter(root, folder, make=True) as payload:
                 try:
                     with payload.create(temporary) as output:
                         while block := source.read(1024 * 1024):
@@ -335,7 +356,7 @@ class WineEngine:
                     payload.remove(temporary)
         except OSError as error:
             raise RelayError("This file changed while it was being opened.", "file-changed") from error
-        return root / "payload" / package.filename
+        return root / folder / package.filename
 
     def _find_program(self, root: Path, package: WindowsPackage) -> dict[str, str]:
         """What the installer put in: from the Start menu it filled, else from its program folder."""
@@ -459,7 +480,18 @@ class WineEngine:
         root = self._prepare_capsule(app_id)
         if former and in_use(app_id):
             raise RelayError(f"{former['name']} is open. Close it, then open this file again.", "still-open")
-        staged = self._stage(package, root)
+        ours = state_root(app_id, make=True)
+        installs = package.suggested_action != "open"
+        try:
+            staged = self._stage(package, ours, "setup") if installs else self._stage(package, root)
+            return self._install(app_id, root, package, staged, launch_portable, choose, former)
+        finally:
+            if installs:  # it is not needed again
+                with inside.enter(ours, "setup", make=True) as setup:
+                    setup.remove(package.filename)
+
+    def _install(self, app_id: str, root: Path, package: WindowsPackage, staged: Path,
+                 launch_portable: bool, choose: bool, former: dict[str, Any]) -> dict[str, Any]:
         network = bool(former.get("network", self.config.network_default))
         self.prepare(app_id)
         grants = base.person_grants()
@@ -486,8 +518,6 @@ class WineEngine:
                     program = self._find_program(root, package)
             finally:
                 base.close_after_installer(root)
-            with inside.enter(root, "payload") as payload:
-                payload.remove(package.filename)  # the installer itself is not needed again
         executable = program["executable"]
         self._sync_grant_drives(app_id, grants)
         manifest = {
@@ -511,7 +541,7 @@ class WineEngine:
             "grants": grants,
             "components": former.get("components", []),
             "icon": icons.save(app_id, *icons.places(
-                root / "prefix", program.get("icon", ""), icons.behind(root, executable, inside.File(root, f"payload/{staged.name}")))),
+                root / "prefix", program.get("icon", ""), icons.behind(root, executable, staged if package.suggested_action != "open" else inside.File(root, f"payload/{staged.name}")))),
         }
         write_manifest(app_id, manifest)
         self._write_launchers(manifest, former.get("entries", ()))
@@ -519,7 +549,9 @@ class WineEngine:
             self.launch(app_id)
         return manifest
 
-    def open_program(self, package: WindowsPackage) -> tuple[dict[str, Any], subprocess.Popen[str]]:
+    def open_program(
+        self, package: WindowsPackage, start: Callable[[str], subprocess.Popen[str]] | None = None,
+    ) -> tuple[dict[str, Any], subprocess.Popen[str]]:
         """Open a program that needs no installation where it lies, beside its own files.
 
         It is not in Applications until ``keep`` puts it there. The same file
@@ -534,11 +566,15 @@ class WineEngine:
             manifest = {}
         same_file = manifest.get("source_sha256") in (None, package.sha256)
         if manifest.get("kept") and same_file and str(manifest.get("executable", "")).startswith("/relay/"):
-            return manifest, self.launch(app_id)
+            return manifest, (start or self.launch)(app_id)
         root = self._prepare_capsule(app_id)
         self.prepare(app_id)
-        if not same_file or manifest.get("source_path") != str(path) or manifest["executable"] != program_place(manifest):
-            if base.may_share_program_folder(path.parent):
+        shares = base.may_share_program_folder(path.parent)
+        sees = str(manifest.get("executable", "")).startswith("/relay/") or not shares or any(
+            grant.get("path") == str(path.parent.resolve()) for grant in manifest.get("grants", []))
+        if (not same_file or manifest.get("source_path") != str(path)
+                or manifest["executable"] != program_place(manifest) or not sees):
+            if shares:
                 grants, executable = base.person_grants(path.parent), str(path.parent.resolve() / path.name)
                 if manifest.get("kept") and base.stands_alone(path):  # a new version of what is in Applications
                     self._stage(package, root)
@@ -566,7 +602,7 @@ class WineEngine:
             self._sync_grant_drives(app_id, grants)
             write_manifest(app_id, manifest)
             self._write_launcher(manifest)
-        return manifest, self.launch(app_id)
+        return manifest, (start or self.launch)(app_id)
 
     def note_offered(self, app_id: str) -> None:
         """The offer to keep it was made; it is made once for each file."""
@@ -712,11 +748,18 @@ class WineEngine:
         except (RelayError, OSError):
             # Removal must remain possible when Wine itself is damaged or absent.
             pass
+        lock = _end(app_id)
+        try:
+            return self._remove(app_id, root, target if keep_data else None, manifest)
+        finally:
+            lock.close()
+
+    def _remove(self, app_id: str, root: Path, target: Path | None, manifest: dict[str, Any]) -> str:
         launchers = [("", app_id), *((entry["id"], f"{app_id}.{entry['id']}") for entry in manifest.get("entries", []))]
         # The owning runtime stops Wine before preserving the environment.
         # Rename on the same filesystem avoids a live, partial copy and retains
         # unknown Windows settings alongside the application's private files.
-        if keep_data:
+        if target is not None:
             root.rename(target)
         else:
             shutil.rmtree(root)

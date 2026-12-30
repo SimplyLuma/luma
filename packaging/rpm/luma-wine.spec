@@ -23,7 +23,7 @@
 
 Name:           luma-wine
 Version:        12.0~rc3
-Release:        1.luma.1%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Windows programs on ARM computers
 License:        LGPL-2.1-or-later
 URL:            https://www.winehq.org/
@@ -41,6 +41,9 @@ Patch3:         0003-ntdll-load-the-translator-before-the-first-translated-call.
 Patch4:         0004-ntdll-bounds-check-RtlIsEcCode.patch
 Patch5:         0005-winegcc-pack-the-arm-libraries.patch
 Patch6:         0006-appwiz-fetch-the-web-part-without-asking.patch
+Patch7:         0007-ntdll-let-chromium-find-the-syscall-functions-on-arm64.patch
+Patch8:         0008-powershell-answer-a-question-with-no.patch
+Patch9:         0009-win32u-no-border-around-own-title-bars.patch
 
 BuildRequires:  autoconf
 BuildRequires:  bison
@@ -214,5 +217,12 @@ test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
 %{_datadir}/wine/mono/
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.3
+- Installers of Electron programs get past asking PowerShell
+- No white edge around windows with their own title bar
+
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.2
+- Programs built on Chromium (Electron) open, with their own sandbox
+
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.1
 - Wine for aarch64: ARM64 programs natively, x86 and x86-64 ones translated
