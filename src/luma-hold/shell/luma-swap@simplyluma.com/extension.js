@@ -102,7 +102,10 @@ export default class {
         // a window nobody knew before the change asks something, for a password maybe: it keeps the keyboard
         const rows = s.split('\n').map(l => l.split('\t')), asks = f => f && rows.every(r => r[2] !== '') && !rows.some(r => r[0] === key(f)[0]);
         const back = () => { if (!this._keep) return false; if (!focus?.get_compositor_private()) focus = find(); const f = global.display.focus_window; if (focus && f !== focus && f?.get_transient_for() !== focus && !asks(f)) focus.activate(global.display.get_current_time_roundtrip()); return false; };
-        const id = global.display.connect('notify::focus-window', () => { GLib.idle_add(0, back); }), new_ = global.display.connect('window-created', () => { GLib.timeout_add(0, 60, back); }), click = global.stage.connect('captured-event', (a, e) => { if (e.type() === Clutter.EventType.BUTTON_PRESS || e.type() === Clutter.EventType.TOUCH_BEGIN) { this._keep?.(); this._keep = null; } return false; });
+        // a click goes to an app's window without the stage hearing of it: it is what is being dealt with while the window gets the keyboard
+        const pressed = () => { const t = Clutter.get_current_event?.()?.type(); return t === Clutter.EventType.BUTTON_PRESS || t === Clutter.EventType.TOUCH_BEGIN || (global.get_pointer()[2] & Clutter.ModifierType.BUTTON1_MASK) !== 0; };
+        const mine = () => { this._keep?.(); this._keep = null; };
+        const id = global.display.connect('notify::focus-window', () => { if (pressed()) mine(); else GLib.idle_add(0, back); }), new_ = global.display.connect('window-created', () => { GLib.timeout_add(0, 60, back); }), click = global.stage.connect('captured-event', (a, e) => { if (e.type() === Clutter.EventType.BUTTON_PRESS || e.type() === Clutter.EventType.TOUCH_BEGIN) mine(); return false; });
         this._keep = () => { global.display.disconnect(id); global.display.disconnect(new_); global.stage.disconnect(click); };
         focus?.get_workspace()?.activate(global.display.get_current_time_roundtrip()); back(); return n;
     }
