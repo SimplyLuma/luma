@@ -82,7 +82,7 @@ class Door:
         self.socket.settimeout(0.7)
         try:
             data, files, _flags, _address = socket.recv_fds(self.socket, 4096, 1)
-            _screen, width, height, offset = (int(part) for part in data.decode().split()[1].split(":"))
+            width, height, offset = (int(part) for part in data.decode().split()[1].split(":")[1:])
             return texture(files[0], width, height, offset)
         except (OSError, ValueError, IndexError):
             return None

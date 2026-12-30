@@ -546,6 +546,8 @@ class DesktopGallery(Gtk.Widget):
             x = W / 2 + s * (self._step() + (0 if me else 26 * alive)) - w / 2 + math.copysign(90 * (1 - opened), s) * (abs(s) > 0.01)
             y, r = cy - h / 2, 22.0 * min(1.0, W / 1200 + 0.35)
             a = (1.0 if me else lerp(1.0, 0.3, alive)) * smooth((now - self.opened) / 0.25)
+            if i == self.front and self.live:
+                a = 1.0  # it was on the screen before: it doesn't come out of the dark
             if i == self.front and not self.busy and opened < 1 and self.live:
                 x, y, w, h = lerp(0, x, opened), lerp(0, y, opened), lerp(W, w, opened), lerp(H, h, opened)
                 r, a = lerp(0, r, min(1.0, opened * 1.5)), 1.0
