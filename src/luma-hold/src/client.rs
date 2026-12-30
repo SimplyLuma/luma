@@ -2317,7 +2317,6 @@ impl Client {
                 }
             }
             ("wl_seat", "capabilities") => {
-                // never take a device away while a desktop is still starting
                 let R::I(c) = a[0] else { return };
                 o.borrow_mut().base = c;
                 let l: Vec<ORef> = self
@@ -2335,13 +2334,7 @@ impl Client {
                         self.make(sh, &x);
                     }
                 }
-                let mut b = o.borrow_mut();
-                let was = b.acks;
-                if self.t_swap.map(|t| t.elapsed().as_secs() < 5).unwrap_or(false) && c & was != was {
-                    return;
-                }
-                b.acks = c;
-                drop(b);
+                return self.tell_seat(sh, o);
             }
             ("wl_data_device" | "zwp_primary_selection_device_v1", "selection") => {
                 let k = (iname != "wl_data_device") as usize;
@@ -2718,8 +2711,21 @@ impl Client {
         self.dismiss_at = None;
         self.give_selection(sh)
     }
+    /// Chromium throws its keyboard away and asks for a new one with every word about the devices, also when nothing is new, and hears no key
+    /// until the desktop gives that one the keyboard. So an app hears only of what it doesn't know, never in the middle of a change, and nothing
+    /// is taken back: a desktop that goes or comes has no devices for a moment. One that is really gone just says nothing any more.
+    fn tell_seat(&mut self, sh: &Shared, o: &ORef) {
+        let (was, is) = (o.borrow().acks, o.borrow().acks | o.borrow().base);
+        if is == was || was != 0 && passing(sh) {
+            return;
+        }
+        o.borrow_mut().acks = is;
+        self.down_ev(o, "capabilities", &[i(is)])
+    }
     /// The desktop is in charge again: whatever it did with the keyboard while nobody was told counts now. Usually that is nothing.
     fn settle_focus(&mut self, sh: &mut Shared) {
+        let seats: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "wl_seat").cloned().collect();
+        seats.iter().for_each(|o| self.tell_seat(sh, o));
         let real = self.given();
         if real.is_some() {
             self.now_in_use(sh, real.as_ref())
