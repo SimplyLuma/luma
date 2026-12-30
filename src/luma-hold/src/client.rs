@@ -2903,7 +2903,8 @@ impl Client {
         let s = b.surf.as_ref()?;
         let t = s.top.upgrade()?;
         let t = t.borrow();
-        Some((s.focus_at?, format!("{}\t{}", word(&t, "set_app_id"), word(&t, "set_title"))))
+        // the app's own time: a window that had the keyboard for no time at all has a newer one, and was not used
+        Some((self.focus_at?, format!("{}\t{}", word(&t, "set_app_id"), word(&t, "set_title"))))
     }
     /// The names its windows have for themselves.
     pub fn apps(&self) -> Vec<String> {
