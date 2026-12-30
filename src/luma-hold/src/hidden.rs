@@ -32,6 +32,7 @@ extern "C" fn init() {
     unsafe {
         let me = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
         SHELL.store(me == "gnome-shell", SeqCst);
+        HYPRLAND.store(me == "Hyprland", SeqCst);
         if me == "cosmic-comp" {
             COSMIC.store(true, SeqCst);
             libc::unsetenv(c"LD_PRELOAD".as_ptr());
@@ -43,6 +44,14 @@ extern "C" fn init() {
         }
     }
 } // a launcher in front passes it on
+static HYPRLAND: AtomicBool = AtomicBool::new(false);
+/// Hyprland has an X server of its own and names it to every program it starts; an app that went there would end with Hyprland. They get the one that stays.
+#[no_mangle]
+pub unsafe extern "C" fn setenv(name: *const c_char, value: *const c_char, over: c_int) -> c_int {
+    let real: extern "C" fn(*const c_char, *const c_char, c_int) -> c_int = std::mem::transmute(next(c"setenv".as_ptr()));
+    let ours = HYPRLAND.load(SeqCst) && !name.is_null() && std::ffi::CStr::from_ptr(name) == c"DISPLAY";
+    real(name, if ours { c":0".as_ptr() } else { value }, over)
+}
 /// GNOME Shell and Prairie ask the login service through GLib whether their session is on the screen. "Yes" until it really is; from then on the truth.
 #[no_mangle]
 pub unsafe extern "C" fn g_dbus_proxy_get_cached_property(p: P, name: *const c_char) -> P {
