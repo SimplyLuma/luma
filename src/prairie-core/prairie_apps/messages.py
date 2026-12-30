@@ -2899,15 +2899,20 @@ class MessagesWindow(AppWindow):
         service = self.service
         attachments = self.store.draft_attachments(self.current_address)
         quote = self.store.draft_reply(self.current_address)
-        record = self.store.add(self.current_address, text, direction="outgoing",
-                                attachment_uids=tuple(item.uid for item in attachments),
-                                reply_to=quote.message_uid if quote else None)
-        self.store.update_state(record.uid, "sending")
+        from .messages_app_client import ApplicationStore
+        content = dict(attachment_uids=tuple(item.uid for item in attachments),
+                       reply_to=quote.message_uid if quote else None)
         # A network account delivers only what a person asked for, once: this press of Send is that request.
-        user_token = (self.store.authorize_send(record.uid)
-                      if getattr(service.provider, "requires_user_token", False) and hasattr(self.store, "authorize_send") else None)
-        self.store.delete_draft(self.current_address)
-        self.store.set_draft_reply(self.current_address, None)
+        needs_token = getattr(service.provider, "requires_user_token", False)
+        if needs_token and isinstance(self.store, ApplicationStore):
+            record, user_token = self.store.add_and_authorize(self.current_address, text, **content)
+        else:
+            record = self.store.add(self.current_address, text, direction="outgoing", **content)
+            self.store.update_state(record.uid, "sending")
+            user_token = (self.store.authorize_send(record.uid)
+                          if needs_token and hasattr(self.store, "authorize_send") else None)
+            self.store.delete_draft(self.current_address)
+            self.store.set_draft_reply(self.current_address, None)
         self._loading_draft = True; self._set_composer_text(""); self._loading_draft = False; self._render_messages(to_end=True); self._reload_threads(); self.send_button.set_sensitive(False)
         self._render_draft_content()
         if self._fixture_mode:

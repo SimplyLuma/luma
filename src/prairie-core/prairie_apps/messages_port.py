@@ -12,6 +12,7 @@ from datetime import datetime
 from html import escape
 import math
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -162,6 +163,7 @@ class MessagesSurface:
         self._editor_scroll_origin = 0.0
         self._editor_was_at_end = False
         self._rows: dict[str, Gtk.ListBoxRow] = {}
+        self._listed: tuple | None = None  # what the rows show now (render_sidebar)
         self._entry_by_id: dict[str, dict] = {}
         self.pending: dict | None = None
         self._build()
@@ -481,6 +483,17 @@ class MessagesSurface:
         if self.fixture and self.query:
             entries = [entry for entry in entries if self.query.casefold() in entry["search_text"]]
         self._entry_by_id = {entry["id"]: entry for entry in entries}
+        listed = None if self.fixture or not entries else (
+            self.query, self._phone_mode, tuple(self._row_shows(entry) for entry in entries))
+        if listed is not None and listed == self._listed:
+            # Nothing a row shows has changed: keep the rows, and the pointer's place on them.
+            row = self._rows.get(self.current["id"]) if self.current and not self._phone_mode else None
+            if row is None:
+                self.sidebar.list.unselect_all()
+            elif self.sidebar.list.get_selected_row() is not row:
+                self.sidebar.list.select_row(row)
+            return
+        self._listed = listed
         self.sidebar.clear()
         self._rows.clear()
         # v71: pinned conversations sort first and carry the pin mark; the list
@@ -500,6 +513,21 @@ class MessagesSurface:
         # A phone's list-first page shows no selected row (v71 `.win.phone #m-side .crow.on`).
         if self.current and self.current["id"] in self._rows and not self._phone_mode:
             self.sidebar.list.select_row(self._rows[self.current["id"]])
+
+    @staticmethod
+    def _row_shows(entry: dict) -> tuple:
+        """Everything _append_sidebar_entry draws; equal means the same row."""
+        person = entry.get("person_data") or {}
+        return (*(entry.get(key) for key in ("id", "name", "preview", "when", "unread", "pinned", "muted", "request")),
+                person.get("photo_bytes"), person.get("online"),
+                tuple(entry["group_people"].get(key, {}).get("name", key) for key in entry["group"]))
+
+    def _prepare(self, row: Gtk.ListBoxRow) -> None:
+        """Fetch a conversation when the pointer reaches its row, so that it is there when opened."""
+        entry = self._entry_by_id.get(row.entry_id)
+        prepare = getattr(getattr((entry or {}).get("service"), "store", None), "prepare", None)
+        if callable(prepare):
+            threading.Thread(target=prepare, args=(entry["address"],), daemon=True, name="messages-prepare").start()
 
     def _append_sidebar_entry(self, entry: dict) -> None:
         if len(entry["group"]) >= 2:
@@ -521,6 +549,10 @@ class MessagesSurface:
                          pinned=entry["pinned"] and not bool(entry["unread"]), muted=entry["muted"])
         row.set_name("msg-row-" + entry["id"].replace("|", "-"))
         row.entry_id = entry["id"]
+        if not self.fixture:
+            pointer = Gtk.EventControllerMotion()
+            pointer.connect("enter", lambda motion, *_: self._prepare(motion.get_widget()))
+            row.add_controller(pointer)
         # v71 phone swipe rows: right = Pin (yellow), left = Mute (blue); the row's
         # own actions stay in the island and the details pane.
         line = row.get_child()
@@ -683,6 +715,7 @@ class MessagesSurface:
             entry["meta"]["unread"] = 0
         else:
             self.owner._open_thread(entry["record"], reveal=True, service=entry["service"])
+            return  # it presents what it opened, here (LumaUIMessagesWindow)
         self._present_entry(entry)
         self.render_thread()
         self.render_details()
@@ -1973,7 +2006,12 @@ class MessagesSurface:
         # The live MessageStore and its SMS/MMS transports persist a plain
         # body. Keep rich tags in the v70 fixture only; sending HTML here would
         # deliver literal markup to recipients.
-        self.owner._set_composer_text(text)
+        # It is sent now: not a draft to save first.
+        self.owner._loading_draft = True
+        try:
+            self.owner._set_composer_text(text)
+        finally:
+            self.owner._loading_draft = False
         if not self.owner.send_button.get_sensitive():
             self._notice("This conversation cannot send right now")
             return

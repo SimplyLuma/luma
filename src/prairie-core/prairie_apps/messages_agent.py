@@ -30,6 +30,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -726,6 +727,7 @@ class AgentClient:
         self._reads_lock = threading.Lock()
         self._reads_generation = 0
         self._mailbox_generations: dict[str, int] = {}
+        self._start_batches()
         self._subscription = connection.signal_subscribe(AGENT_NAME, API, "AccountChanged", API_PATH, None,
                                                          Gio.DBusSignalFlags.NONE, self._account_changed)
         self._seen_owner = False
@@ -751,13 +753,148 @@ class AgentClient:
             return None
         return cls(connection)
 
-    def forget_reads(self, mailbox: str | None = None) -> None:
-        """Forget every kept read, or one mailbox's after a write to it."""
-        with self._reads_lock:
-            if mailbox is None:
-                self._reads.clear()
-                self._reads_generation += 1
+    # -- Reads asked together --------------------------------------------------
+    # The agent checks its caller for every request, which costs far more than
+    # the read. So the window asks for what it shows in one request, and once
+    # something changed it is asked for again in the background, before the
+    # redraw needs it.
+
+    #: What opening a conversation reads besides its messages.
+    CONVERSATION = ("draft", "draft_attachments", "draft_reply", "canonical_address", "conversation_phone",
+                    "conversation_kind", "conversation_participants")
+    BATCH = 200  # reads in one request (messages_app_rpc bounds a list at 256)
+
+    def _start_batches(self) -> None:
+        #: Each mailbox's reads the window makes again on every redraw, oldest first.
+        self._shown: dict[str, dict[tuple[str, str], None]] = {}
+        self._batches: bool | None = None  # whether this agent answers them; None until it did once
+        self._batches_after = 0.0
+        self._refill, self._refilled = threading.Event(), threading.Event()
+        self._refilled.set()
+        self._refiller: threading.Thread | None = None
+
+    def _generation(self, mailbox: str) -> tuple[int, int]:
+        return self._reads_generation, self._mailbox_generations.get(mailbox, 0)
+
+    def _batch(self, mailbox: str, writes: list, reads: list) -> dict:
+        from .messages_app_rpc import request
+        return json.loads(self._request("ApplicationStore", GLib.Variant(
+            "(sss)", (mailbox, "batch", request(writes, reads))), 10_000)[0])
+
+    def _keep_batch(self, mailbox: str, answers: list) -> None:
+        for name, text, answer in answers:
+            self._reads[("ApplicationStore", mailbox, name, text)] = (answer,)
+
+    def read_together(self, mailbox: str, reads: list[tuple[str, str]]) -> None:
+        """Fetch these (read, request text) that aren't kept, as few requests as they fit in.
+
+        Whatever doesn't come this way is asked for alone when it is needed.
+        """
+        while time.monotonic() >= self._batches_after:
+            with self._reads_lock:
+                missing = [read for read in reads if ("ApplicationStore", mailbox, *read) not in self._reads]
+                before = self._generation(mailbox)
+            if not missing:
                 return
+            asked = missing[:self.BATCH]
+            try:
+                answers = self._batch(mailbox, [], asked)["reads"]
+            except (GLib.Error, ValueError, KeyError, TypeError) as error:
+                # A busy agent answers the next one. One that never did is older than this window.
+                if "Error.Refused" not in str(error):
+                    self._batches_after = time.monotonic() + (5 if self._batches else 60)
+                return
+            self._batches = True
+            answered = {(name, text) for name, text, _answer in answers}
+            with self._reads_lock:
+                if before != self._generation(mailbox):
+                    return
+                self._keep_batch(mailbox, answers)
+            reads = [read for read in missing if read not in answered]
+            if not answered.intersection(asked):
+                return  # these fail on their own as well
+
+    def prepare(self, mailbox: str, address: str) -> None:
+        """Fetch a conversation that is likely to be opened next."""
+        from .messages_app_rpc import request
+        text = request(address)
+        self.read_together(mailbox, [("thread", text), *((name, text) for name in self.CONVERSATION)])
+
+    def write(self, mailbox: str, writes) -> list[str]:
+        """Write in order, and fetch what the window shows afterwards, in one request."""
+        from .messages_app_rpc import request
+        if not self._batches:
+            return [self.call("ApplicationStore", GLib.Variant("(sss)", (mailbox, name, text)))[0] for name, text in writes]
+        with self._reads_lock:
+            before = self._generation(mailbox)
+            reads = list(self._shown.get(mailbox, ()))
+        try:
+            answer = self._batch(mailbox, list(writes), reads)
+        except Exception:
+            self.forget_reads(mailbox)
+            raise
+        with self._reads_lock:
+            alone = before == self._generation(mailbox)
+            self._forget(mailbox)
+            if alone:
+                self._keep_batch(mailbox, answer["reads"])
+        return answer["writes"]
+
+    def _note_shown(self, mailbox: str, name: str, text: str) -> None:
+        """Remember a read for the next redraw: the list, and the two conversations read last."""
+        from .messages_app_rpc import FOLLOWS
+        if any(name in following for _field, following in FOLLOWS.values()):
+            return
+        shown = self._shown.setdefault(mailbox, {})
+        shown.pop((name, text), None)
+        shown[(name, text)] = None
+        for _name, old in [read for read in shown if read[0] == "thread"][:-2]:
+            for read in [read for read in shown if read[1] == old]:
+                del shown[read]
+        while len(shown) > 40:
+            del shown[next(iter(shown))]
+
+    def _refill_reads(self) -> None:
+        while True:
+            self._refill.wait()
+            self._refill.clear()
+            with self._reads_lock:
+                shown = {mailbox: list(reads) for mailbox, reads in self._shown.items()}
+            for mailbox, reads in shown.items():
+                self.read_together(mailbox, reads)
+            if not self._refill.is_set():
+                self._refilled.set()
+
+    def _fetch_shown(self, mailbox: str, name: str, text: str) -> None:
+        """Before a read that isn't kept: fetch it with everything else a redraw reads."""
+        if threading.current_thread() is not self._refiller and not self._refilled.is_set():
+            self._refilled.wait(1)  # it is on its way
+        with self._reads_lock:
+            if name == "thread":
+                # All of it is shown from now on: a write that ends before the window has read the rest
+                # (marking it read) would otherwise forget that and not bring it back.
+                for more in self.CONVERSATION:
+                    self._note_shown(mailbox, more, text)
+            reads = [(name, text), *self._shown.get(mailbox, ())]
+        self.read_together(mailbox, list(dict.fromkeys(reads)))
+
+    def forget_reads(self, mailbox: str | None = None) -> None:
+        """Forget every kept read, or one mailbox's after a write to it, and fetch what is shown again."""
+        with self._reads_lock:
+            self._forget(mailbox)
+            if not self._batches or not self._shown:
+                return
+            if self._refiller is None:
+                self._refiller = threading.Thread(target=self._refill_reads, daemon=True, name="messages-reads")
+                self._refiller.start()
+            self._refilled.clear()
+            self._refill.set()
+
+    def _forget(self, mailbox: str | None) -> None:
+        if mailbox is None:
+            self._reads.clear()
+            self._reads_generation += 1
+        else:
             for key in [key for key in self._reads if key[0] == "ApplicationStore" and key[1] == mailbox]:
                 del self._reads[key]
             self._mailbox_generations[mailbox] = self._mailbox_generations.get(mailbox, 0) + 1
@@ -783,6 +920,17 @@ class AgentClient:
 
     def call(self, method: str, parameters: GLib.Variant | None = None, *, timeout: int = 10_000):
         key, changes = self._read_key(method, parameters)
+        if method == "ApplicationStore":
+            mailbox, name, text = parameters.unpack()
+            if key is None:
+                if self._batches:
+                    return (self.write(mailbox, [(name, text)])[0],)
+            else:
+                with self._reads_lock:
+                    self._note_shown(mailbox, name, text)
+                    kept = key in self._reads
+                if not kept:
+                    self._fetch_shown(mailbox, name, text)
         with self._reads_lock:
             if key is not None and key in self._reads:
                 return self._reads[key]
@@ -854,6 +1002,8 @@ class AgentClient:
             callback(value)
 
     def _appeared(self, *_args) -> None:
+        # Perhaps another version of the agent: whether it takes batches is found out again.
+        self._batches, self._batches_after = None, 0.0
         self.forget_reads()
         # A restarted agent (after a crash) knows nothing of what the window last
         # heard: read every account's state again.
@@ -868,6 +1018,7 @@ class AgentClient:
                     callback(state)
 
     def _vanished(self, *_args) -> None:
+        self._batches = None
         self.forget_reads()
         for listeners in list(self._listeners.values()):
             for callback in list(listeners):

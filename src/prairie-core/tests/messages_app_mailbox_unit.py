@@ -15,7 +15,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload
+from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload, request
 from prairie_apps.messages_native_mailbox import NativeMailbox, import_mms
 from prairie_apps.messages_backend import MessageStore
 
@@ -56,6 +56,42 @@ class MailboxTest(unittest.TestCase):
             with self.subTest(operation=operation), self.assertRaises(ValueError): self.execute(operation, '/etc/passwd')
         for account in ('../accounts', '/tmp/other.db', 'not-an-account'):
             with self.subTest(account=account), self.assertRaises((ValueError, KeyError)): self.mailbox.store(account)
+
+    def batch(self, writes, reads):
+        return self.execute('batch', [[name, request(*args)] for name, *args in writes],
+                            [[name, request(*args)] for name, *args in reads])
+
+    def test_batch_writes_in_order_then_answers_as_single_requests_do(self):
+        first = self.execute('add', '+12025550123', 'one', direction='outgoing')
+        self.execute('set_reaction', first.uid, 'self', '♥', state='sent')
+        reply = self.batch([('set_draft', '+12025550123', 'half'), ('set_draft', '+12025550123', 'whole')],
+                           [('threads',), ('thread', '+12025550123'), ('draft', '+12025550123')])
+        self.assertEqual(reply['writes'], ['null', 'null'])
+        answers = {(name, text): answer for name, text, answer in reply['reads']}
+        self.assertEqual(json.loads(answers['draft', request('+12025550123')]), 'whole')
+        self.assertIn(('reactions', request(first.uid)), answers, 'a message brings what is read for it')
+        for (name, text), answer in answers.items():
+            self.assertEqual(answer, payload(self.mailbox.execute('native', name, text)), name)
+
+    def test_batch_holds_each_request_to_its_own_rules(self):
+        for writes, reads in (([('_connection',)], []), ([('threads',)], []), ([], [('add', '+12025550123', 'x')]),
+                              ([], [('authorize_send', 'x')]), ([], [('batch', [], [])]), ([('batch', [], [])], [])):
+            with self.subTest(writes=writes, reads=reads), self.assertRaises(ValueError): self.batch(writes, reads)
+        received = self.execute('add', '+12025550123', 'received', direction='incoming')
+        with self.assertRaises(ValueError): self.batch([('authorize_send', received.uid)], [])
+
+    def test_batch_stops_at_a_failed_write_and_leaves_a_failed_read_out(self):
+        with self.assertRaises(KeyError):
+            self.batch([('update_state', 'unknown', 'sent'), ('set_draft', '+12025550123', 'later')], [])
+        self.assertEqual(self.execute('draft', '+12025550123'), '')
+        self.assertEqual([name for name, *_ in self.batch([], [('message', 'unknown'), ('draft', '+12025550123')])['reads']], ['draft'])
+
+    def test_batch_stops_reading_before_the_reply_limit(self):
+        store = self.mailbox.store('native')
+        for n in range(40): store.add(f'+1202555{n:04}', 'x' * 60000, direction='incoming')
+        reply = self.batch([], [('thread', f'+1202555{n:04}') for n in range(40)])
+        self.assertLess(len(payload(reply).encode()), 3 * 1024 * 1024)
+        self.assertTrue(0 < sum(name == 'thread' for name, *_ in reply['reads']) < 40)
 
     def test_descriptor_import_preserves_shared_offset_and_roundtrips(self):
         source = self.root/'chosen.txt'; data = b'attachment bytes selected by the person'
@@ -240,6 +276,38 @@ class ProtocolTest(unittest.TestCase):
         encoded = payload({'preview': Path('/private/host/path'), 'result': 'ready'})
         self.assertNotIn('/private/host', encoded)
         self.assertIn('$preview', encoded)
+
+
+class ReadsTogetherTest(unittest.TestCase):
+    """What the window's client does with an agent that is busy, and with one that doesn't know the batch."""
+
+    def client(self, refusal):
+        from gi.repository import GLib
+        from prairie_apps.messages_agent import AgentClient
+        asked = []
+        class Client(AgentClient):
+            def __init__(self):
+                self._reads, self._reads_lock, self._reads_generation, self._mailbox_generations = {}, threading.Lock(), 0, {}
+                self._start_batches()
+            def _request(self, method, parameters=None, timeout=10_000):
+                operation = parameters.unpack()[1]; asked.append(operation)
+                if operation == 'batch' and refusal: raise GLib.Error(refusal[0])
+                if operation == 'batch': return (json.dumps({'writes': [], 'reads': [['draft', request('a'), '"kept"']]}),)
+                return ('"alone"',)
+        return Client(), asked, lambda: GLib.Variant('(sss)', ('native', 'draft', request('a')))
+
+    def test_an_older_agent_is_asked_one_by_one(self):
+        client, asked, draft = self.client(['GDBus.Error:org.projectluma.Messages.Agent1.Error.Failed: The mailbox operation failed: ValueError'])
+        self.assertEqual(client.call('ApplicationStore', draft()), ('"alone"',))
+        client.forget_reads(); client.call('ApplicationStore', draft())
+        self.assertEqual(asked, ['batch', 'draft', 'draft'])
+
+    def test_a_busy_agent_is_asked_together_again(self):
+        refusal = ['GDBus.Error:org.projectluma.Messages.Agent1.Error.Refused: The mailbox request was refused']
+        client, asked, draft = self.client(refusal)
+        client.call('ApplicationStore', draft()); refusal.clear(); client.forget_reads()
+        self.assertEqual(client.call('ApplicationStore', draft()), ('"kept"',))
+        self.assertEqual(asked, ['batch', 'draft', 'batch'])
 
 
 class CallerVerificationTest(unittest.TestCase):

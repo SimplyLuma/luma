@@ -73,9 +73,8 @@ class ApplicationStore:
     def close(self): pass
 
     def _call(self, operation, *args, **kwargs):
-        from .messages_app_rpc import pack
-        data = json.dumps({'args': pack(args), 'kwargs': pack(kwargs)}, allow_nan=False)
-        reply = self.client.call('ApplicationStore', GLib.Variant('(sss)', (self.account, operation, data)))
+        from .messages_app_rpc import FOLLOWS, request
+        reply = self.client.call('ApplicationStore', GLib.Variant('(sss)', (self.account, operation, request(*args, **kwargs))))
         value = json.loads(reply[0])
         def previews(row):
             if isinstance(row, list): return [previews(r) for r in row]
@@ -92,6 +91,11 @@ class ApplicationStore:
         elif operation == 'media_part' and result is not None and result.preview:
             from dataclasses import replace
             result = replace(result, preview=Path(result.preview))
+        elif operation in FOLLOWS:
+            # Usually answered along with the read; what a long conversation left out comes a batch at a time.
+            field, following = FOLLOWS[operation]
+            self.client.read_together(self.account, [(more, request(getattr(row, field)))
+                                                     for row in result for more in following])
         return result
 
     def __getattr__(self, name):
@@ -101,6 +105,20 @@ class ApplicationStore:
         if name in READS | WRITES | {'authorize_send'}:
             return lambda *args, **kwargs: self._call(name, *args, **kwargs)
         raise AttributeError(name)
+
+    def prepare(self, address):
+        """Have a conversation's messages ready before it is opened; not for the main thread."""
+        self.client.prepare(self.account, address)
+
+    def add_and_authorize(self, address, text, *, attachment_uids=(), reply_to=None):
+        """A person pressed Send: store the message, authorize its one delivery, clear its draft: (record, token)."""
+        from .messages_app_rpc import request
+        uid = uuid.uuid4().hex
+        added, _sending, token, *_ = self.client.write(self.account, (
+            ('add', request(address, text, direction='outgoing', uid=uid, attachment_uids=attachment_uids, reply_to=reply_to)),
+            ('update_state', request(uid, 'sending')), ('authorize_send', request(uid)),
+            ('delete_draft', request(address)), ('set_draft_reply', request(address, None))))
+        return unpack(json.loads(added)), json.loads(token)
 
     def attach_file(self, address, source, *, name=None):
         fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

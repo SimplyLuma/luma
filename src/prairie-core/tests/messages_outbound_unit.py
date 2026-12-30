@@ -37,7 +37,12 @@ class StructureTest(unittest.TestCase):
         "issue_claim": {("messages_accounts.py", "claim_send")},
         "authorize_send": {("messages.py", "_send_message"), ("messages.py", "retry"), ("messages.py", "send_text_reaction"), ("messages_agent.py", "send"),
                            ("messages_accounts.py", "_react"), ("messages_app_rpc.py", "authorize_request")},
+        # The window's Send as one request to the agent: it carries authorize_send.
+        "add_and_authorize": {("messages.py", "_send_message")},
     }
+    # authorize_send named in a request instead of called: who may write it there.
+    NAMED = {("messages_app_client.py", "add_and_authorize"), ("messages_app_client.py", "__getattr__"),
+             ("messages_app_rpc.py", "execute"), ("messages_app_rpc.py", "batch")}
 
     def test_only_the_person_facing_paths_reach_delivery(self):
         problems = []
@@ -61,6 +66,16 @@ class StructureTest(unittest.TestCase):
                             and node.args[0].value in outbound.DELIVERY_COMMANDS:
                         problems.append(f"{path.name}:{node.lineno} sends {node.args[0].value} through request()")
         self.assertEqual(problems, [])
+
+    def test_only_the_send_request_names_the_authorization(self):
+        named = set()
+        for path in sorted(SOURCES.glob("*.py")):
+            for function in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+                if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                        isinstance(node, ast.Constant) and node.value == "authorize_send" for node in ast.walk(function)):
+                    named.add((path.name, function.name))
+        # hasattr(store, "authorize_send") in the paths that may call it.
+        self.assertEqual(named - self.NAMED - self.ALLOWED["authorize_send"], set())
 
     def test_the_old_automatic_paths_are_gone(self):
         text = (SOURCES / "messages_accounts.py").read_text()

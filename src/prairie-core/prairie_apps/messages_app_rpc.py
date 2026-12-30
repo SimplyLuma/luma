@@ -26,6 +26,7 @@ from .messages_mms import MmsMessagingTransport
 
 MAX_INPUT = 131072
 MAX_OUTPUT = 4 * 1024 * 1024
+MAX_BATCH = 1024 * 1024  # what a batch goes on reading up to; the window asks for the rest
 READS = frozenset({'message', 'thread', 'threads', 'draft', 'draft_attachments',
     'draft_reply', 'quote_for', 'reactions', 'incoming_revision', 'external_revision',
     'has_incoming', 'canonical_address', 'is_transport_deleted', 'sender', 'receipt',
@@ -36,6 +37,11 @@ WRITES = frozenset({'add', 'set_display_name', 'set_draft', 'delete_draft',
     'remove_draft_attachment', 'set_draft_reply', 'update_state', 'delete_message',
     'delete_thread', 'mark_read', 'mark_received_read', 'mark_unread', 'recover_interrupted',
     'reconcile_outgoing', 'reconcile_phone_identities', 'mark_message_read', 'mark_read_through', 'ingest', 'set_reaction', 'resolve_sent_conversation'})
+
+# What the window asks next for every row these reads return: their record's key and
+# the reads that take it. A batch answers them along with the read itself.
+FOLLOWS = {'threads': ('address', ('conversation_kind', 'conversation_participants', 'luma_flags')),
+           'thread': ('uid', ('reactions', 'media_parts', 'sender'))}
 
 XML = '''
 <method name="ApplicationAccounts"><arg type="s" direction="out"/></method>
@@ -79,6 +85,11 @@ def payload(value):
     if len(result.encode()) > MAX_OUTPUT:
         raise ValueError('The mailbox result exceeds the application limit')
     return result
+
+
+def request(*args, **kwargs):
+    """One request's text. A kept read is found by it, so both sides write it here."""
+    return json.dumps({'args': pack(args), 'kwargs': pack(kwargs)}, allow_nan=False)
 
 
 def arguments(text):
@@ -196,6 +207,8 @@ class ApplicationMailbox:
 
     def execute(self, account, operation, text):
         args, kwargs = arguments(text)
+        if operation == 'batch':
+            return self.batch(account, *args, **kwargs)
         store = self.store(account)
         if operation == 'authorize_send':
             fn = lambda *a, **k: self.authorize_request(store, *a, **k)
@@ -211,6 +224,32 @@ class ApplicationMailbox:
         if operation == 'ingest' and account != 'native':
             raise ValueError('Only the native mailbox ingests modem messages')
         return fn(*args, **kwargs)
+
+    def batch(self, account, writes, reads):
+        """Several requests to one mailbox as one: the writes in order, then the reads and what follows them.
+
+        Each is held to the same rules as on its own. A write that fails ends the batch; a read
+        that fails is left out, so that the window asks for it alone and gets its error.
+        """
+        if any(name not in WRITES | {'authorize_send'} for name, _ in writes) or any(name not in READS for name, _ in reads):
+            raise ValueError('Unsupported mailbox operation')
+        done = [payload(self.execute(account, name, text)) for name, text in writes]
+        answers, size = {}, 0
+        def read(name, text):
+            nonlocal size
+            if (name, text) in answers or size > MAX_BATCH: return
+            try:
+                result = self.execute(account, name, text)
+                answer = payload(result)
+            except Exception:
+                return
+            if size and size + len(answer) > 2 * MAX_BATCH: return
+            answers[name, text] = answer; size += len(answer)
+            field, following = FOLLOWS.get(name, ('', ()))
+            for row in result if following else ():
+                for more in following: read(more, request(getattr(row, field)))
+        for name, text in reads: read(name, text)
+        return {'writes': done, 'reads': [[*key, answer] for key, answer in answers.items()]}
 
     def attachment(self, account, uid, part):
         store = self.store(account)
