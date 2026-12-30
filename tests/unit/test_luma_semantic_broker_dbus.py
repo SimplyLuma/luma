@@ -60,6 +60,13 @@ class PublisherRegressionTests(unittest.TestCase):
                 {},
             )
 
+    def test_a_surface_in_the_brokers_form_is_sent_as_it_is(self) -> None:
+        """Unpacking and packing it again took a third of a second for 400 notes."""
+        surface = GLib.Variant("a{sv}", {"id": GLib.Variant("s", "notes")})
+        publisher = SemanticPublisher.__new__(SemanticPublisher)
+        publisher.root = lambda: surface
+        self.assertIs(publisher._surface(), surface)
+
 
 def connection() -> Gio.DBusConnection:
     return Gio.DBusConnection.new_for_address_sync(
