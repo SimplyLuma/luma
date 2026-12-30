@@ -1,0 +1,23 @@
+From: Project Luma
+Subject: [PATCH] dragsource: Remove the older timer at the next press
+
+GtkDragSource starts a 100 ms timer at each press and keeps only the newest
+id. When two presses are handled within 100 ms (a quick double click, or a
+busy main loop), the first timer stays. If the double click makes the item go
+away, as opening a folder does, drag_timeout() writes timeout_id = 0 into the
+freed drag source, and the app crashes later, wherever that memory is used
+next (seen in gtk_css_value_shadow_free()).
+
+Remove the pending timer first. Backport of upstream 180d7ef4d467; drop the
+patch when the package moves to a release that has it.
+
+--- a/gtk/gtkdragsource.c
++++ b/gtk/gtkdragsource.c
+@@ -286,6 +286,7 @@
+   GdkEventSequence *current;
+ 
+   current = gtk_gesture_single_get_current_sequence (GTK_GESTURE_SINGLE (gesture));
++  g_clear_handle_id (&source->timeout_id, g_source_remove);
+   source->timeout_id = g_timeout_add (MIN_TIME_TO_DND, drag_timeout, source);
+ 
+   gtk_gesture_get_point (gesture, current, &source->start_x, &source->start_y);

@@ -88,3 +88,7 @@ own distro-wide window material at its canonical toolkit source.
 - `0019-wayland-unmap-the-old-dmabuf-format-table.patch` unmaps the previous
   format table when a compositor sends new dmabuf feedback; 4.22 unmaps a heap
   object instead. Fixed on GTK's main branch, dropped with the next rebase.
+- `0020-dragsource-remove-the-older-timer-at-the-next-press.patch` removes the
+  100 ms timer of the press before; it could write into a drag source already
+  freed after a quick double click. Fixed on GTK's main branch, dropped with
+  the next rebase.
