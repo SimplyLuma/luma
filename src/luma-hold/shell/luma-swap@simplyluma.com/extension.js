@@ -100,7 +100,7 @@ export default class {
         const want = s.split('\n').map(l => l.split('\t')).find(r => r[11] === '1'); if (!want) return n;
         const find = () => { const l = wins(); return l.find(w => key(w)[0] === want[0] && key(w)[1] === want[1]) ?? l.find(w => key(w)[0] === want[0]); };
         // a window of a program that was not there before the change asks something, for a password maybe: it keeps the keyboard
-        const rows = s.split('\n').map(l => l.split('\t')), there = rows.find(r => r[0] === 'luma:there')?.[1].split('|') ?? rows.map(r => r[0].replace(/ /g, '_')), asks = f => f && !there.includes(`${key(f)[0] ?? ''}`.replace(/ /g, '_'));
+        const rows = s.split('\n').map(l => l.split('\t')), there = rows.find(r => r[0] === 'luma:there')?.[1].split('|'), asks = f => f && there && key(f)[0] && !there.includes(key(f)[0].replace(/ /g, '_'));
         const back = () => { if (!this._keep) return false; if (!focus?.get_compositor_private()) focus = find(); const f = global.display.focus_window; if (asks(f)) focus = f; // as long as the question is open a late window gives the keyboard back to it
             if (focus && f !== focus && f?.get_transient_for() !== focus) focus.activate(global.display.get_current_time_roundtrip()); return false; };
         // a click goes to an app's window without the stage hearing of it: it is what is being dealt with while the window gets the keyboard
