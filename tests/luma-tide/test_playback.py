@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from luma_tide.model import LibraryStore, MediaMetadata, RepeatMode, SourceState
-from luma_tide.playback import PlaybackController, PlaybackState
+from luma_tide.playback import GStreamerEngine, PlaybackController, PlaybackState
 
 
 class FakeEngine:
@@ -27,6 +27,7 @@ class FakeEngine:
         self.volume = 1.0
         self.pending_uri: str | None = None
 
+    def prepare(self): pass
     def set_event_handler(self, handler): self.handler = handler
     def set_next_track_provider(self, provider): self.next_track_provider = provider
     def load(self, uri, *, position_ns=0, play=False):
@@ -69,6 +70,22 @@ class FakeEngine:
         self.pending_uri = None
         self.handler("advanced", None)
         return True
+
+
+class EngineStartTests(unittest.TestCase):
+    def test_gstreamer_waits_for_the_first_thing_that_needs_it(self) -> None:
+        """Loading GStreamer held up Tide's window by 50 ms at every start."""
+        engine = GStreamerEngine()
+        states = []
+        engine.set_event_handler(lambda kind, value: states.append((kind, value)))
+        engine.set_volume(.5)
+        engine.pause()
+        engine.stop()
+        engine.seek(5)
+        self.assertEqual(engine.position(), -1)
+        engine.close()
+        self.assertEqual(states, [("state", "stopped")])
+        self.assertNotIn("Gst", vars(engine))
 
 
 class PlaybackTests(unittest.TestCase):
