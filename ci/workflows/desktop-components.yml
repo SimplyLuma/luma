@@ -35,6 +35,8 @@ on:
       - 'config/desktop/system-flatpak-replacements.txt'
       - 'src/luma-openh264/**'
       - 'packaging/rpm/luma-openh264.spec'
+      - 'packaging/rpm/wine-mono.spec'
+      - 'packaging/wine-mono/**'
   workflow_dispatch:
     inputs:
       groups:
