@@ -182,6 +182,38 @@ class Transactions(unittest.TestCase):
         self.assertEqual(journal.record["result"], "done")
 
 
+class InterruptedDrill(unittest.TestCase):
+    """The computer went off in the middle of the undo drill: its link is there, no journal says so."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.manifest = make_manifest(root, "luma-mod-drill")
+        path = root / "drill.json"
+        path.write_text(json.dumps(self.manifest))
+        for name, value in (("DRILL_MANIFEST", path), ("JOURNAL", root / "transaction.json"),
+                            ("DRILL_RECORD", root / "record.json")):
+            patch = mock.patch.object(engine, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        engine.set_link(self.manifest, True)
+
+    def test_the_next_start_takes_it_out(self):
+        self.assertEqual(engine.recover_early(), "none")
+        self.assertFalse(engine.enabled(self.manifest))
+
+    def test_the_next_drill_takes_it_out(self):
+        seen = []
+        with mock.patch.object(engine, "refresh", lambda: seen.append(engine.enabled(self.manifest))), \
+                mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                mock.patch.object(engine, "execute", lambda journal: journal.record.update(
+                    result="rolled-back", error="forced failure at checking")):
+            record = engine.drill("commit")
+        self.assertEqual(seen, [False])
+        self.assertFalse(record["before"]["enabled"])
+
+
 class Homes(unittest.TestCase):
     def test_root_home_is_resolved_and_included(self):
         with tempfile.TemporaryDirectory() as directory:
