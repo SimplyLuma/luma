@@ -343,7 +343,7 @@ impl<'a> Serve<'a> {
                 lane.say(&Control::WindowOpen(w)).await
             }
             FromHost::Say(m) => {
-                match &m { Control::SessionState(s) => { self.out.pace.remove(&s.session); } Control::Shown(s) => { self.out.paced(s.session, Instant::now()); if let Some((_, w)) = self.drag_take.take_if(|t| t.0 == s.request) { self.drags.taken(w); } } _ => {} }
+                match &m { Control::SessionState(s) if s.state != wire::State::Waiting => { self.out.pace.remove(&s.session); } Control::Shown(s) => { self.out.paced(s.session, Instant::now()); if let Some((_, w)) = self.drag_take.take_if(|t| t.0 == s.request) { self.drags.taken(w); } } _ => {} }
                 lane.say(&m).await
             }
             FromHost::SurfaceGone(s) => { self.out.surfaces.remove(&s); Ok(()) }
