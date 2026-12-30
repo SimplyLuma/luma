@@ -1,12 +1,14 @@
 """What a Windows file is and what a double click does with it. Nothing is run."""
 import os
 import struct
+import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, engine, fonts, icons, identify, open as opening, package, prefix_registry, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, inside, look, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -103,13 +105,13 @@ class Words(Files):
 
 
 class DoubleClick(Files):
-    def click(self, name, content, available=True, longer=False):
+    def click(self, name, content, available=True, longer=""):
         relay = mock.Mock(available=available)
         relay.takes_longer.return_value = longer
         relay.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
         path = self.make(name, content)
         with mock.patch("luma_relay.engine.WineEngine", return_value=relay), \
-                mock.patch.object(opening, "_stay"), mock.patch.object(opening.subprocess, "Popen"):
+                mock.patch.object(opening, "stay"), mock.patch.object(opening.subprocess, "Popen"):
             return opening.main_for_open([str(path)]), relay
 
     def test_a_program_opens_without_a_window_of_ours(self):
@@ -130,10 +132,57 @@ class DoubleClick(Files):
 
 
     def test_the_first_time_is_said_at_once_and_only_then(self):
-        for longer, said in ((True, 1), (False, 0)):
+        for longer, said in (("minute", 1), ("seconds", 1), ("", 0)):
             with mock.patch.object(opening, "say_it_takes_longer", return_value=7) as first:
                 self.click("tool.exe", program(), longer=longer)
                 self.assertEqual(first.call_count, said)
+
+    def test_the_first_time_says_so_until_there_is_a_window(self):
+        with mock.patch.object(opening.on_screen, "windows", return_value={1}):
+            now = opening.time.monotonic()
+            self.assertTrue(opening._still_opening({1}, now))
+            self.assertFalse(opening._still_opening({1}, now - opening.LONGEST_WAIT - 1), "not for ever")
+            self.assertFalse(opening._still_opening({2}, now), "a new one is there")
+            self.assertTrue(opening._still_opening(None, now), "nobody can tell: some seconds")
+
+    def test_an_error_takes_the_note_away(self):
+        with mock.patch.object(opening, "say_it_takes_longer", return_value=7), \
+                mock.patch.object(opening, "close_note") as close:
+            relay = mock.Mock(available=True); relay.open_program.side_effect = RelayError("no")
+            with mock.patch("luma_relay.engine.WineEngine", return_value=relay):
+                self.assertIsNone(opening.main_for_open([str(self.make("tool.exe", program()))]))
+            close.assert_called_once_with(7)
+
+    def test_cancel_ends_what_is_only_just_starting_and_starts_nothing_more(self):
+        import subprocess, threading, time
+        relay, noted, starting = mock.Mock(), [], threading.Event()
+        relay.takes_longer.return_value = "minute"
+
+        def launch(_app_id):
+            process = subprocess.Popen(["/bin/sh", "-c", "sleep 60 & wait"], start_new_session=True)
+            starting.set()
+            time.sleep(0.3)  # it runs, and nobody has been told yet
+            noted.append(process)
+            return process
+        relay.launch.side_effect = launch
+        relay.open_program.side_effect = lambda _package, start: ({}, start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            opened = threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True)
+            opened.start()
+            starting.wait(5)
+            said.call_args.args[2]()
+        self.assertEqual(noted[0].wait(5), -9)
+        with self.assertRaises(ProcessLookupError):  # what it started too
+            for _attempt in range(50):
+                os.killpg(noted[0].pid, 0)
+                time.sleep(0.1)
+
+        relay.launch.reset_mock()
+        relay.open_program.side_effect = lambda _package, start: (said.call_args.args[2](), start("a"))
+        with mock.patch.object(opening, "say_it_takes_longer") as said:
+            threading.Thread(target=opening.open_and_say, args=(relay, mock.Mock()), daemon=True).start()
+            time.sleep(0.3)
+        relay.launch.assert_not_called()
 
     def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
         for ready, begun in ((False, 1), (True, 0)):
@@ -181,12 +230,12 @@ class Reach(Files):
         self.stick = self.folder / "media/STICK"; self.stick.mkdir(parents=True)
         self.enterContext(mock.patch.dict(os.environ, {
             "HOME": str(self.home), "XDG_DATA_HOME": str(self.folder / "data"), "XDG_RUNTIME_DIR": str(self.folder)}))
-        self.enterContext(mock.patch.object(base, "usual_folders", return_value=[
-            self.home / "Documents", self.home / "Downloads"]))
+        self.enterContext(mock.patch.object(prefix, "person_folders", return_value={
+            "Documents": self.home / "Documents", "Downloads": self.home / "Downloads"}))
         real = Path.is_mount
         self.enterContext(mock.patch.object(Path, "is_mount", lambda path: path == self.stick or real(path)))
         self.relay = engine.WineEngine(load_config(self.folder / "none"))
-        for name in ("_initialize", "launch"):
+        for name in ("prepare", "launch"):
             self.enterContext(mock.patch.object(engine.WineEngine, name))
         self.enterContext(mock.patch.object(engine.platform, "machine", return_value="x86_64"))
         self.enterContext(mock.patch.object(sandbox.shutil, "which", side_effect=lambda name: "/usr/bin/" + name))
@@ -199,10 +248,23 @@ class Reach(Files):
 
     def shared(self, manifest):
         """What the sandbox really shows of the computer, besides the system."""
+        held = []
         arguments, _environment = sandbox.sandbox_command(
-            self.folder / "capsule", ["x"], grants=manifest["grants"])
-        return arguments, [Path(arguments[at + 1]) for at, word in enumerate(arguments)
-                           if word == "--bind" and arguments[at + 2].startswith("/shared/")]
+            self.folder / "capsule", ["x"], grants=manifest["grants"], held=held)
+        places = [self.really(int(arguments[at + 1])) for at, word in enumerate(arguments) if word == "--bind-fd"]
+        self.assertEqual([str(path) for path in places],
+                         [arguments[at + 2] for at, word in enumerate(arguments) if word == "--bind-fd"])
+        for descriptor in held:
+            os.close(descriptor)
+        return arguments, places
+
+    @staticmethod
+    def really(descriptor):
+        """Where an open folder is."""
+        if sys.platform == "linux":
+            return Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        import fcntl
+        return Path(fcntl.fcntl(descriptor, 50, bytes(1024)).split(b"\0", 1)[0].decode())  # F_GETPATH
 
     def safe(self, manifest):
         arguments, folders = self.shared(manifest)
@@ -228,19 +290,39 @@ class Reach(Files):
                 self.assertEqual([item.name for item in own.iterdir()], ["tool.exe"])
                 (folder / "tool.exe").unlink()
 
+    def test_opening_the_file_again_gives_it_its_own_folder_again(self):
+        apps = self.home / "Apps"
+        manifest = self.open(apps)
+        manifest["grants"] = [grant for grant in manifest["grants"] if grant["path"] != str(apps)]
+        registry.write_manifest(manifest["app_id"], manifest)  # taken over while its stick was away
+        self.assertIn(apps, self.safe(self.open(apps))[1])
+
     def test_beside_its_own_files(self):
         for body, folder in enumerate((self.home / "Downloads", self.home / "Apps", self.stick / "Tool",
                                        self.home / "Apps/../Apps")):
             folder.mkdir(exist_ok=True)
             manifest = self.open(folder, body=bytes([body + 50]) * 9)
-            self.assertEqual(manifest["executable"], "/shared/1/tool.exe")
-            self.assertEqual(self.safe(manifest)[1][0], folder.resolve())
+            self.assertEqual(manifest["executable"], str(folder.resolve() / "tool.exe"))
+            self.assertIn(folder.resolve(), self.safe(manifest)[1])
+
+    def test_a_folder_inside_a_shared_one_keeps_its_cover(self):
+        inside = self.home / "Documents/tool"; (inside / ".git").mkdir(parents=True)
+        arguments, folders = self.safe(self.open(inside))
+        self.assertEqual(folders, [self.home / "Documents", self.home / "Downloads", inside])
+        self.assertGreater(arguments.index(str(inside / ".git")), arguments.index(str(self.home / "Documents")))
+
+    def test_the_folders_of_the_last_nightly_are_still_found(self):
+        manifest = self.open(self.home / "Apps")
+        registry.write_manifest(manifest["app_id"], {**manifest, "executable": "/shared/1/tool.exe"})
+        self.assertEqual(engine.program_place(registry.read_manifest(manifest["app_id"])),
+                         str(self.home / "Apps/tool.exe"))
+        self.assertEqual(self.open(self.home / "Apps")["executable"], str(self.home / "Apps/tool.exe"))
 
     def test_hidden_things_in_a_shared_folder_are_covered(self):
         arguments, _folders = self.safe(self.open(self.home / "Downloads"))
         text = " ".join(arguments)
-        self.assertIn("--tmpfs /shared/2/.private", text)
-        self.assertIn("--ro-bind /dev/null /shared/2/.netrc", text)
+        self.assertIn(f"--tmpfs {self.home}/Documents/.private", text)
+        self.assertIn(f"--ro-bind /dev/null {self.home}/Documents/.netrc", text)
         self.assertNotIn(".link", text)
 
     def test_an_old_or_wrong_grant_is_never_followed(self):
@@ -269,7 +351,8 @@ class Reach(Files):
 
     def test_opened_from_another_folder_it_stays_in_applications(self):
         (self.home / "Apps/tool.dll").write_bytes(b"x")
-        self.assertEqual(self.relay.keep(self.open(self.home / "Apps")["app_id"])["executable"], "/shared/1/tool.exe")
+        self.assertEqual(self.relay.keep(self.open(self.home / "Apps")["app_id"])["executable"],
+                         str(self.home / "Apps/tool.exe"))
         again = self.open(self.home / "Downloads")
         self.assertTrue(again["kept"])
         self.assertNotIn("NoDisplay", (registry.applications_directory() /
@@ -279,6 +362,100 @@ class Reach(Files):
         arguments, _environment = sandbox.sandbox_command(self.folder / "capsule", ["x"], source=self.home / "s.exe")
         self.assertEqual([word for word in arguments if str(self.home) in word], [str(self.home / "s.exe")])
         self.assertEqual(arguments[arguments.index(str(self.home / "s.exe")) - 1], "--ro-bind")
+
+
+class Commands(Files):
+    def test_a_list_of_commands_runs_in_a_window_that_waits(self):
+        path = self.folder / "start here.BAT"; path.write_bytes(b"@echo hi\r\n")
+        found = commands.read_commands(path)
+        self.assertEqual((found.name, found.console, found.suggested_action), ("start here.BAT", True, "open"))
+        self.assertTrue(session._console_script(self.folder, str(path), found.name))
+        self.assertIn(b'@call "Z:', (self.folder / "console.cmd").read_bytes())
+        session._console_script(self.folder, "/relay/payload/tool.exe", "tool")
+        self.assertNotIn(b"call", (self.folder / "console.cmd").read_bytes())
+        other = self.folder / "a.txt"; other.write_text("x")
+        self.assertRaises(RelayError, commands.read_commands, other)
+
+
+class Install(Files):
+    """Without questions where it works, else the installer's own window."""
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.folder), "XDG_DATA_HOME": str(self.folder / "data")}))
+        self.relay = engine.WineEngine(load_config(self.folder / "none"))
+        for name in ("prepare", "_supported", "_write_launcher"):
+            self.enterContext(mock.patch.object(engine.WineEngine, name))
+        self.enterContext(mock.patch.object(engine.WineEngine, "version", return_value="x"))
+        self.enterContext(mock.patch.object(engine, "set_up"))
+        self.enterContext(mock.patch.object(engine.base, "person_grants", return_value=[]))
+
+    def install(self, answers, *, quiet=("/S",), found=True, **more):
+        path = self.folder / "setup.exe"; path.write_bytes(program())
+        package_ = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install")
+        commands = []
+
+        def run(_self, _root, command, *_more):
+            commands.append(command[-1])
+            return answers.pop(0)
+        result = {"name": "Ink", "executable": "C:\\ink.exe"} if found else RelayError("nothing", "installer-nothing")
+        with mock.patch.object(engine.WineEngine, "_run_installer", run), \
+             mock.patch.object(engine.WineEngine, "_find_program", side_effect=[result, result]), \
+             mock.patch.object(engine.known, "plan", return_value=engine.known.Plan(quiet, "https://ink.example")):
+            try:
+                self.relay.install(package_, **more)
+            except RelayError as error:
+                commands.append(error.code)
+        return commands
+
+    def test_ways_to_install(self):
+        self.assertEqual(self.install([0]), ["/S"])
+        self.assertEqual(self.install([3010 & 0xFF]), ["/S"])
+        self.assertEqual(self.install([2, 0]), ["/S", "/source/setup.exe"])
+        self.assertEqual(self.install([0], choose=True), ["/source/setup.exe"])
+        self.assertEqual(self.install([0], quiet=()), ["/source/setup.exe"])
+        self.assertEqual(self.install([0, 0], found=False), ["/S", "/source/setup.exe", "installer-nothing"])
+        self.assertEqual(self.install([1, 1]), ["/S", "/source/setup.exe", "installer-stopped"])
+
+
+def msi_file(subject, author):
+    """The smallest .msi with a summary: header, table, directory, small table, small streams."""
+    texts = {3: subject.encode() + b"\0", 4: author.encode() + b"\0"}
+    body, index = b"", b""
+    for key, text in texts.items():
+        index += struct.pack("<II", key, 8 + 8 * len(texts) + len(body))
+        value = struct.pack("<II", 30, len(text)) + text
+        body += value + bytes(-len(value) % 4)
+    section = struct.pack("<II", 8 + len(index) + len(body), len(texts)) + index + body
+    stream = struct.pack("<HHI16sI16sI", 0xFFFE, 0, 2, bytes(16), 1, bytes(16), 48) + section
+    small = -(-len(stream) // 64)
+
+    def entry(name, kind, start, size):
+        raw = name.encode("utf-16-le") + b"\0\0"
+        return raw.ljust(64, b"\0") + struct.pack("<HBB", len(raw), kind, 1) + bytes(48) + struct.pack("<III", start, size, 0)
+    end, free = 0xFFFFFFFE, 0xFFFFFFFF
+    head = msi.MAGIC + bytes(16) + struct.pack("<HHHHH", 62, 3, 0xFFFE, 9, 6) + bytes(10)
+    head += struct.pack("<8I", 1, 1, 0, 4096, 2, 1, end, 0) + struct.pack("<109I", 0, *[free] * 108)
+    table = struct.pack("<128I", 0xFFFFFFFD, end, end, end, *[free] * 124)
+    folder = entry("Root Entry", 5, 3, small * 64) + entry(msi.SUMMARY, 2, 0, len(stream)) + bytes(256)
+    chain = struct.pack("<128I", *range(1, small), end, *[free] * (128 - small))
+    return head + table + folder + chain + stream.ljust(512, b"\0")
+
+
+class Msi(Files):
+    def test_name_version_and_maker(self):
+        for subject, expected in (("7-Zip (x64 edition) Package", ("7-Zip", "")), ("Tool release 0.85 installer", ("Tool", "0.85")),
+                                  ("Blank Project Template", ("7z2606", "")), ("Setup", ("7z2606", ""))):
+            found = package.inspect_windows_package(self.make("7z2606-x64.msi", msi_file(subject, "Ann (MSI installer)")), 1 << 20)
+            self.assertEqual(((found.name, found.version), found.publisher), (expected, "Ann"))
+            self.assertEqual(found.suggested_action, "install")
+
+    def test_a_damaged_one_never_raises(self):
+        whole = msi_file("Tool", "Ann")
+        for at in range(24, len(whole), 5):
+            broken = bytearray(whole)
+            broken[at:at + 4] = b"\xf0\xff\xff\x7f"
+            msi.describe(self.make("broken.msi", bytes(broken)))
+            msi.describe(self.make("short.msi", whole[:at]))
 
 
 def shortcut(target, arguments=""):
@@ -327,12 +504,14 @@ class Installed(Files):
             self.found()
 
     def test_a_second_start_goes_to_the_first(self):
-        lock = session._claim(self.folder)
-        reader = os.open(self.folder / "run/again", os.O_RDONLY | os.O_NONBLOCK)
-        self.assertIsNone(session._claim(self.folder))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.folder)}))
+        name = "tool-123456789abc"
+        lock = session._claim(name)
+        reader = os.open(registry.state_root(name) / "run/again", os.O_RDONLY | os.O_NONBLOCK)
+        self.assertIsNone(session._claim(name))
         self.assertEqual(os.read(reader, 9), b"\n")
         os.close(reader); lock.close()
-        session._claim(self.folder).close()
+        session._claim(name).close()
 
 
 class Fonts(Files):
@@ -345,6 +524,33 @@ class Fonts(Files):
         self.assertIsNone(fonts.smoothed(smooth))
         for length in range(len(font)):
             fonts.smoothed(font[:length])
+
+    def test_the_typeface_and_what_stands_behind_it(self):
+        font = b"\0\1\0\0" + struct.pack(">H", 1) + bytes(6) + struct.pack(">4sIII", b"name", 0, 28, 18)
+        names = "Tahoma".encode("utf-16-be") + b"Tahoma"
+        self.assertEqual(fonts.renamed(font + names + b"Tahoma", "Tahoma", fonts.BEHIND),
+                         font + fonts.BEHIND.encode("utf-16-be") + fonts.BEHIND.encode() + b"Tahoma")
+        self.assertEqual(len(fonts.BEHIND), len("Tahoma"))
+        value = bytes(int(part, 16) for part in fonts.links()[fonts.TYPEFACE].removeprefix("hex(7):").split(","))
+        self.assertEqual(value.decode("utf-16-le").split("\0")[:2],
+                         ["tahoma.ttf,LumaFb", "LiberationSans-Regular.ttf,Liberation Sans"])
+
+    def test_directwrite_finds_the_typeface_by_every_name_programs_ask_for(self):
+        faces, prefix_ = self.folder / "faces", self.folder / "prefix"
+        faces.mkdir(); prefix_.mkdir()
+        for name in ("user.reg", "system.reg"):
+            (prefix_ / name).write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+        (faces / "FigtreeUI-Regular.ttf").touch()
+        with mock.patch.object(fonts, "FACES", faces), mock.patch.object(look, "display_scale", return_value=1.0):
+            look.set_up(prefix_, [])
+        fonts_list = (prefix_ / "system.reg").read_text(encoding="utf-8")
+        self.assertIn('"Figtree UI (TrueType)"="FigtreeUI-Regular.ttf"', fonts_list)
+        self.assertIn('"Figtree UI Bold Italic (TrueType)"="FigtreeUI-BoldItalic.ttf"', fonts_list)
+        replaced = (prefix_ / "user.reg").read_text(encoding="utf-8").split(r"[Software\\Wine\\Fonts\\Replacements]")[1]
+        for name in ("Tahoma", "Arial", "Segoe UI"):
+            self.assertIn(f'"{name}"="{fonts.SUBSTITUTES[name]}"', replaced)
+        # Squirrel, which installs Discord and Slack, reads a value of this key without asking whether it is there.
+        self.assertIn(r"\\CurrentVersion\\TrayNotify]", (prefix_ / "user.reg").read_text(encoding="utf-8"))
 
     def test_a_program_sees_the_copies_and_nothing_else_changes(self):
         wine, liberation = self.folder / "wine", self.folder / "fonts"
@@ -383,8 +589,9 @@ class Base(Files):
         (own / "a.dll").write_bytes(builtin + b"old"); (own / "msvcp140.dll").write_bytes(b"brought along")
         with mock.patch.object(base, "wine_runtime_root", return_value=self.folder / "wine"), \
                 mock.patch.object(base, "WINE_DATA", self.folder / "none"):
-            base._link_unchanged(own, "system32", builtin=True)
-            base._link_all(own, "system32")
+            with inside.enter(self.folder, "system32") as folder:
+                base._link_unchanged(folder, "system32", builtin=True)
+                base._link_all(folder, "system32")
         self.assertEqual(os.readlink(own / "a.dll"), str(tree / "a.dll"))
         self.assertEqual((own / "msvcp140.dll").read_bytes(), b"brought along")
 
@@ -403,9 +610,21 @@ class Base(Files):
             self.assertFalse(base.outdated(root))
             base.update(root); settle.assert_called_once()
 
+    def test_side_by_side_links_of_another_wine_are_replaced(self):
+        new = self.folder / "base/new/prefix/drive_c/windows/winsxs/arm64_msxml3"
+        prefix_ = self.folder / "app/prefix"
+        old = prefix_ / "drive_c/windows/winsxs/arm64_msxml3"
+        new.mkdir(parents=True); old.mkdir(parents=True)
+        (new / "msxml3.dll").symlink_to("/usr/new"); (old / "msxml3.dll").symlink_to("/usr/old")
+        (prefix_ / "system.reg").write_text(""); (prefix_ / ".luma-base").write_text("old\n")
+        with mock.patch.object(base, "ensure", return_value=self.folder / "base/new"), \
+                mock.patch.object(base, "wine_runtime_root", return_value=None):
+            base.refresh(self.folder / "app")
+        self.assertEqual(os.readlink(old / "msxml3.dll"), "/usr/new")
+
     def test_registry_values(self):
         text = '[Control Panel\\\\Desktop] 1\n#time=1\n"FontSmoothing"="0"\n\n[Other] 1\n'
-        new = prefix_registry.set_values(text, "Control Panel\\Desktop", {"FontSmoothing": '"2"', "New": "dword:00000001"})
+        new = prefix.set_values(text, "Control Panel\\Desktop", {"FontSmoothing": '"2"', "New": "dword:00000001"})
         self.assertIn('"FontSmoothing"="2"', new); self.assertIn('"New"=dword:00000001', new)
         self.assertLess(new.index('"New"'), new.index("[Other]"))
 

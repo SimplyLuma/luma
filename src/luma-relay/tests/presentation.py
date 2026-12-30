@@ -11,7 +11,7 @@ class Facts(unittest.TestCase):
             root=Path(root); (root/'owned').write_bytes(b'123'); (root/'outside').symlink_to('/etc/passwd')
             self.assertEqual(bounded_size(root),3)
             self.assertIsNone(bounded_size(root, limit=0))
-            self.assertEqual(read_bounded(root/'outside'),'')
+            self.assertEqual(read_bounded(root,'outside'),'')
     def test_registry_reads_actual_section_and_types(self):
         raw='[Software\\\\Wine] 123\n"Version"="win10"\n[Control Panel\\\\Desktop]\n"LogPixels"=dword:00000078\n'
         self.assertEqual(registry_values(raw,r'Software\Wine'), {'Version':'win10'})

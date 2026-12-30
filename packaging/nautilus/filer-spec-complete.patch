@@ -1,6 +1,6 @@
 --- a/nautilus.spec
 +++ b/nautilus.spec
-@@ -20,16 +20,204 @@
+@@ -20,16 +20,205 @@
  
  Name:           nautilus
  Version:        50.2.2
@@ -189,6 +189,7 @@
 +Patch1169:      0168-filer-selected-photo.patch
 +Patch1170:      0169-filer-my-devices.patch
 +Patch1171:      0170-filer-windows-programs.patch
++Patch1172:      0171-filer-windows-icons.patch
 +# Luma's strings in upstream's catalogs (patches/nautilus/po)
 +Source9005:     luma-po-pl.po
 +
@@ -207,7 +208,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -74,6 +262,7 @@
+@@ -74,6 +263,7 @@
  # don't depend on soname, rather on exact version
  Requires:       %{name}-extensions%{_isa} = %{version}-%{release}
  # For the org.freedesktop.Tracker3.Miner.Files GSettings schema
@@ -215,7 +216,7 @@
  Requires:       localsearch
  
  Recommends:     glycin-thumbnailer%{_isa}
-@@ -115,14 +304,31 @@
+@@ -115,14 +305,31 @@
  # Remove -Werror from compiler flags
  sed -i '/-Werror/d' meson.build
  
@@ -247,7 +248,7 @@
  %meson_build
  
  %install
-@@ -131,9 +337,18 @@
+@@ -131,9 +338,20 @@
  %find_lang %{name}
  
  %check
@@ -263,6 +264,8 @@
  
  %files  -f %{name}.lang
 +%license LUCIDE-LICENSE
++%{_libexecdir}/luma-windows-icon
++%{_datadir}/thumbnailers/luma-windows-programs.thumbnailer
  %doc NEWS README.md
  %license LICENSE
  %{_datadir}/applications/*

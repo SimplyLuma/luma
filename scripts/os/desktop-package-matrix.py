@@ -80,6 +80,8 @@ def matrix(root, changed=None, previous_registry=None, previous_workflow=None,
             'TILING_SHELL_': {'tiling'},
             'WPA_SUPPLICANT_': {'wpa-supplicant'},
             'SQLITE_': {'sqlite'},
+            'LUMA_WINE_': {'luma-wine'},
+            'FEX_EMU_WINE_': {'luma-wine'},
             'LIBSSC_': {'iio-sensor-proxy'},
             'LUMA_APPLICATION_INSTALLER_': {'application-installer', 'ari'},
             'LUMA_DEVELOPER_PLATFORM_': {group for group, row in registry['groups'].items()

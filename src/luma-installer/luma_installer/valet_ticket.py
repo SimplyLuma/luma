@@ -801,9 +801,10 @@ class ValetTicket(Gtk.Overlay):
 
     def set_phase(self, phase: str, action: str, text: str = "", fraction: float | None = 0.0,
                   *, removing: bool = False, cancellable: bool = False, phone_text: str | None = None,
-                  phone_action: str | None = None, warning: bool = False) -> None:
+                  phone_action: str | None = None, warning: bool = False, links: bool = False) -> None:
         """`phone_text` and `phone_action`, when given, are what the phone page says instead of
-        `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor")."""
+        `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor").
+        `links`: `text` is markup with links in it."""
         self.phase = phase
         self.removing = removing
         self.access_clamp.set_sensitive(not self.access_locked())
@@ -815,6 +816,7 @@ class ValetTicket(Gtk.Overlay):
         self.primary.remove_css_class("danger")
         if removing and phase == "ready":
             self.primary.add_css_class("danger")
+        self.phase_label.set_use_markup(links)
         self.phase_label.set_label(text)
         apply_type(self.phase_label, "title-2" if phase == "done" else "body",
                    weight=600 if phase == "done" else None)

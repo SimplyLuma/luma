@@ -8,7 +8,7 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import identify
+from . import identify, msi
 from .errors import RelayError
 
 
@@ -39,6 +39,7 @@ class WindowsPackage:
     version: str = ""
     publisher: str = ""
     blocked_by: str = ""
+    maker: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -93,7 +94,9 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
         suffix = path.suffix.lower()
         if first.startswith(OLE_MAGIC) and suffix == ".msi":
             package_format = "msi"
-            what = identify.Program(kind="installer", name=identify.name_from_file(path))
+            name, version, maker = msi.describe(path)
+            what = identify.Program(kind="installer", name=name or identify.name_from_file(path), version=version,
+                                    publisher=maker)
             processor = "determined by Windows Installer"
             signed = False
         else:
@@ -135,6 +138,7 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
             version=what.version,
             publisher=what.publisher,
             blocked_by=what.blocked_by,
+            maker="msi" if package_format == "msi" else what.maker,
         )
     finally:
         os.close(fd)
@@ -167,7 +171,7 @@ def host_supports(package: WindowsPackage, host_machine: str, *, fex_available: 
             return False, ("This program is for ARM computers. This one has an Intel or AMD processor. "
                            "Look for the version called x64 or 64-bit where you got it.")
     if host_machine in {"aarch64", "arm64"}:
-        if package.processor == "arm64" and not fex_available:
+        if package.processor == "arm64":
             return True, ""
         if package.processor in {"x86", "x86_64"} and fex_available:
             return True, ""

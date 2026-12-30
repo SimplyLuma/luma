@@ -41,6 +41,7 @@ gtk3-3.24.52-2.luma.12.fc44.x86_64
 gtk4-4.22.4-1.luma.25.fc44.x86_64
 libadwaita-1.9.3-1.luma.56.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
+xorg-x11-server-Xwayland-24.1.13-1.luma.1.fc44.x86_64
 
 # Software H.264: Luma's noopenh264 (replaces Fedora's) uses Cisco's OpenH264
 # binary once luma-openh264 has downloaded it from Cisco onto the device.
@@ -193,6 +194,12 @@ libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 # Call audio routing on phones (earpiece, speaker, headset), ARM images only
 # (config/os/desktop-targets.json hardware_packages). Idle without a phone card.
 callaudiod-0.1.99-3.luma.1.fc44.aarch64
+
+# Windows programs on ARM (config/os/desktop-targets.json hardware_packages):
+# Fedora has no aarch64 Wine. x86_64 takes Fedora's (config/os/fedora-packages.txt).
+luma-wine-12.0~rc3-1.luma.3.fc44.aarch64
+luma-wine-mono-12.0~rc3-1.luma.3.fc44.noarch
+fex-emu-wine-2612.1-1.luma.1.fc44.aarch64
 
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json
 # hardware_targets): the Luma Pi kernel replaces Fedora's, platform support,

@@ -318,3 +318,7 @@ Nothing about such a file is asked in the main thread (`filer_devices_far()`):
 the other device may take ten seconds to answer. The folder in front is told to
 the service (`Look`), which passes on what changes there; it arrives by
 inotify, as for any folder.
+
+`0171-filer-windows-icons.patch`: an .exe shows the icon it brings. A
+thumbnailer (`luma-windows-icon`, the same reader Luma Relay uses) takes it from
+the file without starting anything; no checkerboard is drawn behind it.

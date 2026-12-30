@@ -1,0 +1,29 @@
+win32u, winex11: no white border around windows with their own title bar.
+
+Their client area covers the title but not the resize borders, which Windows
+doesn't show either.
+
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2200,6 +2200,10 @@
+     visible_rect.bottom -= rect.bottom;
+     if (visible_rect.top >= visible_rect.bottom) visible_rect.bottom = visible_rect.top + 1;
+     if (visible_rect.left >= visible_rect.right) visible_rect.right = visible_rect.left + 1;
++
++    /* the program draws its own title bar: the borders at the other sides aren't drawn by anybody */
++    if (rects->client.top < visible_rect.top && rects->client.top < rects->client.bottom)
++        visible_rect.top = rects->window.top;
+ 
+     /* if client rect extends into non-visible area, use the full window rect */
+     if (rects->client.top < visible_rect.top || rects->client.left < visible_rect.left ||
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -506,7 +506,7 @@
+  */
+ static unsigned long get_mwm_decorations( struct x11drv_win_data *data, DWORD style, DWORD ex_style )
+ {
+-    if (EqualRect( &data->rects.window, &data->rects.visible )) return 0;
++    if (data->rects.window.top == data->rects.visible.top) return 0;  /* it has its own title bar */
+     return get_mwm_decorations_for_style( style, ex_style );
+ }
+ 

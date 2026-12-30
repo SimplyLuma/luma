@@ -14,4 +14,10 @@
     <glob pattern="*.msi" weight="80"/>
     <glob pattern="*.MSI" weight="80"/>
   </mime-type>
+  <mime-type type="application/x-bat">
+    <comment>Windows commands</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.bat"/>
+    <glob pattern="*.cmd"/>
+  </mime-type>
 </mime-info>
