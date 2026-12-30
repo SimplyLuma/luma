@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Pixel 9. The helper starts from memory, takes Google's firmware from the
+# phone's own vendor partition and writes only userdata. The computer writes no
+# partition at all: Luma's first start comes from memory too, and Luma then puts
+# its own boot image into the boot slots. Google's web tool brings Android back.
+
+[phone]
+id = "google-tokay"
+name = "Pixel 9"
+never_write = [
+  "abl_a", "abl_b", "bl1_a", "bl1_b", "bl2_a", "bl2_b", "bl31_a", "bl31_b",
+  "boot_a", "boot_b", "devinfo", "dtbo_a", "dtbo_b", "efs", "efs_backup", "frp",
+  "gsa_a", "gsa_b", "init_boot_a", "init_boot_b", "ldfw_a", "ldfw_b",
+  "metadata", "mfg_data", "misc", "modem_a", "modem_b", "modem_userdata",
+  "pbl_a", "pbl_b", "persist", "pvmfw_a", "pvmfw_b", "super", "tzsw_a",
+  "tzsw_b", "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "vbmeta_system_b",
+  "vbmeta_vendor_a", "vbmeta_vendor_b", "vendor_boot_a", "vendor_boot_b",
+  "vendor_kernel_boot_a", "vendor_kernel_boot_b",
+]
+
+[install]
+version = 1
+# No real phone has been installed with it yet. "ready" once one has.
+state = "testing"
+family = "google-pixel"
+product = "tokay"
+unlock = ["flashing"]
+target = "userdata"
+first_start = "memory"
+first_start_file = "boot"
+
+[install.needs]
+battery = 40
+
+# One for each Android version the helper knows file by file. Bootloader and
+# radio stand in android-info.txt of Google's factory image. They can be asked
+# before the unlock; Android's own version only afterwards.
+[[install.needs.releases]]
+android = "17 CP41.260814.003.B1"
+bootloader = "ripcurrentpro-17.0-15739203"
+radio = "g5400c-260728-260806-B-16025591"
+
+[[install.needs.releases]]
+android = "17 CP4A.261205.008.B2"
+bootloader = "ripcurrentpro-17.0-16433847"
+radio = "g5400c-260818-261007-B-16536938"
+
+# Later monthly releases, without a list of their files. Before the unlock only
+# the numbers of the bootloader and the radio can be asked. The upper ends are
+# guesses on the safe side: whoever looks at a new release may raise them here.
+# After the unlock and before the erase the helper has the last word: the
+# maker's signature, and every file (phones/tokay/rule.json in the helper).
+[install.needs.later]
+android = { starts = "17 CP4A.", from = 261205, until = 270305 }
+bootloader = { starts = "ripcurrentpro-17.0-", from = 16433847, until = 17000000 }
+radio = { starts = "g5400c-", from = 16536938, until = 17000000 }
+
+[install.helper]
+start = "memory"
+file = "helper"
+
+[install.image]
+id = "luma-aarch64"
+list = "{base}luma-aarch64.chunks.json"
+
+# The same image as files.boot, in pieces for the helper.
+[install.boot]
+id = "boot-google-tokay"
+list = "{base}boot-google-tokay.chunks.json"
+
+[install.words]
+fastboot = "Turn the phone off. Hold Volume Down and press Power until the Fastboot screen appears, then connect the cable."
+allow_unlock = "Start Android and open Settings, About phone. Tap Build number seven times. Then open Settings, System, Developer options and turn on OEM unlocking."
+confirm_unlock = "Press a volume button until the phone says Unlock the bootloader, then press Power."
+back_to_android = "https://flash.android.com/"
+
+[files]
+helper = "luma-helper-google-tokay.bin"
+boot = "luma-boot-google-tokay.bin"

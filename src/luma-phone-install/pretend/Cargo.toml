@@ -1,0 +1,40 @@
+[package]
+name = "luma-pretend-phone"
+description = "A phone that exists only in memory: a maker's bootloader, then Luma's helper, and everything that can go wrong"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The phone as a USB connection for the native programs.
+cable = ["dep:luma-phone-wire"]
+# The bench needs the publishing tools, which don't build for the browser.
+bench = ["contract", "dep:luma-phone-publish", "dep:serde_json"]
+# The list of questions both helpers have to answer the same way.
+contract = ["dep:luma-phone-install"]
+
+[dependencies]
+luma-phone-wire = { workspace = true, optional = true }
+luma-phone-install = { workspace = true, features = ["testing"], optional = true }
+luma-phone-publish = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+sha2.workspace = true
+
+[[bin]]
+name = "states"
+required-features = ["bench"]
+
+[[test]]
+name = "states"
+required-features = ["bench"]
+[[test]]
+name = "contract"
+required-features = ["bench"]
+[[test]]
+name = "install"
+required-features = ["bench"]
+[[test]]
+name = "every_step"
+required-features = ["bench"]

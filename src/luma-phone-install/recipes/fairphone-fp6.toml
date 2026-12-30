@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fairphone 6, DRAFT: written to check that the format holds, never tried.
+#
+# A normal restart after Fairphone's firmware lets the bootloader erase
+# modemst1 and modemst2, where the IMEI lives. The helper therefore holds the
+# modem settings in memory before anything is erased, and Luma's first start
+# comes from memory (`first_start = "memory"`), never from a restart.
+# Open: the bootloader and radio of each Android version; whether `reboot-bootloader` from the helper is as harmless as
+# `fastboot boot`; whether dtbo needs the critical unlock.
+
+[phone]
+id = "fairphone-fp6"
+name = "Fairphone 6"
+never_write = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
+
+[install]
+version = 1
+state = "draft"
+family = "fairphone-6"
+product = "FP6"
+unlock = ["flashing", "critical"]
+target = "userdata"
+save = ["modemst1", "modemst2", "fsg", "fsc", "study"]
+first_start = "memory"
+first_start_file = "boot"
+write = [
+  { partition = "dtbo_a", file = "dtbo" },
+  { partition = "dtbo_b", file = "dtbo" },
+  { partition = "boot_a", file = "boot" },
+  { partition = "boot_b", file = "boot" },
+]
+
+[install.needs]
+battery = 50
+releases = [{ android = "15" }, { android = "16" }]
+
+[install.helper]
+start = "memory"
+file = "helper"
+
+[install.image]
+id = "luma-aarch64"
+list = "{base}luma-aarch64.chunks.json"
+
+[install.kit]
+id = "kit-fairphone-fp6"
+list = "{base}kit-fairphone-fp6.chunks.json"
+
+[install.words]
+fastboot = "Turn the phone off. Hold Volume Down and press Power until the Fastboot screen appears, then connect the cable."
+allow_unlock = "Get your unlock code from Fairphone's website. Then open Developer options in Android and turn on OEM unlocking with that code."
+confirm_unlock = "Press a volume button until the phone says Unlock the bootloader, then press Power."
+back_to_android = "https://support.fairphone.com/hc/en-us/articles/18896094650513"
+
+[files]
+helper = "luma-helper-fairphone-fp6.bin"
+boot = "luma-boot-fairphone-fp6.bin"
+dtbo = "dtbo-blank.bin"

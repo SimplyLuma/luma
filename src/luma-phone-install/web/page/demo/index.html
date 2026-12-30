@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Every state of the installer by name, recorded with the pretend phone. For whoever draws the real page. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Phone installer: all states</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui;margin:0;display:grid;grid-template-columns:16em 1fr;min-height:100vh}
+nav{border-right:1px solid #8884;padding:1em;overflow:auto;height:100vh;box-sizing:border-box;position:sticky;top:0}
+nav h2{font-size:.85em;margin:1.2em 0 .3em;opacity:.7}
+nav a{display:block;padding:.15em .5em;border-radius:6px;color:inherit;text-decoration:none;font:13px/1.6 ui-monospace,monospace}
+nav a.on{background:#8883}
+main{padding:2em;max-width:40em}
+.about{font-size:14px;opacity:.75;margin-bottom:1.5em}
+.shot{border:1px solid #8886;border-radius:12px;padding:1.2em 1.5em;margin:0 0 1.5em}
+.shot h1{font-size:1.3em;margin:0 0 .3em}
+.label{font-size:13px;opacity:.7;margin:0 0 .3em}
+.phone{border-left:3px solid #888;padding-left:.8em}
+progress{width:100%}
+small{opacity:.75}
+@media(max-width:700px){body{grid-template-columns:1fr}nav{height:auto;position:static;border:0}main{padding:1em}}
+</style>
+<nav id="names"><button id="play">Play an installation</button></nav>
+<main id="main"></main>
+<script src="states.js"></script>
+<script>
+const main = document.getElementById('main'), names = document.getElementById('names');
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const size = n => n < 1000 ? n : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
+const left = s => s < 60 ? 'Less than a minute left' : s < 90 ? 'About a minute left' : `About ${Math.floor((s + 30) / 60)} minutes left`;
+
+// One moment, as the engine gives it to a page.
+function draw({ status: s, question: q, outcome: o }, answer = () => {}) {
+  const box = el('section', '', 'shot');
+  if (s) {
+    box.append(el('h1', s.title), el('p', s.now));
+    if (s.on_phone) box.append(el('p', `On the phone: ${s.on_phone}`, 'phone'));
+    if (s.progress) {
+      const { done, total, seconds_left } = s.progress, bar = el('progress');
+      bar.max = total; bar.value = done;
+      box.append(bar, el('p', s.step === 'first_start' ? `Step ${done} of ${total}` : `${size(done)} of ${size(total)}` + (seconds_left == null ? '' : ` · ${left(seconds_left)}`)));
+    }
+    if (s.step === 'connect') box.append(el('button', 'Choose the phone'), ' ', el('small', 'only in a browser'), el('p'));
+    box.append(el('button', 'Stop'), ' ', el('small', s.stop_text));
+  } else if (q) {
+    box.append(el('h1', q.title), el('p', q.text));
+    for (const [text, value] of [[q.yes, true], [q.no, false]]) { const b = el('button', text); b.onclick = () => answer(value); box.append(b, ' '); }
+  } else {
+    box.append(el('h1', o.title || o.what));
+    for (const t of [o.text, o.todo, o.phone]) if (t) box.append(el('p', t));
+    if (o.back_to_android) { const a = el('a', 'Back to Android'); a.href = o.back_to_android; box.append(a); }
+  }
+  return box;
+}
+
+let playing = 0;
+function show(name) {
+  playing++;
+  const state = STATES.find(s => s.name === name && s.group === (location.hash.split(':')[1] || s.group)) || STATES[0];
+  for (const a of names.querySelectorAll('a')) a.classList.toggle('on', a.dataset.name === `${state.name}:${state.group}`);
+  main.replaceChildren(el('p', `${state.name} · ${state.when}` + (state.phone === 'Pixel 9' ? '' : ` Shown: ${state.phone}.`), 'about'));
+  for (const f of state.frames) { if (f.label) main.append(el('p', f.label, 'label')); main.append(draw(f.show)); }
+  document.title = `${state.name} · all states`;
+}
+
+// The whole recorded installation, ten times as fast. The pretend phone does
+// its part; the questions wait for you.
+async function play() {
+  const me = ++playing;
+  for (const a of names.querySelectorAll('a')) a.classList.remove('on');
+  for (let i = 0; i < RUN.length && me === playing; i++) {
+    const [at, what] = RUN[i], note = el('p', `Playing, ${Math.round(at / 1000)} s in, ten times as fast.`, 'about');
+    if (what.question) {
+      const yes = await new Promise(done => main.replaceChildren(note, draw(what, done)));
+      if (!yes && me === playing) { location.hash = what.question.key === 'battery' ? 'battery_low' : 'said_no'; return; }
+      continue;
+    }
+    main.replaceChildren(note, draw(what));
+    const next = RUN[i + 1];
+    if (next) await new Promise(done => setTimeout(done, Math.max(250, Math.min(4000, (next[0] - at) / 10))));
+  }
+}
+
+for (const [group, title] of [['step', 'Steps'], ['question', 'Questions'], ['end', 'Ends']]) {
+  names.append(el('h2', title));
+  for (const s of STATES.filter(s => s.group === group)) {
+    const a = el('a', s.name);
+    // `erase` is a step and a question.
+    a.dataset.name = `${s.name}:${group}`;
+    a.href = STATES.filter(o => o.name === s.name).length > 1 ? `#${s.name}:${group}` : `#${s.name}`;
+    names.append(a);
+  }
+}
+document.getElementById('play').onclick = play;
+onhashchange = () => show(location.hash.slice(1).split(':')[0]);
+onhashchange();
+</script>

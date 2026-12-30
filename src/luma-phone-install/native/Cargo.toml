@@ -1,0 +1,28 @@
+[package]
+name = "luma-phone-install-native"
+description = "The phone installer as a program: for Luma Imager, and for a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Test keys, drafts and the pretend phone. In such a build the USB side only
+# sees phones whose serial number starts with PRETEND.
+testing = ["luma-phone-install/testing", "luma-phone-usb/testing", "dep:luma-pretend-phone", "luma-pretend-phone/contract", "luma-pretend-phone/cable"]
+
+[[bin]]
+name = "luma-phone-install"
+path = "src/main.rs"
+
+[dependencies]
+luma-phone-install = { workspace = true, features = ["developer"] }
+luma-phone-usb.workspace = true
+luma-pretend-phone = { workspace = true, optional = true }
+pollster = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# ring instead of aws-lc: no C++ or cmake in the build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

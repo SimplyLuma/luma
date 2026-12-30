@@ -1,0 +1,15 @@
+[package]
+name = "luma-phone-usb"
+description = "Phones in fastboot mode, through the operating system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Sees only phones whose serial number starts with PRETEND.
+testing = []
+
+[dependencies]
+luma-phone-wire.workspace = true
+nusb = "0.2"
