@@ -1797,8 +1797,6 @@ impl Seat {
             _ => None,
         };
         let uid = self.uid;
-        let agreed =
-            move || hold(uid, "focus", None, 500).map(|s| s.contains("\nagreed\n") || s.contains("it belongs to None")).unwrap_or(true);
         // Hyprland and COSMIC run no script of ours: they are asked like a taskbar asks, when they have not done it by themselves
         let ask = used.filter(|_| !d.conf.contains_key("helper")).map(|(a, t)| (self.who.clone(), d.sock.clone(), a, t));
         if let Some(k) = keys {
@@ -1808,10 +1806,16 @@ impl Seat {
                 let on = k.on.clone();
                 std::thread::spawn(move || {
                     let t0 = Instant::now();
+                    let known = names(&hold(uid, "status", None, 500).unwrap_or_default());
                     while t0.elapsed().as_millis() < 6000 && on.load(SeqCst) {
                         std::thread::sleep(Duration::from_millis(80));
-                        if agreed() {
+                        let f = hold(uid, "focus", None, 500).unwrap_or_default();
+                        if f.is_empty() || f.contains("\nagreed\n") || f.contains("it belongs to None") {
                             continue;
+                        }
+                        // a program that has only now opened a window wants an answer, a password maybe: nobody takes the keyboard from it
+                        if f.split("gave it to Some(\"").nth(1).is_some_and(|w| !known.iter().any(|n| w.starts_with(&format!("{n} ")))) {
+                            break;
                         }
                         // taken away because the person opened something: then the hold has just ended this, and it stays taken away
                         std::thread::sleep(Duration::from_millis(30));
@@ -2365,6 +2369,11 @@ impl Keys {
             let _ = hold(self.uid, "keys-end", None, 1000);
         }
     }
+}
+/// The programs in the hold's list: "ID pid=PID NAME objects=.."
+fn names(status: &str) -> Vec<String> {
+    let name = |l: &str| Some(l.split_once(" pid=")?.1.split_once(' ')?.1.split(" objects=").next()?.trim().to_string());
+    status.lines().filter_map(name).collect()
 }
 /// Super (which locks the screen, opens the overview, starts apps) is never for the app: from it on the desktop has the keyboard, and a password typed next goes nowhere else.
 fn for_the_desktop(k: u16) -> bool {

@@ -2188,6 +2188,12 @@ impl Client {
                 }
                 self.kb_client_focus = true;
                 sh.came = Some(now());
+                // two seconds after a change it is the person who goes from window to window, also while the app isn't told yet: the next change
+                // and the gallery give the keyboard back to the last one
+                if let Some(x) = x.as_ref().filter(|_| self.t_swap.map(|t| t.elapsed().as_secs() > 1).unwrap_or(true)) {
+                    self.focus_at = Some(Instant::now());
+                    x.borrow_mut().surf.as_mut().unwrap().focus_at = self.focus_at
+                }
                 let keys: Vec<u32> = match a.get(2) {
                     Some(R::A(b)) => b.chunks_exact(4).map(|c| u32::from_ne_bytes(c.try_into().unwrap())).collect(),
                     _ => vec![],
