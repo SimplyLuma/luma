@@ -19,6 +19,9 @@ TasksMax=4096
 # their memory has titles of windows and the last keys
 LimitCORE=0
 OOMScoreAdjust=-900
+# one app's process that is ended for want of memory costs that app, not all
+OOMPolicy=continue
+ManagedOOMPreference=omit
 Environment=LUMA_HOLD_RECORD=
 LimitNOFILE=524288
 NoNewPrivileges=yes

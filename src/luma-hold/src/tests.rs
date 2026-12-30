@@ -1,4 +1,5 @@
 use super::*;
+use crate::keys::*;
 use crate::wire::{encode, R};
 use std::rc::Rc;
 
@@ -202,5 +203,70 @@ fn a_clock_of_32_bits_goes_round() {
     let t = now();
     note(&mut l, (t.wrapping_sub(11_000), 30, 1));
     note(&mut l, (t, 31, 1));
+    forget(&mut l, t);
     assert_eq!(l, [(t, 31, 1)]); // what was typed is not kept
+}
+/// What an app gets of these keys of the stream, typed `t` milliseconds after the change began; the desktop before had everything up to then.
+fn fed(f: &mut Feed, l: &[Ev]) -> Vec<(u32, u32, u32)> {
+    let mut out = vec![];
+    for x in l {
+        f.stream((1000 + x.0, x.1, x.2), &mut (0, 0), &mut out);
+    }
+    let one = |g: &Give| match g {
+        Give::Key((t, k, v)) => (t - 1000, *k, *v),
+        Give::Mods(m, _) => (9999, *m, 9),
+    };
+    out.iter().map(one).collect()
+}
+fn feed() -> Feed {
+    Feed {
+        agreed: true,
+        calm: Some(std::time::Instant::now() - std::time::Duration::from_secs(5)),
+        repeat: (25, 600),
+        ..Feed::new(1000, 0, &Default::default(), vec![], 1000)
+    }
+}
+#[test]
+fn a_letter_is_repeated_as_often_as_it_was_held_down_and_not_as_long_as_somebody_is_late() {
+    let mut f = feed();
+    let mut l = vec![(5, 30, 1)];
+    l.extend((0..30).map(|n| (255 + n * 33, 30, 2)));
+    l.push((1240, 30, 0));
+    let n = fed(&mut f, &l).iter().filter(|k| k.2 == 1).count();
+    assert_eq!(n, 1 + 1 + (1212 - 605) * 25 / 1000, "once, and from 600 ms on 25 times a second");
+    assert!(fed(&mut f, &[(1300, 31, 1), (1310, 31, 0)]).ends_with(&[(1300, 31, 1), (1300, 31, 0)]));
+}
+#[test]
+fn the_desktop_gets_no_half_written_letter_and_no_key_it_does_not_know_of() {
+    let map = "xkb_keycodes \"x\" {\n<AC11> = 48;\n <AB01>=52;\n};\nxkb_symbols \"x\" {\nkey <AC11> {\t[ dead_acute, dead_diaeresis ] };\nkey <AB01> { [ z, Z ] };\n};";
+    assert_eq!(waiting(map), [(40, 1)]);
+    let mut f = Feed { waiting: waiting(map), ..feed() };
+    fed(&mut f, &[(5, 40, 1), (6, 40, 0)]);
+    let (acute, e) = ((1005, 40, 1), (1010, 18, 1));
+    assert!(!f.proven([acute].iter()), "the accent alone");
+    fed(&mut f, &[(10, 18, 1), (11, 18, 0)]);
+    assert!(f.proven([acute].iter()) && f.proven([e].iter()) && !f.proven([(1500, 18, 1)].iter()));
+    let r = fed(&mut f, &[(20, 42, 1), (30, 31, 1), (31, 31, 0)]);
+    assert_eq!(r, [(20, 42, 1), (9999, 1, 9), (30, 31, 1), (30, 31, 0)]);
+    assert!(!f.proven([e].iter()), "it would never say that shift comes up");
+    f.held.push(42);
+    assert!(f.proven([e].iter()))
+}
+#[test]
+fn what_an_input_method_has_written_does_not_come_again_as_letters() {
+    let told: VecDeque<Ev> = [(1000, 30, 0), (1040, TEXT, 1), (1050, TEXT, 1)].into();
+    let (mark, texts) = last(&told);
+    let mut f = Feed::new(mark.unwrap(), texts, &told, vec![], 1060);
+    let r = fed(&mut f, &[(0, 30, 0), (10, 31, 1), (15, 31, 0), (20, 32, 1), (25, 32, 0), (55, 33, 1), (58, 33, 0)]);
+    assert_eq!(r, [(55, 33, 1), (55, 33, 0)])
+}
+#[test]
+fn the_right_x11_window_is_ended() {
+    let w = |t: &str, c: &str| (t.to_string(), c.to_string());
+    let l = [w("a", "xterm\0XTerm\0"), w("b", "xterm\0XTerm\0"), w("b", "steam\0Steam\0"), w("c", "gimp\0Gimp\0")];
+    assert_eq!(x11::pick(&l, "b", "Steam"), Some(2));
+    assert_eq!(x11::pick(&l, "a", "other"), Some(0));
+    assert_eq!(x11::pick(&l, "b", "other"), None, "one of two, nobody knows which");
+    assert_eq!(x11::pick(&l, "new title", "gimp"), Some(3));
+    assert_eq!(x11::pick(&l, "new title", "xterm"), None)
 }

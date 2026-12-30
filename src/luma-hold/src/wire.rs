@@ -17,6 +17,19 @@ pub struct Conn {
 const FILES: usize = 1024;
 /// Bytes taken at one go: whoever talks without end doesn't keep the other side waiting.
 const GO: usize = 4 * 65536;
+/// For the tests: LUMA_HOLD_LATE makes everybody late by up to so many milliseconds, one time in eight.
+pub fn late() {
+    use std::sync::OnceLock;
+    static MOST: OnceLock<u64> = OnceLock::new();
+    let m = *MOST.get_or_init(|| std::env::var("LUMA_HOLD_LATE").ok().and_then(|m| m.parse().ok()).unwrap_or(0));
+    if m > 0 {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.subsec_nanos() as u64 / 100).unwrap_or(0);
+        let n = (n ^ (std::process::id() as u64) << 7).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
+        if n % 8 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(n / 8 % m))
+        }
+    }
+}
 /// One line for the log. It never waits for a log that is full and is never a fault; whoever talks without end is cut short.
 pub fn log(a: std::fmt::Arguments) {
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};

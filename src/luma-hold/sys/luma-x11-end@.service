@@ -1,0 +1,10 @@
+[Unit]
+Description=Ends one X11 app, when the person wants that
+CollectMode=inactive-or-failed
+[Service]
+ExecStart=/usr/libexec/luma-swap/luma-hold --end-x11
+Environment=DISPLAY=:0
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=20

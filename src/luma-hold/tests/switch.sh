@@ -18,6 +18,7 @@ cp "$T/bin/prairie" "$T/bin/kde"; is "$(s | tail -1)" usual; is "$(s | tail -1)"
 printf '#!/bin/sh\necho ok\n' > "$L/swapd"; is "$(s)" usual                  # twice: not tried again
 sleep 0.05; h on "$(id -u):kde" >/dev/null; is "$(s)" ok; [ ! -e "$HOME/.local/state/luma-hold-failed" ] # chosen again in Mods: tried again, and works
 is "$(s)" ok                       # works
+printf '#!/bin/sh\necho "error someone is signed in"\n' > "$L/swapd"; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; [ "$(wc -l < "$HOME/.local/state/luma-hold-failed")" = 0 ]; [ ! -e "$HOME/.local/state/luma-hold-failed.other" ] # beside another person: no fault, not counted
 printf '#!/bin/sh\necho "$2" >> "%s"\n[ "$2" = prairie ] && echo ok || echo error\n' "$T/tried" > "$L/swapd"; echo kde > "$T/var/lib/luma-hold/$(id -u).desktop"
 is "$(s | tail -1)" ok; is "$(tr '\n' ' ' < "$T/tried")" "kde prairie "       # the one used last, then Prairie, both on the hold
 echo "switch: good"

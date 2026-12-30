@@ -2,8 +2,10 @@
 //! the other apps have processes of their own. It connects to the desktop itself, so that for the desktop this process is the app:
 //! when the desktop ends a window that does not answer, it ends this one.
 use crate::client::*;
+use crate::keys::{Ev, Feed};
 use crate::talk::*;
 use crate::wire::{log, Conn, R};
+use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -41,6 +43,19 @@ pub enum Dial {
     Busy,
     No,
 }
+fn connect(f: &OwnedFd, path: &str) -> bool {
+    unsafe {
+        let mut a: libc::sockaddr_un = std::mem::zeroed();
+        a.sun_family = libc::AF_UNIX as _;
+        if path.len() >= a.sun_path.len() {
+            return false;
+        }
+        for (d, s) in a.sun_path.iter_mut().zip(path.bytes()) {
+            *d = s as _
+        }
+        libc::connect(f.as_raw_fd(), &a as *const _ as _, std::mem::size_of_val(&a) as _) == 0
+    }
+}
 /// Never waits: a desktop that takes nobody in is asked again later.
 pub fn dial(path: &str) -> Dial {
     unsafe {
@@ -49,15 +64,7 @@ pub fn dial(path: &str) -> Dial {
             return Dial::No;
         }
         let f = OwnedFd::from_raw_fd(f);
-        let mut a: libc::sockaddr_un = std::mem::zeroed();
-        a.sun_family = libc::AF_UNIX as _;
-        if path.len() >= a.sun_path.len() {
-            return Dial::No;
-        }
-        for (d, s) in a.sun_path.iter_mut().zip(path.bytes()) {
-            *d = s as _
-        }
-        if libc::connect(f.as_raw_fd(), &a as *const _ as _, std::mem::size_of_val(&a) as _) == 0 {
+        if connect(&f, path) {
             return Dial::Is(f);
         }
         let e = std::io::Error::last_os_error();
@@ -69,6 +76,22 @@ pub fn dial(path: &str) -> Dial {
     }
 }
 
+/// A connection made by a process of its own, which then only waits until this one ends: a desktop that wants to end the app ends that.
+fn trip(path: &str) -> Option<(OwnedFd, OwnedFd)> {
+    use std::os::unix::net::UnixStream;
+    let (a, b) = UnixStream::pair().ok()?;
+    let f = unsafe { OwnedFd::from_raw_fd(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0)) };
+    fork(&[f.as_raw_fd(), b.as_raw_fd()], || {
+        let mut c = [connect(&f, path) as u8];
+        let _ = std::io::Write::write_all(&mut &b, &c);
+        unsafe { libc::close(f.as_raw_fd()) };
+        let _ = std::io::Read::read(&mut &b, &mut c);
+    })?;
+    drop(b);
+    let mut c = [0];
+    a.set_read_timeout(Some(Duration::from_millis(1000))).ok()?;
+    (std::io::Read::read(&mut &a, &mut c).ok()? == 1 && c[0] == 1).then(|| (f, a.into()))
+}
 /// The line to the keeper, for a last word.
 static LINE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
@@ -191,13 +214,16 @@ pub struct App {
     pub k: Chan,
     path: Option<(String, Instant)>, // the desktop to go to, and since when it is tried
     since: Option<Instant>,          // the change began
+    wire: Option<OwnedFd>,           // the process that made the connection, for xwayland-satellite
+    cut: Option<Instant>,            // when that was ended
 }
 impl App {
     pub fn new(k: Chan, fd: OwnedFd, id: u64, pid: i32, sh: Shared, path: Option<String>) -> App {
-        App { c: Client::new(id, fd, pid, &sh), sh, k, path: path.map(|p| (p, Instant::now())), since: None }
+        App { c: Client::new(id, fd, pid, &sh), sh, k, path: path.map(|p| (p, Instant::now())), since: None, wire: None, cut: None }
     }
     pub fn run(mut self) {
         call_it(&self.c.comm);
+        self.c.many = self.c.comm.starts_with("xwayland-satell");
         LINE.store(self.k.fd.as_raw_fd(), std::sync::atomic::Ordering::Relaxed);
         log(format_args!("[{} {}] connected pid {}", self.c.id, self.c.comm, self.c.pid));
         while self.turn(-1) {}
@@ -209,7 +235,16 @@ impl App {
     }
     fn go(&mut self) {
         let Some((p, t)) = &self.path else { return };
-        match dial(p) {
+        let how = if self.c.many {
+            self.wire = None;
+            trip(p).map(|(f, w)| {
+                self.wire = Some(w);
+                Dial::Is(f)
+            })
+        } else {
+            None
+        };
+        match how.unwrap_or_else(|| dial(p)) {
             Dial::Is(f) => {
                 self.c.connect(f);
                 if self.c.t_swap.is_none() {
@@ -221,20 +256,43 @@ impl App {
         }
         self.path = None
     }
+    /// The desktop has ended "the program" that has the windows of all X11 apps. The person meant one: that one ends, the others get a new connection.
+    fn ended(&mut self) {
+        // some desktops still say which window it was
+        if !self.cut.map(|t| t.elapsed().as_millis() > 60).unwrap_or(false) && self.c.hit.is_none() {
+            return;
+        }
+        (self.cut, self.wire) = (None, None);
+        if let Some((title, class)) = self.c.meant() {
+            log(format_args!("[{} {}] one window's app is ended, the others stay", self.c.id, self.c.comm));
+            let at = std::path::Path::new(&self.sh.at).with_file_name("x11-end");
+            if let Ok(mut s) = std::os::unix::net::UnixStream::connect(at) {
+                let one = |s: &str| s.replace(['\t', '\n'], " ");
+                let _ = s.set_write_timeout(Some(Duration::from_millis(100)));
+                let _ = std::io::Write::write_all(&mut s, format!("{}\t{}\n", title.replace(['\t', '\n'], " "), one(&class)).as_bytes());
+            }
+        }
+        self.sh.ordered = false;
+        self.c.detach(&self.sh);
+        self.c.old = None;
+        self.path = Some((self.sh.at.clone(), Instant::now())).filter(|p| !p.0.is_empty());
+        self.go()
+    }
     /// How long nothing has to be done by itself.
     fn rest(&self) -> i32 {
         let (c, sh) = (&self.c, &self.sh);
-        if self.path.is_some() || c.dismiss_at.is_some() || c.keeps {
+        if self.path.is_some() || self.cut.is_some() || c.dismiss_at.is_some() || c.keeps {
             5
         } else if sh.feed.as_ref().map(|f| f.taken.is_some()).unwrap_or(false)
+            || sh.until.is_some()
             || self.since.is_some()
             || c.replay_at.is_some()
             || c.maps_at.is_some()
         {
             20
         } else if sh.passing.is_some() || sh.feed.is_some() {
-            500
-        } else if sh.border.is_some() || !sh.keys.is_empty() || !c.saving.is_empty() {
+            100
+        } else if sh.seen_at.is_some() || sh.taps.is_some() || !sh.told.is_empty() || !c.saving.is_empty() {
             2500
         } else {
             -1
@@ -256,6 +314,8 @@ impl App {
             },
             pf(c.fence.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1), libc::POLLIN),
         ];
+        let w = p.len();
+        p.push(pf(self.wire.as_ref().filter(|_| self.cut.is_none()).map(|w| w.as_raw_fd()).unwrap_or(-1), libc::POLLIN));
         p.extend(c.saving.iter().map(|s| pf(s.file.as_raw_fd(), libc::POLLIN)));
         if self.k.gone {
             p[0].fd = -1
@@ -265,17 +325,22 @@ impl App {
         if unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, r) } < 0 {
             return true;
         }
+        crate::wire::late();
         self.k.flush();
         while let Some((kind, b, f)) = self.k.next() {
             if self.keeper(kind, &b, f).is_none() {
                 return false;
             }
         }
+        crate::wire::late();
         if self.path.is_some() {
             self.go()
         }
         let (c, sh) = (&mut self.c, &mut self.sh);
         let (d, u) = (p[1].revents, p[2].revents);
+        if p[w].revents != 0 {
+            self.cut = Some(Instant::now())
+        }
         if d & libc::POLLIN != 0 {
             c.down.read();
         }
@@ -299,6 +364,7 @@ impl App {
             c.detach(sh);
             c.old = None;
         }
+        self.ended();
         self.clocks();
         let (c, sh) = (&mut self.c, &mut self.sh);
         for (kind, w, f) in std::mem::take(&mut sh.out) {
@@ -381,16 +447,34 @@ impl App {
                 }
             }
             to::ASK => {
+                let (n, how) = (r.n().unwrap_or(0), r.n().unwrap_or(0));
+                if how != 0 {
+                    // what the desktop has said until now counts
+                    if let Some(u) = &mut self.c.up {
+                        u.read()
+                    }
+                    self.c.from_comp(&mut self.sh)
+                }
+                if how == ask::TAPS {
+                    self.c.taps(&mut self.sh)
+                }
                 let i = self.info();
-                self.k.say(from::INFO, i.write(W::new().n(r.n().unwrap_or(0))), None);
+                if how == ask::SWAP {
+                    // and from now on nothing: the answer is final
+                    self.sh.passing = Some(Instant::now());
+                    self.sh.arrived = None
+                }
+                self.k.say(from::INFO, i.write(W::new().n(n)), None);
             }
             to::HELLO => {
                 let w = W::new().n(c.id).n(c.pid as u64).s(c.comm.as_bytes()).n(0).n((c.up.is_some() || self.path.is_some()) as u64);
                 let w = (0..2).fold(w, |w, k| w.n(sh.sel[k].gen).n(c.owns[k].0).l(&c.owns[k].1, |w, m| w.s(m)));
-                self.k.say(from::HELLO, w, None);
-                // a new keeper: what the one before had begun with the keys nobody ends
-                if sh.passing.is_some() || sh.feed.is_some() {
-                    c.stop_feed(sh, now())
+                self.k.say(from::HELLO, w.n(std::process::id() as u64), None);
+                // a new keeper: what the one before had begun with the keys nobody ends; the app that has them tells the others
+                if sh.feed.is_some() {
+                    c.end_feed(sh)
+                } else if sh.passing.is_some() && sh.arrived.is_none() {
+                    sh.arrived = Some(Instant::now())
                 }
             }
             to::CHANGE => {
@@ -398,15 +482,21 @@ impl App {
             }
             to::KEY => {
                 if let (Some(t), Some(k), Some(v)) = (r.n(), r.n(), r.n()) {
-                    c.feed_key(sh, t as u32, k as u32, v as u32)
+                    c.stream(sh, (t as u32, k as u32, v as u32))
                 }
             }
-            to::KEYS_END => c.keys_end(sh, r.n().unwrap_or(0) as u32),
-            to::KEYS_OVER => c.keys_over(sh, r.n().unwrap_or(0) as u32),
+            to::KEYS_END => c.end_feed(sh),
+            to::KEYS_UNTIL => c.until(sh, r.n().unwrap_or(0) as u32),
+            to::KEYS_OVER => {
+                let t = r.n().unwrap_or(0) as u32;
+                c.over(sh, t, r.l(|r| Some((r.n()? as u32, r.n()? as u32, r.n()? as u32))).unwrap_or_default())
+            }
             to::ARM => {
                 sh.arrived = Some(Instant::now());
                 if let (Some(f), Some(a), Some(b)) = (&mut sh.feed, c.typed_into(), c.given()) {
-                    f.agreed = Rc::ptr_eq(&a, &b)
+                    if Rc::ptr_eq(&a, &b) {
+                        f.agree()
+                    }
                 }
             }
             to::SELECTION => {
@@ -442,32 +532,49 @@ impl App {
         }
         Some(())
     }
-    /// The desktops change: path | flags | keys the gallery got | locks
+    /// The desktops change: path | flags | the last key the desktop before delivered to anybody, and all of that moment | texts after it | locks
     fn change(&mut self, r: &mut Rd) -> Option<()> {
         let (c, sh) = (&mut self.c, &mut self.sh);
         let path = r.text()?;
         let f = r.n()?;
         let keys = r.l(|r| Some((r.n()? as u32, r.n()? as u32, r.n()? as u32)))?;
+        let (mark, texts) = (r.n()? as u32, r.n()? as u32);
         let locks = (r.n()? as u32, r.n()? as u32);
         let is = |b: u64| f & b != 0;
         c.from_comp(sh);
         c.from_app(sh);
         sh.epoch += 1;
-        sh.border = None;
         sh.arrived = None;
-        sh.feed = None;
+        sh.until = None;
+        // a change after a change: what the app had from the stream the next desktop may still bring
+        if let Some(f) = sh.feed.take() {
+            sh.seen = f.seen;
+            sh.seen_at = Some(Instant::now());
+            c.pressed = f.down
+        }
         sh.tiles = is(change::TILES);
         sh.leaving = is(change::LEAVING);
         sh.stays = is(change::STAYS);
         sh.ordered = is(change::ORDERED);
         sh.passing = is(change::PASSING).then(Instant::now);
+        if sh.passing.is_none() {
+            sh.taps = None
+        }
+        c.desk.clear();
         sh.locks = locks;
         if is(change::TAKES_OVER) {
             c.take_over(sh)
         }
         if is(change::FEED) {
-            sh.keys.extend(keys);
-            sh.feed = Some(Feed::new(c))
+            c.taps(sh);
+            let mut f = Feed::new(mark, texts, &keys.into(), std::mem::take(&mut c.pressed), now());
+            f.repeat = c.repeat;
+            f.said = c.mods;
+            f.waiting = c.waiting.clone();
+            f.seen = std::mem::take(&mut sh.seen);
+            sh.seen_at = None;
+            c.said_mods = None;
+            sh.feed = Some(f)
         }
         if sh.stays {
             return Some(());
@@ -494,7 +601,13 @@ impl App {
             in_use: [c.in_use(0), c.in_use(1)],
             used: used.map(|u| (stamp(u.0), u.1)),
             apps: c.apps(),
-            keys: self.sh.keys.iter().copied().collect(),
+            keys: {
+                let end = |l: &VecDeque<Ev>| l.iter().skip(l.len().saturating_sub(64)).copied().collect::<Vec<_>>();
+                [end(self.sh.feed.as_ref().map(|f| &f.seen).unwrap_or(&self.sh.seen)), end(&self.sh.told)].concat()
+            },
+            had: self.sh.feed.as_ref().map(|f| f.end()).or(self.sh.seen.back().map(|k| k.0)),
+            came: self.sh.came,
+            told_at: if self.sh.feed.is_some() { Some(now()) } else { self.sh.told_at },
             locks: self.sh.locks,
             objects: c.live.len() as u64,
             ready: c.ready,

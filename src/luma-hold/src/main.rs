@@ -6,6 +6,7 @@
 //! control: "swap PATH" | "listen" + socket | "shell EXE..." | "drop-old" | "renew" | "status" | "debug 0|1" | "record DIR"
 mod app;
 mod client;
+mod keys;
 mod proto;
 mod record;
 mod sync;
@@ -13,8 +14,10 @@ mod talk;
 #[cfg(test)]
 mod tests;
 mod wire;
+mod x11;
 use app::{change, pf};
 use client::*;
+use keys::{forget, last, later, note, Ev};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
@@ -58,8 +61,15 @@ const PROMISED: &[(&str, u32)] = &[
 ];
 /// The exit code that asks to be started again at once, as the program that is installed now.
 const AGAIN: i32 = 75;
-/// How long an app's process may take to answer: one that hangs is left out, the others don't wait for it.
+/// How long an app's process may take to answer: one that hangs is left out, the others don't wait for it. The one with the keyboard gets more
+/// time, or a busy computer would cost it its keys, unless it stands still.
 const ANSWER: u128 = 250;
+const PATIENCE: u128 = 1500;
+/// New connections in one round, and pastes of what a closed app has copied that may run at once.
+const TURN: usize = 32;
+const PASTES: usize = 32;
+/// So often a part of a desktop may connect within a second.
+const OFTEN: u32 = 8;
 /// Connections of one program, and of all.
 const EACH: usize = 200;
 const ALL: usize = 3000;
@@ -88,8 +98,14 @@ struct Kid {
     bye: bool,
     /// The app itself.
     who: Option<OwnedFd>,
+    /// The hold's process for it.
+    own: i32,
+    /// It had the keyboard when it last said something.
+    used: bool,
 }
 enum What {
+    /// A change is about to begin: no process keeps a letter down.
+    Taps,
     Swap(Vec<String>),
     Focus(i32),
     Behind,
@@ -148,9 +164,11 @@ struct Move {
     turns: [Turns; 2],
     last: Option<u64>,
 }
+/// The app that has the keys, and the last one sent to it; when it was asked to end that.
 struct Feeding {
     id: u64,
-    ended: bool,
+    last: u32,
+    ends: Option<Instant>,
 }
 #[derive(Default)]
 struct Clip {
@@ -184,6 +202,10 @@ struct Keeper {
     writes: u64,
     /// Apps the desktop ended, and since when.
     ended: Vec<(OwnedFd, i32, Instant)>,
+    pastes: Vec<i32>,
+    /// Parts of a desktop that connect all the time: since when and how often, and those that wait for it.
+    often: std::collections::HashMap<i32, (Instant, u32)>,
+    later: Vec<(Instant, usize, UnixStream, i32)>,
 }
 
 fn peer(s: &UnixStream) -> (i32, u32) {
@@ -247,8 +269,13 @@ fn shared() -> Shared {
         feed: None,
         passing: None,
         arrived: None,
-        keys: Default::default(),
-        border: None,
+        told: Default::default(),
+        told_at: None,
+        came: None,
+        seen: Default::default(),
+        seen_at: None,
+        taps: None,
+        until: None,
         locks: (0, 0),
         tiles: false,
         gpu: None,
@@ -258,8 +285,33 @@ fn shared() -> Shared {
         ordered: false,
     }
 }
+/// This program is newer than the apps' processes and speaks another way: it goes on as the program they still are.
+fn as_before() {
+    use std::os::unix::process::CommandExt;
+    let at = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let at = at.trim().strip_prefix("0::").unwrap_or("/none").to_string();
+    let l = std::fs::read_to_string(format!("/sys/fs/cgroup{at}/cgroup.procs")).unwrap_or_default();
+    let n = |f: &str| unsafe { libc::fcntl(f.parse().unwrap_or(-1), libc::F_SETFD, 0) };
+    let me = std::process::id().to_string();
+    let ours = |p: &&str| {
+        let e = std::fs::read_link(format!("/proc/{p}/exe")).unwrap_or_default();
+        e.file_name().map(|n| n.to_string_lossy().starts_with("luma-hold")).unwrap_or(false)
+    };
+    let Some(p) = l.lines().filter(|p| *p != me).find(ours) else { return log(format_args!("the apps' processes speak another way")) };
+    (3..3 + std::env::var("LISTEN_FDS").ok().and_then(|n| n.parse().ok()).unwrap_or(0)).for_each(|f: i32| {
+        n(&f.to_string());
+    });
+    log(format_args!("newer than the apps' processes: goes on as the program they are"));
+    let e = std::process::Command::new(format!("/proc/{p}/exe")).args(std::env::args().skip(1)).exec();
+    log(format_args!("which can't be started: {e}"))
+}
+/// Does this process stand still (stopped, or being looked at)?
+fn still(p: i32) -> bool {
+    let s = std::fs::read_to_string(format!("/proc/{p}/stat")).unwrap_or_default();
+    s.rsplit(") ").next().map(|r| r.starts_with(['T', 't', 'Z'])).unwrap_or(true)
+}
 /// What is pasted when the app it was copied in is gone. A process of its own, so that nobody waits for a slow reader.
-fn serve(from: &OwnedFd, to: OwnedFd) {
+fn serve(from: &OwnedFd, to: OwnedFd) -> Option<i32> {
     app::fork(&[from.as_raw_fd(), to.as_raw_fd()], || {
         unsafe { libc::alarm(30) };
         let f = std::fs::File::from(from.try_clone().unwrap());
@@ -278,7 +330,7 @@ fn serve(from: &OwnedFd, to: OwnedFd) {
                 break;
             }
         }
-    });
+    })
 }
 
 impl Keeper {
@@ -306,6 +358,9 @@ impl Keeper {
             state: None,
             writes: 0,
             ended: vec![],
+            pastes: vec![],
+            often: Default::default(),
+            later: vec![],
         }
     }
     fn sh(&mut self) -> &mut Shared {
@@ -319,7 +374,7 @@ impl Keeper {
         let w = W::new().n(self.next).s(self.target.as_deref().unwrap_or("").as_bytes());
         let w = w.l(&self.shell, |w, s| w.n(s.0).n(s.1)).l(&self.desks, |w, d| w.s(d.as_bytes()));
         let at = (self.writes % 2) << 20;
-        let b = W::new().s(&w.0).n(self.writes).0;
+        let b = W::new().s(&w.n(FORMAT).0).n(self.writes).0;
         if b.len() > 1 << 20 || f.write_all_at(&b, at).is_err() {
             log(format_args!("the state is not written"))
         }
@@ -337,6 +392,14 @@ impl Keeper {
         }
         self.state = Some(f);
         let Some((w, s)) = best else { return };
+        let mut r = Rd(&s);
+        let format = (|| {
+            let _ = (r.n()?, r.text()?, r.l(|r| Some((r.n()?, r.n()?)))?, r.l(|r| r.text())?);
+            r.n()
+        })();
+        if format.unwrap_or(1) != FORMAT {
+            as_before()
+        }
         self.writes = w;
         let mut r = Rd(&s);
         let mut read = || Some((r.n()?, r.text()?, r.l(|r| Some((r.n()?, r.n()?)))?, r.l(|r| r.text())?));
@@ -391,6 +454,8 @@ impl Keeper {
                     mapped: None,
                     bye: false,
                     who: None,
+                    own: 0,
+                    used: false,
                 };
                 let id = u64::MAX - k as u64;
                 self.kids.insert(id, kid);
@@ -460,58 +525,100 @@ impl Keeper {
         }
     }
     fn accept(&mut self, l: usize) {
-        while let Ok((s, _)) = self.listen[l].0.accept().inspect_err(|e| {
-            if e.kind() != std::io::ErrorKind::WouldBlock {
-                log(format_args!("no app can be taken in: {e}"));
-                self.pause = Some(Instant::now())
-            }
+        let mut n = 0;
+        while let Some(Ok((s, _))) = (n < TURN).then(|| self.listen[l].0.accept()).map(|r| {
+            r.inspect_err(|e| {
+                if e.kind() != std::io::ErrorKind::WouldBlock {
+                    log(format_args!("no app can be taken in: {e}"));
+                    self.pause = Some(Instant::now())
+                }
+            })
         }) {
+            n += 1;
             let (pid, uid) = peer(&s);
             let me = unsafe { libc::getuid() };
             if uid != me && uid != 0 || s.set_nonblocking(true).is_err() {
                 continue;
             }
-            if self.kids.len() >= ALL || self.kids.values().filter(|k| k.pid == pid).count() >= EACH {
-                log(format_args!("too many connections: pid {pid} is turned away"));
-                continue;
-            }
+            // a part of a desktop that is gone may come again and again without a pause; an answer that comes late is one it waits for
             let relay = is_shell(pid, &self.shell);
-            let own = self.listen[l].1.clone().filter(|p| std::path::Path::new(p).exists());
-            let path = if relay { own.or(self.target.clone()) } else { self.target.clone() };
-            if relay && path.is_none() {
-                continue;
-            }
-            let Ok((a, b)) = Chan::pair() else { continue };
-            self.next += 1;
-            let id = self.next;
-            let comm = comm(pid);
-            let gpu = self.sh().gpu.as_ref().map(|g| g.as_raw_fd()).unwrap_or(0);
-            let keep = [s.as_raw_fd(), b.fd.as_raw_fd(), gpu];
-            // what the clipboard holds
-            for k in 0..2 {
-                let c = &self.clip[k];
-                self.sh.as_mut().unwrap().sel[k] =
-                    Selection { is: c.owner.is_some() || !c.saved.is_empty(), foreign: c.foreign, mimes: c.mimes.clone(), gen: c.gen }
-            }
-            let passing = self.feed.as_ref().map(|f| !f.ended).unwrap_or(false).then(Instant::now);
-            self.sh().passing = passing;
-            let (sh, early) = (&mut self.sh, &mut self.early);
-            let done = app::fork(&keep, || {
-                early.iter_mut().for_each(|k| *k = (0, 0, 0));
-                if relay {
-                    app::relay(b, s.into(), id, pid, &path.unwrap_or_default())
-                } else {
-                    app::App::new(b, s.into(), id, pid, sh.take().unwrap(), path).run()
+            let old = self.often.get(&pid).filter(|o| o.0.elapsed().as_secs() < 1).copied();
+            let (since, n) = old.unwrap_or((Instant::now(), 0));
+            if relay {
+                self.often.insert(pid, (since, n + 1));
+                if n >= OFTEN {
+                    if self.later.len() < 256 {
+                        self.later.push((Instant::now(), l, s, pid))
+                    }
+                    continue;
                 }
-            });
-            if done.is_none() {
-                continue;
             }
-            let who = process(pid);
-            self.kids.insert(id, Kid { k: a, pid, comm, relay, stored: false, moving: false, mapped: None, bye: false, who });
-            self.note();
-            self.store()
+            self.take_in(l, s, pid)
         }
+    }
+    fn late_ones(&mut self) {
+        self.often.retain(|_, o| o.0.elapsed().as_secs() < 1);
+        while self.later.first().map(|w| w.0.elapsed().as_secs() >= 1).unwrap_or(false) {
+            let (_, l, s, pid) = self.later.remove(0);
+            self.take_in(l, s, pid)
+        }
+    }
+    fn take_in(&mut self, l: usize, s: UnixStream, pid: i32) {
+        if self.kids.len() >= ALL || self.kids.values().filter(|k| k.pid == pid).count() >= EACH {
+            log(format_args!("too many connections: pid {pid} is turned away"));
+            return;
+        }
+        let relay = is_shell(pid, &self.shell);
+        let own = self.listen[l].1.clone().filter(|p| std::path::Path::new(p).exists());
+        let path = if relay { own.or(self.target.clone()) } else { self.target.clone() };
+        if relay && !path.as_ref().map(|p| !matches!(app::dial(p), app::Dial::No)).unwrap_or(false) {
+            return; // its desktop is gone
+        }
+        let Ok((a, b)) = Chan::pair() else { return };
+        self.next += 1;
+        let id = self.next;
+        let comm = comm(pid);
+        let gpu = self.sh().gpu.as_ref().map(|g| g.as_raw_fd()).unwrap_or(0);
+        let keep = [s.as_raw_fd(), b.fd.as_raw_fd(), gpu];
+        // what the clipboard holds
+        for k in 0..2 {
+            let c = &self.clip[k];
+            self.sh.as_mut().unwrap().sel[k] =
+                Selection { is: c.owner.is_some() || !c.saved.is_empty(), foreign: c.foreign, mimes: c.mimes.clone(), gen: c.gen }
+        }
+        let passing = self.feed.is_some().then(Instant::now);
+        self.sh().passing = passing;
+        let (sh, early) = (&mut self.sh, &mut self.early);
+        let done = app::fork(&keep, || {
+            early.iter_mut().for_each(|k| *k = (0, 0, 0));
+            if relay {
+                app::relay(b, s.into(), id, pid, &path.unwrap_or_default())
+            } else {
+                app::App::new(b, s.into(), id, pid, sh.take().unwrap(), path).run()
+            }
+        });
+        if done.is_none() {
+            return;
+        }
+        let who = process(pid);
+        self.kids.insert(
+            id,
+            Kid {
+                k: a,
+                pid,
+                comm,
+                relay,
+                stored: relay,
+                moving: false,
+                mapped: None,
+                bye: false,
+                who,
+                own: done.unwrap_or(0),
+                used: false,
+            },
+        );
+        self.note();
+        self.store()
     }
     /// The service manager keeps the lines; when an app's process ends it forgets its line by itself.
     fn store(&mut self) {
@@ -556,6 +663,9 @@ impl Keeper {
                 c.mimes = mimes
             }
         }
+        if let (Some(p), Some(k)) = (r.n(), self.kids.get_mut(&id)) {
+            k.own = p as i32
+        }
         self.heard(id);
         Some(())
     }
@@ -564,6 +674,9 @@ impl Keeper {
             from::INFO => {
                 let n = r.n()?;
                 let i = Info::read(r)?;
+                if let Some(k) = self.kids.get_mut(&id) {
+                    k.used = i.in_use[0].is_some()
+                }
                 if let Some(q) = self.asked.iter_mut().find(|q| q.n == n) {
                     if q.left.remove(&id) {
                         q.got.insert(id, i);
@@ -613,7 +726,11 @@ impl Keeper {
                     Some((o, n)) => self.say(o, to::PASTE, W::new().n(n).s(&mime), Some(Rc::new(f))),
                     None => {
                         if let Some(s) = c.saved.iter().find(|s| s.0 == mime) {
-                            serve(&s.1, f)
+                            // one that takes no more than it is given ends after 30 seconds
+                            self.pastes.retain(|p| unsafe { libc::kill(*p, 0) } == 0);
+                            if self.pastes.len() < PASTES {
+                                self.pastes.extend(serve(&s.1, f))
+                            }
                         }
                     }
                 }
@@ -631,18 +748,15 @@ impl Keeper {
                     self.inherit(k)
                 }
             }
+            // from the app that had the keys: up to there. From another: the person has clicked there, then
             from::STOP_KEYS => {
                 let t = r.n()?;
-                if self.feed.take().is_some() {
-                    log(format_args!("the keyboard is the desktop's again"));
-                    self.early.clear();
-                    for c in self.ctls.iter_mut().filter(|c| c.keys) {
-                        c.deaf = true
-                    }
-                    for i in self.ids().into_iter().filter(|i| *i != id) {
-                        self.say(i, to::KEYS_END, W::new().n(t), None);
-                        self.say(i, to::KEYS_OVER, W::new().n(t), None)
-                    }
+                let kept = r.l(|r| Some((r.n()? as u32, r.n()? as u32, r.n()? as u32)))?;
+                match &self.feed {
+                    Some(f) if f.id != id => self.say(f.id, to::KEYS_UNTIL, W::new().n(t), None),
+                    // asked to end at once: the screen is locked, and what waited is for nobody
+                    Some(f) if f.ends.is_some() => self.feed_over(Some(id), t as u32, &[]),
+                    _ => self.feed_over(Some(id), t as u32, &kept),
                 }
             }
             _ => return None,
@@ -683,7 +797,8 @@ impl Keeper {
             }
             if self.feed.as_ref().map(|f| f.id == id).unwrap_or(false) {
                 // the window that got the keys is gone: the desktop decides
-                self.feed_ends(app::now64() as u32)
+                let t = self.feed.as_ref().map(|f| f.last).unwrap_or(0);
+                self.feed_over(Some(id), t, &[])
             }
             for k in 0..2 {
                 if self.clip[k].owner.map(|o| o.0 == id).unwrap_or(false) {
@@ -713,11 +828,26 @@ impl Keeper {
             false
         })
     }
-    fn feed_ends(&mut self, t: u32) {
+    /// The app that has the keys ends that, and says up to which one it had them.
+    fn feed_ends(&mut self) {
         self.early.clear();
-        if self.feed.take().is_some() {
-            self.all(to::KEYS_END, || W::new().n(t as u64));
-            self.all(to::KEYS_OVER, || W::new().n(t as u64))
+        if let Some(f) = self.feed.as_mut().filter(|f| f.ends.is_none()) {
+            f.ends = Some(Instant::now());
+            let id = f.id;
+            self.say(id, to::KEYS_END, W::new(), None)
+        }
+    }
+    /// The keyboard is the desktop's again; what it delivered after that key counts, wherever it did.
+    fn feed_over(&mut self, id: Option<u64>, t: u32, kept: &[Ev]) {
+        self.early.clear();
+        self.feed = None;
+        for c in self.ctls.iter_mut().filter(|c| c.keys) {
+            c.deaf = true;
+            c.c.eof = true // so that the controller stops reading
+        }
+        for i in self.ids().into_iter().filter(|i| Some(*i) != id) {
+            let w = W::new().n(t as u64).l(kept, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64));
+            self.say(i, to::KEYS_OVER, w, None)
         }
     }
 
@@ -733,7 +863,12 @@ impl Keeper {
         let n = self.count;
         let left: HashSet<u64> = self.ids().into_iter().collect();
         self.asked.push(Question { n, ctl, what, left, got: BTreeMap::new(), since: Instant::now() });
-        self.all(to::ASK, || W::new().n(n))
+        let how = match self.asked.last().map(|q| &q.what) {
+            Some(What::Taps) => ask::TAPS,
+            Some(What::Swap(w)) if w.iter().any(|w| w == "keys") => ask::SWAP,
+            _ => 0,
+        };
+        self.all(to::ASK, || W::new().n(n).n(how))
     }
     fn control(&mut self, i: usize) {
         self.ctls[i].c.read();
@@ -765,8 +900,11 @@ impl Keeper {
                 if n.len() != 3 || self.ctls[i].deaf {
                     return None;
                 }
-                match &self.feed {
+                match &mut self.feed {
                     Some(f) => {
+                        if n[2] < 2 {
+                            f.last = n[0]
+                        }
                         let f = f.id;
                         self.say(f, to::KEY, W::new().n(n[0] as u64).n(n[1] as u64).n(n[2] as u64), None)
                     }
@@ -774,24 +912,14 @@ impl Keeper {
                 }
                 None
             }
-            // keys after this moment are the desktop's again
-            (Some("keys-end"), Some(t)) => {
-                let t = t.parse::<u32>().ok()?;
-                if let Some(f) = &mut self.feed {
-                    f.ended = true;
-                    self.all(to::KEYS_END, || W::new().n(t as u64))
-                }
-                ok()
+            // the controller is about to take the screen away from the desktop
+            (Some("keys-begin"), _) => {
+                self.ask(id, What::Taps);
+                None
             }
-            (Some("keys-over"), Some(t)) => {
-                let t = t.parse::<u32>().ok()?;
-                if self.feed.as_ref().map(|f| !f.ended).unwrap_or(false) {
-                    self.all(to::KEYS_END, || W::new().n(t as u64))
-                }
-                if self.feed.take().is_some() {
-                    self.all(to::KEYS_OVER, || W::new().n(t as u64))
-                }
-                self.early.clear();
+            // the keyboard is wanted elsewhere, a lock for example
+            (Some("keys-end" | "keys-over"), _) => {
+                self.feed_ends();
                 ok()
             }
             (Some("focus"), not) => {
@@ -861,9 +989,21 @@ impl Keeper {
             _ => Some("error unknown".into()),
         }
     }
+    fn enough(&self, q: &Question) -> bool {
+        let t = q.since.elapsed().as_millis();
+        q.left.is_empty()
+            || t > PATIENCE * 3
+            || t > PATIENCE && !q.left.iter().filter_map(|i| self.kids.get(i)).any(|k| k.used && !still(k.own))
+            || t > ANSWER
+                && !q.left.iter().filter_map(|i| self.kids.get(i)).any(|k| match q.what {
+                    What::Taps => !still(k.own),
+                    What::Swap(_) => k.used && !still(k.own),
+                    _ => false,
+                })
+    }
     /// Everybody has answered, or has had the time to.
     fn answers(&mut self) {
-        while let Some(k) = self.asked.iter().position(|q| q.left.is_empty() || q.since.elapsed().as_millis() > ANSWER) {
+        while let Some(k) = self.asked.iter().position(|q| self.enough(q)) {
             let q = self.asked.remove(k);
             for id in &q.left {
                 log(format_args!("[{id} {}] does not answer", self.kids.get(id).map(|k| k.comm.as_str()).unwrap_or("")))
@@ -871,6 +1011,7 @@ impl Keeper {
             let (ctl, got) = (q.ctl, &q.got);
             let apps = || got.iter().filter(|g| !g.1.relay);
             let s = match q.what {
+                What::Taps => "ok".to_string(),
                 What::Swap(w) => {
                     self.swap(ctl, &w, &q.got);
                     continue;
@@ -963,10 +1104,25 @@ impl Keeper {
             apps.iter().filter(typed).max_by_key(|i| info(i).map(|g| g.focus_at)).copied()
         };
         let locks = got.values().max_by_key(|g| g.focus_at).map(|g| g.locks).unwrap_or((0, 0));
-        // what the desktop before has told anybody must not come again
-        let mut keys: Vec<(u32, u32, u32)> = got.values().flat_map(|g| g.keys.iter().copied()).collect();
-        keys.sort();
-        let keys = &keys[keys.len().saturating_sub(128)..];
+        // the last key the desktop before has told anybody; or, when it has given the keyboard to somebody else and no key since then, that moment
+        let now = app::now64() as u32;
+        let late = |a: Option<u32>, b: Option<u32>| match (a, b) {
+            (Some(a), Some(b)) => Some(if later(b, a) { b } else { a }),
+            (a, b) => a.or(b),
+        };
+        let young = |t: &u32| now.wrapping_sub(*t) < keys::KEYS;
+        let told = |g: &Info| last(&g.keys.iter().copied().collect());
+        let key = got.values().fold(None, |a, g| late(a, late(told(g).0, g.had).filter(young)));
+        let newest = |f: fn(&Info) -> Option<u32>| got.values().filter_map(f).filter(young).reduce(|a, b| if later(b, a) { b } else { a });
+        let (came, at) = (newest(|g| g.came), newest(|g| g.told_at));
+        let elsewhere = came.filter(|c| at.map(|a| later(*c, a)).unwrap_or(true));
+        let mark = elsewhere.or(key).unwrap_or(now.wrapping_sub(keys::KEYS));
+        let after = |k: &&Ev| elsewhere.map(|c| !later(c, k.0)).unwrap_or(true);
+        let texts = to_feed
+            .and_then(|i| got.get(&i))
+            .map(|g| g.keys.iter().rev().take_while(|k| k.1 == keys::TEXT).filter(after).count())
+            .unwrap_or(0);
+        let keys: Vec<Ev> = got.values().flat_map(|g| g.keys.iter().copied()).filter(|k| k.0 == mark).take(64).collect();
         let mut order = apps.clone();
         order.sort_by_key(|i| info(i).map(|g| g.focus_at));
         if has("largest") {
@@ -987,8 +1143,9 @@ impl Keeper {
                     f |= b
                 }
             }
-            let k: &[_] = if Some(*id) == to_feed { keys } else { &[] };
+            let k: &[_] = if Some(*id) == to_feed { &keys } else { &[] };
             let w = W::new().s(path.as_bytes()).n(f).l(k, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64));
+            let w = w.n(mark as u64).n(texts as u64);
             self.say(*id, to::CHANGE, w.n(locks.0 as u64).n(locks.1 as u64), None);
             if let Some(k) = self.kids.get_mut(id) {
                 k.mapped = None;
@@ -996,8 +1153,12 @@ impl Keeper {
             }
         }
         if let Some(f) = to_feed {
-            self.feed = Some(Feeding { id: f, ended: false });
+            log(format_args!("the keys go to [{f}], the desktop's last one was {} ms ago", now.wrapping_sub(mark) as i32));
+            self.feed = Some(Feeding { id: f, last: mark, ends: None });
             for (t, k, v) in std::mem::take(&mut self.early) {
+                if let Some(f) = self.feed.as_mut().filter(|_| v < 2) {
+                    f.last = t
+                }
                 self.say(f, to::KEY, W::new().n(t as u64).n(k as u64).n(v as u64), None)
             }
         } else {
@@ -1095,6 +1256,7 @@ impl Keeper {
         } else if !self.asked.is_empty()
             || self.leaving.is_some()
             || self.pause.is_some()
+            || !self.later.is_empty()
             || !self.ended.is_empty()
             || self.kids.values().any(|k| !k.stored)
         {
@@ -1133,17 +1295,24 @@ impl Keeper {
             }
             self.ctls[i].c.flush()
         }
+        wire::late();
         self.bury();
         self.finish();
         let n = self.ctls.iter().filter(|c| c.c.eof && c.keys && !c.deaf).count();
         self.ctls.retain(|c| !c.c.eof);
         if n > 0 && !self.ctls.iter().any(|c| c.keys && !c.deaf) {
             // the controller is gone in the middle of a change: the desktop has the keyboard, or nobody would
-            self.feed_ends(app::now64() as u32)
+            self.feed_ends()
         }
-        forget(&mut self.early);
+        forget(&mut self.early, app::now64() as u32);
+        if let Some((id, t)) =
+            self.feed.as_ref().filter(|f| f.ends.map(|t| t.elapsed().as_secs() >= 2).unwrap_or(false)).map(|f| (f.id, f.last))
+        {
+            self.feed_over(Some(id), t, &[])
+        }
         self.answers();
         self.moves();
+        self.late_ones();
         for l in 0..k0 - 2 {
             if p[2 + l].revents != 0 {
                 self.accept(l)
@@ -1170,6 +1339,10 @@ fn main() {
     let av: Vec<String> = std::env::args().collect();
     if av.get(1).map(|a| a == "--format").unwrap_or(false) {
         println!("{FORMAT:x}");
+        return;
+    }
+    if av.get(1).map(|a| a == "--end-x11").unwrap_or(false) {
+        x11::end_one();
         return;
     }
     std::panic::set_hook(Box::new(|i| log(format_args!("FAULT of the keeper, the apps go on: {i}"))));
