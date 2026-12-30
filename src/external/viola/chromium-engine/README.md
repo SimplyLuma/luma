@@ -168,10 +168,12 @@ is not blocked meanwhile. Links that need no question (`mailto:`, a site the
 person allowed before) take the same way with `ask` false. A question shows only
 over its own tab, goes when the tab leaves its site, and one tab has one at a
 time. Chromium's rules stay: the denied schemes, who may be remembered, and one
-request per user gesture. `ExternalProtocolObserver` also counts the person's own
-navigation (address, bookmark, reload, a link from another app) as one, because
-the host sends it from outside the page; `history.back()` and everything else a
-page can start itself is excluded, so a page cannot ask in a loop.
+request per user gesture. The host's commands go to a page from outside it, so
+the ones that are the person's own step (address, reload, back, a tab, a link from
+another app) call `PermitLaunchUrl()` where they arrive, in
+`ViolaMessageHandler::HandleSend` and `StartupBrowserCreatorImpl`. It is never
+inferred from a navigation: Chromium's automatic reload of a network error page is
+browser-initiated too, and a server could make a page ask in a loop with it.
 
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
