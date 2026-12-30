@@ -76,6 +76,9 @@ enum Do {
     Key(u32, u32, u32),
     Mods(u32),
     Click(String),
+    Close(String),
+    /// "Force Quit", and it says of which window, as Mutter does.
+    Out(String),
     Screens(usize),
 }
 struct Desk {
@@ -168,6 +171,10 @@ impl Guest {
         v.sort();
         v
     }
+    /// The xdg_toplevel of a wl_surface.
+    fn top_of(&self, w: u32) -> Option<u32> {
+        self.up.iter().find(|u| self.up.get(u.1) == Some(&w)).map(|u| *u.0)
+    }
 }
 fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
     let pr = Protos::load();
@@ -253,6 +260,19 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                             x.ev(b, "enter", &[R::I(x.serial), R::Id(w), R::I(0), R::I(0)]);
                             x.ev(b, "button", &[R::I(x.serial), R::I(now()), R::I(0x110), R::I(1)])
                         }
+                    }
+                }
+                Ok(Do::Close(t)) => {
+                    for x in g.iter_mut() {
+                        let Some(w) = x.titles.iter().find(|n| *n.1 == t).map(|n| *n.0) else { continue };
+                        let Some(p) = x.top_of(w) else { continue };
+                        x.ev(p, "close", &[])
+                    }
+                }
+                Ok(Do::Out(t)) => {
+                    for x in g.iter_mut() {
+                        let Some(w) = x.titles.iter().find(|n| *n.1 == t).map(|n| *n.0) else { continue };
+                        x.ev(1, "error", &[R::Id(w), R::I(2), s("no memory")])
                     }
                 }
                 Ok(Do::Screens(n)) => {
@@ -1498,10 +1518,17 @@ fn ending_one_x11_app_leaves_the_others() {
     let mut p = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     assert!(d.shows("xa") && d.shows("xb"));
     d.say(Do::Focus("xb".into()));
-    for _ in 0..2 {
+    for says in [false, true] {
         let was = d.pid("xb").unwrap();
         assert_ne!(was, p.id() as i32);
-        unsafe { libc::kill(was, libc::SIGKILL) };
+        if says {
+            d.say(Do::Focus("xa".into()));
+            d.say(Do::Out("xb".into()))
+        } else {
+            d.say(Do::Close("xb".into())); // it hangs: it doesn't even draw any more
+            nap(300);
+            unsafe { libc::kill(was, libc::SIGKILL) };
+        }
         let said = wait(4000, || end.accept().ok()).map(|(mut s, _)| {
             s.set_nonblocking(false).unwrap();
             let mut l = String::new();
@@ -1536,4 +1563,150 @@ fn a_keeper_newer_than_the_apps_goes_on_as_the_one_before() {
     assert!(a.alive() && h.say("format") == f, "{f:?} {:?}", h.say("format"));
     let s = h.swap(&e, "");
     assert!(s.starts_with("swapped") && e.shows("letter") && a.alive(), "{s}")
+}
+#[test]
+fn the_desktops_menu_a_while_after_the_change() {
+    let (_h, _d, e, mut a, _b, mut k) = typing("menu1");
+    e.say(Do::Focus("letter".into()));
+    nap(2500); // the person looks at the new desktop
+    e.say(Do::Blur); // and opens its menu with the mouse
+    for n in [25, 30, 31, 28] {
+        key(&mut k, n)
+    }
+    nap(500);
+    e.say(Do::Focus("letter".into()));
+    nap(300);
+    assert!(a.keys().is_empty(), "typed into the desktop's menu, came into the app too: {:?}", a.keys());
+}
+#[test]
+fn what_the_desktops_menu_started_gets_none_of_the_search() {
+    let (_h, _d, e, _a, mut b, mut k) = typing("menu2");
+    e.say(Do::Focus("letter".into()));
+    nap(2500);
+    e.say(Do::Blur);
+    for n in [25, 30, 31, 28] {
+        key(&mut k, n)
+    }
+    e.say(Do::Focus("other".into())); // what the menu started
+    nap(5000);
+    assert!(b.keys().is_empty(), "typed into the desktop's menu, came into the next app: {:?}", b.keys());
+}
+#[test]
+fn force_quit_on_an_x11_app_that_is_not_in_use() {
+    if let Ok(at) = std::env::var("LUMA_TEST_APP") {
+        std::fs::write(format!("/proc/{}/comm", std::process::id()), "xwayland-satell").unwrap();
+        let mut a = App::new(&at.into(), &protos());
+        let w = window(&mut a, "xa", 64);
+        one(&mut a, w.comp, w.shm, w.wm, "xb", 64);
+        while a.alive() {
+            nap(10)
+        }
+        std::process::exit(3)
+    }
+    let h = Hold::new("x11b");
+    let d = h.desk("d1");
+    let end = UnixListener::bind(h.dir.join("x11-end")).unwrap();
+    end.set_nonblocking(true).unwrap();
+    h.swap(&d, "");
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "force_quit_on_an_x11_app_that_is_not_in_use"]).env("LUMA_TEST_APP", h.app());
+    let mut p = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    assert!(d.shows("xa") && d.shows("xb"));
+    d.say(Do::Focus("xa".into())); // the person works in xa and ends the frozen xb with the kill cursor
+    unsafe { libc::kill(d.pid("xb").unwrap(), libc::SIGTERM) };
+    let said = wait(4000, || end.accept().ok()).map(|(mut s, _)| {
+        s.set_nonblocking(false).unwrap();
+        let mut l = String::new();
+        let _ = s.read_to_string(&mut l);
+        l
+    });
+    let _ = p.kill();
+    let _ = p.wait();
+    assert_eq!(said, None, "nobody knows that it was xb, so nothing is killed");
+}
+fn hand(k: &mut UnixStream) {
+    let t = now();
+    let _ = k.write_all(format!("key {t} 272 1\nkey {t} 272 0\n").as_bytes());
+    nap(60)
+}
+/// "pass" and Enter, or not.
+fn secret(k: &mut UnixStream, enter: bool) {
+    for n in [25, 30, 31, 31, 28].into_iter().take(4 + enter as usize) {
+        key(k, n)
+    }
+}
+#[test]
+fn a_password_in_a_prompt_right_after_the_change() {
+    let (_h, _d, e, mut a, mut b, mut k) = typing("ask1");
+    e.say(Do::Focus("letter".into()));
+    nap(400);
+    e.say(Do::Blur); // too early to know that it is meant
+    nap(100);
+    secret(&mut k, true);
+    e.say(Do::Focus("letter".into()));
+    nap(5000);
+    assert_eq!((a.keys(), b.keys()), (vec![], vec![]));
+}
+#[test]
+fn a_menu_opened_and_closed_with_the_mouse_right_after_the_change() {
+    let (_h, _d, e, mut a, mut b, mut k) = typing("ask2");
+    e.say(Do::Focus("letter".into()));
+    nap(300);
+    hand(&mut k);
+    e.say(Do::Blur);
+    secret(&mut k, false);
+    hand(&mut k);
+    e.say(Do::Focus("letter".into()));
+    nap(5000);
+    assert_eq!((a.keys(), b.keys()), (vec![], vec![]));
+}
+#[test]
+fn a_prompt_that_is_there_before_the_window_in_use_has_the_keyboard() {
+    let (_h, _d, e, mut a, mut b, mut k) = typing("ask3");
+    key(&mut k, 44); // still blind: for the app
+    nap(1300);
+    secret(&mut k, true);
+    e.say(Do::Focus("letter".into()));
+    nap(5000);
+    assert_eq!((a.keys(), b.keys()), (vec![(44, 1), (44, 0)], vec![]));
+}
+#[test]
+fn a_slow_desktop_gives_the_keyboard_late_and_no_letter_is_lost() {
+    let (_h, _d, e, mut a, _b, mut k) = typing("ask4");
+    nap(1300);
+    secret(&mut k, false);
+    nap(1200);
+    assert!(a.keys().is_empty());
+    e.say(Do::Focus("letter".into()));
+    nap(500);
+    assert_eq!(a.keys().len(), 8);
+}
+#[test]
+fn a_password_typed_into_the_desktop_before_the_change() {
+    for wait in [0, 10_500] {
+        let (h, pr) = (Hold::new(&format!("ask5-{wait}")), protos());
+        let (d, e) = (h.desk("d1"), h.desk("d2"));
+        h.swap(&d, "");
+        let mut a = App::new(&h.app(), &pr);
+        window(&mut a, "letter", 64);
+        assert!(d.shows("letter"));
+        d.say(Do::Focus("letter".into()));
+        assert!(a.hears("wl_keyboard", "enter"));
+        d.say(Do::Blur); // its prompt, or the menu the gallery is in
+        nap(100 + wait);
+        let t = now();
+        nap(200);
+        h.say("keys-begin");
+        let mut k = UnixStream::connect(h.dir.join("ctl")).unwrap();
+        for n in [25, 30, 31, 28] {
+            let _ = k.write_all(format!("key {} {n} 1\nkey {} {n} 0\n", t + n, t + n + 1).as_bytes());
+        }
+        nap(100);
+        key(&mut k, 44); // after the click
+        let s = h.swap(&e, "keys together");
+        assert!(s.starts_with("swapped") && e.shows("letter"), "{s}");
+        e.say(Do::Focus("letter".into()));
+        nap(300);
+        assert_eq!(a.keys(), []);
+    }
 }

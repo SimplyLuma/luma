@@ -15,7 +15,7 @@ BuildRequires:  cargo-rpm-macros
 BuildRequires:  systemd-rpm-macros
 Requires:       gnome-shell
 Requires:       acl
-Requires:       xwayland-satellite
+Requires:       xwayland-satellite >= 0.8.3
 
 %description
 A small process between the apps and the desktop. It holds the apps'

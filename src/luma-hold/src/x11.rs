@@ -85,14 +85,14 @@ impl X {
         (n32(&r, 8) > 0 && n32(&r, 40) >= 4).then(|| n32(&r, 44) as i32).filter(|p| *p > 1)
     }
 }
-/// Which of the windows (name, class) is meant: all right, or the name alone, or the class alone if only one has it.
-pub fn pick(l: &[(String, String)], title: &str, class: &str) -> Option<usize> {
+/// Which of the windows (name, class) is meant: all right, or the name alone, or the class alone, if only one app has it. `app`: the process of a window.
+pub fn pick(l: &[(String, String)], title: &str, class: &str, mut app: impl FnMut(usize) -> Option<i32>) -> Option<usize> {
     let c = |x: &str| !class.is_empty() && x.split('\0').any(|x| x.eq_ignore_ascii_case(class));
-    let one = |f: &dyn Fn(&(String, String)) -> bool| {
-        let v: Vec<usize> = (0..l.len()).filter(|k| f(&l[*k])).collect();
-        (v.len() == 1).then(|| v[0])
-    };
-    l.iter().position(|w| w.0 == title && c(&w.1)).or_else(|| one(&|w| !title.is_empty() && w.0 == title)).or_else(|| one(&|w| c(&w.1)))
+    let fits: [&dyn Fn(&(String, String)) -> bool; 3] =
+        [&|w| w.0 == title && c(&w.1), &|w| !title.is_empty() && w.0 == title, &|w| c(&w.1)];
+    let v: Vec<usize> = fits.iter().map(|f| (0..l.len()).filter(|k| f(&l[*k])).collect::<Vec<_>>()).find(|v| !v.is_empty())?;
+    let p = if v.len() > 1 { Some(app(v[0])?) } else { None }; // two terminals are called the same: then it is not certain
+    v[1..].iter().all(|k| app(*k) == p).then(|| v[0])
 }
 /// One request comes in: the window's name and class.
 pub fn end_one() -> Option<()> {
@@ -114,8 +114,8 @@ pub fn end_one() -> Option<()> {
         ids.push(w);
         all.push((t.trim_end_matches('\0').to_string(), c))
     }
-    let Some(k) = pick(&all, title, class) else {
-        eprintln!("no X11 window is called that, of {}", all.len());
+    let Some(k) = pick(&all, title, class, |k| x.pid(ids[k])) else {
+        eprintln!("no X11 window is called that, or more than one app's, of {}", all.len());
         return None;
     };
     let p = x.pid(ids[k]);
