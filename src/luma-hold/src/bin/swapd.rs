@@ -1754,7 +1754,8 @@ impl Seat {
         }
         if ok {
             unhide();
-            std::thread::sleep(Duration::from_millis(60)); // the last step of it is drawn
+            // the lock is said to be there before its first picture is on the screen; a shell has waited for that itself
+            std::thread::sleep(Duration::from_millis(if shield { 20 } else { 250 }));
             self.near = None;
             self.awake = None
         } else {
@@ -1989,6 +1990,10 @@ impl Seat {
                 return Err(format!("{name}: the screen could not be locked"));
             }
             self.locked = false;
+            if old.is_none() || closed().hidden {
+                // nobody waits for it: a picture from before the lock would be the first one on the screen
+                std::thread::sleep(Duration::from_millis(250))
+            }
             unhide();
             mark!("locked")
         }
@@ -2018,6 +2023,9 @@ impl Seat {
             }
             if Instant::now() >= most {
                 eprintln!("{name}: not in their sizes yet: {}", q.replace('\n', " "))
+            } else if grows {
+                // where they stand now is drawn with the desktop's next picture, and that one is what the card should get first
+                std::thread::sleep(Duration::from_millis(40))
             }
             mark!("settled")
         }
@@ -2095,14 +2103,17 @@ impl Seat {
                     let known = names(&hold(uid, "status", None, 500).unwrap_or_default());
                     // apps whose windows come only now, and when that was so last: a new window takes the keyboard, and nobody has asked it to
                     let mut late: BTreeMap<String, Instant> = Default::default();
-                    while t0.elapsed().as_millis() < 6000 {
+                    // on an overfull computer the desktop may answer nobody for that long: as long as nobody at all has the keyboard it is asked on
+                    let mut nobody = false;
+                    while t0.elapsed().as_millis() < if nobody { 30_000 } else { 6000 } {
                         std::thread::sleep(Duration::from_millis(80));
                         late.extend(missing(uid).into_iter().map(|n| (n, Instant::now())));
                         late.retain(|_, t| t.elapsed().as_millis() < 1500);
-                        if late.is_empty() && !on.load(SeqCst) {
+                        if late.is_empty() && !on.load(SeqCst) && !(nobody && t0.elapsed().as_millis() > 6000) {
                             break;
                         }
                         let f = hold(uid, "focus", None, 500).unwrap_or_default();
+                        nobody = f.contains("gave it to None");
                         if f.is_empty() || f.contains("\nagreed\n") || f.contains("it belongs to None") {
                             continue;
                         }
@@ -2113,7 +2124,7 @@ impl Seat {
                         }
                         // taken away because the person opened something: then the hold has just ended this, and it stays taken away
                         std::thread::sleep(Duration::from_millis(30));
-                        if !on.load(SeqCst) && !late.keys().any(|n| to.starts_with(&format!("{n} "))) {
+                        if !on.load(SeqCst) && !(nobody && t0.elapsed().as_millis() > 6000) && !late.keys().any(|n| to.starts_with(&format!("{n} "))) {
                             break;
                         }
                         if let Err(e) =
@@ -2934,7 +2945,11 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     if vt_now() != d.vt && s.slots.contains(&vt_now()) {
         vt_to(d.vt)
     }
+    let name = d.name.clone();
     s.cur = Some(d);
+    // ended in the middle of a change, and the computer may be about to sleep
+    s.keep_awake(&name);
+    s.near = Some(Instant::now() + NEAR);
     // ended while nothing was shown: a lock comes first
     if vt_now() == EMPTY {
         hide(&mut closed());
