@@ -71,6 +71,33 @@ class OpenAICompatible:
         self.model = model
         self.extra = extra or {}
         self.headers = headers or {}
+        # Optional metadata supplied by a model catalogue.  A missing value is
+        # deliberately unknown; the server remains the authority in that case.
+        self.context_window = 0
+        self.max_output_tokens = 0
+
+    @staticmethod
+    def _message_tokens(message: dict) -> int:
+        value = message.get("content", "")
+        if not isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=False)
+        return max(1, len(value) // 4)
+
+    def _fit_context(self, messages: list[dict], output_tokens: int) -> list[dict]:
+        if not self.context_window:
+            return messages
+        budget = max(1, self.context_window - output_tokens)
+        total = sum(self._message_tokens(message) for message in messages)
+        if total <= budget:
+            return messages
+        kept = list(messages)
+        # Keep the system contract and the newest conversation turns.  This is
+        # only used when the person supplied a context window; unknown windows
+        # are never silently guessed.
+        while len(kept) > 1 and total > budget:
+            index = 1 if kept[0].get("role") == "system" else 0
+            total -= self._message_tokens(kept.pop(index))
+        return kept
 
     def _open(self, body: bytes):
         request = urllib.request.Request(
@@ -87,6 +114,9 @@ class OpenAICompatible:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, *, max_tokens: int = 800,
              temperature: float = 0.4, stop: threading.Event | None = None) -> Iterator[dict]:
+        if self.max_output_tokens:
+            max_tokens = min(max_tokens, self.max_output_tokens)
+        messages = self._fit_context(messages, max_tokens)
         body = {"model": self.model, "messages": messages, "stream": True,
                 "max_tokens": max_tokens, "temperature": temperature, **self.extra}
         if tools:
@@ -144,6 +174,10 @@ class OpenAICompatible:
                     yield {"type": "cost", "cost": float(usage["cost"])}
                 for choice in _dicts(chunk.get("choices")):
                     delta = _dict(choice.get("delta"))
+                    for field in ("reasoning_content", "reasoning", "thinking"):
+                        reasoning = delta.get(field)
+                        if isinstance(reasoning, str) and reasoning:
+                            yield {"type": "reasoning", "text": reasoning}
                     if _str(delta.get("content")):
                         tokens += 1
                         yield {"type": "text", "text": delta["content"]}

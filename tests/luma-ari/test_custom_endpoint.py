@@ -109,6 +109,7 @@ class Key(unittest.TestCase):
             found = custom_endpoint.discover(server.url + "/v1", "")
             events = chat(server, key="")
         self.assertEqual([row["id"] for row in found.models], ["test-chat", "test-small", "test-embed"])
+        self.assertEqual(found.models[0]["context_window"], 0)
         self.assertTrue(found.local)
         self.assertEqual([request["key"] for request in server.seen], [None, None])
         self.assertEqual("".join(event.get("text", "") for event in events), "Hello")
@@ -141,7 +142,8 @@ class Bounds(unittest.TestCase):
                 custom_endpoint.discover(server.url + "/v1", "")
         many = [{"id": f"m{n}", "name": ["odd"]} for n in range(2000)] + [{"id": "x" * 5000}]
         self.assertEqual(len(custom_endpoint.parse_models({"data": many})), custom_endpoint.MAX_MODELS)
-        self.assertEqual(custom_endpoint.parse_models({"models": [{"model": "a"}, {"model": "a"}]}), [{"id": "a", "name": "a"}])
+        self.assertEqual(custom_endpoint.parse_models({"models": [{"model": "a"}, {"model": "a"}]}),
+                         [{"id": "a", "name": "a", "context_window": 0, "max_output_tokens": 0, "reasoning": False}])
 
     def test_odd_chunks_do_not_break_an_answer(self):
         odd = [b"data: 7\n\n", b"data: [1]\n\n", b'data: {"choices": null, "usage": []}\n\n', b'data: {"choices": [null, {"delta": 3}]}\n\n',
@@ -149,6 +151,29 @@ class Bounds(unittest.TestCase):
         with OwnServer(chat=lambda _r: (200, {}, [*odd, stream({"content": "ok"})])) as server:
             events = chat(server)
         self.assertEqual([event["text"] for event in events if event["type"] == "text"], ["ok"])
+
+    def test_model_metadata_is_preserved_and_reasoning_is_streamed(self):
+        models = {"data": [{"id": "thinking", "name": "Thinking", "context_length": 32768,
+                             "max_output_tokens": 4096, "capabilities": {"reasoning": True}}]}
+        with OwnServer(models=lambda _r: (200, {}, json.dumps(models).encode()),
+                       chat=lambda _r: (200, {}, stream({"reasoning_content": "plan "}, {"content": "answer"}))) as server:
+            found = custom_endpoint.discover(server.url + "/v1", "")
+            events = chat(server, key="", model="thinking")
+        self.assertEqual(found.models[0]["context_window"], 32768)
+        self.assertEqual(found.models[0]["max_output_tokens"], 4096)
+        self.assertTrue(found.models[0]["reasoning"])
+        self.assertIn({"type": "reasoning", "text": "plan "}, events)
+
+    def test_custom_limits_bound_request_and_context(self):
+        with OwnServer(chat=lambda request: (200, {}, stream({"content": "ok"}))) as server:
+            provider = Provider(server.url + "/v1", KEY, "test-chat", allow_remote=False)
+            provider.context_window = 20
+            provider.max_output_tokens = 3
+            list(provider.chat([{"role": "system", "content": "system"},
+                                {"role": "user", "content": "old " * 20},
+                                {"role": "user", "content": "new"}], max_tokens=800))
+        self.assertEqual(server.seen[-1]["body"]["max_tokens"], 3)
+        self.assertEqual([item["content"] for item in server.seen[-1]["body"]["messages"]], ["system", "new"])
 
     def test_an_endless_answer_is_stopped(self):
         endless = lambda _r: (200, {}, (b"data: " + b"x" * 65536 for _ in range(400)))

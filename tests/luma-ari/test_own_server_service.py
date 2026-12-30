@@ -65,11 +65,16 @@ class OwnServerService(unittest.TestCase):
     def test_connect_choose_and_route_without_a_key(self):
         with OwnServer() as server:
             self.assertEqual(self.connect(server), "Connected. 3 models available.")
+            self.assertEqual(self.daemon.set_custom_model_options("test-small", 32768, 2048), (True, ""))
+            self.assertEqual(self.connect(server), "Connected. 3 models available.")
+            saved = next(row for row in self.daemon.own_server()["models"] if row["id"] == "test-small")
+            self.assertEqual((saved["context_window"], saved["max_output_tokens"]), (32768, 2048))
             self.assertEqual(self.daemon.set_custom_model("test-small", False), (True, ""))
             self.assertTrue(self.daemon.set_brain("custom")[0])
             provider, name, where, _cutoff, profile = self.daemon._model()
             self.assertIsInstance(provider, Provider)
             self.assertEqual((provider.model, name, where, profile), ("test-small", "test-small", "through your own server", "large"))
+            self.assertEqual((provider.context_window, provider.max_output_tokens), (32768, 2048))
             self.assertEqual("".join(event.get("text", "") for event in provider.chat([])), "Hello")
         self.assertEqual({request["key"] for request in server.seen}, {None})
         self.assertEqual(self.keyring.items, {})
