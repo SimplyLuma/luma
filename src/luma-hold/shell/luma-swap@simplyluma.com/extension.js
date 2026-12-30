@@ -99,8 +99,8 @@ export default class {
         // windows that come late must not take the keyboard from the one in use, and that one may come late itself, until the change is over or somebody clicks
         const want = s.split('\n').map(l => l.split('\t')).find(r => r[11] === '1'); if (!want) return n;
         const find = () => { const l = wins(); return l.find(w => key(w)[0] === want[0] && key(w)[1] === want[1]) ?? l.find(w => key(w)[0] === want[0]); };
-        // a window nobody knew before the change asks something, for a password maybe: it keeps the keyboard
-        const rows = s.split('\n').map(l => l.split('\t')), asks = f => f && rows.every(r => r[2] !== '') && !rows.some(r => r[0] === key(f)[0]);
+        // a window of a program that was not there before the change asks something, for a password maybe: it keeps the keyboard
+        const rows = s.split('\n').map(l => l.split('\t')), there = rows.find(r => r[0] === 'luma:there')?.[1].split('|') ?? rows.map(r => r[0].replace(/ /g, '_')), asks = f => f && !there.includes(`${key(f)[0] ?? ''}`.replace(/ /g, '_'));
         const back = () => { if (!this._keep) return false; if (!focus?.get_compositor_private()) focus = find(); const f = global.display.focus_window; if (focus && f !== focus && f?.get_transient_for() !== focus && !asks(f)) focus.activate(global.display.get_current_time_roundtrip()); return false; };
         // a click goes to an app's window without the stage hearing of it: it is what is being dealt with while the window gets the keyboard
         const pressed = () => { const t = Clutter.get_current_event?.()?.type(); return t === Clutter.EventType.BUTTON_PRESS || t === Clutter.EventType.TOUCH_BEGIN || (global.get_pointer()[2] & Clutter.ModifierType.BUTTON1_MASK) !== 0; };
