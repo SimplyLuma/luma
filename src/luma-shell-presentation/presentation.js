@@ -20,7 +20,7 @@ import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, earlierToolkit, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
     visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
-import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
+import {bottomCornerClearance, foldMonitors, foldPanels, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {CallTakeover} from './incomingCall.js';
 import {reconcileGrid} from './grid.js';
 import {HomeEditor} from './homeEditor.js';
@@ -57,6 +57,10 @@ function move(actor, parent) {
 function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
 }
+
+// A foldable's other panel is shown when nothing moved for this many rounds of
+// this many milliseconds, or after the longest time it may stay dark.
+const FOLD_COVER_ROUNDS = 5, FOLD_COVER_ROUND = 50, FOLD_COVER_MAX = 1500;
 
 // Android task windows reserve the Shell's bars themselves (bars.json), so
 // they stay full screen under them; every other client is maximized: below
@@ -155,6 +159,7 @@ export class Presentation {
                 if (this._displayProfiles) break;
             } catch { /* Displays without exclusions retain their normal insets. */ }
         }
+        this._watchFold();
         this._refreshDisplayGeometry();
         this._refreshDensity();
         this._liveWidgets = widgets === null ? new HomeWidgets(this) : null;
@@ -338,6 +343,7 @@ export class Presentation {
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
         this._connect(Main.layoutManager, 'monitors-changed', () => {
             this._editor.cancel();
+            this._followFold();
             // No display (a TV switched off or on another input): nothing is
             // laid out until a monitor is back, which runs all of this again.
             if (!Main.layoutManager.primaryMonitor) return;
@@ -511,6 +517,7 @@ export class Presentation {
             return;
         }
         const previous = this.mode;
+        this._foldMoved();
         this._editor.setEditing(false);
         this.mode = mode;
         this._gridDrag.setMode();
@@ -532,6 +539,117 @@ export class Presentation {
         }
         this._tasks.setMode();
         this._tv.setActive(tv);
+    }
+
+    // A foldable lights the panel facing the person: its hinge service writes
+    // /run/luma/posture, its display profiles name the two panels. This runs in
+    // the login screen too. The presentation (Mobile outside, Tablet inside)
+    // follows the same word through the shell-state service.
+    _watchFold() {
+        this._foldPanels = foldPanels(this._displayProfiles);
+        if (!this._foldPanels) return;
+        this._foldFile = Gio.File.new_for_path('/run/luma/posture');
+        this._foldMonitor = this._foldFile.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._foldMonitor.connect('changed', () => {
+            const before = this._foldPosture;
+            this._followFold();
+            // Opening a phone is a wish to use it: light it if it was dark.
+            // Closing one never wakes it.
+            if (before === 'folded' && this._foldPosture === 'unfolded')
+                Main.screenShield?.emit('wake-up-screen');
+        });
+        this._followFold();
+    }
+
+    _followFold() {
+        if (!this._foldPanels) return;
+        try {
+            const [, bytes] = this._foldFile.load_contents(null);
+            this._foldPosture = new TextDecoder().decode(bytes).trim();
+        } catch {
+            this._foldPosture = null;   // hinge unknown: the panels stay as they are
+            return;
+        }
+        // One change at a time; a hinge that moved meanwhile is read again after it.
+        if (this._foldBusy) {
+            this._foldAgain = true;
+            return;
+        }
+        this._foldBusy = true;
+        const done = error => {
+            this._foldBusy = false;
+            if (this._destroyed) return;
+            if (error) console.warn(`Panels after folding: ${error.message}`);
+            if (this._foldAgain) {
+                this._foldAgain = false;
+                this._followFold();
+            }
+        };
+        const call = (method, parameters, callback) => Gio.DBus.session.call(
+            'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
+            'org.gnome.Mutter.DisplayConfig', method, parameters, null, Gio.DBusCallFlags.NONE, 5000,
+            this._cancellable, (bus, result) => {
+                try { callback(bus.call_finish(result)); } catch (error) { done(error); }
+            });
+        call('GetCurrentState', null, reply => {
+            const state = reply.deep_unpack();
+            const monitors = foldMonitors(state, this._foldPanels, this._foldPosture);
+            if (!monitors) {
+                done();
+                return;
+            }
+            this._coverFold();
+            // 1: for now, not saved; the hinge decides again at the next start.
+            call('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+                [state[0], 1, monitors, {}]), () => {
+                    done();
+                    this._foldMoved();
+                });
+        });
+    }
+
+    // The other panel starts dark and stays so until everything has its new
+    // place: the application, Home and the presentation arrive one after the
+    // other, which would show as several jumps.
+    _coverFold() {
+        if (!this._foldCover) {
+            this._foldCover = new St.Widget({style: 'background-color: #000000;', reactive: true});
+            this._foldCover.add_constraint(new Clutter.BindConstraint({source: global.stage,
+                coordinate: Clutter.BindCoordinate.SIZE}));
+            global.stage.add_child(this._foldCover);
+            this._foldWindow = global.display.focus_window;
+            this._foldWindowId = this._foldWindow?.connect('size-changed', () => this._foldMoved()) ?? 0;
+            this._foldEnd = GLib.get_monotonic_time() + FOLD_COVER_MAX * 1000;
+        }
+        this._foldMoved();
+    }
+
+    // Something moved: start counting again. The panel is shown once nothing
+    // moved for a few rounds of the main loop, and in any case in time. Rounds,
+    // not a clock: switching panels can hold the loop up for half a second.
+    _foldMoved() {
+        if (!this._foldCover) return;
+        this._foldRounds = 0;
+        this._foldTick ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, FOLD_COVER_ROUND, () => {
+            const late = GLib.get_monotonic_time() > this._foldEnd;
+            if (!late && (this._foldBusy || ++this._foldRounds < FOLD_COVER_ROUNDS))
+                return GLib.SOURCE_CONTINUE;
+            this._foldTick = 0;
+            const cover = this._releaseFoldCover();
+            cover.reactive = false;
+            cover.ease({opacity: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onStopped: () => cover.destroy()});
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _releaseFoldCover() {
+        if (this._foldTick) GLib.source_remove(this._foldTick);
+        if (this._foldWindowId) this._foldWindow.disconnect(this._foldWindowId);
+        const cover = this._foldCover;
+        this._foldCover = this._foldWindow = null;
+        this._foldTick = this._foldWindowId = 0;
+        return cover;
     }
 
     // Runs on every monitor change: the primary display's connector picks its
@@ -1477,6 +1595,7 @@ export class Presentation {
     }
 
     _rebuild() {
+        this._foldMoved();
         if (this.mode === 'desktop') return;
         if (this._editor.dragging || this._editor.resizing || this._editor.savingResize || this._editor.reflowing) { this._queueRebuild(); return; }
         const display = Main.layoutManager.primaryMonitor;
@@ -1750,6 +1869,8 @@ export class Presentation {
         this._callTakeover.destroy();
         this._motion.destroy();
         this._cancellable.cancel();
+        this._foldMonitor?.cancel();
+        this._releaseFoldCover()?.destroy();
         this.mode = 'desktop';
         Main.shelf?.setPresentationMode?.('desktop');
         this._leaveHandheld();
