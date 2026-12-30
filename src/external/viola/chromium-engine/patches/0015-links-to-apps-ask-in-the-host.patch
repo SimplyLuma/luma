@@ -118,46 +118,6 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.h b/chro
    // Allows LaunchUrl to proceed with launching an external protocol handler.
    // This is typically triggered by a user gesture, but is also called for
    // each extension API function. Note that each call to LaunchUrl resets
-diff --git a/chrome/browser/external_protocol/external_protocol_observer.cc b/chrome/browser/external_protocol/external_protocol_observer.cc
---- a/chrome/browser/external_protocol/external_protocol_observer.cc
-+++ b/chrome/browser/external_protocol/external_protocol_observer.cc
-@@ -5,6 +5,8 @@
- #include "chrome/browser/external_protocol/external_protocol_observer.h"
- 
- #include "chrome/browser/external_protocol/external_protocol_handler.h"
-+#include "content/public/browser/navigation_handle.h"
-+#include "ui/base/page_transition_types.h"
- 
- using content::WebContents;
- 
-@@ -21,4 +23,16 @@ void ExternalProtocolObserver::DidGetUserInteraction(
-     ExternalProtocolHandler::PermitLaunchUrl();
- }
- 
-+void ExternalProtocolObserver::DidStartNavigation(
-+    content::NavigationHandle* handle) {
-+  // The person's own step to a page (address, bookmark, reload, a link from
-+  // another app) is worth one question, as a click in a page is. Viola's host
-+  // sends it from outside the page, so nothing above has seen it. What a page
-+  // can start itself never is, history.back() included.
-+  if (handle->IsInPrimaryMainFrame() && !handle->IsRendererInitiated() &&
-+      !(handle->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK)) {
-+    ExternalProtocolHandler::PermitLaunchUrl();
-+  }
-+}
-+
- WEB_CONTENTS_USER_DATA_KEY_IMPL(ExternalProtocolObserver);
-diff --git a/chrome/browser/external_protocol/external_protocol_observer.h b/chrome/browser/external_protocol/external_protocol_observer.h
---- a/chrome/browser/external_protocol/external_protocol_observer.h
-+++ b/chrome/browser/external_protocol/external_protocol_observer.h
-@@ -21,6 +21,7 @@ class ExternalProtocolObserver
- 
-   // content::WebContentsObserver overrides.
-   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
-+  void DidStartNavigation(content::NavigationHandle* handle) override;
- 
-  private:
-   explicit ExternalProtocolObserver(content::WebContents* web_contents);
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
@@ -170,6 +130,30 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
        "views/viola/viola_permission_prompt.cc",
        "views/viola/viola_permission_prompt.h",
        "views/viola/viola_mini_window.cc",
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+ #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_io_data.h"
+@@ -306,6 +307,12 @@ Browser* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+     profile_ = browser->profile();
+   }
+ 
++  // A link the person opened in another app is worth one question for an app
++  // link of its page, as a click there is (viola_message_handler.cc).
++  if (process_startup == chrome::startup::IsProcessStartup::kNo) {
++    ExternalProtocolHandler::PermitLaunchUrl();
++  }
++
+   // A link handed to an already-running Viola instance is a triage action,
+   // not a request to disturb the user's current workspace. Keep Chromium's
+   // normal cold-start/session-restore path untouched, and route one trusted
 diff --git a/chrome/browser/ui/views/external_protocol_dialog.cc b/chrome/browser/ui/views/external_protocol_dialog.cc
 --- a/chrome/browser/ui/views/external_protocol_dialog.cc
 +++ b/chrome/browser/ui/views/external_protocol_dialog.cc
@@ -192,7 +176,7 @@ diff --git a/chrome/browser/ui/views/viola/viola_link_prompt.cc b/chrome/browser
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/views/viola/viola_link_prompt.cc
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,216 @@
 +// Copyright 2026 Viola Browser
 +// Use of this source code is governed by the GPL-3.0 license in Viola's
 +// repository root.
@@ -279,6 +263,8 @@ new file mode 100644
 +  }
 +  contents->RemoveUserData(UserDataKey());
 +  if (url.spec().size() > kMaxAddressLength) {
++    ExternalProtocolHandler::FinishInHost(url, contents, initiator_document,
++                                          /*opened=*/false);
 +    return true;
 +  }
 +  CreateForWebContents(contents, url, origin, std::move(initiator_document),
@@ -622,7 +608,40 @@ diff --git a/chrome/browser/ui/views/viola/viola_product_shell_view.h b/chrome/b
 diff --git a/chrome/browser/ui/webui/viola/viola_message_handler.cc b/chrome/browser/ui/webui/viola/viola_message_handler.cc
 --- a/chrome/browser/ui/webui/viola/viola_message_handler.cc
 +++ b/chrome/browser/ui/webui/viola/viola_message_handler.cc
-@@ -7567,6 +7567,10 @@ void ViolaMessageHandler::HandlePermissionResponse(const base::Value &payload) {
+@@ -55,6 +55,7 @@
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/download/drag_download_item.h"
+ #include "chrome/browser/extensions/extension_context_menu_model.h"
++#include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/history/history_service_factory.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -1812,6 +1813,24 @@ void ViolaMessageHandler::HandleSend(const base::ListValue &args) {
+     return;
+   }
+ 
++  switch (*channel) {
++  case viola::HostChannel::kNavBack:
++  case viola::HostChannel::kNavForward:
++  case viola::HostChannel::kNavReload:
++  case viola::HostChannel::kLittleNavigate:
++  case viola::HostChannel::kLittleReload:
++  case viola::HostChannel::kPaletteCommit:
++  case viola::HostChannel::kTabActivate:
++    // The person's own step to a page is worth one question for an app link,
++    // as a click in a page is. It is counted here, where only the host's
++    // commands arrive: a navigation does not tell who began it (Chromium
++    // reloads a network error page by itself, as the browser).
++    ExternalProtocolHandler::PermitLaunchUrl();
++    break;
++  default:
++    break;
++  }
++
+   switch (*channel) {
+   case viola::HostChannel::kUiReady:
+     AllowJavascript();
+@@ -7567,6 +7586,10 @@ void ViolaMessageHandler::HandlePermissionResponse(const base::Value &payload) {
                                base::UTF8ToUTF16(*password));
      return;
    }
