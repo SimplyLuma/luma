@@ -1668,7 +1668,9 @@ impl Seat {
                     && self.covered(d, 0)
                     && (!shield || self.shell(&d.name, "Shut", &[]).is_some_and(|s| s == "yes"))
                 {
-                    return true;
+                    let mut c = closed();
+                    c.shut = !c.hidden;
+                    return c.shut;
                 }
                 if t.elapsed().as_millis() >= ms || closed().hidden {
                     return false;
@@ -1684,7 +1686,6 @@ impl Seat {
             while !ok && t.elapsed().as_secs() < 8 && !hidden() {
                 l.close_in(1);
                 ok = stands(700);
-                closed().shut = ok;
                 eprintln!("lock seen: {ok}, {} ms", t.elapsed().as_millis());
                 // a lock program that ends again at once
                 let t = Instant::now();
@@ -3068,7 +3069,7 @@ fn main() {
             Some(Msg::Screen) => {
                 if let Some((s, d)) = seat.as_ref().and_then(|s| Some((s, s.cur.as_ref()?))) {
                     let v = vt_now();
-                    if v != d.vt && vt_of(&s.login) == Some(v) {
+                    if v != d.vt && (v == EMPTY || vt_of(&s.login) == Some(v)) {
                         vt_to(d.vt)
                     }
                 }
