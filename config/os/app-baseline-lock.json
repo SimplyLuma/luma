@@ -35,7 +35,7 @@
       "pending": {
         "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168), My devices (0169), Windows programs never go to Terminal (0170); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "585087776e06bef5749c4351088eb002a20182657b7f71bd8bf4dc63e47efebe"
+        "source_sha256": "bb20d6fcfee08279a8e0272526839729812efe1bfb683b4b4c6f9db9bb267dcb"
       }
     },
     "org.projectluma.Ari": {
