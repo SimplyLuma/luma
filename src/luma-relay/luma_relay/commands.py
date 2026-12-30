@@ -80,12 +80,11 @@ def main(values: list[str]) -> int:
     if chosen != ["run"]:
         return 0
     from .engine import WineEngine
-    from .open import stay, say_it_takes_longer
+    from .open import open_and_say, stay
     try:
         engine = WineEngine(load_config())
         package = read_commands(path)
-        waiting = say_it_takes_longer(package.name) if engine.takes_longer(package) else 0
-        manifest, process = engine.open_program(package)
+        manifest, process, waiting = open_and_say(engine, package)
         engine.note_offered(manifest["app_id"])  # it is a file, not an app: nothing to keep
     except (RelayError, OSError) as error:
         print(f"luma-relay: {error}", file=sys.stderr)

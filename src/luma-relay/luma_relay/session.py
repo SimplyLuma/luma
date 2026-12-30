@@ -144,15 +144,20 @@ def _run(app_id: str) -> int:
     inside.check(root)
     ours = registry.state_root(app_id) / "run"
     waiting = 0
-    if base.takes_longer(root):
+    longer = base.takes_longer(root)
+    if longer:
         from .open import say_it_takes_longer
-        waiting = say_it_takes_longer(str(manifest["name"]))
+        waiting = say_it_takes_longer(str(manifest["name"]), longer)
     try:
         WineEngine(load_config()).prepare(app_id, held=True)
-    finally:
+    except BaseException:
         if waiting:
             from .open import close_note
             close_note(waiting)
+        raise
+    if waiting:
+        from .open import close_when_open
+        close_when_open(waiting)
     grants = list(manifest.get("grants", []))
     executable = program_place(manifest)
     if not executable.startswith("/relay/") and executable.startswith("/") and not Path(executable).is_file():
