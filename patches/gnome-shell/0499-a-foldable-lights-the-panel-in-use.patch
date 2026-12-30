@@ -6,6 +6,9 @@ FoldScreens (ui/lumaPresentation/presentation.js) follows the hinge in every
 session mode. The presentation needs the Shelf, which the login screen has not:
 there both panels stayed lit and the login could be on the one facing away.
 
+The lock screen chose between its compact and its wide form once, when it was
+made: folded while locked it had no password field. It follows the display now.
+
 diff --git a/js/ui/main.js b/js/ui/main.js
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
@@ -29,3 +32,43 @@ diff --git a/js/ui/main.js b/js/ui/main.js
      if (!sessionMode.isGreeter)
          LumaLayerShell.init();
      overview.init();
+diff --git a/js/ui/unlockDialog.js b/js/ui/unlockDialog.js
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -301,8 +301,10 @@
+             () => this._updateBackgroundEffects(), this);
+ 
+         this._updateBackgrounds();
+-        Main.layoutManager.connectObject('monitors-changed',
+-            this._updateBackgrounds.bind(this), this);
++        Main.layoutManager.connectObject('monitors-changed', () => {
++            this._updateBackgrounds();
++            this._syncCompactLogin();
++        }, this);
+ 
+         this._userManager = AccountsService.UserManager.get_default();
+         this._userName = GLib.get_user_name();
+@@ -502,6 +504,23 @@
+         this._updateAuthBlocked();
+     }
+ 
++    // A foldable changes between a compact and a wide lock screen while locked.
++    _syncCompactLogin() {
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (!monitor || this._compactLogin === undefined) return;
++        const compact = PrairieLogin.compactLogin(monitor.width,
++            St.ThemeContext.get_for_stage(global.stage).scaleFactor);
++        if (compact !== this._compactLogin) {
++            this._compactLogin = compact;
++            this._swipeTracker.enabled = compact || this._passwordless();
++            this._stack._compactProgress = 0;
++        }
++        this._setTransitionProgress(this._adjustment.value);
++        this._stack.queue_relayout();
++        // The wide one always shows its prompt.
++        if (!compact) this._showPrompt();
++    }
++
+     // A compact lock screen keeps its prompt between swipes, so a swipe never
+     // waits for one to be built and started: only its focus is given up,
+     // which closes the screen keyboard.
