@@ -25,6 +25,8 @@ class WordsTest(unittest.TestCase):
                          'slack.com, inside news.example, wants to open a link in Slack.')
         self.assertEqual(words(dict(ASK, site=''), 'Slack')[1], 'This page wants to open a link in Slack.')
         self.assertEqual(words(ASK, '')[1], 'slack.com wants to open a “slack” link in the app for it.')
+        self.assertEqual(words(dict(ASK, site='אבג.example'), 'Slack')[1],
+                         '\u2068אבג.example\u2069 wants to open a link in Slack.')
 
     def test_only_links_to_apps_are_link_prompts(self):
         self.assertTrue(is_link_prompt(ASK))
@@ -51,7 +53,10 @@ class PanelTest(unittest.TestCase):
         panel = self.panel(name='Slack')
         panel.accept_button.emit('clicked')
         self.assertEqual(self.answers, [])
-        self.now[0] = 1
+        for self.now[0] in (.4, .8, 1.2):       # clicking fast never gets through
+            panel.accept_button.emit('clicked')
+        self.assertEqual(self.answers, [])
+        self.now[0] = 1.8
         panel.accept_button.emit('clicked')
         panel.accept_button.emit('clicked')
         panel.cancel()
@@ -61,14 +66,38 @@ class PanelTest(unittest.TestCase):
         panel = self.panel()
         self.assertFalse(panel.check.checked)
         panel.check.toggle()
+        self.assertFalse(panel.check.checked)           # too soon
         self.now[0] = 1
+        panel.check.toggle()
+        self.assertTrue(panel.check.checked)
         panel.accept()
         self.assertEqual(self.answers, [('l1', 'always')])
         self.assertIsNone(self.panel(dict(ASK, remember=False)).check)
         self.assertIsNone(self.panel(dict(ASK, site='')).check)
 
+    def test_growing_and_coming_to_the_front_start_the_time_again(self):
+        panel = self.panel()
+        height = [100]
+        panel.compute_bounds = lambda _window: (True, SimpleNamespace(get_y=lambda: 0, get_height=lambda: height[0]))
+        panel.window = object()
+        for self.now[0], height[0] in ((.2, 120), (.4, 140), (.6, 160)):
+            self.assertTrue(panel.moved())
+        self.now[0] = 1
+        panel.accept()
+        self.assertEqual(self.answers, [])
+        self.now[0] = 1.6
+        self.assertFalse(panel.moved())
+        panel.watch = lambda: None
+        panel.fronted()                                 # a page's popup closed above it
+        panel.accept()
+        self.assertEqual(self.answers, [])
+        self.now[0] = 2.2
+        panel.accept()
+        self.assertEqual(self.answers, [('l1', 'allow')])
+
     def test_escape_and_the_checked_box_decline(self):
         panel = self.panel()
+        self.now[0] = 1
         panel.check.toggle()
         self.assertTrue(panel._key(None, Gdk.KEY_Escape, 0, 0))
         self.assertEqual(self.answers, [('l1', 'dismiss')])
@@ -147,6 +176,12 @@ class LinksTest(unittest.TestCase):
     def test_a_forbidden_address_is_declined_unseen(self):
         self.assertIsNone(self.links.prompt(dict(ASK, scheme='file', url='file:///etc/passwd', ask=False)))
         self.assertEqual((Launcher.opened, self.sent), ([], [('permission:respond', 'l1', 'dismiss')]))
+
+    def test_a_sites_own_question_comes_before_a_note(self):
+        self.links.say('One sentence.')
+        login = {'id': 's1', 'type': 'login'}
+        self.assertIs(self.links.prompt(login), login)
+        self.assertEqual(self.links.prompt(None)['text'], 'One sentence.')
 
     def test_a_failed_opening_is_said(self):
         Launcher.error = GLib.Error.new_literal(Gio.io_error_quark(), 'nothing', Gio.IOErrorEnum.FAILED)
