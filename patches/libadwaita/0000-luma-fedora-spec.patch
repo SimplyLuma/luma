@@ -1,6 +1,6 @@
 --- a/libadwaita.spec
 +++ b/libadwaita.spec
-@@ -16,13 +16,60 @@
+@@ -16,13 +16,61 @@
  
  Name:           libadwaita
  Version:        1.9.3
@@ -57,12 +57,13 @@
 +Patch1042:      0044-luma-lumaui-window-frame.patch
 +Patch1043:      0045-luma-lumaui-title-row.patch
 +Patch1044:      0046-luma-lumaui-window-identity.patch
++Patch1045:      0047-luma-breakpoints-keep-the-focus.patch
 +Source9000:     generic-client.py
 +BuildRequires:  python3-gobject xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon libXtst
  
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
-@@ -87,6 +131,7 @@
+@@ -87,6 +132,7 @@
  
  %build
  %meson \
@@ -70,7 +71,7 @@
      -Ddocumentation=true \
      %{nil}
  %meson_build
-@@ -100,6 +145,14 @@
+@@ -100,6 +146,14 @@
  %check
  appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.xml
  desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop

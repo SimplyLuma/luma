@@ -112,10 +112,18 @@ class NotesPhone:
         self._sidebar_room()
         if not phone:
             self.phone_page = 'list'
+        elif self._typing():
+            self.phone_page = 'note'
         self._show_phone_page()
         self._render_tools()
         if self.current is not None:
             self._render_subject()
+
+    def _typing(self):
+        """Whether the caret is in the note: narrowing the window then stays on it."""
+        focus = self.get_focus()
+        return (self.get_mapped() and isinstance(focus, (Gtk.Text, Gtk.TextView))
+                and focus.is_ancestor(self.document_host))
 
     def _phone_fixture_state(self):
         """Fixture only (the gate's phone states): open the note page, then grow one thing."""
