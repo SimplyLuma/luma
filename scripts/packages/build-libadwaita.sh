@@ -152,6 +152,7 @@ install -m 0644 "$repo_root/patches/libadwaita/0043-luma-preserve-generic-client
 install -m 0644 "$repo_root/patches/libadwaita/0044-luma-lumaui-window-frame.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/libadwaita/0045-luma-lumaui-title-row.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/libadwaita/0046-luma-lumaui-window-identity.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/libadwaita/0047-luma-breakpoints-keep-the-focus.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/generic-client.py" "$rpmbuild_dir/SOURCES/"
 
 (

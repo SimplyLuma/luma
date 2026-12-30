@@ -467,6 +467,144 @@ typedef struct {
 
 static void watch_check(WidthWatch *watch);
 
+/* Focus through a change of layout */
+typedef struct {
+  GtkWidget *focus;  /* weak: whose half-composed text `text` is */
+  gulong handler;
+  char *text;
+} Preedit;
+
+static void preedit_changed(GtkWidget *widget G_GNUC_UNUSED, const char *text, gpointer data) {
+  g_set_str(&((Preedit *)data)->text, text);
+}
+
+static void preedit_follow(GtkWidget *root, GParamSpec *pspec G_GNUC_UNUSED, gpointer data) {
+  Preedit *preedit = data;
+  GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(root));
+  if (focus == preedit->focus)
+    return;
+  if (preedit->focus != NULL)
+    g_clear_signal_handler(&preedit->handler, preedit->focus);
+  preedit->handler = 0;
+  g_clear_weak_pointer(&preedit->focus);
+  g_clear_pointer(&preedit->text, g_free);
+  if (focus != NULL && g_signal_lookup("preedit-changed", G_OBJECT_TYPE(focus)) != 0) {
+    g_set_weak_pointer(&preedit->focus, focus);
+    preedit->handler = g_signal_connect(focus, "preedit-changed", G_CALLBACK(preedit_changed), preedit);
+  }
+}
+
+static void preedit_free(gpointer data) {
+  Preedit *preedit = data;
+  if (preedit->focus != NULL)
+    g_clear_signal_handler(&preedit->handler, preedit->focus);
+  g_clear_weak_pointer(&preedit->focus);
+  g_free(preedit->text);
+  g_free(preedit);
+}
+
+/* GTK has no getter for half-composed text, so the window remembers what its focus last announced. */
+static Preedit *preedit_of(GtkWidget *root) {
+  Preedit *preedit = g_object_get_data(G_OBJECT(root), "luma-ui-preedit");
+  if (preedit == NULL) {
+    preedit = g_new0(Preedit, 1);
+    g_object_set_data_full(G_OBJECT(root), "luma-ui-preedit", preedit, preedit_free);
+    g_signal_connect(root, "notify::focus-widget", G_CALLBACK(preedit_follow), preedit);
+    preedit_follow(root, NULL, preedit);
+  }
+  return preedit;
+}
+
+static int text_length(GtkWidget *widget) {
+  if (GTK_IS_TEXT_VIEW(widget))
+    return gtk_text_buffer_get_char_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget)));
+  if (GTK_IS_TEXT(widget))
+    return gtk_entry_buffer_get_length(gtk_text_get_buffer(GTK_TEXT(widget)));
+  return 0;
+}
+
+static void text_selection(GtkWidget *widget, int *start, int *end) {
+  if (GTK_IS_TEXT(widget)) {
+    gtk_editable_get_selection_bounds(GTK_EDITABLE(widget), start, end);
+  } else if (GTK_IS_TEXT_VIEW(widget)) {
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
+    GtkTextIter insert, bound;
+    gtk_text_buffer_get_iter_at_mark(buffer, &insert, gtk_text_buffer_get_insert(buffer));
+    gtk_text_buffer_get_iter_at_mark(buffer, &bound, gtk_text_buffer_get_selection_bound(buffer));
+    *start = gtk_text_iter_get_offset(&insert);
+    *end = gtk_text_iter_get_offset(&bound);
+  }
+}
+
+static void text_select(GtkWidget *widget, int start, int end) {
+  if (GTK_IS_TEXT(widget)) {
+    gtk_editable_select_region(GTK_EDITABLE(widget), start, end);
+  } else if (GTK_IS_TEXT_VIEW(widget)) {
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
+    GtkTextIter insert, bound;
+    gtk_text_buffer_get_iter_at_offset(buffer, &insert, start);
+    gtk_text_buffer_get_iter_at_offset(buffer, &bound, end);
+    gtk_text_buffer_select_range(buffer, &insert, &bound);
+  }
+}
+
+void luma_ui_keep_focus(GtkWidget *widget, LumaUIChange change, gpointer user_data) {
+  g_return_if_fail(GTK_IS_WIDGET(widget));
+  g_return_if_fail(change != NULL);
+  GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(widget));
+  if (root == NULL) {
+    change(user_data);
+    return;
+  }
+  g_object_ref(root);
+  Preedit *preedit = preedit_of(root);
+  GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(root));
+  if (focus == NULL) {
+    change(user_data);
+    g_object_unref(root);
+    return;
+  }
+  g_object_ref(focus);
+  g_autofree char *composing = preedit->focus == focus ? g_strdup(preedit->text) : NULL;
+  int length = text_length(focus), start = 0, end = 0;
+  text_selection(focus, &start, &end);
+
+  change(user_data);
+
+  gboolean here = GTK_WIDGET(gtk_widget_get_root(focus)) == root && gtk_widget_get_mapped(focus);
+  if (here && gtk_root_get_focus(GTK_ROOT(root)) == focus) {
+    /* GTK moves the focus off a widget that left its parent, but only at the next frame:
+     * asking for the focus it has now takes that back. */
+    gtk_root_set_focus(GTK_ROOT(root), focus);
+  } else if (here) {
+    gtk_widget_grab_focus(focus);
+  }
+  /* A text view drops its selection with its parent, and an entry that takes the focus selects
+   * all its text: the next letter would replace it. */
+  if (here && text_length(focus) == length) {
+    int now_start = start, now_end = end;
+    text_selection(focus, &now_start, &now_end);
+    if (now_start != start || now_end != end)
+      text_select(focus, start, end);
+  }
+  /* A new parent resets the input method: what was half composed stays, as text. */
+  if (here && composing != NULL && *composing != '\0' && gtk_root_get_focus(GTK_ROOT(root)) == focus &&
+      (preedit->text == NULL || *preedit->text == '\0') && text_length(focus) == length)
+    g_signal_emit_by_name(focus, "insert-at-cursor", composing);
+  g_object_unref(focus);
+  g_object_unref(root);
+}
+
+typedef struct {
+  WidthWatch *watch;
+  int width;
+} WidthChange;
+
+static void watch_call(gpointer data) {
+  WidthChange *change = data;
+  change->watch->callback(change->watch->widget, change->width, change->watch->data);
+}
+
 static gboolean watch_idle(gpointer user_data) {
   WidthWatch *watch = user_data;
   watch->pending = 0;
@@ -529,7 +667,8 @@ static void watch_check(WidthWatch *watch) {
   if (!watch->has_last || value != watch->last) {
     watch->has_last = TRUE;
     watch->last = value;
-    watch->callback(watch->widget, width, watch->data);
+    WidthChange change = { watch, width };
+    luma_ui_keep_focus(watch->widget, watch_call, &change);
   }
 }
 

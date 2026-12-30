@@ -161,10 +161,21 @@ class ListFirst(Gtk.Box):
         while anchor is not None and not (isinstance(anchor, LayerHost) and anchor.layer_name == "window"):
             anchor = anchor.get_parent()
         self._watch = window_tier(anchor or root)
-        self._watch.connect("tier-changed", lambda _w, tier: self._place(tier == "phone"))
+        self._watch.connect("tier-changed", lambda _w, tier: self._cross(tier == "phone"))
         self._watch.schedule()
         if self._watch._tier is not None:
             self._place(self._watch._tier == "phone")
+
+    def _cross(self, phone: bool) -> None:
+        """The window crossed the phone width: whoever is typing in the page stays on it."""
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        typing = (phone and not self._phone and self.get_mapped()
+                  and isinstance(focus, (Gtk.Text, Gtk.TextView)) and focus.is_ancestor(self.detail_page))
+        self._place(phone)
+        if typing and self._showing != "detail":
+            self.show_detail()
+            self.stack.set_transition_duration(0)
 
     def _place(self, phone: bool) -> None:
         """Move the list and the page into the phone's stack, or side by side."""

@@ -267,3 +267,9 @@ X11 frames of `mutter-x11-frames`, which loads libadwaita) turned light. 0046:
 identity resolution through desktop entries only (no entry, no identity) and
 the identity metrics (22px tile, 13.5px/600 name, 14px chevron, no plate).
 LumaUI's own `window.luma-app-window` / `.luma-titlebar` rules are untouched.
+
+`0047-luma-breakpoints-keep-the-focus.patch`: crossing an `AdwBreakpoint` (a
+window made wider or narrower) moved the focus to the window's first control,
+so typing stopped. The bin keeps its child mapped while it shows the old frame;
+focus, cursor, selection and an input method's half-composed text stay.
+Test: `/Adwaita/BreakpointBin/focus`, run in `%check`.
