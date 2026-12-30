@@ -236,7 +236,30 @@ index 3b82fd0..3936066 100644
                  glyph = new St.Icon({gicon: host.gicon, icon_size: size});
              } else if (host?.content) {
                  glyph = new Clutter.Actor({content: host.content, width: size, height: size,
-@@ -315,6 +389,7 @@ class LumaWellItem extends St.Widget {
+@@ -227,7 +301,7 @@ class WellSource {
+ // The app's own menu, verbatim, with the Well's section after it.
+ function openItemMenu(well, source, anchor) {
+     const menu = source.indicator.menu;
+-    if (!menu)
++    if (!menu?.addMenuItem)
+         return;
+     well.closeMenus();
+     const added = [];
+@@ -281,7 +355,12 @@ function wireEvents(actor, well, source, {onPrimary}) {
+     actor.connect('button-release-event', (_actor, event) => {
+         const button = event.get_button();
+         if (button === Clutter.BUTTON_SECONDARY) {
+-            openItemMenu(well, source, actor);
++            // An embedded icon (every Windows program's) has no menu here to
++            // show: the click goes to the app, and that opens its own.
++            if (source.tray)
++                source.secondaryActivate(event);
++            else
++                openItemMenu(well, source, actor);
+         } else if (button === Clutter.BUTTON_MIDDLE) {
+             source.secondaryActivate(event);
+         } else if (button === Clutter.BUTTON_PRIMARY) {
+@@ -315,6 +394,7 @@ class LumaWellItem extends St.Widget {
              y_align: Clutter.ActorAlign.CENTER, layout_manager: new Clutter.BinLayout(), accessible_role: Atk.Role.PUSH_BUTTON});
          this.source = source;
          this._well = well;
@@ -244,7 +267,7 @@ index 3b82fd0..3936066 100644
          const row = new St.BoxLayout({style_class: 'luma-well-item-row', x_align: Clutter.ActorAlign.CENTER,
              y_align: Clutter.ActorAlign.CENTER});
          row.add_child(source.makeGlyph());
-@@ -400,9 +475,18 @@ export const Well = GObject.registerClass({
+@@ -400,9 +480,18 @@ export const Well = GObject.registerClass({
          this._items = new Map();
          this.arrowSide = St.Side.BOTTOM;
          this._insertion = new St.Widget({style_class: 'luma-well-insertion', visible: false});
@@ -265,7 +288,7 @@ index 3b82fd0..3936066 100644
          this._chip.connect('clicked', () => this._togglePopover());
          this._delegate = this;
          this._popover = null;
-@@ -436,7 +520,12 @@ export const Well = GObject.registerClass({
+@@ -436,7 +525,12 @@ export const Well = GObject.registerClass({
              return true;
          const source = new WellSource(indicator);
          this._sources.set(indicator, source);
@@ -278,7 +301,7 @@ index 3b82fd0..3936066 100644
              if (source.sni?.status !== 'NeedsAttention' && source._wasAsking)
                  source.attentionUntil = Date.now() + ATTENTION_LINGER_MS;
              source._wasAsking = source.sni?.status === 'NeedsAttention';
-@@ -458,6 +547,7 @@ export const Well = GObject.registerClass({
+@@ -458,6 +552,7 @@ export const Well = GObject.registerClass({
              this._store.save();
              this._pulse = true;
          }
@@ -286,7 +309,7 @@ index 3b82fd0..3936066 100644
          this._rebuild();
          return true;
      }
-@@ -700,9 +790,39 @@ export const Well = GObject.registerClass({
+@@ -700,9 +795,39 @@ export const Well = GObject.registerClass({
          return [...this._sources.values()].filter(source => source.sni ? Boolean(source.sni.id) : true);
      }
  
@@ -327,7 +350,7 @@ index 3b82fd0..3936066 100644
          const extensions = [...(this._extensions ?? new Map()).entries()];
          // An application can swap its tray icon at any time; the row's size
          // and ink are its own, not the icon's.
-@@ -715,6 +835,12 @@ export const Well = GObject.registerClass({
+@@ -715,6 +840,12 @@ export const Well = GObject.registerClass({
          }
          for (const source of shown) {
              let item = this._items.get(source.indicator);
@@ -340,7 +363,7 @@ index 3b82fd0..3936066 100644
              if (!item) {
                  item = new WellItem(this, source);
                  this._items.set(source.indicator, item);
-@@ -742,11 +868,10 @@ export const Well = GObject.registerClass({
+@@ -742,11 +873,10 @@ export const Well = GObject.registerClass({
              index++;
          }
          this._rest = rest;
@@ -355,7 +378,7 @@ index 3b82fd0..3936066 100644
          this.add_child(this._insertion);
          this.add_child(this._host);
          // Luma: a tray with nothing to show holds no width, no spacing and no
-@@ -769,7 +894,9 @@ export const Well = GObject.registerClass({
+@@ -769,7 +899,9 @@ export const Well = GObject.registerClass({
                  return GLib.SOURCE_REMOVE;
              });
          }

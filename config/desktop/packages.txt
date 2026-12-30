@@ -15,9 +15,9 @@
 # Shell, window manager and settings (replace Fedora base packages)
 gnome-control-center-50.4-1.luma.138.fc44.x86_64
 gnome-control-center-filesystem-50.4-1.luma.138.fc44.noarch
-gnome-shell-50.3-1.luma.273.fc44.x86_64
+gnome-shell-50.3-1.luma.274.fc44.x86_64
 gdm-1:50.3-1.luma.5.fc44.x86_64
-gnome-shell-common-50.3-1.luma.273.fc44.noarch
+gnome-shell-common-50.3-1.luma.274.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.4.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.33.fc44.noarch
@@ -33,12 +33,12 @@ ibus-gtk4-1.5.34-4.luma.3.fc44.x86_64
 ibus-libs-1.5.34-4.luma.3.fc44.x86_64
 ibus-setup-1.5.34-4.luma.3.fc44.noarch
 python3-ibus-1.5.34-4.luma.3.fc44.x86_64
-nautilus-50.2.2-1.luma.88.fc44.x86_64
-nautilus-extensions-50.2.2-1.luma.88.fc44.x86_64
+nautilus-50.2.2-1.luma.89.fc44.x86_64
+nautilus-extensions-50.2.2-1.luma.89.fc44.x86_64
 
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.12.fc44.x86_64
-gtk4-4.22.4-1.luma.25.fc44.x86_64
+gtk4-4.22.4-1.luma.26.fc44.x86_64
 libadwaita-1.9.3-1.luma.56.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
 xorg-x11-server-Xwayland-24.1.13-1.luma.1.fc44.x86_64
@@ -134,7 +134,7 @@ luma-hop-auth-0.1.0-1.luma.5.fc44.noarch
 # Hop (docs/hop): serves nothing until "Allow my devices to Hop in" is on (luma-hop-auth).
 luma-hop-0.1.0-1.luma.16.fc44.x86_64
 # My devices: the files of the person's other devices, in Filer.
-luma-device-files-0.1.0-1.luma.1.fc44.x86_64
+luma-device-files-0.1.0-1.luma.2.fc44.x86_64
 # The Hop window: luma-hop runs it for each session.
 luma-hop-viewer-0.1.0-1.luma.5.fc44.x86_64
 # RDP on a unix socket for Hop only (patches/gnome-remote-desktop 0001); unchanged otherwise.
@@ -149,8 +149,11 @@ luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
 luma-application-installer-0.1.0-1.luma.132.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
-luma-relay-0.1.0-1.luma.16.fc44.noarch
+luma-relay-0.1.0-1.luma.17.fc44.noarch
 wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
+# In place of Fedora's, which cannot run 32-bit .NET programs or draw WPF
+# windows (packaging/rpm/wine-mono.spec). ARM: luma-wine-mono, below.
+wine-mono-11.3.0-1.luma.1.fc44.noarch
 
 # Luma applications and desktop utilities
 luma-agenda-0.1.0-1.luma.9.fc44.noarch

@@ -31,7 +31,9 @@ fi
 check 'Relay Wine Explorer integration' \
   rpm -q wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
 check 'Wine 11 runtime' bash -c 'wine --version | grep -Eq "wine-1[1-9]"'
-check 'Wine Mono is packaged' rpm -q wine-mono
+check 'Wine Mono is the release of the Wine project' bash -c \
+  'rpm -q wine-mono | grep -Fq .luma. &&
+   ! grep -qa libgcc_s_dw2 /usr/share/wine/mono/wine-mono-*/bin/libmono-2.0-x86.dll'
 check 'Wine Gecko x86 is packaged' rpm -q mingw32-wine-gecko
 check 'Wine Gecko x86_64 is packaged' rpm -q mingw64-wine-gecko
 check 'DXVK is packaged' rpm -q wine-dxvk
