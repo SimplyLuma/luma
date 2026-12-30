@@ -2095,17 +2095,14 @@ impl Seat {
                     let known = names(&hold(uid, "status", None, 500).unwrap_or_default());
                     // apps whose windows come only now, and when that was so last: a new window takes the keyboard, and nobody has asked it to
                     let mut late: BTreeMap<String, Instant> = Default::default();
-                    // on an overfull computer the desktop may answer nobody for that long: as long as nobody at all has the keyboard it is asked on
-                    let mut nobody = false;
-                    while t0.elapsed().as_millis() < if nobody { 30_000 } else { 6000 } {
+                    while t0.elapsed().as_millis() < 6000 {
                         std::thread::sleep(Duration::from_millis(80));
                         late.extend(missing(uid).into_iter().map(|n| (n, Instant::now())));
                         late.retain(|_, t| t.elapsed().as_millis() < 1500);
-                        if late.is_empty() && !on.load(SeqCst) && !(nobody && t0.elapsed().as_millis() > 6000) {
+                        if late.is_empty() && !on.load(SeqCst) {
                             break;
                         }
                         let f = hold(uid, "focus", None, 500).unwrap_or_default();
-                        nobody = f.contains("gave it to None");
                         if f.is_empty() || f.contains("\nagreed\n") || f.contains("it belongs to None") {
                             continue;
                         }
@@ -2116,7 +2113,7 @@ impl Seat {
                         }
                         // taken away because the person opened something: then the hold has just ended this, and it stays taken away
                         std::thread::sleep(Duration::from_millis(30));
-                        if !on.load(SeqCst) && !(nobody && t0.elapsed().as_millis() > 6000) && !late.keys().any(|n| to.starts_with(&format!("{n} "))) {
+                        if !on.load(SeqCst) && !late.keys().any(|n| to.starts_with(&format!("{n} "))) {
                             break;
                         }
                         if let Err(e) =
