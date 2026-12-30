@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <builds@project-luma.local>
+Date: Wed, 30 Dec 2026 15:00:00 -0600
+Subject: [PATCH] backends/monitor: Give a handheld panel the scales its size
+ has none for
+
+A scale was only offered when it divides the resolution without a rest. A
+phone panel can have a size that next to nothing divides: 1080x2342 (400 ppi)
+had 100% and 200%, 2152x2076 (372 ppi) 100%, 133%, 200% and 400%. Both need
+about 275-300%, so everything was drawn a third too small.
+
+With LUMA_DEVICE_CLASS=handheld the scales in such gaps are offered as well:
+those that no exact scale is within an eighth of, and whose logical size
+rounds up. The stage then covers the whole panel and less than one logical
+pixel lies past its right or bottom edge. Panels with exact scales in that
+range, and all desktops, keep the list they had.
+---
+ clutter/clutter/clutter-stage-view.c       |  6 ++-
+ src/backends/meta-monitor-config-manager.c |  7 +++
+ src/backends/meta-monitor.c                | 69 +++++++++++++++++++++++++++---
+ 3 files changed, 75 insertions(+), 7 deletions(-)
+
+diff --git a/clutter/clutter/clutter-stage-view.c b/clutter/clutter/clutter-stage-view.c
+index e808863..09f49af 100644
+--- a/clutter/clutter/clutter-stage-view.c
++++ b/clutter/clutter/clutter-stage-view.c
+@@ -1133,9 +1133,11 @@ sanity_check_framebuffer (ClutterStageView *view)
+   fb_width = cogl_framebuffer_get_width (priv->framebuffer);
+   fb_height = cogl_framebuffer_get_height (priv->framebuffer);
+ 
+-  g_warn_if_fail (fabsf (roundf (fb_width / priv->scale) -
++  g_warn_if_fail (ceilf (fb_width / priv->scale) == priv->layout.width ||
++                  fabsf (roundf (fb_width / priv->scale) -
+                          fb_width / priv->scale) < FLT_EPSILON);
+-  g_warn_if_fail (fabsf (roundf (fb_height / priv->scale) -
++  g_warn_if_fail (ceilf (fb_height / priv->scale) == priv->layout.height ||
++                  fabsf (roundf (fb_height / priv->scale) -
+                          fb_height / priv->scale) < FLT_EPSILON);
+ }
+ 
+diff --git a/src/backends/meta-monitor-config-manager.c b/src/backends/meta-monitor-config-manager.c
+index 641d01d..63fc2f4 100644
+--- a/src/backends/meta-monitor-config-manager.c
++++ b/src/backends/meta-monitor-config-manager.c
+@@ -2670,6 +2670,13 @@ meta_verify_logical_monitor_config (MetaLogicalMonitorConfig    *logical_monitor
+         float scaled_width = mode_width / scale;
+         float scaled_height = mode_height / scale;
+ 
++        /* A handheld has scales that round the logical size up, see
++         * meta_monitor_calculate_supported_scales() */
++        if (g_strcmp0 (g_getenv ("LUMA_DEVICE_CLASS"), "handheld") == 0 &&
++            layout_width == (int) ceilf (scaled_width) &&
++            layout_height == (int) ceilf (scaled_height))
++          return TRUE;
++
+         if (floorf (scaled_width) != scaled_width ||
+             floorf (scaled_height) != scaled_height)
+           {
+diff --git a/src/backends/meta-monitor.c b/src/backends/meta-monitor.c
+index e7348ec..c8020b2 100644
+--- a/src/backends/meta-monitor.c
++++ b/src/backends/meta-monitor.c
+@@ -2507,6 +2507,64 @@ typedef void (* ForEachScaleFunc) (float  scale,
+                                    void  *arg1,
+                                    void  *arg2);
+ 
++static gboolean
++is_exact_scale (unsigned int width,
++                unsigned int height,
++                unsigned int numerator,
++                unsigned int denominator)
++{
++  return ((width * denominator) % numerator) == 0 &&
++         ((height * denominator) % numerator) == 0;
++}
++
++static gboolean
++has_exact_scale_near (unsigned int width,
++                      unsigned int height,
++                      float        scale)
++{
++  unsigned int denominator;
++
++  for (denominator = 1; denominator <= MAX_DENOMINATOR; denominator++)
++    {
++      unsigned int numerator;
++
++      for (numerator = MIN_INTEGER_SCALE * denominator;
++           numerator <= MAX_INTEGER_SCALE * denominator;
++           numerator++)
++        {
++          float exact = (float) numerator / denominator;
++
++          if (is_exact_scale (width, height, numerator, denominator) &&
++              is_scale_valid_for_size (width, height, exact) &&
++              fabsf (exact - scale) <= scale / 8.0f)
++            return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
++/* The panel of a phone can have a size that next to no scale divides: 1080x2342
++ * is only whole at 100% and 200%. A handheld gets the scales in the gaps too.
++ * Their logical size is rounded up, so the panel is covered and less than one
++ * logical pixel is past its right or bottom edge.
++ */
++static gboolean
++is_handheld_gap_scale (unsigned int width,
++                       unsigned int height,
++                       float        scale)
++{
++  float logical_width = width / scale;
++  float logical_height = height / scale;
++
++  if (g_strcmp0 (g_getenv ("LUMA_DEVICE_CLASS"), "handheld") != 0)
++    return FALSE;
++
++  return roundf (logical_width) >= logical_width &&
++         roundf (logical_height) >= logical_height &&
++         !has_exact_scale_near (width, height, scale);
++}
++
+ static void
+ for_each_scale (unsigned int      width,
+                 unsigned int      height,
+@@ -2527,17 +2585,18 @@ for_each_scale (unsigned int      width,
+         {
+           float scale;
+ 
+-          /* Accept only scales that divide perfectly into the screen */
+-          if (((width * denominator) % numerator) != 0 ||
+-              ((height * denominator) % numerator) != 0)
+-            continue;
+-
+           /* Eliminate equivalent fractions (duplicate scales) */
+           if (highest_common_factor (numerator, denominator) > 1)
+             continue;
+ 
+           scale = (float) numerator / denominator;
+ 
++          /* Accept only scales that divide perfectly into the screen */
++          if (!is_exact_scale (width, height, numerator, denominator) &&
++              (max_denominator == 1 ||
++               !is_handheld_gap_scale (width, height, scale)))
++            continue;
++
+           if (!is_scale_valid_for_size (width, height, scale))
+             continue;
+ 
+-- 
+2.52.0
