@@ -116,7 +116,8 @@ class ServicesStateTest(unittest.TestCase):
             if method == 'Target.getTargets':
                 return {'targetInfos': []}
             if method == 'Runtime.evaluate':
-                expressions.append(params['expression'])
+                if session == 's':  # the panels' page has a script of its own
+                    expressions.append(params['expression'])
                 return {'result': {'value': True}}
             return {}
         services = BrowserServices(SimpleNamespace(on_event=None, call=call), lambda _state: None,
