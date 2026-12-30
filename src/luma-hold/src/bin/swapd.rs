@@ -170,7 +170,7 @@ struct Seat {
     who: Who,
     login: String,
     base: Vec<String>,
-    slots: [u32; 3],
+    slots: [u32; 8],
     cur: Option<Desk>,
     next: Option<Next>,
     want: Option<(String, u64, Instant)>,
@@ -520,12 +520,19 @@ impl Lock {
         if self.locker.is_some() && !self.login.is_empty() {
             l.push(&self.login)
         }
-        let _ = run(Command::new("loginctl").args(&l));
-        let t = Instant::now();
-        while !self.on() && t.elapsed().as_secs() < 6 {
-            std::thread::sleep(Duration::from_millis(20))
+        // the sign-in may still be marked from before a fault: only the lock screen itself counts. A desktop that has just started may not hear the first word
+        let locked = || self.on() && (self.locker.is_none() || self.there());
+        for _ in 0..7 {
+            let _ = run(Command::new("loginctl").args(&l));
+            let t = Instant::now();
+            while t.elapsed().as_millis() < 900 {
+                if locked() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20))
+            }
         }
-        self.on() && (self.locker.is_none() || self.there())
+        locked()
     }
 }
 const STAY: Duration = Duration::from_secs(60); // a desktop started ahead waits this long for a click
@@ -551,6 +558,9 @@ fn attribute(p: &Path, name: &std::ffi::CStr) -> Vec<u8> {
     let n = unsafe { libc::getxattr(c.as_ptr(), name.as_ptr(), v.as_mut_ptr().cast(), v.len()) };
     v.truncate(n.max(0) as usize);
     v
+}
+fn is_part(l: &[String], e: &str) -> bool {
+    l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e)) && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
 }
 /// The compositor to start. One with rights of its own on its file (KWin has them, for its place before other programs) is started by the system without what is
 /// loaded into it (hidden.rs), and is blind while it is hidden: no screens, so no panels. A copy without those rights, only root's to change, takes its place.
@@ -734,17 +744,48 @@ impl Who {
         }
         all.is_empty()
     }
+    /// The programs of a desktop that placed themselves elsewhere (cosmic-session puts each into a scope of the person's).
+    fn parts_of(&self, d: &Desk) -> Vec<String> {
+        let mut l: Vec<String> = d.conf.get("shell").map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
+        l.extend(d.conf.get("compositor").iter().flat_map(|c| [c.to_string(), plain(c)]));
+        l
+    }
+    fn strike(&self, d: &Desk, signals: &[i32]) {
+        let l = self.parts_of(d);
+        for (k, sig) in signals.iter().enumerate() {
+            let mut n = 0;
+            for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
+                let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+                if e.metadata().map(|m| m.uid() != self.uid).unwrap_or(true) {
+                    continue;
+                }
+                if let Ok(x) = fs::read_link(e.path().join("exe")) {
+                    if is_part(&l, &x.to_string_lossy()) {
+                        unsafe { libc::kill(pid, *sig) };
+                        n += 1
+                    }
+                }
+            }
+            if n == 0 {
+                break;
+            }
+            if k + 1 < signals.len() {
+                std::thread::sleep(Duration::from_millis(150))
+            }
+        }
+    }
+    /// It fell. Its other programs look for it again and again, as fast as they can, and nobody else gets a turn: they go first, and so does the place they look at.
+    fn fallen(&self, d: &Desk) {
+        self.strike(d, &[libc::SIGKILL]);
+        let _me = self.theirs();
+        let _ = fs::remove_file(&d.sock);
+    }
     /// Everything a desktop started ends with it.
     fn finish(&self, d: &Desk) {
         let p = desktops().join(&d.name).join("end");
         let s = if d.session.is_empty() { self.scope(d) } else { d.session.clone() };
-        // the desktop's own programs that placed themselves elsewhere (cosmic-session puts each into a scope of the person's)
-        let mut l: Vec<String> = d.conf.get("shell").map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
-        l.extend(d.conf.get("compositor").iter().flat_map(|c| [c.to_string(), plain(c)]));
-        let own = |e: &str| {
-            l.iter().any(|x| x.strip_suffix('*').map(|p| e.starts_with(p)).unwrap_or(x == e))
-                && !l.iter().any(|x| x.strip_prefix('!') == Some(e))
-        };
+        let l = self.parts_of(d);
+        let own = |e: &str| is_part(&l, e);
         let stop = || {
             if let Err(e) = p.exists().then(|| run(&mut self.as_user(&format!("exec {}", p.display())))).unwrap_or(Ok(String::new())) {
                 eprintln!("end {}: {e}", d.name)
@@ -773,27 +814,7 @@ impl Who {
                 let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &format!("session-{s}.scope")]));
             }
         }
-        for sig in [libc::SIGTERM, libc::SIGKILL] {
-            let mut n = 0;
-            for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
-                if e.metadata().map(|m| m.uid() != self.uid).unwrap_or(true) {
-                    continue;
-                }
-                if let Ok(x) = fs::read_link(e.path().join("exe")) {
-                    if own(&x.to_string_lossy()) {
-                        unsafe { libc::kill(pid, sig) };
-                        n += 1
-                    }
-                }
-            }
-            if n == 0 {
-                break;
-            }
-            if sig == libc::SIGTERM {
-                std::thread::sleep(Duration::from_millis(150))
-            }
-        }
+        self.strike(d, &[libc::SIGTERM, libc::SIGKILL]);
         if !first {
             stop()
         }
@@ -965,6 +986,8 @@ impl Seat {
             "-p",
             "TimeoutStopSec=2",
             "-p",
+            "TimeoutStopFailureMode=kill",
+            "-p",
             &format!("StandardOutput=append:/run/luma-swap/{unit}.log"),
             "-p",
             &format!("StandardError=append:/run/luma-swap/{unit}.log"),
@@ -1072,11 +1095,23 @@ impl Seat {
         }
     }
     fn vt_free(&self) -> u32 {
+        // other sessions of this computer, a second person's for example
+        let taken: Vec<u32> = fs::read_dir("/run/systemd/sessions")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| fs::read_to_string(e.path()).ok())
+            .filter_map(|s| s.lines().find_map(|l| l.strip_prefix("VTNR=").and_then(|v| v.parse().ok())))
+            .collect();
         let used = |v: u32| {
+            taken.contains(&v) ||
             self.cur.iter().chain(self.next.iter().map(|n| &n.d)).any(|d| d.vt == v)
                 || self.ending.iter().any(|e| e.vt == v && !e.done.load(SeqCst))
         };
-        *self.slots.iter().find(|v| !used(**v)).unwrap_or(&self.slots[0])
+        // a desktop that fell behind the lock leaves its place free and on the screen: what starts there is seen before it is locked
+        let seen = if self.locked { vt_now() } else { 0 };
+        let mut free = self.slots.iter().filter(|v| **v != seen);
+        *free.clone().find(|v| !used(**v)).or(free.next()).unwrap_or(&self.slots[0])
     }
     /// End a desktop without keeping anybody waiting for it.
     fn end(&mut self, d: Desk) {
@@ -1154,6 +1189,8 @@ impl Seat {
             let _ = c.kill();
             let _ = c.wait();
         }
+        // nobody was in it: nothing to put in order, and one that has only just begun doesn't hear that it is over (5 s, and a core dump, for a shell)
+        let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &n.d.unit]));
         self.end(n.d);
     }
     /// Programs that belong to these desktops are joined to them directly.
@@ -1164,6 +1201,18 @@ impl Seat {
             None,
             2000,
         );
+    }
+    /// The lock is not only on its way: the desktop shows nothing else any more. Asked where the lock screen is a program of its own.
+    fn covered(&self, d: &Desk) -> bool {
+        let p = desktops().join(&d.name).join("locked");
+        let t = Instant::now();
+        while p.exists() && run(&mut self.as_user(&format!("exec {}", p.display()))).is_err() {
+            if t.elapsed().as_secs() >= 5 {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(30))
+        }
+        true
     }
     fn lock_of(&self, d: &Desk) -> Lock {
         Lock { session: d.session.clone(), login: self.login.clone(), locker: d.conf.get("locker").cloned(), uid: self.uid }
@@ -1204,6 +1253,14 @@ impl Seat {
             self.shell(&old, "Yield", &[]);
         }
         let vt = self.vt_free();
+        if self.locked && self.cur.is_none() {
+            // The system lends the screens to whoever is in front. Behind the lock that is nobody just now, and Hyprland opens them by itself: lent until it is in front
+            for e in fs::read_dir("/dev/dri").into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with("card") {
+                    let _ = run(Command::new("setfacl").arg("-m").arg(format!("u:{}:rw", self.uid)).arg(e.path()));
+                }
+            }
+        }
         let d = match self.begin(name, vt) {
             Ok(d) => d,
             Err(e) => {
@@ -1250,9 +1307,25 @@ impl Seat {
         }
         let limit = if old { std::env::var("LUMA_SWAP_LIMIT").ok().and_then(|s| s.parse().ok()).unwrap_or(8) } else { 40 };
         if n.t0.elapsed() > Duration::from_secs(limit) {
-            n.why = Some("did not start in time".into())
+            n.why = Some("did not start in time".into());
+            let log = fs::read_to_string(format!("/run/luma-swap/{}.log", n.d.unit)).unwrap_or_default();
+            let last: Vec<&str> = log.lines().rev().filter(|l| !l.trim().is_empty()).take(12).collect();
+            let how = run(Command::new("systemctl").args(["show", &n.d.unit, "-p", "ActiveState", "-p", "SubState", "-p", "Result"])).unwrap_or_default();
+            eprintln!("{}: told {}, ready {}, {}; its last words:", n.d.name, n.told, n.ready, how.trim().replace('\n', " "));
+            for l in last.iter().rev() {
+                eprintln!("  {}", l.chars().take(200).collect::<String>())
+            }
+            // the youngest programs of the person: how far it came
+            let ps = run(Command::new("ps").args(["-u", &self.uid.to_string(), "-o", "etimes=,wchan:24=,args=", "--sort=etimes"])).unwrap_or_default();
+            for l in ps.lines().take(12) {
+                eprintln!("  {}", l.chars().take(140).collect::<String>())
+            }
         }
 
+        // one that ended is not waited for (its message is read only after this change)
+        if n.why.is_none() && n.t0.elapsed().as_millis() > 300 && !Path::new(&format!("/sys/fs/cgroup/system.slice/{}.service", n.d.unit)).exists() {
+            n.why = Some("ended by itself".into())
+        }
         if n.why.is_none() && !n.ready {
             // the services of the new desktop start while it is hidden: what they are told must lead to it, not to the one on the screen
             let r = self.ready(&mut n.d);
@@ -1353,8 +1426,19 @@ impl Seat {
         }
     }
 
-    /// The whole change. Until the apps are moved every failure ends on the desktop before, untouched.
+    /// The change, and once more when the new desktop ended while it started: the computer may have been short of something for a moment.
     fn swap(&mut self, name: &str) -> Res<String> {
+        let r = self.swap_once(name);
+        match r {
+            Err(e) if self.cur.is_some() && e.ends_with("ended by itself") => {
+                eprintln!("{e}: once more");
+                self.swap_once(name)
+            }
+            r => r,
+        }
+    }
+    /// The whole change. Until the apps are moved every failure ends on the desktop before, untouched.
+    fn swap_once(&mut self, name: &str) -> Res<String> {
         let t0 = Instant::now();
         let mut m: Vec<(&str, u128)> = vec![];
         let debug = Path::new("/run/luma-swap/debug").exists();
@@ -1517,7 +1601,7 @@ impl Seat {
         d.session = self.scope(&d);
         // a lock that came in the last moment locks the new desktop before it is shown
         if lock() || self.locked {
-            if !self.lock_of(&d).close() {
+            if !(self.lock_of(&d).close() && self.covered(&d)) {
                 // it does not lock: nobody may see it. Back, or, when there is nothing to go back to, out
                 eprintln!("{name} does not lock");
                 if let Some(mut c) = curtain {
@@ -2148,7 +2232,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         login,
         who: Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt },
         base: vec![],
-        slots: [8, 9, 10],
+        slots: [8, 9, 10, 11, 12, 13, 14, 15],
         cur: None,
         next: None,
         want: None,
@@ -2691,6 +2775,9 @@ fn main() {
                         let d = n.cur.take().unwrap();
                         let out = how == Some(0);
                         n.locked = n.lock_of(&d).maybe(); // not known to be open: comes back locked
+                        if how.map(|c| c & 0x7f != 0).unwrap_or(true) {
+                            n.fallen(&d)
+                        }
                         n.afterwards(true);
                         n.leave("the desktop in use ended");
                         n.rest_x11();
