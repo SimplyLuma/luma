@@ -65,7 +65,7 @@ cargo test --release --offline --locked
 
 %files
 %license LICENSE.md licenses
-%attr(2755,root,luma-files) %{_libexecdir}/luma-device-files
+%attr(2755,root,luma-device-files) %{_libexecdir}/luma-device-files
 %{_libexecdir}/luma-device-files-place
 %{_userunitdir}/luma-device-files.service
 %{_userunitdir}/luma-device-files-on.service
