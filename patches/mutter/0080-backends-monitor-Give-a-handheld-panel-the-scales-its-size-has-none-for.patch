@@ -11,9 +11,10 @@ about 275-300%, so everything was drawn a third too small.
 
 With LUMA_DEVICE_CLASS=handheld the scales in such gaps are offered as well:
 those that no exact scale is within an eighth of, and whose logical size
-rounds up and is at least 360 wide. The stage then covers the whole panel and less than one logical
-pixel lies past its right or bottom edge. Panels with exact scales in that
-range, and all desktops, keep the list they had.
+rounds up and is at least 360 wide, the narrowest application window. The
+stage then covers the whole panel and less than one logical pixel lies past
+its right or bottom edge. Panels with exact scales in that range, and all
+desktops, keep the list they had.
 ---
  clutter/clutter/clutter-stage-view.c       |  6 ++-
  src/backends/meta-monitor-config-manager.c |  7 +++
