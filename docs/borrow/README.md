@@ -8,6 +8,8 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 |---|---|
 | `wire.md`, `src/luma-borrow/proto` | Between two `luma-borrowd`: messages, lanes, limits, flow control. The crate is the definition; `proto/tests/golden` are its bytes |
 | `mutter.md`, `src/luma-borrow/protocols/luma-borrow-host-v1.xml` | Between Mutter and `luma-borrowd` on the host |
+| `pixels.md`, `src/luma-borrow/pixels` | The pixel lane's bytes and their C library |
+| `view.md` | Between `luma-borrowd` and `luma-borrow-view` on the viewer |
 | `scene.md`, `luma-scene-v1.xml` | Between GTK and Mutter, and the scene bytes to the viewer |
 | `luma-surface-environment-v1.xml` | Between Mutter and LumaUI: form, touch, safe areas, dark, text size |
 | `shell.md` | Between `luma-borrowd` and the Shell: which window is borrowed, what a session looks like, which windows can leave |
@@ -17,7 +19,8 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 
     src/luma-borrow/proto        crate luma-borrow-proto: types, encoder, decoder, fake peer. No dependencies
     src/luma-borrow/daemon       crate luma-borrowd (stream C)
-    src/luma-borrow/view         luma-borrow-view, C and GTK (stream B); pixels and video in view/lanes (stream E)
+    src/luma-borrow/view         luma-borrow-view, C, a plain Wayland client (stream E)
+    src/luma-borrow/pixels       pixel codec 0, C library and Rust crate for its encoder (stream E)
     src/luma-borrow/protocols    Wayland protocols; Mutter, GTK and LumaUI builds copy them, pinned by checksum
     src/luma-borrow/dbus, fakes  D-Bus interface and the service fake
     patches/mutter               0076 compositor side (stream A)
@@ -28,7 +31,7 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 
 | Package | From | Notes |
 |---|---|---|
-| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, no members), `/usr/libexec/luma-borrow-view`, user units, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
+| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, number 196, no members), `/usr/libexec/luma-borrow-view`, user units, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
 | `mutter`, `gtk4`, `gnome-shell`, `gnome-control-center` | patches as today | Must work with `luma-borrow` absent |
 
 `luma-borrow-proto` builds nowhere on its own; `%check` of `luma-borrow` runs its tests and fuzz.

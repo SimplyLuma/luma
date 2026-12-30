@@ -1,0 +1,9 @@
+names Hyprland
+compositor /usr/bin/Hyprland
+ready log:LUMA-READY
+shell /usr/bin/waybar /usr/bin/hyprpaper /usr/bin/hypridle /usr/bin/hyprlock /usr/bin/mako /usr/bin/dunst /usr/bin/fuzzel /usr/bin/wofi /usr/bin/rofi /usr/bin/slurp /usr/bin/grim /usr/bin/hyprpolkitagent /usr/libexec/hyprpolkitagent /usr/libexec/xdg-desktop-portal-hyprland
+quiet yes
+tiles yes
+devices again
+locker /usr/bin/hyprlock
+shares always

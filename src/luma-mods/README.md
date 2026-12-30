@@ -55,7 +55,8 @@ contains:
   `org.projectluma.mods.switch-desktop`: yes for the person at the computer,
   no password); Depot's Mods place does not list them. A desktop Mod names
   the presentations it is made for (`PRESENTATIONS`); a phone lists mobile
-  shells only, under Shells. `UseDesktop` (Use now, Use Prairie) and
+  shells only, under Shells. `KeepApps` makes the next sign-in one in which
+  desktops change under open apps (luma-hold). `UseDesktop` (Use now, Use Prairie) and
   `luma-mods session NAME|prairie` switch the next sign-in and sign out; the session trial
   (`luma-mod-session-trial.service`, `session_trial.py`) sends a person whose
   Mod session did not start back to Prairie and pauses the Mod after two

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Luma
+Comment=Desktops that change without closing apps
+Exec=/usr/libexec/luma-swap/swapd login prairie
+DesktopNames=GNOME
+Type=Application
