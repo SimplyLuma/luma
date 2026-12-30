@@ -26,7 +26,7 @@ wayland-protocols.
 
 %prep
 %autosetup -n luma-hold -a1
-cp %{SOURCE2} LICENSE.md
+install -m 0644 %{SOURCE2} LICENSE.md
 %cargo_prep -v vendor
 
 %build
@@ -47,6 +47,7 @@ sh tests/switch.sh
 %systemd_postun_with_restart luma-swapd.service
 
 %files
+%defattr(-,root,root,0755)
 %license LICENSE.md
 %{_bindir}/luma-hold
 %{_libexecdir}/luma-swap/
