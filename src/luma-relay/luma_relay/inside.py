@@ -206,9 +206,13 @@ def files(root: Path, relative: str, suffix: str) -> Iterator[PurePosixPath]:
             if seen > MOST_FILES:
                 return
             for name in sorted(names):
-                if name.lower().endswith(suffix) and one_line(name) and stat.S_ISREG(
-                        os.stat(name, dir_fd=_descriptor, follow_symlinks=False).st_mode):
-                    yield PurePosixPath(relative, parent, name)
+                if name.lower().endswith(suffix) and one_line(name):
+                    try:
+                        plain_file = stat.S_ISREG(os.stat(name, dir_fd=_descriptor, follow_symlinks=False).st_mode)
+                    except OSError:
+                        continue  # a helper of the installer is still tidying up
+                    if plain_file:
+                        yield PurePosixPath(relative, parent, name)
 
 
 class File:
