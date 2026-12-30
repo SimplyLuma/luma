@@ -16,11 +16,12 @@ from luma_appkit import icons
 from luma_appkit.content_checkbox import Checkbox
 from link_handler import clean_name, find, valid_scheme
 
-# The engine refuses these too. Nothing here may open one, whoever asks.
+# Nothing here may open one, whoever asks; the engine refuses most of them itself.
 NEVER = frozenset(('about', 'blob', 'chrome', 'chrome-extension', 'chrome-untrusted', 'data', 'devtools',
                    'file', 'filesystem', 'ftp', 'http', 'https', 'javascript', 'vbscript', 'view-source',
                    'viola', 'vela', 'ws', 'wss'))
-# A click meant for the page must not answer a question that just came up.
+# A click meant for the page must not answer a question that just came up, moved
+# or came to the front. Every such click starts the time again.
 SETTLE = .5
 # A note survives the bar's own rebuilding, then goes with the next click elsewhere.
 NOTE_STAYS = 1.5
@@ -58,9 +59,15 @@ def _host_find(scheme):
         return True, '', b''        # unknown: opening it will tell
 
 
+def apart(text):
+    """A name in letters that run right to left keeps the sentence around it in order."""
+    return text if text.isascii() else f'\u2068{text}\u2069'
+
+
 def words(prompt, name):
     """Title, sentence and the check's label of a question."""
-    site, around, scheme = (str(prompt.get(key) or '') for key in ('site', 'around', 'scheme'))
+    site, around, scheme = (apart(str(prompt.get(key) or '')) for key in ('site', 'around', 'scheme'))
+    name = apart(name)
     who = f'{site}, inside {around},' if site and around else site or 'This page'
     if name:
         return (f'Open {name}?', f'{who} wants to open a link in {name}.', f'Always open {name} from {site}')
@@ -96,7 +103,11 @@ class LinkPanel(Gtk.Box):
         self.add_css_class('viola-signin')
         self.prompt_id, self.on_answer, self.clock = prompt['id'], on_answer, clock
         self.answered = False
-        self.settled = clock() + SETTLE
+        self.window = self.place = None
+        self.watching = 0
+        self.unsettle()
+        self.connect('map', self.mapped)
+        self.connect('unmap', self.unmapped)
         self.check = self.accept_button = None
         note = prompt['type'] == 'link-note'
         title, body, always = (prompt['text'], '', '') if note else words(prompt, name)
@@ -112,7 +123,7 @@ class LinkPanel(Gtk.Box):
         head.append(text)
         self.append(head)
         if not note and prompt.get('remember') is True and prompt.get('site'):
-            self.check = Checkbox(label=always, on_toggle=lambda _on: None)
+            self.check = Checkbox(label=always, on_toggle=self.checked)
             row = Gtk.Box(spacing=10)
             row.add_css_class('viola-link-always')
             row.append(self.check)
@@ -145,13 +156,61 @@ class LinkPanel(Gtk.Box):
             return True
         return False
 
+    def unsettle(self):
+        self.settled = self.clock() + SETTLE
+
+    def hit(self):
+        """Whether this click was meant for the question; one that was not starts the time again."""
+        if self.clock() >= self.settled:
+            return True
+        self.unsettle()
+        return False
+
+    def mapped(self, *_):
+        self.unsettle()
+        self.window = self.get_root()
+        self.active = self.window.connect('notify::is-active', self.fronted)
+        self.watch()
+
+    def unmapped(self, *_):
+        if self.window is not None:
+            self.window.disconnect(self.active)
+            self.window = None
+        if self.watching:
+            self.remove_tick_callback(self.watching)
+            self.watching = 0
+
+    def fronted(self, *_):
+        self.unsettle()
+        self.watch()
+
+    def watch(self):
+        if not self.watching:
+            self.watching = self.add_tick_callback(self.moved)
+
+    def moved(self, *_):
+        """The bar still grows under the pointer: not before it stands still."""
+        known, bounds = self.compute_bounds(self.window)
+        place = (round(bounds.get_y()), round(bounds.get_height())) if known else None
+        if place != self.place:
+            self.place = place
+            self.unsettle()
+        elif self.clock() >= self.settled:
+            self.watching = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def checked(self, on):
+        if not self.hit():
+            self.check.set_checked(not on)
+
     def _answer(self, decision):
         if not self.answered:
             self.answered = True
             self.on_answer(self.prompt_id, decision)
 
     def accept(self):
-        if self.accept_button is not None and self.clock() >= self.settled:
+        if self.accept_button is not None and not self.answered and self.hit():
             self._answer('always' if self.check is not None and self.check.checked else 'allow')
 
     def cancel(self):
@@ -178,7 +237,8 @@ class NativeLinks:
         """What the bar shows for the engine's prompt: that, a note, or nothing yet."""
         if not is_link_prompt(prompt):
             self.current = self.found = None
-            return self.note or prompt
+            # A site waits for an answer to its own question: ours is only a note.
+            return prompt or self.note
         if prompt['id'] in self.answered:
             return self.note
         if self.current is None or self.current['id'] != prompt['id']:
