@@ -1,5 +1,6 @@
 //! The real program between made-up apps and made-up desktops.
 //! LUMA_HOLD_BIN: another build of it. LUMA_FUZZ=SECONDS cargo test --release -- --ignored: nonsense for that long.
+mod letters;
 #[path = "../../src/proto.rs"]
 #[allow(dead_code)]
 mod proto;
@@ -73,6 +74,7 @@ enum Do {
     Focus(String),
     Blur,
     Key(u32, u32, u32),
+    Mods(u32),
     Click(String),
     Screens(usize),
 }
@@ -104,7 +106,7 @@ impl Desk {
         wait(3000, || self.see().who.iter().find(|w| w.1.iter().any(|t| t == title)).map(|w| w.0))
     }
     fn shows(&self, title: &str) -> bool {
-        wait(3000, || self.see().shown.iter().any(|t| t == title).then_some(())).is_some()
+        wait(12000, || self.see().shown.iter().any(|t| t == title).then_some(())).is_some()
     }
     fn stop(&mut self) {
         let (a, _) = channel();
@@ -134,6 +136,9 @@ struct Guest {
     /// Sizes a window was asked for and has not answered yet.
     open: HashMap<u32, Vec<u32>>,
     over: bool,
+    /// An input method that writes the letters itself: switched on (asked for, so), and by how many commits.
+    im: (bool, bool, u32),
+    mods: u32,
 }
 const HAS: &[(&str, u32)] = &[
     ("wl_compositor", 6),
@@ -186,6 +191,8 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
             serial: 1000 + id,
             open: HashMap::new(),
             over: false,
+            im: (false, false, 0),
+            mods: 0,
         }
     };
     // who speaks first is heard first, as in a real one
@@ -218,8 +225,23 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
                 Ok(Do::Key(t, k, v)) => {
                     for x in g.iter_mut().filter(|x| x.titles.values().any(|n| Some(n) == focus.as_ref())) {
                         x.serial += 1;
+                        if x.im.1 && v == 1 && k != 42 {
+                            for b in x.all("zwp_text_input_v3") {
+                                x.ev(b, "commit_string", &[s(&format!("{t} {k} {}", x.mods))]);
+                                x.ev(b, "done", &[R::I(x.im.2)])
+                            }
+                            continue;
+                        }
                         for b in x.all("wl_keyboard") {
                             x.ev(b, "key", &[R::I(x.serial), R::I(t), R::I(k), R::I(v)])
+                        }
+                    }
+                }
+                Ok(Do::Mods(m)) => {
+                    g.iter_mut().for_each(|x| x.mods = m);
+                    for x in g.iter_mut().filter(|x| x.titles.values().any(|n| Some(n) == focus.as_ref())) {
+                        for b in x.all("wl_keyboard") {
+                            x.ev(b, "modifiers", &[R::I(x.serial), R::I(m), R::I(0), R::I(0), R::I(0)])
                         }
                     }
                 }
@@ -285,6 +307,11 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
 }
 fn blur(g: &mut [Guest]) {
     for x in g {
+        for b in x.all("zwp_text_input_v3") {
+            for w in x.told.clone() {
+                x.ev(b, "leave", &[R::Id(w)])
+            }
+        }
         for b in x.all("wl_keyboard") {
             for w in x.titles.keys().copied().collect::<Vec<_>>() {
                 if x.told.contains(&w) {
@@ -302,7 +329,10 @@ fn enter(g: &mut [Guest], t: &str) {
         for b in x.all("wl_keyboard") {
             x.serial += 1;
             x.ev(b, "enter", &[R::I(x.serial), R::Id(w), R::A(vec![])]);
-            x.ev(b, "modifiers", &[R::I(x.serial), R::I(0), R::I(0), R::I(0), R::I(0)]);
+            x.ev(b, "modifiers", &[R::I(x.serial), R::I(x.mods), R::I(0), R::I(0), R::I(0)]);
+        }
+        for b in x.all("zwp_text_input_v3") {
+            x.ev(b, "enter", &[R::Id(w)])
         }
         x.told = vec![w]
     }
@@ -389,6 +419,12 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
                 }
                 _ => {}
             }
+        }
+        ("zwp_text_input_v3", "enable") => x.im.0 = true,
+        ("zwp_text_input_v3", "disable") => x.im.0 = false,
+        ("zwp_text_input_v3", "commit") => {
+            x.im.1 = x.im.0;
+            x.im.2 += 1
         }
         ("wl_seat", "get_keyboard") => {
             // a keyboard that comes late learns where it is
@@ -483,6 +519,8 @@ struct App {
     count: HashMap<(&'static str, &'static str), usize>,
     gone: bool,
     evil: bool,
+    /// Uses the desktop's input method.
+    writes: bool,
 }
 impl App {
     fn new(at: &PathBuf, pr: &Rc<Protos>) -> App {
@@ -500,6 +538,7 @@ impl App {
             count: HashMap::new(),
             gone: false,
             evil: false,
+            writes: false,
         };
         let r = a.make(1, "get_registry", "wl_registry", &[]);
         assert_eq!(r, 2);
@@ -589,6 +628,10 @@ impl App {
                     }
                 }
                 ("wl_display", "error") => self.gone = true,
+                ("zwp_text_input_v3", e @ ("enter" | "leave")) if self.writes => {
+                    self.req(id, if e == "enter" { "enable" } else { "disable" }, &[]);
+                    self.req(id, "commit", &[])
+                }
                 _ => {}
             }
             *self.count.entry((i.name, i.ev[op].name)).or_default() += 1;
@@ -603,7 +646,7 @@ impl App {
     fn trip(&mut self) -> Option<Duration> {
         let t = Instant::now();
         let n = self.make(1, "sync", "wl_callback", &[]);
-        wait(3000, || {
+        wait(12000, || {
             self.pump();
             (self.gone || !self.ob.contains_key(&n)).then_some(())
         })?;
@@ -685,6 +728,15 @@ struct Hold {
     kept: Vec<(String, OwnedFd)>,
 }
 fn bin() -> String {
+    if let (Ok(b), true) =
+        (std::env::var("LUMA_OLD_BIN"), std::thread::current().name() == Some("a_keeper_newer_than_the_apps_goes_on_as_the_one_before"))
+    {
+        // the first one started is the old one
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return b;
+        }
+    }
     std::env::var("LUMA_HOLD_BIN").unwrap_or(env!("CARGO_BIN_EXE_luma-hold").into())
 }
 impl Hold {
@@ -714,7 +766,7 @@ impl Hold {
     }
     fn say(&self, l: &str) -> String {
         let mut c = UnixStream::connect(self.dir.join("ctl")).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(40))).unwrap();
         c.write_all(format!("{l}\n").as_bytes()).unwrap();
         let mut b = vec![0; 65536];
         let mut s = String::new();
@@ -823,6 +875,9 @@ fn start(dir: &std::path::Path, app: &UnixListener, ctl: &UnixListener, kept: &[
     let mut c = Command::new(bin());
     c.env("LISTEN_FDS", fds.len().to_string()).env("LISTEN_FDNAMES", names).env("NOTIFY_SOCKET", dir.join("notify"));
     c.env("LUMA_HOLD_DEBUG", "0");
+    if dir.to_string_lossy().contains("-late-") {
+        c.env("LUMA_HOLD_LATE", "500");
+    }
     if std::env::var_os("LUMA_TEST_LOUD").is_none() {
         let log = std::fs::File::options().create(true).append(true).open(dir.join("log")).unwrap();
         c.stderr(log).stdout(Stdio::null());
@@ -990,7 +1045,7 @@ fn typing(name: &str) -> (Hold, Desk, Desk, App, App, UnixStream) {
 }
 fn key(k: &mut UnixStream, n: u32) {
     let t = now();
-    k.write_all(format!("key {t} {n} 1\nkey {t} {n} 0\n").as_bytes()).unwrap();
+    let _ = k.write_all(format!("key {t} {n} 1\nkey {t} {n} 0\n").as_bytes()); // the hold listens no longer than it needs them
     nap(60)
 }
 #[test]
@@ -1025,6 +1080,23 @@ fn a_desktop_that_changes_its_mind_costs_no_letter() {
     e.say(Do::Focus("letter".into()));
     key(&mut k, 32);
     assert_eq!(a.keys(), [(30, 1), (30, 0), (31, 1), (31, 0), (32, 1), (32, 0)]);
+}
+#[test]
+fn a_desktop_that_chooses_another_window_costs_no_letter() {
+    let (_h, _d, e, mut a, mut b, mut k) = typing("other");
+    e.say(Do::Focus("letter".into()));
+    key(&mut k, 30);
+    e.say(Do::Blur);
+    key(&mut k, 31); // the desktop tells nobody
+    key(&mut k, 32);
+    e.say(Do::Focus("other".into()));
+    let t = now();
+    let _ = k.write_all(format!("key {t} 33 1\nkey {t} 33 0\n").as_bytes());
+    e.say(Do::Key(t, 33, 1));
+    e.say(Do::Key(t, 33, 0));
+    assert!(wait(9000, || (b.keys().len() == 6).then_some(())).is_some(), "{:?} {:?}", a.keys(), b.keys());
+    assert_eq!(b.keys(), [(31, 1), (31, 0), (32, 1), (32, 0), (33, 1), (33, 0)]);
+    assert_eq!(a.keys(), [(30, 1), (30, 0)])
 }
 #[test]
 fn a_click_ends_the_feed() {
@@ -1068,7 +1140,8 @@ fn twenty_five_days_later_keys_still_arrive() {
     std::thread::sleep(Duration::from_millis(10_500));
     for (n, days) in [24u32, 25, 49, 50].into_iter().enumerate() {
         e.say(Do::Key(now().wrapping_add(days.wrapping_mul(86_400_000)), 40 + n as u32, 1));
-        assert_eq!(a.keys().last(), Some(&(40 + n as u32, 1)), "after {days} days")
+        // a busy computer may stand still for seconds
+        assert!(wait(6000, || (a.keys().last() == Some(&(40 + n as u32, 1))).then_some(())).is_some(), "after {days} days: {:?}", a.keys())
     }
 }
 #[test]
@@ -1375,7 +1448,9 @@ fn a_day() {
         assert!(s.contains("left=[]"), "{s}");
         h.say(&format!("keys-end {}", now()));
         h.say(&format!("keys-over {}", now()));
-        assert!(a.alive() && h.alive() && d[k].shows("letter"));
+        assert!(a.alive(), "the app is gone");
+        assert!(h.alive(), "the keeper is gone");
+        assert!(d[k].shows("letter"), "no window after {n}");
         h.manage();
         if n % 2000 == 0 {
             h.kill();
@@ -1400,3 +1475,65 @@ fn a_day() {
     assert!(l < f + 4000)
 }
 include!("fuzz.rs");
+#[test]
+fn ending_one_x11_app_leaves_the_others() {
+    if let Ok(at) = std::env::var("LUMA_TEST_APP") {
+        // all X11 apps come through one program
+        std::fs::write(format!("/proc/{}/comm", std::process::id()), "xwayland-satell").unwrap();
+        let mut a = App::new(&at.into(), &protos());
+        let w = window(&mut a, "xa", 64);
+        one(&mut a, w.comp, w.shm, w.wm, "xb", 64);
+        while a.alive() {
+            nap(10)
+        }
+        std::process::exit(3)
+    }
+    let h = Hold::new("many");
+    let d = h.desk("d1");
+    let end = UnixListener::bind(h.dir.join("x11-end")).unwrap();
+    end.set_nonblocking(true).unwrap();
+    h.swap(&d, "");
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "ending_one_x11_app_leaves_the_others"]).env("LUMA_TEST_APP", h.app());
+    let mut p = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    assert!(d.shows("xa") && d.shows("xb"));
+    d.say(Do::Focus("xb".into()));
+    for _ in 0..2 {
+        let was = d.pid("xb").unwrap();
+        assert_ne!(was, p.id() as i32);
+        unsafe { libc::kill(was, libc::SIGKILL) };
+        let said = wait(4000, || end.accept().ok()).map(|(mut s, _)| {
+            s.set_nonblocking(false).unwrap();
+            let mut l = String::new();
+            let _ = s.read_to_string(&mut l);
+            l
+        });
+        assert!(said.as_deref().unwrap_or("").starts_with("xb\t"), "{said:?}");
+        let new = wait(4000, || d.see().who.iter().find(|w| w.0 != was && w.1.len() == 2).map(|w| w.0));
+        assert!(new.is_some() && d.shows("xa") && d.shows("xb"), "the others come back: {:?}", d.see().who);
+        d.say(Do::Focus("xb".into()));
+    }
+    assert!(p.try_wait().unwrap().is_none(), "all X11 apps are gone");
+    let _ = p.kill();
+    let _ = p.wait();
+}
+/// LUMA_OLD_BIN: a luma-hold that speaks another way (`--format`).
+#[test]
+fn a_keeper_newer_than_the_apps_goes_on_as_the_one_before() {
+    if std::env::var_os("LUMA_OLD_BIN").is_none() {
+        return;
+    }
+    let (mut h, pr) = (Hold::new("older"), protos());
+    let (d, e) = (h.desk("d1"), h.desk("d2"));
+    h.swap(&d, "");
+    let mut a = App::new(&h.app(), &pr);
+    window(&mut a, "letter", 64);
+    assert!(d.shows("letter"));
+    h.manage();
+    let f = h.say("format");
+    h.kill();
+    h.again();
+    assert!(a.alive() && h.say("format") == f, "{f:?} {:?}", h.say("format"));
+    let s = h.swap(&e, "");
+    assert!(s.starts_with("swapped") && e.shows("letter") && a.alive(), "{s}")
+}

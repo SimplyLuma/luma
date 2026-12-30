@@ -358,7 +358,8 @@ unsafe fn plainly(fd: c_int, nr: u64, arg: P, r: c_int) {
     } else if e == libc::EACCES {
         let w = std::slice::from_raw_parts(arg as *const u32, if nr == SETCRTC { 13 } else { 2 });
         if nr == SETCRTC {
-            eye::plain(w[3], w[4], Some((w[10] & 0xffff, w[12] >> 16)).filter(|_| w[8] != 0)) // the mode: a clock, then two bytes each
+            eye::plain(w[3], w[4], Some((w[10] & 0xffff, w[12] >> 16)).filter(|_| w[8] != 0))
+        // the mode: a clock, then two bytes each
         } else {
             eye::plain(w[0], w[1], None)
         }
@@ -629,7 +630,17 @@ mod eye {
             let Some((f, l)) = m.get(&fb) else { continue };
             let md = if f.flags & 2 != 0 { f.modifier[0].to_string() } else { "-".into() };
             let four = |v: [u32; 4]| v.map(|x| x.to_string()).join(" ");
-            t += &format!("{crtc} 0 {} {} {} {md} {} {} 0 0 {} {} 0 0 {w} {h} {}\n", f.w, f.h, f.format, four(f.pitches), four(f.offsets), (w as u64) << 16, (h as u64) << 16, l.len());
+            t += &format!(
+                "{crtc} 0 {} {} {} {md} {} {} 0 0 {} {} 0 0 {w} {h} {}\n",
+                f.w,
+                f.h,
+                f.format,
+                four(f.pitches),
+                four(f.offsets),
+                (w as u64) << 16,
+                (h as u64) << 16,
+                l.len()
+            );
             files.extend(l.iter().map(|f| libc::dup(*f)).filter(|f| *f >= 0));
         }
         let mut b = [b'\n'; 1];

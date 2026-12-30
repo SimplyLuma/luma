@@ -1,4 +1,5 @@
 //! One app connection: objects, their recorded state, and the replay into a new compositor.
+use crate::keys::*;
 use crate::proto::{Iface, Protos, K};
 use crate::record::Rec;
 use crate::talk::{from, W};
@@ -82,6 +83,8 @@ pub struct Obj {
     pub tiled: bool,
     pub loose: u8, // wl_data_source: 1 while it is dragged; wl_data_device: 1 while something is dragged over the app; xdg_popup: 1 closes on a click elsewhere, 2 no desktop watches for that click any more
     pub acks: u32, // seat: capabilities given; wl_buffer: given to the compositor; text input: commits
+    pub batch: Vec<(String, Vec<R>)>, // what an input method has said and not finished
+    pub half: Vec<u8>, // what is being composed, as the app shows it
     pub table: Vec<u8>,
     pub remap: Vec<u16>, // dmabuf feedback: the one format table the app knows, and where the present desktop's formats are in it
     pub base: u32,       // text input: commits made before this compositor
@@ -113,11 +116,16 @@ pub struct Shared {
     pub debug: bool,
     pub record: Option<String>,
     pub feed: Option<Feed>,
-    pub passing: Option<Instant>,        // the desktops change, nobody is told where the keyboard is, since when
-    pub arrived: Option<Instant>,        // all apps are in the new desktop: from now on what it does with the keyboard is meant
-    pub keys: VecDeque<(u32, u32, u32)>, // keys the desktop delivered in the last seconds
-    pub border: Option<(u32, Instant)>,  // no key from before this moment comes from a desktop any more
-    pub locks: (u32, u32),               // caps and number lock, and the layout in use
+    pub passing: Option<Instant>,      // the desktops change, nobody is told where the keyboard is, since when
+    pub until: Option<(u32, Instant)>, // the person has clicked elsewhere, then
+    pub arrived: Option<Instant>,      // all apps are in the new desktop: from now on what it does with the keyboard is meant
+    pub told: VecDeque<Ev>,            // keys the desktop delivered in the last seconds
+    pub told_at: Option<u32>,          // when the last of them arrived
+    pub came: Option<u32>,             // when the desktop last gave or took the keyboard: what was typed before was for somebody else
+    pub seen: VecDeque<Ev>,            // keys the app had from the stream; the desktop may still bring them
+    pub seen_at: Option<Instant>,      // since when they are the desktop's again
+    pub taps: Option<Instant>,         // a change is about to begin: letters go down and up at once
+    pub locks: (u32, u32),             // caps and number lock, and the layout in use
     pub gpu: Option<std::fs::File>,
     pub tiles: bool,   // the desktop before gave every window the size of a tile
     pub at: String,    // the desktop in use, by its socket
@@ -125,82 +133,16 @@ pub struct Shared {
     pub leaving: bool, // the gallery the change was asked in closes with it
     pub ordered: bool, // the keeper says whose turn it is
 }
-/// While the desktops change, the keyboard belongs to the app that had it: the controller reads the keys, that app gets them, and what the
-/// desktops say about the same keys counts for nobody. The border on both sides is a time of the kernel's clock, so no key is lost or doubled.
-/// `down`: held down as far as the app knows; `held`: the same as far as the new desktop knows.
-pub struct Feed {
-    pub mods: u32,
-    pub down: Vec<u32>,
-    pub held: Vec<u32>,
-    pub end: Option<u32>,
-    pub count: u32,
-    pub start: u32,
-    /// The desktop has taken the keyboard away again, since when. For half a second that may be its own disorder and the keys wait; then they are nobody's.
-    pub taken: Option<(u32, Instant)>,
-    pub kept: Vec<(u32, u32, u32)>,
-    pub agreed: bool, // the desktop has given the keyboard to the same window: when it takes it away now, that counts
+/// What the new desktop says about the keyboard while the stream has it.
+pub enum Held {
+    Key(ORef, Vec<R>, Ev),
+    Mods(ORef, Vec<R>),
 }
 /// The feed's own end, should nobody say it.
 pub const FEED: u128 = 8000;
 /// The same for a change of which nothing is heard any more.
 const PASSING: u128 = 14000;
-const TAKEN: u128 = 500;
-/// How long a key is remembered, and how long the border counts.
-const KEYS: u32 = 10_000;
-pub fn modifier(k: u32) -> u32 {
-    match k {
-        42 | 54 => 1,
-        29 | 97 => 4,
-        56 => 8,
-        100 => 128,
-        125 | 126 => 64,
-        _ => 0,
-    }
-}
-impl Feed {
-    pub fn new(c: &mut Client) -> Feed {
-        let down = std::mem::take(&mut c.pressed);
-        Feed {
-            mods: down.iter().fold(0, |m, k| m | modifier(*k)),
-            down,
-            held: vec![],
-            end: None,
-            count: 0,
-            start: now(),
-            taken: None,
-            kept: vec![],
-            agreed: false,
-        }
-    }
-}
-/// The kernel's time of a key, seen by two readers, may be rounded differently.
-pub fn same(l: &VecDeque<(u32, u32, u32)>, t: u32, k: u32, v: u32) -> bool {
-    l.iter().any(|x| x.1 == k && x.2 == v && (x.0.wrapping_sub(t) as i32).unsigned_abs() <= 3)
-}
-pub fn note(l: &mut VecDeque<(u32, u32, u32)>, x: (u32, u32, u32)) {
-    l.push_back(x);
-    if l.len() > 128 {
-        l.pop_front();
-    }
-    forget(l)
-}
-/// What was typed is remembered no longer than it can come twice.
-pub fn forget(l: &mut VecDeque<(u32, u32, u32)>) {
-    let t = now();
-    l.retain(|k| t.wrapping_sub(k.0) < KEYS || k.0.wrapping_sub(t) < 1000)
-}
-/// Is `a` later than `b` on a clock that starts again after 49 days?
-pub fn later(a: u32, b: u32) -> bool {
-    a.wrapping_sub(b) as i32 > 0
-}
-/// Keys that a desktop takes for itself, by what is held down with them: after one of these the keyboard may be somewhere else.
-fn for_desktop(k: u32, mods: u32) -> bool {
-    let (ctrl, alt, logo) = (mods & 4 != 0, mods & 8 != 0, mods & 64 != 0);
-    let own = matches!(k, 116 | 142 | 152 | 205); // power, sleep, lock
-    let moves = matches!(k, 1 | 15 | 28 | 41 | 57 | 59..=68 | 87 | 88 | 99); // escape, tab, enter, the key above tab, space, F1 to F12, print
-    own || logo || modifier(k) == 64 || (alt && (ctrl && modifier(k) == 0 || moves))
-}
-
+const TAKEN: u128 = 4000;
 /// The kernel's clock in milliseconds.
 pub fn now() -> u32 {
     unsafe {
@@ -246,7 +188,15 @@ pub struct Client {
     pub buttons: Vec<u32>, // held down on the mouse
     pub kb_client_focus: bool,
     pub pressed: Vec<u32>, // what each wl_keyboard told the app last, the window with the keyboard, is the keyboard's link
-    pub said_mods: Option<[u32; 4]>, // what the new desktop said while the keys went past it
+    pub desk: Vec<Held>,
+    pub mods: u32,                       // what the app was last told is held down with the letters
+    pub said_mods: Option<[u32; 4]>,     // what the desktop says is held down, while keys the app has had already are still coming from it
+    pub copied: Option<(u32, Ev, bool)>, // an app may have two keyboards, and hears everything twice
+    pub repeat: (u32, u32),
+    pub waiting: Vec<(u32, u8)>,
+    pub many: bool,                        // these are the windows of many apps: xwayland-satellite
+    pub hit: Option<ORef>,                 // the window the desktop has ended this connection for
+    pub close_at: Option<(ORef, Instant)>, // the window it last wanted closed
     pub key_seen: bool,
     pub focus_at: Option<Instant>, // when the app last had the keyboard: the order windows come back in
     pub t_swap: Option<Instant>,
@@ -331,6 +281,8 @@ fn new_obj(cid: u32, iface: &'static Iface, ver: u32, seq: u64, ctor: Ctor) -> O
         tiled: false,
         loose: 0,
         acks: 0,
+        batch: vec![],
+        half: vec![],
         table: vec![],
         remap: vec![],
         base: 0,
@@ -381,7 +333,15 @@ impl Client {
             kb_client_focus: false,
             pressed: vec![],
             key_seen: false,
+            mods: 0,
             said_mods: None,
+            desk: vec![],
+            copied: None,
+            repeat: (25, 600),
+            waiting: vec![],
+            many: false,
+            hit: None,
+            close_at: None,
             focus_at: None,
             t_swap: None,
             unmapped: 0,
@@ -411,6 +371,11 @@ impl Client {
             }
             (b.cid, b.iface.eop(name))
         };
+        match (name, a) {
+            ("modifiers", [_, R::I(m), ..]) => self.mods = *m,
+            ("enter", [_, _, R::A(_)]) => self.mods = 0, // it hears about them next
+            _ => {}
+        }
         let (b, f) = encode(cid, op, a);
         if let Some(r) = &mut self.rec {
             r.put(1, &b, &f)
@@ -480,6 +445,7 @@ impl Client {
     /// The compositor is about to go: tell the app what it needs to know, forget the compositor's ids.
     pub fn detach(&mut self, sh: &Shared) {
         self.said_mods = None;
+        self.desk.clear();
         for g in self.ghosts.drain(..) {
             g.borrow_mut().sid = 0
         }
@@ -565,6 +531,20 @@ impl Client {
                     {
                         let mut b = o.borrow_mut();
                         b.base = b.acks
+                    }
+                    // what is half composed stays as it stands there
+                    let (half, n) = {
+                        let mut b = o.borrow_mut();
+                        let n = b.base;
+                        {
+                            b.batch.clear();
+                            (std::mem::take(&mut b.half), n)
+                        }
+                    };
+                    if half.len() > 1 && !kb.is_empty() {
+                        self.down_ev(o, "preedit_string", &[R::S(None), i(0), i(0)]);
+                        self.down_ev(o, "commit_string", &[R::S(Some(half))]);
+                        self.down_ev(o, "done", &[i(n)])
                     }
                     for s in &kb {
                         let c = s.borrow().cid;
@@ -2054,6 +2034,14 @@ impl Client {
                     self.comm,
                     String::from_utf8_lossy(s.as_deref().unwrap_or(b""))
                 ));
+                if self.many && *c == 2 {
+                    // Mutter ends one window's connection with "no memory", said of that window
+                    self.hit = self.bysid.get(t).cloned();
+                    if let Some(u) = &mut self.up {
+                        u.eof = true
+                    }
+                    return;
+                }
                 let d = self.objs[&1].clone();
                 let cid = on.map(|x| x.1).unwrap_or(1);
                 a[0] = R::Id(cid);
@@ -2075,16 +2063,6 @@ impl Client {
                 }
             }
             return;
-        }
-        if iname == "wl_keyboard" && !passing(sh) {
-            if let ("key", R::I(k), R::I(v)) = (name, a.get(2).unwrap_or(&R::I(0)).clone(), a.get(3).unwrap_or(&R::I(0)).clone()) {
-                self.pressed.retain(|x| *x != k);
-                if v == 1 {
-                    self.pressed.push(k)
-                }
-            } else if name == "leave" {
-                self.pressed.clear()
-            }
         }
         // translate
         for (x, (k, ifn, _)) in a.iter_mut().zip(&m.args) {
@@ -2206,22 +2184,29 @@ impl Client {
                     x.borrow_mut().surf.as_mut().unwrap().kb_focus = true
                 }
                 self.kb_client_focus = true;
+                sh.came = Some(now());
+                let keys: Vec<u32> = match a.get(2) {
+                    Some(R::A(b)) => b.chunks_exact(4).map(|c| u32::from_ne_bytes(c.try_into().unwrap())).collect(),
+                    _ => vec![],
+                };
                 if passing(sh) {
                     if let (Some(f), Some(_)) = (&mut sh.feed, sh.arrived) {
+                        f.held = keys;
                         let mine = |k: &ORef| k.borrow().link.as_ref().zip(x.as_ref()).map(|(a, b)| Rc::ptr_eq(a, b)).unwrap_or(false);
                         if mine(o) {
-                            f.agreed = true;
-                            if f.taken.take().is_some() {
-                                for (t, k, v) in std::mem::take(&mut f.kept) {
-                                    self.feed_key(sh, t, k, v)
-                                }
+                            let all = f.back();
+                            // only what it delivers from here on shows that nothing is missing: between leaving and coming back it told nobody
+                            self.desk.clear();
+                            for k in all {
+                                self.feed(sh, k)
                             }
                         } else if f.agreed && f.taken.is_none() {
-                            f.taken = Some((now(), Instant::now()))
+                            f.taken = Some(Instant::now())
                         }
                     }
                     return;
                 } // while the desktops change nobody is told: see settle_focus
+                self.pressed = keys;
                 self.now_in_use(sh, x.as_ref());
                 let z = if let R::I(z) = a[0] { z } else { 0 };
                 if let Some(x) = &x {
@@ -2232,65 +2217,63 @@ impl Client {
             }
             ("wl_keyboard", "keymap") => {
                 self.down_ev(o, name, &a);
-                if let Some(f) = &sh.feed {
-                    let z = self.serial;
-                    self.down_ev(o, "modifiers", &[i(z), i(f.mods), i(0), i(sh.locks.0), i(sh.locks.1)])
+                if let R::F(f) = &a[1] {
+                    let mut b = vec![0; if let R::I(n) = a[2] { n.min(1 << 20) as usize } else { 0 }];
+                    if std::os::unix::fs::FileExt::read_exact_at(&std::fs::File::from(f.try_clone().unwrap()), &mut b, 0).is_ok() {
+                        self.waiting = waiting(&String::from_utf8_lossy(&b))
+                    }
+                }
+                if let Some(f) = &mut sh.feed {
+                    f.waiting = self.waiting.clone();
+                    let (z, m) = (self.serial, f.down.iter().fold(0, |m, k| m | modifier(*k)));
+                    self.down_ev(o, "modifiers", &[i(z), i(m), i(0), i(sh.locks.0), i(sh.locks.1)])
                 }
                 return;
             } // with a new one an app forgets what is held down
             ("wl_keyboard", "key") => {
                 let (R::I(t), R::I(k), R::I(v)) = (&a[1], &a[2], &a[3]) else { return };
+                let x = (*t, *k, *v);
+                if !passing(sh) {
+                    return self.desk_key(sh, o, &a, x);
+                }
                 if let Some(f) = &mut sh.feed {
                     f.held.retain(|x| x != k);
                     if *v == 1 {
                         f.held.push(*k)
                     }
                 }
-                if sh.border.map(|e| e.1.elapsed().as_millis() < KEYS as u128 && !later(*t, e.0)).unwrap_or(false) {
-                    return;
-                } // from before the change was over: it has been given already, a slow desktop tells it late
-                if passing(sh) {
-                    return;
-                }
-                if let Some(f) = &mut sh.feed {
-                    if f.end.map(|e| !later(*t, e)).unwrap_or(true) {
-                        return;
-                    }
-                    if *v == 0 {
-                        f.down.retain(|x| x != k)
-                    }
-                }
-                note(&mut sh.keys, (*t, *k, *v));
-                if let Some(t) = self.t_swap {
-                    if !self.key_seen {
-                        self.key_seen = true;
-                        log(format_args!("[{} {}] first key {} ms after the apps moved", self.id, self.comm, t.elapsed().as_millis()))
-                    }
-                }
+                self.hold_back(Held::Key(o.clone(), a, x));
+                return self.proven(sh);
             }
             ("wl_keyboard", "modifiers") => {
-                let q = |k: usize| if let R::I(x) = &a[k] { *x } else { 0 };
                 if passing(sh) {
-                    sh.locks.1 = q(4);
-                    self.said_mods = Some([q(1), q(2), q(3), q(4)]);
-                    return;
+                    if let R::I(g) = a[4] {
+                        sh.locks.1 = g
+                    }
+                    return self.hold_back(Held::Mods(o.clone(), a));
                 }
-                sh.locks = (q(3), q(4));
-                self.said_mods = None
-            } // of keys from before the change: what is held down now is known here
+                return self.desk_mods(sh, o, &a);
+            }
+            ("wl_keyboard", "repeat_info") => {
+                if let (R::I(r), R::I(d)) = (&a[0], &a[1]) {
+                    self.repeat = (*r, *d)
+                }
+            }
             ("wl_keyboard", "leave") => {
                 let x = obj(self, &a[1]);
                 if let Some(x) = &x {
                     x.borrow_mut().surf.as_mut().unwrap().kb_focus = false
                 }
                 self.kb_client_focus = false;
+                sh.came = Some(now());
                 if passing(sh) {
                     if let Some(f) = sh.feed.as_mut().filter(|f| f.agreed && f.taken.is_none() && sh.arrived.is_some()) {
-                        f.taken = Some((now(), Instant::now()))
+                        f.taken = Some(Instant::now())
                     }
                     return;
                 }
-                if self.live.values().any(|o| o.borrow().loose == 2) {
+                self.pressed.clear();
+                if self.live.values().any(|o| o.borrow().iface.name != "zwp_text_input_v3" && o.borrow().loose == 2) {
                     self.dismiss_at = Some(Instant::now())
                 }
                 let was = o.borrow_mut().link.take();
@@ -2300,9 +2283,10 @@ impl Client {
                     _ => {}
                 }
             }
+            ("xdg_toplevel", "close") if self.many => self.close_at = Some((o.clone(), Instant::now())),
             ("wl_pointer", "button") => {
                 if let (R::I(t), R::I(1)) = (&a[1], &a[3]) {
-                    self.elsewhere(sh, *t)
+                    self.elsewhere(sh, *t, |s| s.ptr_focus)
                 }
                 if let (R::I(b), R::I(v)) = (&a[2], &a[3]) {
                     self.buttons.retain(|x| x != b);
@@ -2313,7 +2297,7 @@ impl Client {
             }
             ("wl_touch", "down") => {
                 if let R::I(t) = &a[1] {
-                    self.elsewhere(sh, *t)
+                    self.elsewhere(sh, *t, |_| false)
                 }
             }
             ("wl_data_device", "enter") => o.borrow_mut().loose = 1,
@@ -2460,7 +2444,31 @@ impl Client {
                 }
                 drop(b);
             }
+            // while the stream has the keys an app's input method must stay asleep, or the desktop would make text of the same keys
+            ("zwp_text_input_v3", n) if passing(sh) || o.borrow().loose == 1 => {
+                match n {
+                    "enter" => o.borrow_mut().loose = 1,
+                    "leave" => o.borrow_mut().loose = 0,
+                    _ => {}
+                }
+                return;
+            }
+            // all of it goes with "done", or a change in between would leave half of it with the app
+            ("zwp_text_input_v3", "preedit_string" | "commit_string" | "delete_surrounding_text") => {
+                return o.borrow_mut().batch.push((name.to_string(), a));
+            }
             ("zwp_text_input_v3", "done") => {
+                let all = std::mem::take(&mut o.borrow_mut().batch);
+                if !all.is_empty() {
+                    sh.told_at = Some(now());
+                    note(&mut sh.told, (now(), TEXT, 1))
+                }
+                let half =
+                    all.iter().rev().find(|e| e.0 == "preedit_string").and_then(|e| if let R::S(t) = &e.1[0] { t.clone() } else { None });
+                o.borrow_mut().half = half.unwrap_or_default();
+                for (n, a) in all {
+                    self.down_ev(o, &n, &a)
+                }
                 let n = o.borrow().base;
                 if let R::I(s) = a[0] {
                     a[0] = i(n + s)
@@ -2708,7 +2716,7 @@ impl Client {
         self.give_selection(sh)
     }
     /// The desktop is in charge again: whatever it did with the keyboard while nobody was told counts now. Usually that is nothing.
-    pub fn settle_focus(&mut self, sh: &mut Shared) {
+    fn settle_focus(&mut self, sh: &mut Shared) {
         let real = self.given();
         if real.is_some() {
             self.now_in_use(sh, real.as_ref())
@@ -2719,11 +2727,106 @@ impl Client {
             if self.told(&k, real.as_ref(), z) {
                 continue;
             }
+            self.pressed.clear();
             let Some(w) = &real else { continue };
             let c = w.borrow().cid;
             self.down_ev(&k, "enter", &[i(z), R::Id(c), R::A(vec![])]);
-            let m = self.said_mods.unwrap_or([0, 0, sh.locks.0, sh.locks.1]);
-            self.down_ev(&k, "modifiers", &[i(z), i(m[0]), i(m[1]), i(m[2]), i(m[3])])
+            let m = self.desk.iter().find_map(|h| if let Held::Mods(_, a) = h { Some(a[1..].to_vec()) } else { None });
+            let m = m.unwrap_or(vec![i(0), i(0), i(sh.locks.0), i(sh.locks.1)]);
+            self.down_ev(&k, "modifiers", &[vec![i(z)], m].concat())
+        }
+        if sh.seen.is_empty() {
+            self.wake(sh)
+        }
+    }
+    /// The desktop brings nothing more that the app has had already. Only now may its input method make text of what is typed.
+    fn wake(&mut self, sh: &mut Shared) {
+        self.mods_now(sh);
+        let all: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "zwp_text_input_v3").cloned().collect();
+        for o in all {
+            let there = std::mem::take(&mut o.borrow_mut().loose) == 1;
+            if let (true, Some(w)) = (there, self.given()) {
+                let c = w.borrow().cid;
+                self.down_ev(&o, "enter", &[R::Id(c)])
+            }
+        }
+    }
+    fn hold_back(&mut self, h: Held) {
+        if self.desk.len() < 4096 {
+            self.desk.push(h)
+        }
+    }
+    /// A key the desktop delivers, and nothing stands between it and the app.
+    fn desk_key(&mut self, sh: &mut Shared, o: &ORef, a: &[R], x: Ev) {
+        let (t, k, v) = x;
+        let c = o.borrow().cid;
+        if let Some((_, _, gone)) = self.copied.filter(|l| l.0 != c && l.1 == x) {
+            if !gone {
+                self.down_ev(o, "key", a);
+                self.tap(sh, o, a, x)
+            }
+            return;
+        }
+        note(&mut sh.told, x);
+        sh.told_at = Some(now());
+        let was = !sh.seen.is_empty();
+        let mut gone = was && had(&mut sh.seen, x);
+        if was && sh.seen.is_empty() {
+            self.wake(sh)
+        }
+        // one that came up already
+        gone |= v == 0 && !self.pressed.contains(&k);
+        self.copied = Some((c, x, gone));
+        if sh.debug && gone {
+            log(format_args!("[{} {}] not again: {x:?}", self.id, self.comm))
+        }
+        if gone {
+            return;
+        }
+        self.pressed.retain(|x| *x != k);
+        if v == 1 && (sh.taps.is_none() || modifier(k) != 0) {
+            self.pressed.push(k)
+        }
+        if let Some(t) = self.t_swap.filter(|_| !self.key_seen) {
+            self.key_seen = true;
+            log(format_args!("[{} {}] first key {} ms after the apps moved", self.id, self.comm, t.elapsed().as_millis()))
+        }
+        let _ = t;
+        self.down_ev(o, "key", a);
+        self.tap(sh, o, a, x)
+    }
+    fn tap(&mut self, sh: &Shared, o: &ORef, a: &[R], x: Ev) {
+        if sh.taps.is_some() && x.2 == 1 && modifier(x.1) == 0 {
+            self.down_ev(o, "key", &[a[0].clone(), a[1].clone(), a[2].clone(), i(0)])
+        }
+    }
+    fn desk_mods(&mut self, sh: &mut Shared, o: &ORef, a: &[R]) {
+        let q = |k: usize| if let R::I(x) = &a[k] { *x } else { 0 };
+        if !sh.seen.is_empty() {
+            self.said_mods = Some([q(1), q(2), q(3), q(4)]);
+            return;
+        }
+        sh.locks = (q(3), q(4));
+        self.said_mods = None;
+        self.down_ev(o, "modifiers", a)
+    }
+    fn mods_now(&mut self, sh: &mut Shared) {
+        let Some(m) = self.said_mods.take() else { return };
+        sh.locks = (m[2], m[3]);
+        for o in self.keyboards().into_iter().filter(|o| o.borrow().link.is_some()) {
+            self.serial += 1;
+            let s = self.serial;
+            self.down_ev(&o, "modifiers", &[i(s), i(m[0]), i(m[1]), i(m[2]), i(m[3])])
+        }
+    }
+    /// A change is about to begin: no letter stays down, for nobody may say when it comes up, and the app would repeat it for ever.
+    pub fn taps(&mut self, sh: &mut Shared) {
+        sh.taps = Some(Instant::now());
+        let (up, down) = std::mem::take(&mut self.pressed).into_iter().partition(|k| modifier(*k) == 0);
+        self.pressed = down;
+        let up: Vec<u32> = up;
+        for k in up {
+            self.give(Give::Key((now(), k, 0)))
         }
     }
     /// The window it was last used in.
@@ -2737,6 +2840,17 @@ impl Client {
     pub fn named(&self, o: &ORef) -> String {
         let t = o.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
         format!("{} {}", self.comm, t.map(|t| word(&t.borrow(), "set_title")).unwrap_or_default())
+    }
+    /// The desktop has ended the connection of many apps because of one window: which it was, by name and class. It is asked to close, too.
+    pub fn meant(&mut self) -> Option<(String, String)> {
+        let of = |s: &ORef| s.borrow().surf.as_ref().and_then(|s| s.top.upgrade());
+        let hit = self.hit.take().and_then(|o| if o.borrow().surf.is_some() { of(&o) } else { Some(o) });
+        let asked = self.close_at.take().filter(|c| c.1.elapsed().as_secs() < 90).map(|c| c.0);
+        let t = hit.or(asked).or_else(|| self.given().or_else(|| self.lately()).and_then(|s| of(&s)));
+        let t = t.filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel")?;
+        self.down_ev(&t, "close", &[]);
+        let b = t.borrow();
+        Some((word(&b, "set_title"), word(&b, "set_app_id")))
     }
     pub fn used_last(&self) -> Option<(Instant, String)> {
         let o = self.lately()?;
@@ -2768,128 +2882,162 @@ impl Client {
             self.down_ev(&k, "modifiers", &[i(z), i(0), i(0), i(sh.locks.0), i(sh.locks.1)])
         }
     }
-    /// A key read by the controller goes to the window that had the keyboard before the change; one the desktop before had delivered already doesn't.
-    pub fn feed_key(&mut self, sh: &mut Shared, t: u32, k: u32, v: u32) {
+    /// A key of the stream, for the window that had the keyboard before the change.
+    pub fn stream(&mut self, sh: &mut Shared, x: Ev) {
+        self.feed(sh, x);
+        self.proven(sh)
+    }
+    fn feed(&mut self, sh: &mut Shared, x: Ev) {
         let Some(f) = &mut sh.feed else { return };
-        let bit = modifier(k);
-        if v == 1 {
-            f.mods |= bit
-        } else {
-            f.mods &= !bit
+        if sh.until.map(|u| later(x.0, u.0)).unwrap_or(false) {
+            return self.end_feed(sh);
         }
-        if v == 1 && later(t, f.start) && for_desktop(k, f.mods) {
-            // the desktop takes this one, and then the keyboard may be anywhere: a lock, a menu, another window
-            return self.stop_feed(sh, t);
+        let mut out = vec![];
+        let on = f.stream(x, &mut sh.locks, &mut out);
+        for g in out {
+            self.give(g)
         }
-        if f.taken.is_some() {
-            if f.kept.len() < 64 {
-                f.kept.push((t, k, v))
+        if on.is_none() {
+            self.end_feed(sh)
+        }
+    }
+    /// The new desktop has shown that it reads the keyboard: from that key on it is the one.
+    fn proven(&mut self, sh: &mut Shared) {
+        let keys = self.desk.iter().filter_map(|h| if let Held::Key(_, _, x) = h { Some(x) } else { None });
+        if sh.arrived.is_some() && sh.feed.as_ref().map(|f| f.proven(keys)).unwrap_or(false) {
+            self.end_feed(sh)
+        }
+    }
+    /// The stream ends here, and what waited from the desktop counts, but for what the app has had.
+    pub fn end_feed(&mut self, sh: &mut Shared) {
+        let Some(f) = sh.feed.take() else { return };
+        log(format_args!("[{} {}] {} keys came past the desktops", self.id, self.comm, f.count));
+        let end = f.end();
+        self.pressed.clear();
+        for k in &f.down {
+            if f.held.contains(k) {
+                self.pressed.push(*k)
+            } else {
+                self.give(Give::Key((now(), *k, 0)))
             }
+        }
+        if !f.down.is_empty() {
+            let m = self.pressed.iter().fold(0, |m, k| m | modifier(*k));
+            self.give(Give::Mods(m, sh.locks))
+        }
+        sh.seen = f.seen;
+        sh.told_at = Some(now());
+        sh.seen_at = Some(Instant::now());
+        self.desktop_again(sh);
+        // what was typed while no window had the keyboard goes to the one that has it now
+        let w = W::new().n(end as u64).l(&f.kept, |w, k| w.n(k.0 as u64).n(k.1 as u64).n(k.2 as u64));
+        sh.out.push((from::STOP_KEYS, w, None))
+    }
+    /// Another app had the stream, up to that key.
+    pub fn over(&mut self, sh: &mut Shared, end: u32, kept: Vec<Ev>) {
+        if !passing(sh) {
             return;
         }
-        if same(&sh.keys, t, k, v) || f.end.map(|e| later(t, e)).unwrap_or(false) {
-            return;
+        self.desk.retain(|h| !matches!(h, Held::Key(_, _, x) if !later(x.0, end)));
+        if self.given().is_none() || sh.stays {
+            return self.desktop_again(sh);
         }
-        if if v == 0 { !f.down.contains(&k) } else { f.mods & 64 != 0 } {
-            return;
-        } // with the logo key it is the desktop's
-        f.count += 1;
-        f.down.retain(|x| *x != k);
-        if v == 1 {
-            f.down.push(k);
-            match k {
-                58 => sh.locks.0 ^= 2,
-                69 => sh.locks.0 ^= 16,
-                _ => {}
+        // the desktop took the keyboard from the one before and gave it to this one: what it told nobody in between, in the order it was typed
+        let desk = std::mem::take(&mut self.desk);
+        self.desktop_again(sh);
+        let mut f = Feed::new(end, 0, &Default::default(), std::mem::take(&mut self.pressed), now());
+        f.said = self.mods;
+        let first = desk.iter().find_map(|h| if let Held::Key(_, _, x) = h { Some(*x) } else { None });
+        let mut out = vec![];
+        for x in kept.into_iter().take_while(|x| first.map(|y| *x != y && !later(x.0, y.0)).unwrap_or(true)) {
+            if f.stream(x, &mut sh.locks, &mut out).is_none() {
+                break;
             }
         }
-        let m = (bit != 0 || k == 58 || k == 69).then_some((f.mods, sh.locks.0, sh.locks.1));
-        self.fed_key(t, k, v, m);
-    }
-    /// The feed ends here and now: nothing that was typed after `t`, and nothing that is still on its way, goes to this app.
-    pub fn stop_feed(&mut self, sh: &mut Shared, t: u32) {
-        if let Some(f) = sh.feed.take() {
-            log(format_args!(
-                "[{} {}] {} keys came past the desktops, then the keyboard was wanted elsewhere",
-                self.id, self.comm, f.count
-            ));
-            self.end_feed(&f, t, sh.locks)
+        for g in out {
+            self.give(g)
         }
-        sh.out.push((from::STOP_KEYS, W::new().n(t as u64), None));
-        self.keys_end(sh, t)
-    }
-    /// Keys after this moment are the desktop's again, wherever it has the keyboard.
-    pub fn keys_end(&mut self, sh: &mut Shared, t: u32) {
-        if let Some(f) = &mut sh.feed {
-            f.end = Some(t)
+        self.pressed = f.down;
+        // what the desktop may still bring of them has been given
+        if first.is_none() {
+            sh.seen = f.seen;
+            sh.seen_at = Some(Instant::now())
         }
-        sh.border = Some((t, Instant::now()));
-        if sh.passing.take().is_some() {
-            self.settle_focus(sh)
-        }
+        self.told_late(sh, desk)
     }
-    pub fn keys_over(&mut self, sh: &mut Shared, t: u32) {
-        if let Some(f) = sh.feed.take() {
-            log(format_args!("[{} {}] {} keys came past the desktops", self.id, self.comm, f.count));
-            self.end_feed(&f, t, sh.locks)
+    fn desktop_again(&mut self, sh: &mut Shared) {
+        sh.passing = None;
+        sh.taps = None;
+        sh.until = None;
+        self.settle_focus(sh);
+        let desk = std::mem::take(&mut self.desk);
+        self.told_late(sh, desk)
+    }
+    fn told_late(&mut self, sh: &mut Shared, desk: Vec<Held>) {
+        for h in desk {
+            match h {
+                _ if sh.stays => {}
+                Held::Key(o, a, x) => self.desk_key(sh, &o, &a, x),
+                Held::Mods(o, a) => self.desk_mods(sh, &o, &a),
+            }
         }
     }
     /// A click or a touch in the new desktop: the person has chosen where they are.
-    fn elsewhere(&mut self, sh: &mut Shared, t: u32) {
-        if passing(sh) && !sh.stays {
-            let n = now();
-            self.stop_feed(sh, if n.wrapping_sub(t) < 2000 { t } else { n })
+    fn elsewhere(&mut self, sh: &mut Shared, t: u32, here: fn(&Surf) -> bool) {
+        if !passing(sh) || sh.stays || sh.arrived.is_none() {
+            return;
+        }
+        if sh.feed.is_none() {
+            return sh.out.push((from::STOP_KEYS, W::new().n(t as u64).n(0), None));
+        }
+        if !self.typed_into().and_then(|w| w.borrow().surf.as_ref().map(|s| here(s))).unwrap_or(false) {
+            self.until(sh, t)
+        }
+    }
+    /// What was typed until then is this app's.
+    pub fn until(&mut self, sh: &mut Shared, t: u32) {
+        match &sh.feed {
+            Some(f) if later(f.end(), t) => self.end_feed(sh),
+            Some(_) if sh.until.is_none() => sh.until = Some((t, Instant::now())),
+            _ => {}
         }
     }
     /// Limits of its own, whatever happened to the keeper or the controller.
     pub fn overdue(&mut self, sh: &mut Shared) {
+        self.proven(sh);
         let ms = |t: &Option<Instant>| t.map(|t| t.elapsed().as_millis()).unwrap_or(0);
-        if let Some((t, _)) = sh.feed.as_ref().and_then(|f| f.taken).filter(|t| t.1.elapsed().as_millis() > TAKEN) {
-            self.stop_feed(sh, t)
+        if sh.feed.as_ref().map(|f| ms(&f.taken) > TAKEN).unwrap_or(false)
+            || sh.until.map(|u| u.1.elapsed().as_millis() > TAKEN).unwrap_or(false)
+        {
+            self.end_feed(sh)
         }
-        if ms(&sh.arrived) > FEED || ms(&sh.passing) > PASSING {
+        if ms(&sh.arrived) > if sh.feed.is_some() { FEED } else { FEED + 3000 } || ms(&sh.passing) > PASSING {
             sh.arrived = None;
-            if passing(sh) || sh.feed.is_some() {
-                self.stop_feed(sh, now())
+            self.end_feed(sh);
+            if passing(sh) {
+                self.over(sh, now(), vec![])
             }
         }
-        if sh.border.map(|b| b.1.elapsed().as_millis() > KEYS as u128).unwrap_or(false) {
-            sh.border = None
+        if ms(&sh.taps) > PASSING {
+            sh.taps = None
         }
-        forget(&mut sh.keys)
+        if ms(&sh.seen_at) > KEYS as u128 {
+            sh.seen_at = None;
+            sh.seen.clear();
+            self.wake(sh)
+        }
+        forget(&mut sh.told, now())
     }
-    pub fn fed_key(&mut self, t: u32, k: u32, v: u32, mods: Option<(u32, u32, u32)>) {
+    fn give(&mut self, g: Give) {
         for o in self.keyboards() {
             if o.borrow().link.as_ref().map(|s| s.borrow().dead).unwrap_or(true) {
                 continue;
             }
             self.serial += 1;
             let s = self.serial;
-            self.down_ev(&o, "key", &[i(s), i(t), i(k), i(v)]);
-            if let Some((m, l, g)) = mods {
-                self.down_ev(&o, "modifiers", &[i(s), i(m), i(0), i(l), i(g)])
-            }
-        }
-    }
-    /// The change is over. A key still held down stays so if the desktop knows of it, for then it will say when it comes up.
-    pub fn end_feed(&mut self, f: &Feed, t: u32, (l, g): (u32, u32)) {
-        for k in &f.down {
-            if f.held.contains(k) {
-                if !self.pressed.contains(k) {
-                    self.pressed.push(*k)
-                }
-            } else {
-                self.fed_key(t, *k, 0, Some((0, l, g)))
-            }
-        }
-        if let Some(m) = self.said_mods.take() {
-            for o in self.keyboards() {
-                if o.borrow().link.is_none() {
-                    continue;
-                }
-                self.serial += 1;
-                let s = self.serial;
-                self.down_ev(&o, "modifiers", &[i(s), i(m[0]), i(m[1]), i(m[2]), i(m[3])])
+            match g {
+                Give::Key((t, k, v)) => self.down_ev(&o, "key", &[i(s), i(t), i(k), i(v)]),
+                Give::Mods(m, (l, g)) => self.down_ev(&o, "modifiers", &[i(s), i(m), i(0), i(l), i(g)]),
             }
         }
     }
