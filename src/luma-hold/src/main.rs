@@ -139,14 +139,14 @@ impl Turns {
         self.waiting.retain(|x| *x != id);
         self.since = Instant::now()
     }
-    fn next(&mut self) -> Option<u64> {
+    fn next(&mut self, patient: bool) -> Option<u64> {
         if self.waiting.is_empty() || self.now.map(|n| n.1.elapsed().as_millis() < 100).unwrap_or(false) {
             return None;
         }
         let first = self.order.first().copied();
         let id = match first {
             Some(f) if self.waiting.contains(&f) => f,
-            Some(_) if self.since.elapsed().as_millis() < 60 => return None, // it is on its way
+            Some(_) if patient || self.since.elapsed().as_millis() < 60 => return None, // it is on its way
             _ => self.order.iter().find(|x| self.waiting.contains(x)).copied().unwrap_or(self.waiting[0]),
         };
         // who was before it and is not ready has lost its place, and is not waited for again
@@ -195,6 +195,8 @@ struct Keeper {
     clip: [Clip; 2],
     leaving: Option<(i32, Instant)>,
     staying: Option<u64>,
+    /// For the tests: with LUMA_HOLD_STEPS every window waits for a "step" before it shows itself, so that the desktop has seen the one before.
+    steps: Option<usize>,
     kept: bool,
     leave: bool,
     pause: Option<Instant>,
@@ -353,6 +355,7 @@ impl Keeper {
             clip: Default::default(),
             leaving: None,
             staying: None,
+            steps: std::env::var_os("LUMA_HOLD_STEPS").map(|_| 0),
             kept: false,
             leave: false,
             pause: None,
@@ -933,6 +936,10 @@ impl Keeper {
                 self.ask(id, What::Focus(not.and_then(|n| n.parse().ok()).unwrap_or(0)));
                 None
             }
+            (Some("step"), _) => {
+                self.steps = self.steps.map(|n| n + 1);
+                ok()
+            }
             (Some("behind"), _) => {
                 self.ask(id, What::Behind);
                 None
@@ -1199,7 +1206,12 @@ impl Keeper {
         let Some(m) = &mut self.moving else { return };
         let mut go = vec![];
         for (s, t) in m.turns.iter_mut().enumerate() {
-            if let Some(id) = t.next() {
+            let steps = self.steps.as_mut().filter(|_| s == 1);
+            if steps.as_ref().is_some_and(|n| **n == 0) {
+                continue;
+            }
+            if let Some(id) = t.next(steps.is_some()) {
+                steps.into_iter().for_each(|n| *n -= 1);
                 go.push((id, s as u64))
             }
         }
