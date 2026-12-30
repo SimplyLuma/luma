@@ -313,3 +313,8 @@ Nothing about such a file is asked in the main thread (`filer_devices_far()`):
 the other device may take ten seconds to answer. The folder in front is told to
 the service (`Look`), which passes on what changes there; it arrives by
 inotify, as for any folder.
+
+`0170-filer-drag-source-timer.patch`: a quick double click on a folder could
+crash Filer some time later. GtkDragSource (up to GTK 4.22) forgets its 100 ms
+timer when a second press comes, and it fires after the item is gone.
+`test-filer-drag-source` presses twice. The patch goes when GTK removes the timer.

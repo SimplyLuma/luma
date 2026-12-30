@@ -1,6 +1,6 @@
 --- a/nautilus.spec
 +++ b/nautilus.spec
-@@ -20,16 +20,203 @@
+@@ -20,16 +20,204 @@
  
  Name:           nautilus
  Version:        50.2.2
@@ -188,6 +188,7 @@
 +Patch1168:      0167-filer-application-updates.patch
 +Patch1169:      0168-filer-selected-photo.patch
 +Patch1170:      0169-filer-my-devices.patch
++Patch1171:      0170-filer-drag-source-timer.patch
 +# Luma's strings in upstream's catalogs (patches/nautilus/po)
 +Source9005:     luma-po-pl.po
 +
@@ -206,7 +207,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -74,6 +261,7 @@
+@@ -74,6 +262,7 @@
  # don't depend on soname, rather on exact version
  Requires:       %{name}-extensions%{_isa} = %{version}-%{release}
  # For the org.freedesktop.Tracker3.Miner.Files GSettings schema
@@ -214,7 +215,7 @@
  Requires:       localsearch
  
  Recommends:     glycin-thumbnailer%{_isa}
-@@ -115,14 +303,31 @@
+@@ -115,14 +304,31 @@
  # Remove -Werror from compiler flags
  sed -i '/-Werror/d' meson.build
  
@@ -246,7 +247,7 @@
  %meson_build
  
  %install
-@@ -131,9 +336,18 @@
+@@ -131,9 +337,18 @@
  %find_lang %{name}
  
  %check
@@ -256,7 +257,7 @@
 +filer_test_root=$(mktemp -d)
 +mkdir -p "$filer_test_root/config" "$filer_test_root/data" "$filer_test_root/cache" "$filer_test_root/runtime"
 +chmod 0700 "$filer_test_root/runtime"
-+XDG_RUNTIME_DIR="$filer_test_root/runtime" XDG_CONFIG_HOME="$filer_test_root/config" XDG_DATA_HOME="$filer_test_root/data" XDG_CACHE_HOME="$filer_test_root/cache" GSK_RENDERER=cairo GIO_USE_VOLUME_MONITOR=unix xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs test-properties-about test-filename-common-prefix test-filename-utilities test-luma-empty-picker test-portal-file-chooser test-luma-column-view-zoom test-luma-column-header-menu test-filer-nearby test-filer-application-drop test-filer-application-updates test-filer-selected-photo
++XDG_RUNTIME_DIR="$filer_test_root/runtime" XDG_CONFIG_HOME="$filer_test_root/config" XDG_DATA_HOME="$filer_test_root/data" XDG_CACHE_HOME="$filer_test_root/cache" GSK_RENDERER=cairo GIO_USE_VOLUME_MONITOR=unix xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs test-properties-about test-filename-common-prefix test-filename-utilities test-luma-empty-picker test-portal-file-chooser test-luma-column-view-zoom test-luma-column-header-menu test-filer-nearby test-filer-application-drop test-filer-application-updates test-filer-drag-source test-filer-selected-photo
 +rm -rf "$filer_test_root"
  desktop-file-validate $RPM_BUILD_ROOT%{_datadir}/applications/*.desktop
  

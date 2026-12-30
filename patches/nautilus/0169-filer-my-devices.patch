@@ -441,6 +441,21 @@ index 3b2b25d..171a9ea 100644
    NAUTILUS_SIDEBAR_SECTION_MOUNTS,
    NAUTILUS_SIDEBAR_N_SECTION_TYPES
  } NautilusSidebarSectionType;
+diff --git a/src/nautilus-fd-holder.c b/src/nautilus-fd-holder.c
+index 43aaac1..37fd135 100644
+--- a/src/nautilus-fd-holder.c
++++ b/src/nautilus-fd-holder.c
+@@ -76,8 +76,9 @@ on_enumerator_ready (GObject      *source_object,
+     g_autoptr (GError) error = NULL;
+     g_autoptr (GFileEnumerator) enumerator = g_file_enumerate_children_finish (location, res, &error);
+ 
+-    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    if (enumerator == NULL)
+     {
++        /* Cancelled, or a folder that can't be read (yet): there is nothing to hold. */
+         return;
+     }
+ 
 diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
 index cb51989..b91aacc 100644
 --- a/src/nautilus-file-operations.c

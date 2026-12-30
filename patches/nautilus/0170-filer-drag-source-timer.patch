@@ -1,0 +1,187 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Filer: a quick double click leaves no timer in freed memory
+
+GtkDragSource starts a timer of 100 ms at each press and, up to GTK 4.22,
+forgets the one before. When two presses are handled within 100 ms, the second
+opens a folder, the item and its drag source are freed, and the first timer
+then writes a zero into that memory. GTK crashed later, in whatever got the
+memory next (gtk_css_value_shadow_free).
+
+filer_drag_source_new() takes the drag source away from the older timer when
+the next press comes. GTK's main branch removes that timer itself; this stays
+harmless there and can go once every GTK that Filer runs with does.
+
+---
+diff --git a/src/nautilus-column-chooser.c b/src/nautilus-column-chooser.c
+index ff65cd9..5c87f16 100644
+--- a/src/nautilus-column-chooser.c
++++ b/src/nautilus-column-chooser.c
+@@ -34,6 +34,7 @@
+ #include "nautilus-metadata.h"
+ 
+ #include "nautilus-column-utilities.h"
++#include "nautilus-ui-utilities.h"
+ 
+ struct _NautilusColumnChooser
+ {
+@@ -376,7 +377,7 @@ add_list_box_row (GObject  *item,
+     drag_image = gtk_image_new_from_icon_name ("list-drag-handle-symbolic");
+     adw_action_row_add_prefix (ADW_ACTION_ROW (row), drag_image);
+ 
+-    controller = GTK_EVENT_CONTROLLER (gtk_drag_source_new ());
++    controller = GTK_EVENT_CONTROLLER (filer_drag_source_new ());
+     gtk_drag_source_set_actions (GTK_DRAG_SOURCE (controller), GDK_ACTION_MOVE);
+     g_signal_connect (controller, "prepare", G_CALLBACK (on_row_drag_prepare), column);
+     g_signal_connect (controller, "drag-begin", G_CALLBACK (drag_begin_cb), NULL);
+diff --git a/src/nautilus-column-view.c b/src/nautilus-column-view.c
+index 156e4ac..eae09d2 100644
+--- a/src/nautilus-column-view.c
++++ b/src/nautilus-column-view.c
+@@ -17,6 +17,7 @@
+ #include "nautilus-list-base-private.h"
+ #include "nautilus-metadata.h"
+ #include "nautilus-name-cell.h"
++#include "nautilus-ui-utilities.h"
+ #include "nautilus-view-cell.h"
+ #include "nautilus-view-item.h"
+ #include "nautilus-view-model.h"
+@@ -444,7 +445,7 @@ setup_parent_cell (GtkSignalListItemFactory *factory,
+                    GtkListItem              *list_item,
+                    gpointer                  user_data)
+ {
+-    GtkDragSource *drag = gtk_drag_source_new ();
++    GtkDragSource *drag = filer_drag_source_new ();
+     GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+     GtkWidget *icon = gtk_image_new ();
+     GtkWidget *label = gtk_label_new (NULL);
+diff --git a/src/nautilus-list-base.c b/src/nautilus-list-base.c
+index ed3b2fa..194c150 100644
+--- a/src/nautilus-list-base.c
++++ b/src/nautilus-list-base.c
+@@ -11,6 +11,7 @@
+ #include "nautilus-application.h"
+ #include "nautilus-directory.h"
+ #include "nautilus-dnd.h"
++#include "nautilus-ui-utilities.h"
+ #include "nautilus-view-cell.h"
+ #include "nautilus-view-item.h"
+ #include "nautilus-view-model.h"
+@@ -1278,7 +1279,7 @@ setup_cell_common (GObject          *listitem,
+     gtk_gesture_single_set_touch_only (GTK_GESTURE_SINGLE (controller), TRUE);
+     g_signal_connect (controller, "pressed", G_CALLBACK (on_item_longpress_pressed), cell);
+ 
+-    controller = GTK_EVENT_CONTROLLER (gtk_drag_source_new ());
++    controller = GTK_EVENT_CONTROLLER (filer_drag_source_new ());
+     gtk_widget_add_controller (GTK_WIDGET (cell), controller);
+     gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+     g_signal_connect (controller, "prepare", G_CALLBACK (on_item_drag_prepare), cell);
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 56295b9..4749783 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -560,7 +560,7 @@ add_place (NautilusSidebar           *sidebar,
+                       G_CALLBACK (on_row_released), row);
+     gtk_widget_add_controller (row, GTK_EVENT_CONTROLLER (gesture));
+ 
+-    GtkDragSource *source = gtk_drag_source_new ();
++    GtkDragSource *source = filer_drag_source_new ();
+     gtk_drag_source_set_actions (source, GDK_ACTION_MOVE);
+     g_signal_connect (source, "prepare", G_CALLBACK (sidebar_drag_prepare), row);
+     g_signal_connect (source, "drag-begin", G_CALLBACK (sidebar_drag_begin), row);
+diff --git a/src/nautilus-ui-utilities.c b/src/nautilus-ui-utilities.c
+index 005c17a..e1bb5d6 100644
+--- a/src/nautilus-ui-utilities.c
++++ b/src/nautilus-ui-utilities.c
+@@ -1017,3 +1017,34 @@ nautilus_ui_draw_stacked_icons (GQueue *icons,
+ 
+     return gtk_snapshot_to_paintable (snapshot, NULL);
+ }
++
++static gboolean
++old_press_over (gpointer data)
++{
++    (void) data;
++    return G_SOURCE_REMOVE;
++}
++
++static void
++forget_old_press (GtkGesture *source)
++{
++    GSource *timer = g_main_context_find_source_by_user_data (NULL, source);
++
++    if (timer != NULL)
++    {
++        g_source_set_callback (timer, old_press_over, NULL, NULL);
++    }
++}
++
++/* At each press GtkDragSource starts a timer of 100 ms, and up to GTK 4.22 it forgets the one before. When two presses are
++ * handled within 100 ms (a quick double click, or the main loop was busy), the second one opens a folder, the item and its
++ * drag source are gone, and the first timer writes into freed memory. So the older timer no longer knows the drag source
++ * when the next press comes. This runs before GTK's own handler, and is harmless where GTK removes the timer itself. */
++GtkDragSource *
++filer_drag_source_new (void)
++{
++    GtkDragSource *source = gtk_drag_source_new ();
++
++    g_signal_connect (source, "begin", G_CALLBACK (forget_old_press), NULL);
++    return source;
++}
+diff --git a/src/nautilus-ui-utilities.h b/src/nautilus-ui-utilities.h
+index 18ffea7..ab7eec5 100644
+--- a/src/nautilus-ui-utilities.h
++++ b/src/nautilus-ui-utilities.h
+@@ -100,3 +100,5 @@ void        show_unmount_progress_cb                (GMountOperation   *op,
+                                                      gpointer           user_data);
+ void        show_unmount_progress_aborted_cb        (GMountOperation   *op,
+                                                      gpointer           user_data);
++
++GtkDragSource * filer_drag_source_new (void);
+diff --git a/test/automated/display/meson.build b/test/automated/display/meson.build
+index bca5f66..7c1ee61 100644
+--- a/test/automated/display/meson.build
++++ b/test/automated/display/meson.build
+@@ -10,6 +10,9 @@ tests = {
+   'test-filer-application-updates': {
+     'is_parallel': false,
+   },
++  'test-filer-drag-source': {
++    'is_parallel': false,
++  },
+   'test-filer-selected-photo': {
+     'is_parallel': false,
+   },
+diff --git a/test/automated/display/test-filer-drag-source.c b/test/automated/display/test-filer-drag-source.c
+new file mode 100644
+index 0000000..2b0318f
+--- /dev/null
++++ b/test/automated/display/test-filer-drag-source.c
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Two presses handled within 100 ms leave no timer behind that writes into a drag source already freed. */
++#include <nautilus-ui-utilities.h>
++
++static void
++test_two_quick_presses (void)
++{
++    GtkDragSource *source = filer_drag_source_new ();
++    gpointer gone = source;
++
++    g_signal_emit_by_name (source, "begin", NULL);
++    g_assert_nonnull (g_main_context_find_source_by_user_data (NULL, source));
++    g_signal_emit_by_name (source, "begin", NULL);
++    g_object_add_weak_pointer (G_OBJECT (source), &gone);
++    g_object_unref (source);
++    g_assert_null (gone);
++    /* Only the address is compared, nothing is read there. */
++    g_assert_null (g_main_context_find_source_by_user_data (NULL, source));
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++    gtk_test_init (&argc, &argv, NULL);
++    g_test_add_func ("/drag-source/two-quick-presses", test_two_quick_presses);
++    return g_test_run ();
++}
