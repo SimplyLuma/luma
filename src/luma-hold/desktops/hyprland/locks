@@ -1,0 +1,4 @@
+#!/bin/bash
+# good unless the person has settings of their own that don't lock with hyprlock when the computer goes to sleep
+f=~/.config/hypr/hypridle.conf; [ -e "$f" ] || exit 0
+l=$(grep -v '^[[:space:]]*#' "$f"); grep -q before_sleep_cmd <<<"$l" && grep -q hyprlock <<<"$l"
