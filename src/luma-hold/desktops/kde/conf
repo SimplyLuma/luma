@@ -5,3 +5,4 @@ shell /usr/bin/plasmashell /usr/bin/plasma_waitforname /usr/bin/krunner /usr/bin
 helper kwin
 quiet yes
 devices again
+services first
