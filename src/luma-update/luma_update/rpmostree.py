@@ -31,6 +31,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import bootmenu  # noqa: E402
+from .own_packages import replacements_of  # noqa: E402
 from .errors import BusyError, StalledError, TransactionError  # noqa: E402
 
 __all__ = ("Deployment", "RpmOstree", "TransactionError", "BusyError", "parse_deployment")
@@ -67,6 +68,8 @@ class Deployment:
     #: What ``rpm-ostree install`` added: repository requests and local packages (NEVRA).
     requested_packages: tuple[str, ...] = ()
     requested_local_packages: tuple[str, ...] = ()
+    #: Image packages another build stands in for: (its NEVRA, the image's NEVRA).
+    replacements: tuple[tuple[str, str], ...] = ()
 
     @property
     def base_commit(self) -> str:
@@ -102,6 +105,7 @@ def parse_deployment(values: dict) -> Deployment:
         live_replaced=str(values.get("live-replaced", "") or ""),
         requested_packages=tuple(str(item) for item in values.get("requested-packages") or ()),
         requested_local_packages=tuple(str(item) for item in values.get("requested-local-packages") or ()),
+        replacements=replacements_of(values),
     )
 
 

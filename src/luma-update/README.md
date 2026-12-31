@@ -21,6 +21,14 @@ device tree names that target is not offered the release and stays on its last
 good one (reason `device-held`); every other device updates. The publisher side
 is `scripts/os/device-hold.py` and `scripts/os/device-hold-chain.sh`.
 
+`own_packages` lists the packages of the image this computer replaced with
+another build (`rpm-ostree override replace`), read from the deployment the next
+start uses: `name`, `yours`, `ours`, `order` (`older`: Luma's newer build is held
+back, `newer`, `same`, `unknown`) and `built_by` (`luma` or `other`, from the
+release string: Luma signs no RPMs). The kernel, drivers, firmware and a device
+repository's packages are left out ([own_packages.py](luma_update/own_packages.py)).
+Reporting only; nothing is reset.
+
 The [engine](luma_update/engine.py), [configuration](luma_update/config.py) and
 [tests](tests) define the state machine, policy defaults and interface checks.
 The [public build guide](../../BUILDING.md) describes release-pipeline inputs.

@@ -17,6 +17,45 @@ def booted_as(info):
     su._os_release_cache[su.OS_RELEASE] = info
 
 
+class OwnParts(unittest.TestCase):
+    """Parts of Luma this computer has its own copy of: said, by name, and never as "up to date"."""
+
+    def read(self, *own, **values):
+        return su.own_parts(su.from_values({'State': 'Idle', 'OwnPackages': [
+            {'name': name, 'yours': f'{name}-1-1.x86_64', 'ours': f'{name}-2-1.x86_64', 'order': order,
+             'built_by': 'luma'} for name, order in own], **values}, 'dbus'))
+
+    def test_nothing_changed_says_nothing(self):
+        self.assertEqual(self.read(), su.OwnParts())
+        self.assertEqual(su.own_parts(su.from_values({'State': 'Idle'}, 'dbus')), su.OwnParts())  # an older agent
+
+    def test_older_copies_are_parts_not_packages(self):
+        own = self.read(*((name, 'older') for name in (
+            'gnome-control-center', 'gnome-control-center-filesystem', 'gnome-shell', 'gnome-shell-common',
+            'luma-portal', 'mutter', 'mutter-common', 'xdg-desktop-portal-gnome', 'some-tool')))
+        self.assertEqual(own.held, 5)
+        self.assertEqual(own.lines, ('This computer has its own older copy of the desktop, windows and 3 more. '
+                                     'What\u2019s new in them doesn\u2019t arrive here.',))
+
+    def test_one_older_part(self):
+        own = self.read(('gnome-control-center', 'older'))
+        self.assertEqual((own.held, own.lines), (1, (
+            'This computer has its own older copy of Settings. What\u2019s new in it doesn\u2019t arrive here.',)))
+
+    def test_a_newer_copy_stays_and_holds_nothing_back(self):
+        own = self.read(('mutter', 'newer'), ('some-tool', 'unknown'))
+        self.assertEqual((own.held, own.lines), (0, ('Your own version of windows and some-tool stays.',)))
+
+    def test_an_update_that_waits_for_a_newer_copy_says_so(self):
+        own = self.read(KeptPackages=['viola-browser-stable-152.0-1.x86_64'])
+        self.assertEqual(own.lines, ('Your own copy of viola-browser-stable is newer than the one in the next '
+                                     'update. It stays, and the update waits.',))
+
+    def test_junk_is_not_a_part(self):
+        state = su.from_values({'State': 'Idle', 'OwnPackages': ['mutter', {'order': 'older'}, {'name': 7}]}, 'dbus')
+        self.assertEqual(state.own_packages, ())
+
+
 class Reading(unittest.TestCase):
     def setUp(self):
         booted_as({})

@@ -40,7 +40,8 @@ PROPERTIES = ('State', 'Channel', 'BootedVersion', 'BootedCommit', 'StagedVersio
               'AutomaticDownload', 'IgnoredVersion', 'RepositoryUrl', 'GraphUrl', 'SignatureVerified',
               'SigningKeyId', 'LastCheckReason', 'LastCheckAttempt', 'Adoptable', 'UnmanagedReason',
               'PreviewSource', 'BootedName', 'StagedName', 'AvailableName', 'WaitingName',
-              'RolledBackName', 'IgnoredName', 'RemovedPackages', 'KeptPackages')
+              'RolledBackName', 'IgnoredName', 'RemovedPackages', 'KeptPackages',
+              'OwnPackages')
 
 #: What each channel is called and is for, in the one place both Depot and the
 #: installer read it. "Official" is the name a person sees; "stable" is the
@@ -218,6 +219,9 @@ class SystemUpdate:
     #: copy (kept; the update waits). Published by luma-update 1.luma.17.
     removed_packages: tuple[str, ...] = ()
     kept_packages: tuple[str, ...] = ()
+    #: Parts of Luma this computer replaced with another build: (package, order) with order
+    #: 'older' (what is new in Luma's is held back), 'newer', 'same' or 'unknown'.
+    own_packages: tuple[tuple[str, str], ...] = ()
     #: How the state was read: dbus, file, cli, or '' when there is no agent.
     source: str = ''
 
@@ -404,6 +408,7 @@ def from_values(values: dict, source: str) -> SystemUpdate:
         ignored_name=named('IgnoredName', ignored_version),
         removed_packages=_packages(get('RemovedPackages')),
         kept_packages=_packages(get('KeptPackages')),
+        own_packages=_own_packages(get('OwnPackages')),
         source=source)
 
 
@@ -412,6 +417,66 @@ def _packages(value) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(text for text in (_text(item, 200) for item in value[:64] if isinstance(item, str)) if text)
+
+
+def _own_packages(value) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple((_text(item['name'], 128), _text(item.get('order'), 16) or 'unknown')
+                 for item in value if isinstance(item, dict) and _text(item.get('name'), 128))
+
+
+#: What a person calls the part a package is. Packages of one part share its words.
+PART_NAMES = {
+    'gnome-shell': 'the desktop', 'gnome-shell-common': 'the desktop', 'mutter': 'windows',
+    'mutter-common': 'windows', 'gnome-control-center': 'Settings', 'gnome-control-center-filesystem': 'Settings',
+    'gnome-settings-daemon': 'system settings', 'xdg-desktop-portal': 'app permissions',
+    'xdg-desktop-portal-gnome': 'app permissions', 'luma-portal': 'app permissions', 'gdm': 'the sign-in screen',
+    'gtk4': 'buttons and menus', 'gtk3': 'buttons and menus', 'libadwaita': 'buttons and menus',
+    'nautilus': 'Files', 'ibus': 'the keyboard', 'luma-keyboard': 'the keyboard',
+    'luma-application-installer': 'app installation', 'luma-update': 'updates',
+}
+
+
+def part_names(packages) -> tuple[str, ...]:
+    """The parts ``packages`` belong to, once each: those with words first, then packages by name."""
+    known = dict.fromkeys(PART_NAMES[name] for name in PART_NAMES if name in packages)
+    return tuple(known) + tuple(dict.fromkeys(name for name in packages if name not in PART_NAMES))
+
+
+def _listed(parts: tuple[str, ...]) -> str:
+    """"the desktop, Settings and 4 more"."""
+    if len(parts) > 3:
+        parts = (*parts[:2], f'{len(parts) - 2} more')
+    return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
+
+
+@dataclass(frozen=True)
+class OwnParts:
+    """What Updates says about parts of Luma this computer has its own copy of."""
+    held: int = 0       #: parts whose own copy is older than Luma's
+    lines: tuple[str, ...] = ()
+
+
+def own_parts(update: SystemUpdate) -> OwnParts:
+    older = part_names([name for name, order in update.own_packages if order == 'older'])
+    other = part_names([name for name, order in update.own_packages if order != 'older'])
+    other = tuple(part for part in other if part not in older)
+    lines = []
+    if update.kept_packages:
+        lines.append('Your own copy of ' + _listed(part_names([_package_of(item) for item in update.kept_packages]))
+                     + ' is newer than the one in the next update. It stays, and the update waits.')
+    if older:
+        lines.append(f'This computer has its own older copy of {_listed(older)}. '
+                     f'What\u2019s new in {"it" if len(older) == 1 else "them"} doesn\u2019t arrive here.')
+    if other:
+        lines.append(f'Your own version of {_listed(other)} stays.')
+    return OwnParts(len(older), tuple(lines))
+
+
+def _package_of(nevra: str) -> str:
+    parts = nevra.rsplit('-', 2)
+    return parts[0] if len(parts) == 3 and parts[1][:1].isdigit() else nevra
 
 
 def from_status_json(text: str, source: str = 'cli') -> SystemUpdate:

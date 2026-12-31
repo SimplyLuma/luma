@@ -30,6 +30,7 @@ from .config import CHANNELS, PREVIEW_CHANNELS, Paths, Settings
 from .errors import StalledError
 from .http import HttpError
 from .origin import ChannelOrigin, parse_origin, refspec_for
+from .own_packages import own_packages
 from .state import StateStore, atomic_write, barrier_retry_due, load_wariness
 from .status import (AVAILABLE, BARRIER_BLOCKED, CHECKING, DOWNLOADING, ERROR, IDLE, RESTART_REQUIRED, STAGED,
                      Status)
@@ -397,6 +398,15 @@ def _kept_packages(data: dict) -> list[str]:
     record = data.get("kept_packages")
     packages = record.get("packages") if isinstance(record, dict) else None
     return [str(item) for item in packages if isinstance(item, str)] if isinstance(packages, list) else []
+
+
+def _own_packages(view: SystemView, device) -> list[dict]:
+    try:
+        repo = device.repo()
+    except Exception as error:  # noqa: BLE001 - a repository file never costs the status
+        log.warning("could not read the device repository's package list: %s", error)
+        repo = None
+    return own_packages((view.staged or view.booted).replacements, repo.packages if repo else ())
 
 
 def _removed_packages(data: dict) -> list[str]:
@@ -860,6 +870,7 @@ class Engine:
             unmanaged_reason=unmanaged_reason,
             removed_packages=_removed_packages(data),
             kept_packages=_kept_packages(data),
+            own_packages=_own_packages(view, self.device),
             **display,
         )
         return self.status()
