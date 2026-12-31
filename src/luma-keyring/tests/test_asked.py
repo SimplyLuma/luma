@@ -17,6 +17,7 @@ import threading
 import time
 import types
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -67,6 +68,7 @@ def load_service():
 
 
 service = load_service()
+TURN_SECONDS = 0.1
 
 
 class Daemon:
@@ -284,6 +286,9 @@ class ServiceCase(unittest.TestCase):
     autologin = False
 
     def setUp(self):
+        # PyGObject's, three lines at each turn of the loop: thousands, and a build's log can stop taking them.
+        self.enterContext(warnings.catch_warnings())
+        warnings.filterwarnings("ignore", "'asyncio", DeprecationWarning)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
@@ -319,6 +324,7 @@ class ServiceCase(unittest.TestCase):
         self.file = state.keyring_path()
         self.file.parent.mkdir(parents=True)
         self.file.write_bytes(b"GnomeKeyring\n\r\0\nold")
+        self.addCleanup(self.workers_end)  # the last one added is the first one done: before the patches go
 
     def unseal(self, path=None, user=None):
         data = Path(path or autounlock.credential_path()).read_bytes()
@@ -326,12 +332,11 @@ class ServiceCase(unittest.TestCase):
             raise KeyringError("Bad credential format.")
         return data[len(b"sealed:"):].decode()
 
-        self.addCleanup(self.workers_end)
-
     def workers_end(self):
+        """No worker goes on into the next test, or on this account's own PAM and keys."""
         for thread in threading.enumerate():
             if thread is not threading.current_thread():
-                self.until(lambda: not thread.is_alive(), said=f"the end of {thread.name}")
+                self.until(lambda thread=thread: not thread.is_alive(), said=f"the end of {thread.name}")
 
     def start(self):
         add, context = GLib.unix_signal_add, GLib.MainContext.default()
@@ -345,12 +350,19 @@ class ServiceCase(unittest.TestCase):
             self.service.do_startup()
 
     def until(self, done, seconds=8.0, said=""):
-        context, deadline = GLib.MainContext.default(), time.monotonic() + seconds
+        """Turn the main loop until DONE, for SECONDS of its turning.
+
+        A turn counts for TURN_SECONDS at most: where the whole process stands still
+        (a build's log that takes no more output), nothing here had its time.
+        """
+        context, left = GLib.MainContext.default(), seconds
         while not done():
-            if time.monotonic() > deadline:
+            if left <= 0:
                 self.fail(f"never came: {said or done}")
+            began = time.monotonic()
             context.iteration(False)
             time.sleep(0.001)
+            left -= min(time.monotonic() - began, TURN_SECONDS)
 
     def settle(self, seconds=0.3):
         end = time.monotonic() + seconds
@@ -614,6 +626,29 @@ class SlipTests(ServiceCase):
         self.door = False
         self.until(lambda: self.daemon.slip is None, said="the slip forgotten")
         self.assertLess(time.monotonic(), self.service._aside_until)
+
+
+class UntilTests(ServiceCase):
+    """What these tests wait with: the loop's own time, neither more nor less."""
+
+    def test_a_process_that_stood_still_had_no_time(self):
+        came = []
+
+        def stands_still():
+            time.sleep(0.5)
+            GLib.timeout_add(1, came.append, True)
+        GLib.idle_add(stands_still)
+        self.until(lambda: came, seconds=0.3)
+
+    def test_what_never_comes_fails(self):
+        with self.assertRaises(self.failureException):
+            self.until(lambda: False, seconds=0.2)
+
+    def test_no_worker_goes_on_after_its_test(self):
+        worker = threading.Thread(target=time.sleep, args=(0.2,), daemon=True)
+        worker.start()
+        self.doCleanups()
+        self.assertFalse(worker.is_alive())
 
 
 class LockScreenTests(unittest.TestCase):
