@@ -18,7 +18,7 @@ A sign-in that fails goes on by itself: the desktop used last, then Prairie, the
 | `libluma_hidden.so` (`src/hidden.rs`) | Preloaded into a compositor that has to start while it is not on the screen. |
 | `desktops/NAME` | How a desktop starts, tells that it is ready, and ends. |
 
-X11 apps use `xwayland-satellite`, which is a client of the hold like any other.
+X11 apps use `xwayland-satellite`, which is a client of the hold like any other. `xsettings` (`src/bin/xsettings.rs`) completes the XSETTINGS list it keeps with the person's theme, fonts and pointer, and `ibus-x11` composes letters; both end with it.
 
 The hold never opens a display or an input device. Each compositor drives the hardware itself, so direct scanout, variable refresh and HDR stay as they are.
 

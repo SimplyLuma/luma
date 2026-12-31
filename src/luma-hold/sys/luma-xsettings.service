@@ -1,0 +1,10 @@
+[Unit]
+Description=Theme, fonts and pointer for X11 apps
+PartOf=luma-x11.service
+BindsTo=luma-x11.service
+After=luma-x11.service
+[Service]
+Slice=session.slice
+ExecStart=/usr/libexec/luma-swap/xsettings
+Restart=on-failure
+RestartSec=1

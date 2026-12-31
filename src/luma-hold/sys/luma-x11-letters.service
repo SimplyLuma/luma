@@ -1,0 +1,11 @@
+[Unit]
+Description=Input methods for X11 apps
+# A Shell starts it anew whenever its ibus is the one in use; a desktop without ibus has none, and it isn't tried again there
+PartOf=luma-x11.service
+Requisite=luma-x11.service
+After=luma-x11.service
+ConditionPathExists=/usr/libexec/ibus-x11
+[Service]
+Slice=session.slice
+Environment=DISPLAY=:0 WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/libexec/ibus-x11

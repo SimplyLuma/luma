@@ -7,7 +7,7 @@ ALLOWED+='|wayland luma_borrow_manager_v1|wayland wp_color_manager_v1|wayland wp
 ALLOWED+='|(env|app) (GNOME_SETUP_DISPLAY|XAUTHORITY|DESKTOP_SESSION|GDMSESSION|GDM_LANG|SHLVL|PWD|USERNAME|XDG_SESSION_EXTRA_DEVICE_ACCESS)(=.*)?' # of the sign-in's own program
 ALLOWED+='|(env|app) XDG_SESSION_DESKTOP=gnome' # the hold's own names, prairie and gnome: Mods has to know them first. TODO
 ALLOWED+='|app (JOURNAL_STREAM|MANAGERPID|MANAGERPIDFDID|WAYLAND_DISPLAY=wayland-0)' # the Shell is no service of the person's here; its apps get the hold by the display's other name
-ALLOWED+='|unit (gnome-session-x11-.*|org.gnome.SettingsDaemon.XSettings.service|org.freedesktop.IBus.session.GNOME.service)' # X11 settings: TODO; every Shell starts an ibus of its own here, asked for below
+ALLOWED+='|unit (gnome-session-x11-.*|org.gnome.SettingsDaemon.XSettings.service|org.freedesktop.IBus.session.GNOME.service)' # X11 apps get their settings and letters from luma-xsettings and luma-x11-letters, which only run beside one; every Shell starts an ibus of its own here, asked for below
 case $1 in
  app) d=$(getent passwd "$2" | cut -d: -f6)/.local/share/applications; runuser -u "$2" -- mkdir -p "$d"
    printf '[Desktop Entry]\nType=Application\nName=Parity\nExec=bash -c "cp /usr/bin/sleep /tmp/luma-parity; exec /tmp/luma-parity 900"\n' | runuser -u "$2" -- tee "$d/luma-parity.desktop" >/dev/null ;;

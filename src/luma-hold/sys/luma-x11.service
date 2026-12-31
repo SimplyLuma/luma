@@ -2,6 +2,7 @@
 Description=X11 apps, held like all others
 PartOf=luma-session.target
 Requires=luma-x11.socket
+Wants=luma-xsettings.service luma-x11-letters.service
 [Service]
 Environment=WAYLAND_DISPLAY=wayland-0
 ExecStart=/usr/bin/env PATH=/usr/libexec/luma-swap:/usr/bin xwayland-satellite :0 -listenfd 3 -listenfd 4

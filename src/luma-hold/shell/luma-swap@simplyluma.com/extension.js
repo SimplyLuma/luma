@@ -70,6 +70,8 @@ export default class {
     }
     Go() {
         this._letters();
+        // X11 apps have a helper that is tied to one ibus; the unit refuses to start where there is no X11 app
+        Gio.DBus.session.call('org.freedesktop.systemd1', '/org/freedesktop/systemd1', 'org.freedesktop.systemd1.Manager', 'RestartUnit', new GLib.Variant('(ss)', ['luma-x11-letters.service', 'replace']), null, Gio.DBusCallFlags.NO_AUTO_START, -1, null, null);
         this._rows && this._put(this._rows); const rows = this._rows; this._rows = null; GLib.timeout_add(0, 120, () => { rows && this._put(rows); return false; }); const m = rows && global.window_manager.connect('map', () => { this._put(rows, true, true); }); if (m) GLib.timeout_add(0, 2500, () => { global.window_manager.disconnect(m); return false; });
         for (const t of [400, 900, 1600, 2500]) GLib.timeout_add(0, t, () => { rows && this._put(rows, true, true); return false; }); // only windows that came even later
         if (this._still) { this._still = false; St.Settings.get().uninhibit_animations(); }
