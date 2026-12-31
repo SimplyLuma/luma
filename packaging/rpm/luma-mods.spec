@@ -106,6 +106,8 @@ install -D -m 0644 data/luma-mod-transactions.service \
 install -D -m 0644 data/luma-mod-data.service %{buildroot}%{_unitdir}/luma-mod-data.service
 install -D -m 0644 data/luma-mod-sysext-units.service %{buildroot}%{_unitdir}/luma-mod-sysext-units.service
 install -D -m 0644 data/luma-mod-caches.service %{buildroot}%{_unitdir}/luma-mod-caches.service
+install -D -m 0644 data/10-luma-loop.conf %{buildroot}%{_unitdir}/systemd-sysext.service.d/10-luma-loop.conf
+install -D -m 0644 data/10-luma-loop.conf %{buildroot}%{_unitdir}/systemd-sysext@.service.d/10-luma-loop.conf
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../luma-mod-sysext-units.service \
   %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
@@ -206,6 +208,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/luma-mod-sysext-units.service
 %{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
 %{_unitdir}/luma-mod-caches.service
+%{_unitdir}/systemd-sysext.service.d/
+%{_unitdir}/systemd-sysext@.service.d/
 %{_unitdir}/sysinit.target.wants/luma-mod-caches.service
 %{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
 %{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
@@ -215,6 +219,10 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Android and Mods merge on drives with 4096-byte sectors.
+- An extension image that does not open no longer keeps the others from merging.
+
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.37
 - A desktop chosen in Mods is signed in to with luma-hold where it is installed:
   from then on desktops change under open apps.
