@@ -772,4 +772,7 @@ again on opening the page, on the service's signal and, after a failure, by
 itself for two minutes. The sidebar row needs the model key `esimPresent`, set
 once a chip has answered; the service is only asked while ModemManager reports
 a modem. The QR scanner (camera portal, zbar) and the locked activation code
-live in Settings, their only user.
+live in Settings, their only user. A confirmation code goes to the service as the
+pipe’s second line. `CodeRefused`, `ConfirmationCodeRequired`, `ServerUnreachable`
+and the other error names each have a sentence; the service’s own text is never
+shown.
