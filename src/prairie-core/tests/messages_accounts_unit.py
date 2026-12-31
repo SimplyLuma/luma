@@ -973,6 +973,22 @@ class CookieTest(unittest.TestCase):
             found = _read_firefox_cookies(profile, {"SID", "OSID", "HSID"}, ["google.com", "messages.google.com"])
             self.assertEqual(found, {"SID": "a", "OSID": "b"})
 
+    def test_a_cookie_of_another_page_on_the_way_is_not_the_one(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp)
+            db = sqlite3.connect(profile / "cookies.sqlite")
+            db.execute("CREATE TABLE moz_cookies(host TEXT, name TEXT, value TEXT)")
+            db.executemany("INSERT INTO moz_cookies VALUES(?,?,?)", [(".google.com", "SID", "a"), ("myaccount.google.com", "OSID", "other")])
+            db.commit()
+            read = lambda: _read_firefox_cookies(profile, {"SID", "OSID"}, ["google.com", "messages.google.com"])
+            self.assertEqual(read(), {"SID": "a"}, "not there yet: the browser stays open")
+            db.execute("INSERT INTO moz_cookies VALUES('messages.google.com', 'OSID', 'right')")
+            db.execute("INSERT INTO moz_cookies VALUES('notgoogle.com', 'SID', 'wrong')")
+            db.execute("INSERT INTO moz_cookies VALUES('play.google.com', 'OSID', 'later')")
+            db.commit(); db.close()
+            self.assertEqual(read(), {"SID": "a", "OSID": "right"})
+
     def test_capture_closes_firefox_and_deletes_the_profile(self):
         with tempfile.TemporaryDirectory() as temp:
             firefox = Path(temp) / "firefox"

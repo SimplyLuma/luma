@@ -2460,9 +2460,11 @@ def _read_firefox_cookies(profile: Path, names: set[str], domains: list[str]) ->
                 connection.close()
         except (OSError, sqlite3.Error):
             return {}
+    # Only the hosts themselves. A sign-in passes other pages of the same company, which
+    # set cookies of the same names for themselves: with one of those the browser was
+    # closed before it got to the page that sets the right one. The longest host wins.
+    hosts = sorted((domain.lstrip(".") for domain in domains), key=len)
     found = {}
-    for host, name, value in rows:
-        if name in names and any(host == domain or host.endswith("." + domain.lstrip(".")) or host == "." + domain.lstrip(".")
-                                 for domain in domains):
-            found[name] = value
+    for wanted in hosts:
+        found.update({name: value for host, name, value in rows if name in names and host.lstrip(".") == wanted})
     return found
