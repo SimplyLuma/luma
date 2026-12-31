@@ -100,10 +100,12 @@ install -m 0644 "$repo_root/patches/gtk4/0017-luma-maximized-shadow-extents.patc
 install -m 0644 "$repo_root/patches/gtk4/0018-luma-stock-edge-states-off-luma.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gtk4/0019-wayland-unmap-the-old-dmabuf-format-table.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gtk4/0020-dragsource-remove-the-older-timer-at-the-next-press.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/gtk4/0021-viewport-keep-the-focused-field-above-the-keyboard.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/generic-client.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/maximized-shadow.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/edge-window-states.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/drag-source-timer.py" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/toolkit-native/field-above-keyboard.py" "$rpmbuild_dir/SOURCES/"
 
 (
   cd "$rpmbuild_dir/SPECS"
