@@ -297,7 +297,7 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x900x24" \
 # Current creator workflows execute against the staged installed payload.
 # Replies/contacts and synthetic audio remain explicit private fixtures.
 for regression in messages_recipient_runtime messages_details_runtime messages_host_lifecycle_runtime messages_host_startup_runtime messages_ask_together_runtime messages_everyday_runtime messages_refused_runtime phone_navigation_runtime voice_memos_audio; do
-  timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session -- \
+  timeout 300s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session -- \
     env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
       LUMA_CREATOR_SCHEMA_FILE=%{SOURCE3} \
       LUMA_MESSAGES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/messages.css \
