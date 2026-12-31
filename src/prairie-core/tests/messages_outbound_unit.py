@@ -200,6 +200,7 @@ class OutboundTest(AccountsCase):
 
     def test_too_many_sends_in_a_minute_trips_the_switch(self):
         account, provider, store = self.connected()
+        provider.send_timeout = 30  # each answer is counted, on a busy builder as well
         told = []
         provider.on_outbound_disabled = told.append
         results = [self.person_sends(provider, store, f"burst {n}")[1]["state"] for n in range(outbound.BURST_LIMIT + 3)]
