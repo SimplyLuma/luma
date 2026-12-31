@@ -470,18 +470,41 @@ export class Presentation {
             showLabels: value('home-show-labels', 'get_boolean', true)};
     }
 
-    _refresh() {
-        const ready = Boolean(this._proxy?.g_name_owner);
-        for (const option of this._modeButtons.values()) {
-            option.reactive = ready;
-            option.can_focus = ready;
-        }
-        if (!ready)
+    _refresh(onError = null) {
+        // A choice asks for itself: the bus starts the service for it.
+        if (!this._proxy?.g_name_owner && !onError)
             return;
         this._call('GetSnapshot', null, result => {
             this._snapshot(JSON.parse(result.deep_unpack()[0]));
             this._reportInput();
-        });
+        }, onError);
+    }
+
+    // The person's choice. TV is the posture; any other choice leaves TV for
+    // that presentation. A choice that comes to nothing says so, and why.
+    _choose(mode) {
+        const failed = error => {
+            // The service's own words, or that it gave none.
+            const said = /^org\.(project_luma\.ShellState1\.|freedesktop\.DBus\.Error\.AccessDenied$)/.test(
+                error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) ?? '' : '');
+            if (said)
+                Gio.DBusError.strip_remote_error(error);
+            Main.notifyError(_('Unable to switch to %s').format(this._modeButtons.get(mode).label.text),
+                said ? error.message : _('Luma’s mode service didn’t answer.'));
+        };
+        if (!this._proxy) {
+            failed();
+            return;
+        }
+        const call = (method, value, done) =>
+            this._call(method, new GLib.Variant('(s)', [value]), done, failed);
+        const refresh = () => this._refresh(failed);
+        if (mode === 'tv')
+            call('SetPosture', 'tv', refresh);
+        else if (this._state && this._state.posture?.selected !== 'tv')
+            call('SetPresentation', mode, refresh);
+        else
+            call('SetPresentation', mode, () => call('SetPosture', 'automatic', refresh));
     }
 
     _snapshot(snapshot) {
@@ -612,17 +635,9 @@ export class Presentation {
         for (const [mode, label] of [['automatic', _('Automatic')], ['desktop', _('Desktop')],
             ['tablet', _('Tablet')], ['mobile', _('Mobile')], ['tv', _('TV')]]) {
             const option = new PopupMenu.PopupMenuItem(label);
-            option.reactive = false;
-            option.can_focus = false;
             option.accessible_role = Atk.Role.RADIO_MENU_ITEM;
             option.connect('activate', () => {
-                // TV is the posture; any other choice leaves TV for that presentation.
-                if (mode === 'tv') this._call('SetPosture', new GLib.Variant('(s)', ['tv']), () => this._refresh());
-                else this._call('SetPresentation', new GLib.Variant('(s)', [mode]), () => {
-                    if (this._state?.posture?.selected === 'tv')
-                        this._call('SetPosture', new GLib.Variant('(s)', ['automatic']), () => this._refresh());
-                    else this._refresh();
-                });
+                this._choose(mode);
                 menu.close();
             });
             this._options.menu.addMenuItem(option);
