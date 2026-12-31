@@ -59,6 +59,18 @@ const PROMISED: &[(&str, u32)] = &[
     ("zwp_keyboard_shortcuts_inhibit_manager_v1", 1),
     ("xdg_system_bell_v1", 1),
 ];
+/// What an app hears of only where the desktop has it: left out here, it would be gone for everybody on the hold. In a desktop that lacks one of them its
+/// requests end here (see `stub`), and an app that came before the desktop had it is told as soon as it does.
+/// Not in this list although Prairie has them: colours (a desktop ends an app that asks for what it can't do), pens, gtk_shell1, fifo.
+pub const OFFERED: &[(&str, u32)] = &[
+    ("luma_window_capture_manager_v1", 1),
+    ("luma_window_shape_manager_v1", 1),
+    ("ext_background_effect_manager_v1", 1),
+    ("zxdg_exporter_v2", 1),
+    ("zxdg_importer_v2", 1),
+    ("xdg_toplevel_drag_manager_v1", 1),
+    ("wp_pointer_warp_v1", 1),
+];
 /// The exit code that asks to be started again at once, as the program that is installed now.
 const AGAIN: i32 = 75;
 /// How long an app's process may take to answer: one that hangs is left out, the others don't wait for it. The one with the keyboard gets more
@@ -262,7 +274,7 @@ fn promise_sync(sh: &mut Shared) {
 fn shared() -> Shared {
     Shared {
         protos: proto::Protos::load(),
-        globals: PROMISED.iter().map(|(n, v)| Global { iface: n, ver: *v, index: 0, gone: false }).collect(),
+        globals: PROMISED.iter().chain(OFFERED).map(|(n, v)| Global { iface: n, ver: *v, index: 0, gone: false }).collect(),
         epoch: 1,
         sel: Default::default(),
         out: vec![],

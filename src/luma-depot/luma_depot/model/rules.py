@@ -271,6 +271,15 @@ def size_words(megabytes: float) -> str:
     return f"{megabytes / 1000:.1f} GB" if megabytes >= 1000 else f"{round(megabytes)} MB"
 
 
+def parts_of_luma(count: int) -> str:
+    return f"{count} part{'s' if count != 1 else ''} of Luma"
+
+
+def luma_current_title(system) -> str:
+    """The title of Luma's card while no update waits."""
+    return f"Up to date, except {parts_of_luma(system.held)}" if system.held else "Luma is up to date"
+
+
 def updates_lead(world: World, *, system_waiting: bool, checked: str) -> str:
     """"5 updates · 1.0 GB · checked 6 hours ago", or "Everything is up to date · checked …"."""
     count = len(world.pending) + (1 if system_waiting else 0)
@@ -278,7 +287,8 @@ def updates_lead(world: World, *, system_waiting: bool, checked: str) -> str:
     if system_waiting and world.system is not None:
         total += _megabytes(world.system.size)
     if not count:
-        return f"Everything is up to date · checked {checked}"
+        held = world.system.held if world.system is not None else 0
+        return f"{'Up to date, except ' + parts_of_luma(held) if held else 'Everything is up to date'} · checked {checked}"
     size = f" · {size_words(total)}" if round(total) else ""  # the service knows none once it is all here
     return f"{count} update{'s' if count != 1 else ''}{size} · checked {checked}"
 

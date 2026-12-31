@@ -38,7 +38,7 @@ def patch_catalog(test, module, applications=(VIVALDI,)):
         if exact:
             return exact
         return [app for app in applications
-                if depot_catalog._related(target, app.id.lower()) or depot_catalog._related(target, app.name.lower())]
+                if depot_catalog.same_app(target, app.id) or depot_catalog.same_app(target, app.name)]
 
     original = module.depot_catalog.find
     module.depot_catalog.find = fake_find
@@ -124,12 +124,13 @@ class World:
 
 class NoLive(unittest.TestCase):
     def setUp(self):
-        self._snapshot, self._refresh = live.snapshot, live.refresh
+        self._snapshot, self._refresh, self._unlinked = live.snapshot, live.refresh, live.unlinked_opt
+        live.unlinked_opt = lambda root=None, since=None: []
         live.snapshot = lambda root=None: {}
         live.refresh = lambda before, runner=None: {}
 
     def tearDown(self):
-        live.snapshot, live.refresh = self._snapshot, self._refresh
+        live.snapshot, live.refresh, live.unlinked_opt = self._snapshot, self._refresh, self._unlinked
 
 
 class OptionsTest(unittest.TestCase):
@@ -212,6 +213,29 @@ class DnfTest(NoLive):
                          [["install", "--idempotent", "--assumeyes", "htop"], ["apply-live"]])
         self.assertIn("ready to use", world.out.getvalue())
         self.assertIn("Installing:", world.out.getvalue())
+
+    def test_program_in_opt_that_nothing_leads_to_is_not_called_ready(self):
+        world = World(previews={"install htop": fixture("install-htop.txt")})
+        live.unlinked_opt = lambda root=None, since=None: ["example.com"]
+        self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertNotIn("ready to use", world.out.getvalue())
+        self.assertIn("/opt/example.com", world.out.getvalue())
+        self.assertIn("htop will be ready after you restart", world.out.getvalue())
+
+    def test_link_that_led_nowhere_before_does_not_hold_back_another_app(self):
+        # /opt/moved is the person's: that app is on a drive that isn't there.
+        with tempfile.TemporaryDirectory() as root_dir:
+            root = Path(root_dir)
+            (root / "usr/lib/opt/moved").mkdir(parents=True)
+            (root / "opt").mkdir()
+            (root / "opt/moved").symlink_to(root / "drive/moved")
+            world = World(previews={"install htop": fixture("install-htop.txt")})
+            live.snapshot, live.unlinked_opt = self._snapshot, self._unlinked
+            with mock.patch.object(live, "ROOT", root):
+                self.assertEqual(live.unlinked_opt(), ["moved"])
+                self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertIn("ready to use", world.out.getvalue())
+        self.assertNotIn("/opt/moved", world.out.getvalue())
 
     def test_live_apply_keeps_merged_mods_merged(self):
         # A merged system extension (a built-in Mod) makes /usr read-only:
@@ -528,6 +552,16 @@ class DepotCatalogTest(unittest.TestCase):
     def test_vendor_suffix_matches_the_base_id(self):
         self.assertEqual([m.id for m in depot_catalog.find("vivaldi-stable", paths=(self.path,))], ["vivaldi"])
 
+    def test_another_edition_is_not_the_same_app(self):
+        for name in ("vivaldi-origin-nightly", "vivaldi-snapshot", "vivaldi-plugin-x", "google"):
+            self.assertEqual(depot_catalog.find(name, paths=(self.path,)), [], name)
+        self.assertEqual([m.id for m in depot_catalog.find("google-chrome-stable", paths=(self.path,))],
+                         ["google-chrome"])
+        self.assertIn("sudo apt install vivaldi",
+                      depot_catalog.similar_note("vivaldi-snapshot", "apt", paths=(self.path,)))
+        self.assertEqual(depot_catalog.similar_note("vivaldi-stable", "apt", paths=(self.path,)), "")
+        self.assertEqual(depot_catalog.similar_note("chromium", "apt", paths=(self.path,)), "")
+
     def test_unrelated_name_does_not_match(self):
         self.assertEqual(depot_catalog.find("chromium", paths=(self.path,)), [])
 
@@ -686,6 +720,24 @@ class AptTest(unittest.TestCase):
         self.assertIn("No restart needed.", text)
         self.assertNotIn("Unable to locate package", text)
 
+    def test_another_edition_is_never_installed_in_its_place(self):
+        # A maker's install script asks apt-get for its own edition: getting
+        # another application and "Complete!" would be wrong.
+        catalogue = Path(tempfile.mkdtemp()) / "depot-catalog-4.json"
+        self.addCleanup(lambda: (catalogue.unlink(), catalogue.parent.rmdir()))
+        catalogue.write_text(json.dumps({"applications": [
+            {"id": "vivaldi", "name": "Vivaldi", "backend": "flatpak", "source_id": "com.vivaldi.Vivaldi",
+             "repository": "flathub"}]}))
+        find, note = depot_catalog.find, depot_catalog.similar_note
+        runner, calls = self.runner_for()
+        with mock.patch.object(depot_catalog, "find", lambda name, **_: find(name, paths=(catalogue,))), \
+                mock.patch.object(depot_catalog, "similar_note", lambda *a, **_: note(*a, paths=(catalogue,))):
+            code, text = self.capture(["install", "-y", "vivaldi-origin-nightly"], runner=runner, euid=0)
+        self.assertEqual(code, apt.APT_FAILURE)
+        self.assertFalse([call for call in calls if call[0] == "/usr/bin/flatpak"])
+        self.assertIn("nothing was installed", text)
+        self.assertIn("work on Luma", text)
+
     def test_install_vivaldi_stable_matches_the_catalogue_id(self):
         # apt install vivaldi-stable (also covers running without sudo: the
         # name still resolves and Depot's own install is attempted)
@@ -755,6 +807,39 @@ class AptTest(unittest.TestCase):
 
 
 class LiveTest(unittest.TestCase):
+    def test_program_in_opt_is_linked_before_its_launcher_is_exported(self):
+        # What rpm-ostree apply-live leaves for a package with its program in
+        # /opt: the files in /usr/lib/opt, a /usr/bin link into /opt, and no
+        # /opt/NAME, which only systemd-tmpfiles makes.
+        with tempfile.TemporaryDirectory() as root_dir, tempfile.TemporaryDirectory() as exports_dir:
+            root, exports = Path(root_dir), Path(exports_dir)
+            for name in ("usr/share/applications", "usr/bin", "usr/lib/opt", "opt"):
+                (root / name).mkdir(parents=True)
+            launcher = exports / "applications/example-browser.desktop"
+            program = root / "opt/example.com/browser"
+            calls = []
+
+            def runner(argv, **_kwargs):
+                if argv[0] == "/usr/bin/systemd-tmpfiles":
+                    calls.append(argv)
+                    self.assertFalse(launcher.exists(), "the launcher came before its program")
+                    (root / "opt/example.com").symlink_to(root / "usr/lib/opt/example.com")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with mock.patch.object(live, "ROOT", root), mock.patch.object(live, "EXPORTS", exports):
+                before = live.snapshot()
+                live.refresh(before, runner)
+                self.assertEqual(calls, [])     # nothing in /opt: nothing to do
+                (root / "usr/lib/opt/example.com").mkdir()
+                (root / "usr/lib/opt/example.com/browser").write_text("#!/bin/sh\n")
+                (root / "usr/share/applications/example-browser.desktop").write_text(
+                    "[Desktop Entry]\nName=Example\nExec=/usr/bin/example-browser\n")
+                live.refresh(before, runner)
+                self.assertTrue(program.exists())
+                self.assertTrue(launcher.exists())
+                self.assertEqual(live.unlinked_opt(), [])
+            self.assertEqual(calls, [["/usr/bin/systemd-tmpfiles", "--create", "--prefix=/opt"]])
+
     def test_new_launcher_is_exported_and_removed_one_hidden(self):
         with tempfile.TemporaryDirectory() as root_dir, tempfile.TemporaryDirectory() as exports_dir:
             root, exports = Path(root_dir), Path(exports_dir)

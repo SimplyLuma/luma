@@ -36,7 +36,9 @@ If the next desktop doesn't get ready, the apps stay where they are and the chan
 
 ## Replay
 
-Driven by the protocol XML in `proto/`. A request creates an object, sets a value that the last one wins, adds to a value, or is momentary; the few exceptions are in `src/client.rs`. Apps see one fixed list of globals whatever desktop runs (`PROMISED` in `src/main.rs`); what a compositor lacks is answered by the hold.
+Driven by the protocol XML in `proto/`. A request creates an object, sets a value that the last one wins, adds to a value, or is momentary; the few exceptions are in `src/client.rs`. Apps see one fixed list of globals whatever desktop runs (`PROMISED` in `src/main.rs`); what a compositor lacks is answered by the hold. `OFFERED` beside it: what an app hears of only while the desktop in use has it (windows hidden from recordings, blur, file dialogs tied to their window, tabs torn off). An app that was there before hears of it when a desktop with it comes; in one without it the app's requests end in the hold, and what it wanted doesn't happen: a window that hides from recordings can be recorded in GNOME, KDE, Hyprland and COSMIC.
+
+A session on the hold has to give apps all that the usual one does. `tests/parity.sh` compares the two in a test computer and names what is known to be missing.
 
 ## Processes
 

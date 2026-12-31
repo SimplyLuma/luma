@@ -34,7 +34,7 @@ let ext;
 // Shared with every window memory instance, so a re-enabled Tiling Shell keeps them.
 const hooks = {
     timeOffset: 0,
-    timing: {settle: 300, stable: 800, quiet: 300, launchDelay: 120, dwell: 1200, save: 5000},
+    timing: {settle: 300, stable: 800, quiet: 300, launchDelay: 120, dwell: 1200, save: 5000, flapChanges: 1000},
     monitorIdentity: (monitor, geometry) =>
         IDENTITY[`${geometry.width}x${geometry.height}`] ?? {vendor: 'X', product: 'unknown', serial: `${geometry.width}x${geometry.height}`},
 };

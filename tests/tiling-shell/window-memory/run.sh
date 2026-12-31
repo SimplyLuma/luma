@@ -4,7 +4,13 @@
 # Shell, Mutter and mutter-tests RPMs, gtk4 and python3-gobject installed.
 # run.sh [extension-source-dir]: run the window memory scenario in a headless Shell
 # (WM_SCRIPT=/wm/test/resume-trace.js for the resume and dock geometry trace).
+# (WM_SCRIPT=/wm/test/monitor-flap.js WM_USER_UNIT=1 for a monitor that comes and
+# goes while Xwayland is killed; needs gcc and python3-xlib.)
 set -u
+if [ -n "${WM_USER_UNIT:-}" ]; then
+  gcc -shared -fPIC -o /tmp/user-unit.so /wm/test/user-unit.c || exit 1
+  export LD_PRELOAD=/tmp/user-unit.so
+fi
 SRC=${1:-}
 if [ -n "$SRC" ]; then
   D=/usr/share/gnome-shell/extensions/tilingshell@ferrarodomenico.com

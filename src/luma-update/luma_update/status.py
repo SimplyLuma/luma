@@ -81,6 +81,10 @@ class Status:
     # Packages this computer had added that are NEWER than the copy the staged
     # (or last staged) release ships: kept, with the release's copy left out.
     kept_packages: list[str] = field(default_factory=list)
+    # Packages of the image this computer replaced with another build, with both
+    # versions and which is newer (own_packages.py). Read from the deployment the
+    # next start uses.
+    own_packages: list[dict] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
         data = asdict(self)
@@ -119,4 +123,5 @@ DBUS_TYPES = {
     "rolled_back_name": "s", "ignored_name": "s",
     "removed_packages": "as",
     "kept_packages": "as",
+    "own_packages": "aa{ss}",
 }

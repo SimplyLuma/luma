@@ -23,6 +23,37 @@ except (ImportError, ValueError):
 COMMIT = "4b0cf156fc40" + "0" * 52
 
 
+class OwnPartsOfLuma(unittest.TestCase):
+    """A computer that keeps an older copy of a part of Luma is never called up to date."""
+
+    def world(self, *own):
+        from luma_depot.model.live import _system
+        from luma_installer import depot_system_update as su
+        system = _system(su.from_values({"State": "idle", "Managed": True, "Channel": "nightly",
+                                         "BootedVersion": "1.0.0", "BootedName": "Luma", "LastCheck": 1,
+                                         "OwnPackages": [{"name": n, "order": o} for n, o in own]}, "dbus"))
+        return SimpleNamespace(pending=(), system=system)
+
+    def lead(self, world):
+        return rules.updates_lead(world, system_waiting=False, checked="now")
+
+    def test_unchanged(self):
+        world = self.world()
+        self.assertEqual(rules.luma_current_title(world.system), "Luma is up to date")
+        self.assertEqual((self.lead(world), world.system.own), ("Everything is up to date · checked now", ()))
+
+    def test_held_back(self):
+        world = self.world(("gnome-shell", "older"), ("gnome-shell-common", "older"), ("mutter", "older"))
+        self.assertEqual(rules.luma_current_title(world.system), "Up to date, except 2 parts of Luma")
+        self.assertEqual(self.lead(world), "Up to date, except 2 parts of Luma · checked now")
+        self.assertEqual(len(world.system.own), 1)
+
+    def test_newer_is_up_to_date(self):
+        world = self.world(("mutter", "newer"))
+        self.assertEqual(rules.luma_current_title(world.system), "Luma is up to date")
+        self.assertEqual(world.system.own, ("Your own version of windows stays.",))
+
+
 class UpdateLabels(unittest.TestCase):
     def test_a_newer_version_is_named(self):
         self.assertEqual(update_label("0.2.10.39", "0.2.10.40"), "0.2.10.40")

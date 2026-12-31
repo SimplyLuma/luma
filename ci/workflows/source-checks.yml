@@ -54,6 +54,8 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/status-ink-capture.js
       - name: Quick Options' Experience picker stays footer text
         run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
+      - name: A mode that can't be entered says why
+        run: gjs -m tests/gnome-shell/presentation/mode-choice.js
       - name: Quick Options' round menu toggles open their menus
         run: gjs -m tests/gnome-shell/presentation/options-menu-toggles.js
       - name: A held window goes to another desktop only when pushed, not thrown

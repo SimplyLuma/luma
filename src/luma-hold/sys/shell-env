@@ -1,0 +1,8 @@
+# For the start script of a GNOME Shell on the hold, sourced: what the usual session's program tells apps besides, their menus and where letters are composed.
+# Somebody who has chosen another input method keeps it. Exported, because an app opened from the dock or the search has the Shell's own surroundings; and
+# written down in $1 for the controller, which tells everything else.
+export XDG_MENU_PREFIX=gnome- QT_IM_MODULE="${QT_IM_MODULE:-ibus}" QT_IM_MODULES="${QT_IM_MODULES:-wayland;ibus}" XMODIFIERS="${XMODIFIERS:-@im=ibus}"
+for v in XDG_MENU_PREFIX QT_IM_MODULE QT_IM_MODULES XMODIFIERS; do printf '%s=%s\n' "$v" "${!v}"; done >> "$1"
+# the agent for SSH keys is there before the Shell in the usual session, and says itself where: a terminal opened from the dock needs it.
+# Not started for somebody who has switched it off
+[ -n "$SSH_AUTH_SOCK" ] || { u=${LUMA_SYSTEMCTL:-/usr/bin/systemctl}; ! timeout 3 "$u" --user -q is-enabled gcr-ssh-agent.socket || timeout 3 "$u" --user start gcr-ssh-agent.socket; s=$(timeout 3 "$u" --user show-environment | sed -n 's/^SSH_AUTH_SOCK=//p'); [ -z "$s" ] || export SSH_AUTH_SOCK="$s"; } 2>/dev/null

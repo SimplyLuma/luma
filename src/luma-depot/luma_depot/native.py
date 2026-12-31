@@ -793,7 +793,11 @@ class NativeInstallation:
         return shutil.disk_usage('/var').free
 
     def _record(self, app_id):
-        record = next((r for r in inventory() if r.desktop_id == app_id or identity_for_installed(r) == app_id), None)
+        def own(record):  # a browser's web apps carry its Flatpak ID too, and may come first by name
+            flatpak = getattr(record.app_info, 'get_string', lambda _key: None)('X-Flatpak')
+            return record.desktop_id == app_id or bool(flatpak) and record.desktop_id == flatpak + '.desktop'
+        found = [r for r in inventory() if r.desktop_id == app_id or identity_for_installed(r) == app_id]
+        record = next(filter(own, found), found[0] if found else None)
         if record is None:
             raise ProviderError('Application no longer installed', hint='Refresh My apps and try again.')
         return record
@@ -1079,10 +1083,42 @@ class NativeInstallation:
             return next(filter(None, (running_app.question(record, channel.name) for record in records)), '')
         entry = self._entry(app_id)
         pair = installed_flatpak_refs().get(entry.source_id) if entry is not None else None
-        return running_app.question(flatpak_record(*pair, entry.name, keep=False), entry.name) if pair else ''
+        if pair is None:
+            record, name = self._valet_record(app_id)
+            return running_app.question(record, name)
+        return running_app.question(flatpak_record(*pair, entry.name, keep=False), entry.name)
+
+    def _valet_record(self, app_id):
+        """(Valet's record, name) of an installed app Depot didn't install: Android, .deb, .rpm, Windows…"""
+        from luma_installer import workflow
+        from luma_installer.errors import InstallerError
+        installed = self._record(app_id)
+        try:
+            return workflow.resolve_record(installed.desktop_id), installed.name
+        except InstallerError as error:
+            raise ProviderError(str(error), hint=str(error)) from error
+
+    def _remove_with_valet(self, app_id, keep_data):
+        """Remove an app Depot didn't install, or say why it stays: the button is there for every app."""
+        from luma_installer import running_app, workflow
+        from luma_installer.desktop import iter_records
+        from luma_installer.errors import BackendError, InstallerError, plain
+        record, name = self._valet_record(app_id)
+        try:
+            running_app.close(record, name)  # asked, never killed
+            workflow.remove(record, keep_data=keep_data)
+        except Exception as error:
+            if not isinstance(error, InstallerError):  # Android's or Windows' own words end the sentence
+                error = BackendError(str(error))
+            failure(error, app_id, name, 'remove')  # for the journal
+            words = plain(error, name, 'remove')
+            raise ProviderError(words, hint=words) from error
+        waits = any(kept.get('application_id') == record['application_id']
+                    and kept.get('state') == 'removal-pending-restart' for kept in iter_records())
+        return {'restart': True} if waits else None
 
     def remove(self, app_id, *, keep_data, callback, cancellable=None):
-        """Valet's own removal (running_app.close, then workflow.remove), for an app Depot manages."""
+        """Valet's own removal (running_app.close, then workflow.remove)."""
         def work():
             from luma_installer import running_app, workflow
             from luma_installer.errors import plain
@@ -1099,12 +1135,10 @@ class NativeInstallation:
                 return
             entry = self._entry(app_id)
             refs = installed_flatpak_refs()
-            if entry is None or entry.source_id not in refs:
-                raise ProviderError('Removal requires review',
-                                    hint='Use Review removal to see the package provider’s plan in Valet.')
+            if (entry is None or entry.source_id not in refs
+                    or refs[entry.source_id][1].get_origin() not in _SOURCE_TITLES):
+                return self._remove_with_valet(app_id, keep_data)
             installation, ref = refs[entry.source_id]
-            if ref.get_origin() not in _SOURCE_TITLES:
-                raise ProviderError('Depot does not manage this application.')
             version = ref.get_appdata_version() or ''
             record = flatpak_record(installation, ref, entry.name)
             try:
