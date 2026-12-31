@@ -31,6 +31,7 @@ typedef struct {
   char *ims_owner,*reservation_token;
   int input;
   guint timer;
+  gint loading,rounds;
   gint mutation_attempted;
   gint observed_card_changed;
 } Job;
@@ -119,7 +120,11 @@ static void job_free(gpointer data) {
   g_object_unref(j->invocation);g_variant_unref(j->parameters);
   g_object_unref(j->cancel);g_free(j->method);g_free(j->sender);g_free(j->ims_owner);g_free(j->reservation_token);g_free(j);
 }
-static gboolean deadline(gpointer data) {Job*j=data;j->timer=0;g_cancellable_cancel(j->cancel);return G_SOURCE_REMOVE;}
+/* 180 s for everything, a password dialog too. Loading an allowed plan gets five rounds: a chip behind a modem
+ * takes a few hundred bytes a second, and a plan cut off half way can cost its code. */
+static gboolean deadline(gpointer data) {
+  Job*j=data;if(g_atomic_int_get(&j->loading) && ++j->rounds<5)return G_SOURCE_CONTINUE;
+  j->timer=0;g_cancellable_cancel(j->cancel);return G_SOURCE_REMOVE;}
 static gboolean authorize(Job*j) {
   if(g_cancellable_is_cancelled(j->cancel))return FALSE;
   GVariantBuilder subject,details;
@@ -321,6 +326,7 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
   GIOErrorEnum code=G_IO_ERROR_FAILED;
   const char *generation=NULL,*handle=NULL,*name=NULL,*op=NULL,*id=NULL;gboolean enabled=FALSE,confirmed=FALSE,leased=FALSE;
   if(!authorize(j)){failure="eSIM access was not authorized.";goto out;}
+  g_atomic_int_set(&j->loading,g_str_equal(j->method,"Download"));
   if(!sender_present(j) || !reservation(j,TRUE)){
     failure="Finish the current call, or wait for native phone ownership to become available.";code=G_IO_ERROR_NOT_INITIALIZED;goto out;
   }

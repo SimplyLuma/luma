@@ -4,7 +4,8 @@
 #include <stdint.h>
 #define LUMA_APDU_MAGIC UINT32_C(0x4c415031)
 #define LUMA_APDU_MAX 65538u
-#define LUMA_APDU_CALLS 512u
+/* One plan arrives 120 bytes at a time: 4096 calls are about 480 KB. */
+#define LUMA_APDU_CALLS 4096u
 enum luma_apdu_operation { LUMA_CONNECT=1, LUMA_OPEN=2, LUMA_TRANSMIT=3,
                            LUMA_CLOSE=4, LUMA_DISCONNECT=5 };
 /* Four big-endian uint32 fields. Requests: magic, sequence, operation, length.
