@@ -510,18 +510,28 @@ class ScreenOn:
         self.app, self.reason = app, reason
         self.session = bus or Gio.bus_get_sync(Gio.BusType.SESSION)
         self.cookie: int | None = None   # the lock, once the session manager gave it
+        self.let_go: float | None = None   # when the lock was let go because nobody was there
 
     @staticmethod
     def wanted(on_battery: bool | None, idle: float) -> bool:
         """On power always; on battery, or when nobody can say, only while somebody is there."""
         return on_battery is False or idle < SCREEN_ON_BATTERY
 
+    @staticmethod
+    def now() -> float:
+        return GLib.get_monotonic_time() / 1e6
+
     def start(self) -> None:
         self.look()
         GLib.timeout_add_seconds(self.LOOK, self.look)
 
     def look(self) -> bool:
-        self.keep(self.wanted(self.on_battery(), self.idle()))
+        on_battery, idle, now = self.on_battery(), self.idle(), self.now()
+        if self.let_go is not None and on_battery is not False and idle > now - self.let_go - 2:
+            return GLib.SOURCE_CONTINUE   # Mutter counts anew once a lock is let go: that is nobody's touch
+        wanted = self.wanted(on_battery, idle)
+        self.keep(wanted)
+        self.let_go = now if not wanted and self.cookie is None else None
         return GLib.SOURCE_CONTINUE
 
     def on_battery(self) -> bool | None:

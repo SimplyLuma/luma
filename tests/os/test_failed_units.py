@@ -89,12 +89,15 @@ class FailedUnits(unittest.TestCase):
     def test_nothing_to_read_is_no_pass(self):
         self.assertEqual(self.check('')[0], 2)
 
-    def kept(self, first, broken):
+    def kept(self, first, broken, silent=None, after=None):
         """The program on a computer with three boots b1 b2 b3; BROKEN one has the failure, the run began with FIRST."""
         def run(*command):
             if command[:2] == ('journalctl', '--list-boots'):
                 return json.dumps([{'boot_id': b} for b in ('b1', 'b2', 'b3')])
-            return EXIT if command[0] == 'journalctl' and command[2] == broken else ''
+            if command[0] != 'journalctl' or command[2] == silent:
+                return ''
+            return UP + (EXIT if command[2] == broken else '')
+        UP = 'Started gdm.service - GNOME Display Manager.\n'
         EXIT = "luma-mod-builtin.service: Failed with result 'exit-code'.\n"
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder, 'run')
@@ -104,6 +107,8 @@ class FailedUnits(unittest.TestCase):
             with mock.patch.object(failed_units, 'run', run), mock.patch.object(failed_units, 'running_boot', lambda: 'b3'), \
                     mock.patch.object(sys, 'argv', ['x', '--boots', 'run', '--run', str(note)]), contextlib.redirect_stdout(out):
                 code = failed_units.main()
+            if after is not None:
+                self.assertEqual(note.read_text().split(), after)
         return code, out.getvalue().splitlines()
 
     def test_a_failure_of_this_run_is_red(self):
@@ -123,10 +128,19 @@ class FailedUnits(unittest.TestCase):
     def test_a_fresh_computer_is_judged_from_its_first_boot(self):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder, 'run')
-            self.assertEqual(failed_units.begin(note, 'b1'), 'all')
-            self.assertEqual(note.read_text().strip(), 'all')
-            self.assertEqual(failed_units.begin(note, 'b2'), 'b2')      # kept and used again
-            self.assertEqual(note.read_text().strip(), 'b2')
+            self.assertEqual(failed_units.begin(note, ['b1']), 'b1')
+            self.assertEqual(failed_units.begin(note, ['b1', 'b2']), 'b1')          # cut off before it was judged: goes on
+            note.write_text('b1\nb2\n')                                             # judged up to b2, kept and used again
+            self.assertEqual(failed_units.begin(note, ['b1', 'b2', 'b3', 'b4']), 'b3')     # b3 failed and restarted by itself
+            note.write_text('b1\nb2\n')
+            self.assertEqual(failed_units.begin(note, ['b1', 'b2']), 'b2')          # not restarted since
+
+    def test_a_judged_run_says_how_far(self):
+        self.kept('b2', 'b2', after=['b2', 'b3'])
+
+    def test_a_start_without_a_journal_is_no_pass(self):
+        self.assertEqual(self.kept('b2', None, silent='b2', after=['b2'])[0], 2)
+        self.assertEqual(self.kept('b2', None, silent='b1')[0], 0)                  # an earlier run's
 
     def test_states_the_failed_list_leaves_out(self):
         listing = ('luma-probe.service loaded activating auto-restart [systemd-run] /usr/bin/false\n'

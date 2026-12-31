@@ -21,15 +21,20 @@ def count(lines, expected=()):
     """({result: [row]}, [what is wrong])."""
     rows, names, wrong = {'pass': [], 'fail': [], 'notrun': []}, set(), []
     for line in lines:
+        if not line.endswith('\n'):
+            wrong.append(f'cut off: {line}')
         line = line.rstrip('\n')
         if not line.startswith('RESULT'):
+            if re.search(r'\bRESULT\b', line) or re.match(r'\S+ fail(?: |$)', line):
+                wrong.append(f'not a result: {line}')
             continue
         row = ROW.match(line)
         if not row or row['result'] not in rows:
             wrong.append(f'not a result: {line}')
             continue
         rows[row['result']].append(line)
-        names.add(row['name'])
+        if row['result'] != 'notrun':
+            names.add(row['name'])
     wrong += rows['fail'] + [f'no row: {name}' for name in expected if name not in names]
     if not names:
         wrong.append('no rows')

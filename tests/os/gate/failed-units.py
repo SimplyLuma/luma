@@ -17,9 +17,10 @@ fine, every other failure counts. For the running boot the unit states count too
       and every later one. run: the boots of this run of the gate, see --begin.
   failed-units.py --begin --run FILE
       Before anything else in a run. A computer without FILE is fresh: all its
-      boots belong to the run. One with FILE was kept from an earlier run that
-      ended red; its boots were judged then, and this run begins with the boot
-      that is up now. What failed before is still named, as "earlier run".
+      boots belong to the run. One with FILE was kept from an earlier run: this
+      one begins with the first boot after the last one judged there, so no boot
+      falls between two runs, and a run cut off before it was judged goes on.
+      What failed before is still named, as "earlier run".
   failed-units.py --journal FILE
       A saved journal (journalctl's short formats or cat); no unit states.
 
@@ -110,9 +111,18 @@ def running_boot():
     return open('/proc/sys/kernel/random/boot_id').read().strip().replace('-', '')
 
 
-def begin(path, boot):
-    """Note in PATH where a run begins, BOOT being up; what is noted."""
-    first = boot if path.exists() else 'all'
+def journal_boots():
+    return [row['boot_id'] for row in json.loads(run('journalctl', '--list-boots', '--no-pager', '-o', 'json'))]
+
+
+def begin(path, boots):
+    """Note in PATH where a run begins on a computer with BOOTS; what is noted."""
+    first = boots[0]
+    if path.exists():
+        first, *judged = path.read_text().split()
+        if judged:
+            at = boots.index(judged[0])
+            first = (boots[at + 1:] or boots[at:])[0]
     path.write_text(first + '\n')
     return first
 
@@ -130,14 +140,17 @@ def machine(which, settle):
     while jobs and time.monotonic() < until:
         time.sleep(5)
         jobs = pending()
-    boots = [row['boot_id'] for row in json.loads(run('journalctl', '--list-boots', '--no-pager', '-o', 'json'))]
+    boots = journal_boots()
     running = running_boot()
     if running not in boots:
         raise ValueError('the running boot is not in the journal')
     earlier, boots = split(boots, running if which == 'current' else which)
     before, result = [], []
     for number, boot in enumerate(earlier + boots, 1):
-        bad = failures(run('journalctl', '-b', boot, '_PID=1', '--no-pager', '-o', 'cat').splitlines())
+        messages = run('journalctl', '-b', boot, '_PID=1', '--no-pager', '-o', 'cat').splitlines()
+        if boot not in earlier and not any(FINE.match(text) for text in messages):
+            raise ValueError(f'the journal of boot {number} has no unit that started')
+        bad = failures(messages)
         if boot == running:
             for unit, why in states(run('systemctl', 'list-units', '--all', '--plain', '--no-legend')).items():
                 bad.setdefault(unit, why)
@@ -155,21 +168,24 @@ def main():
     parser.add_argument('--run', type=Path)
     parser.add_argument('--begin', action='store_true')
     args = parser.parse_args()
-    before = []
+    before, judged = [], ''
     try:
         if args.begin:
-            print('failed-units: the run begins with boot', begin(args.run, running_boot()))
+            print('failed-units: the run begins with boot', begin(args.run, journal_boots()))
             return 0
         if args.boots == 'run':
-            args.boots = args.run.read_text().strip()   # no note: can't tell
+            args.boots = args.run.read_text().split()[0]   # no note: can't tell
+            judged = f'{args.boots}\n{running_boot()}\n'
         if args.journal:
             with open(args.journal, errors='replace') as source:
                 result = [(boot, failures(messages)) for boot, messages in saved(source)]
         else:
             result, before = machine(args.boots, args.settle)
+            if judged:
+                args.run.write_text(judged)
         if not result:
             raise ValueError('no boot in the journal')
-    except (OSError, ValueError, KeyError, AttributeError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, subprocess.CalledProcessError) as error:
         print(f'failed-units: cannot tell: {error}')
         return 2
     rows, old = ([f'{unit} ({why}, boot {boot})' for boot, bad in some for unit, why in sorted(bad.items())]

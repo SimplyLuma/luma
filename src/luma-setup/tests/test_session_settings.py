@@ -54,7 +54,7 @@ class Session:
             self.lock = 77
             return system.GLib.Variant("(u)", (77,))
         assert arguments.unpack() == (self.lock,)
-        self.lock = None
+        self.lock, self.idle = None, 0      # Mutter's idle time begins anew when a lock goes (meta-idle-monitor.c)
         return system.GLib.Variant("()", ())
 
 
@@ -64,9 +64,13 @@ class ScreenStaysOn(unittest.TestCase):
         self.session = Session()
         self.screen = system.ScreenOn("org.projectluma.Setup", "Set up this Luma", self.session)
 
+        self.clock = 1000.0
+
     def lit(self, on_battery, minutes):
+        self.clock += 36_000
         self.session.idle = minutes * 60
-        with mock.patch.object(self.screen, "on_battery", return_value=on_battery):
+        with mock.patch.object(self.screen, "on_battery", return_value=on_battery), \
+                mock.patch.object(self.screen, "now", lambda: self.clock):
             self.assertTrue(self.screen.look())     # and looks again
         return self.session.lock is not None
 
@@ -87,6 +91,22 @@ class ScreenStaysOn(unittest.TestCase):
         self.assertTrue(self.lit(True, 0), "somebody is back")
         self.assertFalse(self.lit(True, 20))
         self.assertTrue(self.lit(False, 20), "plugged in")
+
+    def test_the_lock_that_goes_is_nobodys_touch(self):
+        """Eight hours at the setup with Mutter's own idle time: dark once, and it stays dark."""
+        lit = []
+        with mock.patch.object(self.screen, "on_battery", return_value=True), \
+                mock.patch.object(self.screen, "now", lambda: self.clock):
+            for _look in range(8 * 180):
+                self.screen.look()
+                lit.append(self.session.lock is not None)
+                self.clock += 20
+                self.session.idle += 20
+            self.assertEqual(lit.count(True), 45)
+            self.assertFalse(any(lit[45:]))
+            self.session.idle = 3
+            self.screen.look()
+        self.assertIsNotNone(self.session.lock, "somebody is back")
 
     def test_when_nobody_can_say_it_counts_as_battery(self):
         self.assertTrue(self.lit(None, 1))

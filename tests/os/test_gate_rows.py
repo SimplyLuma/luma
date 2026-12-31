@@ -32,6 +32,11 @@ class GateRows(unittest.TestCase):
         self.assertEqual(self.check(GOOD, '--expect', 'fresh-login')[0], 0)
         self.assertEqual(self.check(GOOD, '--expect', 'fresh-apps')[0], 1)
         self.assertEqual(self.check(GOOD + 'RESULT fresh-apps\n')[0], 1)
+        for row in ('RESULT a skipped\n', 'fresh-apps fail broken\n', '12:00:01 RESULT a fail\n', 'RESU'):
+            self.assertEqual(self.check(GOOD + row)[0], 1, row)
+        self.assertEqual(self.check('RESULT a notrun no disk\n')[0], 1)
+        self.assertEqual(self.check(GOOD + 'RESULT a notrun no disk\n')[0], 0)
+        self.assertEqual(self.check(GOOD + 'RESULT a notrun no disk\n', '--expect', 'a')[0], 1)
 
 
 if __name__ == '__main__':
