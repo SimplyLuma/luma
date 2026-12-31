@@ -205,14 +205,18 @@ class UpdatesPage(Page):
         body.add_css_class("dq-lbody")
         if up_to_date:
             body.append(label("LUMA", "dq-kick"))
-            body.append(label("Luma is up to date", "dq-ltitle", wrap=True))
+            body.append(label(rules.luma_current_title(system), "dq-ltitle", wrap=True))
             body.append(label(system.name, "dq-lsize", wrap=True))
+            for line in system.own:
+                body.append(label(line, "dq-lsize", wrap=True))
             card.append(body)
             return card
         body.append(label(f"LUMA · {system.channel.upper()}", "dq-kick"))
         body.append(label(system.name.replace("Luma 1.0 · ", ""), "dq-ltitle", wrap=True))
         if system.size:
             body.append(label(system.size, "dq-lsize", wrap=True))
+        for line in system.own:
+            body.append(label(line, "dq-lsize", wrap=True))
         if self.system_state == "downloading":
             progress = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             progress.add_css_class("dq-lprog")

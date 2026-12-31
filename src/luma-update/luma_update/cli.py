@@ -110,6 +110,24 @@ def _names(data: dict) -> dict:
     return result
 
 
+def _older(data: dict) -> list[dict]:
+    """The parts of Luma this computer keeps an older copy of (own_packages.py)."""
+    return [item for item in data.get("own_packages") or () if item.get("order") == "older"]
+
+
+def _own_packages(data: dict) -> list[str]:
+    older = _older(data)
+    lines = []
+    if older:
+        lines.append("Held back: this computer has its own older copy of these, so what is new in them isn't here:")
+        lines.extend(f"  {item['yours']}  (Luma has {item['ours']})" for item in older)
+        lines.append("Use Luma's: rpm-ostree override reset " + " ".join(item["name"] for item in older))
+    rest = [item["name"] for item in data.get("own_packages") or () if item.get("order") != "older"]
+    if rest:
+        lines.append("Your own version stays: " + ", ".join(rest))
+    return lines
+
+
 def _human(data: dict) -> str:
     lines = []
     state = data.get("state", "")
@@ -126,7 +144,7 @@ def _human(data: dict) -> str:
             "busy": "Another change is already waiting for a restart; finish it first.",
         }.get(data.get("unmanaged_reason", ""), "Luma cannot start following one here."))
     descriptions = {
-        "idle": "Luma is up to date.",
+        "idle": "Luma is up to date" + (", except for what this computer holds back." if _older(data) else "."),
         "checking": "Checking for updates…",
         "available": f"{name['available'] or 'A Luma update'} is available"
                      + (" (metered connection: run `luma-update download`)." if data.get("metered") else "."),
@@ -158,6 +176,7 @@ def _human(data: dict) -> str:
                      + ", ".join(data["kept_packages"]))
         lines.append("Luma updates once a release carries that version, or after you remove your copy "
                      "(rpm-ostree uninstall NAME).")
+    lines.extend(_own_packages(data))
     if data.get("last_error") and state != "error":
         lines.append(f"Last problem: {data['last_error']}")
     if data.get("ignored_version"):
