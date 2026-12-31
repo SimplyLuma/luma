@@ -80,7 +80,7 @@ static int connect_owned(struct euicc_ctx *ctx) {
     close((int)fd);
     int64_t now=milliseconds();
     if(now<0){close(s->fd);s->fd=-1;s->broken=1;return -1;}
-    s->deadline=now+300000;
+    s->deadline=now+900000;
     int rc=exchange(s,LUMA_CONNECT,NULL,0,NULL,NULL);
     if(rc){close(s->fd);s->fd=-1;}
     return rc;
