@@ -79,6 +79,7 @@ type helper struct {
 	stopSession chan struct{}
 	media       *mediaQueue
 	outbound    *outbound
+	http        exhttp.ClientSettings
 }
 
 func main() {
@@ -106,9 +107,10 @@ func main() {
 		pending: map[string]string{},
 		self:    map[string]bool{},
 		events:  make(chan any, 4096),
+		http:    exhttp.SensibleClientSettings,
 	}
 	h.outbound = newOutbound(dataDir, h.log, h.event)
-	network := newLibgmNetwork(h, exhttp.SensibleClientSettings.Compile())
+	network := newLibgmNetwork(h, h.http.Compile())
 	h.media = newMediaQueue(filepath.Join(dataDir, "media"), h.log, network, h.event, h.emitMessage)
 	h.media.fromSelf = func(msg *gmproto.Message) bool {
 		h.mu.Lock()
@@ -391,7 +393,7 @@ func (h *helper) useAuth(auth *libgm.AuthData) *libgm.Client {
 		h.client.Disconnect()
 	}
 	h.auth = auth
-	h.client = libgm.NewClient(auth, nil, h.log, exhttp.SensibleClientSettings)
+	h.client = libgm.NewClient(auth, nil, h.log, h.http)
 	// libgm requires a handler that never blocks; events are processed in order elsewhere.
 	h.client.SetEventHandler(func(evt any) {
 		select {
@@ -401,6 +403,19 @@ func (h *helper) useAuth(auth *libgm.AuthData) *libgm.Client {
 		}
 	})
 	return h.client
+}
+
+func (h *helper) paired() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.auth != nil && h.auth.PairingID != uuid.Nil
+}
+
+// signedOut says whether only signing in again helps. The last two are the
+// phone's or Google's way of saying that this pairing is no longer one.
+func signedOut(err error) bool {
+	return errors.Is(err, events.ErrInvalidCredentials) || err.Error() == "http 401 while polling" ||
+		errors.Is(err, libgm.ErrPairingKeysRejected) || errors.Is(err, libgm.ErrPairingPermissionDenied)
 }
 
 func (h *helper) saveSession() {
@@ -479,35 +494,77 @@ func (h *helper) pair(cookies map[string]string) {
 	h.pairCancel = cancel
 	h.mu.Unlock()
 	defer cancel()
-	err := client.DoGaiaPairing(ctx, func(emoji string) {
-		h.event("login.code", map[string]any{"code": emoji, "kind": "emoji"})
-	})
+	err := h.link(ctx, client)
 	if err != nil {
-		code, message := "failed", "Google Messages couldn't link this device. Try again."
-		switch {
-		case errors.Is(err, libgm.ErrNoDevicesFound):
-			code, message = "no_phone", "Google Messages didn't find your phone. On your phone, open Google Messages, tap your profile picture, then Device pairing, and try again."
-		case errors.Is(err, libgm.ErrIncorrectEmoji):
-			code, message = "wrong_emoji", "The emoji you tapped didn't match. Try again."
-		case errors.Is(err, libgm.ErrPairingCancelled):
-			code, message = "cancelled", "Linking was cancelled on your phone."
-		case errors.Is(err, libgm.ErrPairingTimeout), errors.Is(err, libgm.ErrPairingInitTimeout), errors.Is(err, context.DeadlineExceeded):
-			code, message = "timeout", "Your phone didn't answer in time. Make sure it's on and online, then try again."
-		case errors.Is(err, context.Canceled):
+		if errors.Is(err, context.Canceled) {
 			return
-		case errors.Is(err, events.ErrInvalidCredentials):
-			code, message = "bad_cookies", "Google didn't accept that sign-in. Sign in again."
 		}
-		h.log.Warn().Err(err).Msg("pairing failed")
+		code, message := pairingFailure(err)
+		h.log.Warn().Err(err).Str("code", code).Msg("pairing failed")
 		h.event("login.error", map[string]any{"code": code, "message": message})
 		return
 	}
 	h.saveSession()
-	name := ""
-	if err := client.FetchConfig(ctx); err == nil {
-		name = client.Config.GetDeviceInfo().GetEmail()
+	go func() {
+		if err := client.Reconnect(context.Background()); err != nil {
+			h.log.Warn().Err(err).Msg("connect after pairing failed")
+		}
+	}()
+	h.event("login.done", map[string]any{"account": map[string]any{"name": client.Config.GetDeviceInfo().GetEmail(), "handle": ""}})
+}
+
+// googlesPage is where a person whom Google doesn't let link Luma still has
+// their texts. Messages offers it as a button (messages_accounts_ui.py).
+const googlesPage = "You can still use your texts on Google's own page, messages.google.com."
+
+// pairingFailure is what the person reads, and the code Messages and the
+// journal know it by. Google refuses in two ways that read alike in its answer:
+// it wants its own page's check (refused_check), or the account may not use
+// Messages for web at all (refused_account).
+func pairingFailure(err error) (code, message string) {
+	switch {
+	case errors.Is(err, events.ErrAttestationRequired):
+		return "refused_check", "Google didn't let Luma link this account: it wants a check that only its own page can do. Trying again now won't help. " + googlesPage
+	case errors.Is(err, events.ErrCallerNoPermission):
+		return "refused_account", "Google didn't let this account link a computer. That happens with accounts from work or school and with supervised ones. If your phone also has a personal Google account, try that one. " + googlesPage
+	case errors.Is(err, libgm.ErrNoDevicesFound), errors.Is(err, libgm.ErrPhoneNotFound):
+		return "no_phone", "Google Messages didn't find your phone. On your phone, open Google Messages, tap your profile picture, then Device pairing, and try again."
+	case errors.Is(err, libgm.ErrIncorrectEmoji):
+		return "wrong_emoji", "The emoji you tapped didn't match. Try again."
+	case errors.Is(err, libgm.ErrPairingCancelled):
+		return "cancelled", "Linking was cancelled on your phone."
+	case errors.Is(err, libgm.ErrPairingSuperseded):
+		return "superseded", "Another sign-in took this one's place. Try again."
+	case errors.Is(err, libgm.ErrPhoneInactive):
+		return "phone_inactive", "Google Messages on your phone hasn't used this Google account lately. On your phone, open Google Messages, tap your profile picture, then Device pairing, and make sure it's the same account. Then try again."
+	case errors.Is(err, libgm.ErrPairingTimeout), errors.Is(err, libgm.ErrPairingInitTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout", "Your phone didn't answer in time. Make sure it's on and online, then try again."
+	case errors.Is(err, events.ErrInvalidCredentials):
+		return "bad_cookies", "Google didn't accept that sign-in. Sign in again."
 	}
-	h.event("login.done", map[string]any{"account": map[string]any{"name": name, "handle": ""}})
+	return "failed", "Google Messages couldn't link this device. Try again."
+}
+
+// link pairs with the phone: the sign-in is presented to Google, the phone shows
+// the emoji, and the person taps it there. Google may ask for a check that only
+// its own page can answer (events.ErrAttestationRequired). The helper has no
+// answer to it and never makes one up: that sign-in ends here (pairing_test.go).
+func (h *helper) link(ctx context.Context, client *libgm.Client) error {
+	// As Google's page does: its settings come first. They also say whether the
+	// sign-in is one, which would otherwise read as a refusal.
+	if err := client.FetchConfig(ctx); err != nil {
+		return err
+	}
+	if client.Config.GetDeviceInfo().GetEmail() == "" {
+		return events.ErrInvalidCredentials
+	}
+	emoji, session, err := client.StartGaiaPairing(ctx, ctx, nil)
+	if err != nil {
+		return err
+	}
+	h.event("login.code", map[string]any{"code": emoji, "kind": "emoji"})
+	_, err = client.FinishGaiaPairing(ctx, session)
+	return err
 }
 
 func (h *helper) shutdown() {
@@ -547,8 +604,14 @@ func (h *helper) dispatchEvents() {
 			h.mu.Unlock()
 		case *events.AuthTokenRefreshed, *events.PairSuccessful:
 			h.saveSession()
+		case *events.CookiesUpdated:
+			// Not while signing in: a half-made session would replace the one
+			// an account that signs in again still has.
+			if h.paired() {
+				h.saveSession()
+			}
 		case *events.ListenFatalError:
-			if errors.Is(evt.Error, events.ErrInvalidCredentials) || evt.Error.Error() == "http 401 while polling" {
+			if signedOut(evt.Error) {
 				h.setState("needs_login", "")
 			} else {
 				h.setState("error", "")
@@ -882,7 +945,7 @@ func (h *helper) send(ctx context.Context, client *libgm.Client, action userActi
 		if err != nil || len(data) > maxMedia {
 			return nil, &failure{Code: "invalid", Message: "the attachment can't be read or is too large"}
 		}
-		media, err := h.outbound.upload(client, action, data, name, mime)
+		media, err := h.outbound.upload(ctx, client, action, data, name, mime)
 		if err != nil {
 			var refused *failure
 			if errors.As(err, &refused) {

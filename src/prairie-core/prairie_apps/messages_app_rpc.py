@@ -483,7 +483,7 @@ class ApplicationMailbox:
                 elif name == 'login.qr': clean = {'data': str(value.get('data', ''))[:65536]}
                 elif name == 'login.code': clean = {k: str(value.get(k, ''))[:4096] for k in ('code', 'kind')}
                 elif name == 'login.needs': clean = {k: str(value.get(k, ''))[:4096] for k in ('field', 'hint')}
-                elif name == 'login.error': clean = {'message': str(value.get('message', ''))[:4096]}
+                elif name == 'login.error': clean = {k: str(value.get(k, ''))[:4096] for k in ('code', 'message')}
                 elif name in {'starting', 'browser.waiting'}: clean = {}
                 else: return
                 connection.emit_signal(sender, '/org/projectluma/Messages/Agent', 'org.projectluma.Messages.Agent1',
