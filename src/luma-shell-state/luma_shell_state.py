@@ -296,6 +296,14 @@ def normalize_wallpaper_uri(value: str) -> str:
     return value
 
 
+def stored_wallpaper_uri(value: str) -> str:
+    """A wallpaper key as it is stored, "" where it names no local file (a plain colour, another program's value)."""
+    try:
+        return normalize_wallpaper_uri(value)
+    except InvalidState:
+        return ""
+
+
 def normalize_appearance(value: str) -> str:
     if value not in APPEARANCE_VALUES:
         choices = ", ".join(sorted(APPEARANCE_VALUES))
@@ -365,6 +373,11 @@ def normalize_idle_delay(value: int) -> int:
     if value != 0 and not 15 <= value <= 86400:
         raise InvalidState("idle delay must be 0 or between 15 and 86400 seconds")
     return value
+
+
+def stored_idle_delay(value: int) -> int:
+    """The stored delay, or the nearest one the contract has."""
+    return value if value == 0 else min(max(int(value), 15), 86400)
 
 
 def _normalize_choice(name: str, value: str, choices: frozenset[str]) -> str:
@@ -437,12 +450,8 @@ def normalize_shelf(
         raise InvalidState("Dash padding must be an integer between 4 and 24 pixels")
     normalized_islands: list[str] = []
     for island in islands:
-        if island not in SHELF_ISLAND_VALUES:
-            raise InvalidState(f"unknown Shelf island: {island!r}")
-        if island not in normalized_islands:
+        if island in SHELF_ISLAND_VALUES and island not in normalized_islands:
             normalized_islands.append(island)
-    if bool(auto_hide):
-        raise InvalidState("Shelf auto-hide is reserved and unavailable in layout v1")
     return {
         "layout_version": layout_version,
         "edge": _normalize_choice("Shelf edge", edge, SHELF_EDGE_VALUES),
@@ -461,7 +470,7 @@ def normalize_shelf(
         "dock_visible": bool(dock_visible),
         "actions_visible": bool(actions_visible),
         "reserve_work_area": bool(reserve_work_area),
-        "auto_hide": False,
+        "auto_hide": bool(auto_hide),
         "islands": normalized_islands,
         "arrangement": normalize_arrangement(arrangement, free_placement=bool(free_placement)),
         "free_placement": bool(free_placement),
@@ -569,6 +578,7 @@ def build_snapshot(
     home_layouts: Mapping[str, Any] | None = None,
     posture: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """What is stored, for the shells. It carries the mode: no wallpaper, delay or Dash choice may make it fail."""
     canonical_favorites = normalize_app_ids(favorites)
     canonical_home_apps = normalize_app_ids(home_apps)
     return {
@@ -577,12 +587,12 @@ def build_snapshot(
         "favorites": canonical_favorites,
         "home_apps": canonical_home_apps or canonical_favorites,
         "wallpaper": {
-            "light": normalize_wallpaper_uri(wallpaper_uri),
-            "dark": normalize_wallpaper_uri(wallpaper_uri_dark),
+            "light": stored_wallpaper_uri(wallpaper_uri),
+            "dark": stored_wallpaper_uri(wallpaper_uri_dark),
             "style": wallpaper_style,
         },
         "appearance": normalize_appearance(appearance),
-        "power": {"idle_delay_seconds": normalize_idle_delay(idle_delay)},
+        "power": {"idle_delay_seconds": stored_idle_delay(idle_delay)},
         "input": {
             "screen_keyboard_enabled": bool(screen_keyboard_enabled),
             "method": input_method,

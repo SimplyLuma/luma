@@ -7,6 +7,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -365,9 +366,42 @@ class ShellStateModelTests(unittest.TestCase):
         self.assertTrue(spanning["span_full"])
         self.assertFalse(spanning["float_ends"])
         self.assertFalse(state.normalize_shelf(**{**spanning, "span_full": False})["float_ends"])
-        with self.assertRaises(state.InvalidState):
-            state.normalize_shelf(**{**shelf, "auto_hide": True})
+        self.assertTrue(state.normalize_shelf(**{**shelf, "auto_hide": True})["auto_hide"])
 
+    def test_every_dash_choice_that_can_be_stored_keeps_the_snapshot(self):
+        # The snapshot carries the mode: one it refuses leaves the Shell in the mode it was in.
+        schema = ElementTree.parse(ROOT / "src/luma-shell-state/org.project_luma.shell-state.gschema.xml")
+        keys = {key.get("name"): key for key in schema.iter("key")}
+        def values(key):
+            choices = [choice.get("value") for choice in key.iter("choice")]
+            limits = [int(bound) for limit in key.iter("range") for bound in (limit.get("min"), limit.get("max"))]
+            return choices or limits or ([False, True] if key.get("type") == "b" else [])
+        plain = {"layout_version": 1, "islands": ["dock", "one of a later version"], "status": {}}
+        shelf = {"edge", "dock_anchor", "actions_anchor", "group_layout", "surface_mode", "edge_mode", "span_full",
+                 "float_ends", "padding", "material", "monitor_mode", "overflow_mode", "dock_visible",
+                 "actions_visible", "reserve_work_area", "auto_hide", "free_placement"}
+        plain.update({name: values(keys["shelf-" + name.replace("_", "-")])[0] for name in shelf})
+        self.assertEqual(state.normalize_shelf(**plain)["islands"], ["dock"])
+        for name in sorted(shelf):
+            for value in values(keys["shelf-" + name.replace("_", "-")]):
+                with self.subTest(name, value=value):
+                    self.assertEqual(state.normalize_shelf(**{**plain, name: value})[name], value)
+        for name in ("frame", "frame_scope", "divider", "glyph_tiles", "controls_right", "fill_strength",
+                     "time_size", "date_size"):
+            for value in values(keys["status-" + name.replace("_", "-")]):
+                with self.subTest(name, value=value):
+                    self.assertEqual(state.normalize_shelf(**{**plain, "status": {name: value}})["status"][name], value)
+
+    def test_a_stored_wallpaper_or_delay_never_takes_the_mode_along(self):
+        kwargs = {"favorites": [], "home_apps": [], "wallpaper_uri": "", "wallpaper_uri_dark": "https://example.org/a.png",
+                  "wallpaper_style": "none", "appearance": "default", "idle_delay": 5, "screen_keyboard_enabled": False,
+                  "launcher_columns": 4, "input_method": "", "restore_app_state": True, "renderer": "gnome",
+                  "presentation": state.presentation_state("tablet")}
+        snapshot = state.build_snapshot(**kwargs)
+        self.assertEqual(snapshot["presentation"]["effective"], "tablet")
+        self.assertEqual((snapshot["wallpaper"]["light"], snapshot["wallpaper"]["dark"]), ("", ""))
+        self.assertEqual(snapshot["power"]["idle_delay_seconds"], 15)
+        self.assertEqual(state.build_snapshot(**{**kwargs, "idle_delay": 0})["power"]["idle_delay_seconds"], 0)
 
     def test_arrangement_normalises_like_the_shell(self):
         groups = [
