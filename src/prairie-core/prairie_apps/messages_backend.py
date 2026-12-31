@@ -128,7 +128,49 @@ def png_preview_dimensions(path: Path) -> tuple[int, int]:
     return (width, height) if width > 0 and height > 0 and width * height <= 64_000_000 else (0, 0)
 
 
-class MessageStore:
+class Changes:
+    """What a store in SQLite needs to change it safely: its ``_connection``, and this. Messages and Phone's calls."""
+
+    _connection: sqlite3.Connection
+    _writing = False
+
+    @contextmanager
+    def writing(self):
+        """The one way to change this store: all of the block, or nothing of it.
+
+        Whatever happens in it, the transaction ends with it. One left open would keep this
+        connection on the store as it was then, so that new messages don't show and the next
+        write is refused at once, or keep every other writer (the network, the window) out.
+        Another writer is waited for at the start, while nothing is done yet, and once more
+        before it is given up. A block inside another belongs to the outer one.
+        """
+        if self._writing:
+            yield
+            return
+        if self._connection.in_transaction:
+            log.warning("A change to a store was left open; it is dropped")
+            self._connection.rollback()
+        for attempt, wait in enumerate(WRITE_WAITS):
+            self._connection.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                break
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY or attempt == len(WRITE_WAITS) - 1:
+                    raise
+                log.info("A store is busy (%s); trying once more", error.sqlite_errorname)
+        self._writing = True
+        try:
+            yield
+            self._connection.commit()
+        except BaseException:
+            self._connection.rollback()
+            raise
+        finally:
+            self._writing = False
+
+
+class MessageStore(Changes):
     def __init__(self, path: Path | None = None, *, memory: bool = False) -> None:
         """Open the message store, or an isolated SQLite store for a UI fixture.
 
@@ -147,7 +189,6 @@ class MessageStore:
         if not memory:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(self.path.parent, 0o700)
-        self._writing = False
         self._connection = sqlite3.connect(":memory:" if memory else self.path, timeout=WRITE_WAITS[0])
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys=ON")
@@ -253,41 +294,6 @@ class MessageStore:
 
     def close(self) -> None:
         self._connection.close()
-
-    @contextmanager
-    def writing(self):
-        """The one way to change this store: all of the block, or nothing of it.
-
-        Whatever happens in it, the transaction ends with it. One left open would keep this
-        connection on the store as it was then, so that new messages don't show and the next
-        write is refused at once, or keep every other writer (the network, the window) out.
-        Another writer is waited for at the start, while nothing is done yet, and once more
-        before it is given up. A block inside another belongs to the outer one.
-        """
-        if self._writing:
-            yield
-            return
-        if self._connection.in_transaction:
-            log.warning("A change to the message store was left open; it is dropped")
-            self._connection.rollback()
-        for attempt, wait in enumerate(WRITE_WAITS):
-            self._connection.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
-            try:
-                self._connection.execute("BEGIN IMMEDIATE")
-                break
-            except sqlite3.OperationalError as error:
-                if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY or attempt == len(WRITE_WAITS) - 1:
-                    raise
-                log.info("The message store is busy (%s); trying once more", error.sqlite_errorname)
-        self._writing = True
-        try:
-            yield
-            self._connection.commit()
-        except BaseException:
-            self._connection.rollback()
-            raise
-        finally:
-            self._writing = False
 
     def _migrate_reusable_object_paths(self) -> None:
         """Replace legacy `/SMS/N` identities before those paths are reused."""
