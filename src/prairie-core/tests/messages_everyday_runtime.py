@@ -5,10 +5,16 @@
     messages_everyday_runtime.py [CASE ...]    all of them, or only those named
     PICTURES=folder ...                        keeps a picture of the window after each
 """
+from contextlib import contextmanager
 import os
+from pathlib import Path
 import sys
+import threading
+import time
+from unittest.mock import patch
 
-from messages_stand_in import OTHER, ROOT, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
+from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, in_store, labels, named, reacted, requests, settle, turned_away,
+                               wait, widgets, window)
 import gi
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gdk, GdkPixbuf, GLib
@@ -259,6 +265,47 @@ def new_message(view):
     view.owner.accounts_dialog.close(); settle()
 
 
+def busy(view):
+    """A busy agent holds a send or a photo up; it never loses one."""
+    def sent(text): return [r.uid for r in in_store(lambda s: s.thread('chat.sam')) if r.body == text]
+
+    @contextmanager
+    def taken(seconds):
+        for _ in range(4): SLOTS.acquire()
+        threading.Timer(seconds, lambda: SLOTS.release(4)).start()
+        yield
+        time.sleep(seconds)
+    view.open(key(view, 'chat.sam')); settle(.5); turned_away.clear()
+    with taken(.4): write(view, 'while it was busy')
+    assert True in turned_away and len(sent('while it was busy')) == 1 and not view.bar_entry.text, turned_away
+
+    said = []
+    with patch.object(view, '_notice', said.append):
+        with taken(3):
+            view.bar_entry.set_text('too busy'); view._send()
+            assert said == ['Messages is busy. Try again.'] and view.bar_entry.text == 'too busy'
+        assert not sent('too busy')
+        settle(.5); write(view, 'too busy')
+        assert len(said) == 1 and len(sent('too busy')) == 1
+
+    # The pointer crosses the list: one conversation at a time is fetched, and the one it stays on.
+    view.owner.agent.forget_reads(); settle(1); turned_away.clear(); requests.clear()
+    rows = list(view._rows.values())
+    for row in rows: view._prepare(row)
+    view.bar_entry.set_text('after crossing'); view._send(); settle(1)
+    assert not turned_away and len(sent('after crossing')) == 1
+    assert len([1 for on_main, _, operation in requests if operation == 'batch' and not on_main]) <= 4, requests
+    last = view._entry_by_id[rows[-1].entry_id]; requests.clear()
+    last['service'].store.thread(last['address'])
+    assert not requests and view._prepare_next is None, 'the one it stayed on is there'
+
+    view.open(key(view, 'chat.alex')); settle(.5)
+    for kept in Path(view._entry_by_id[key(view, 'chat.photos')]['service'].store.path).parent.glob('*'):
+        if len(kept.name) == 64: kept.unlink()
+    with taken(.5): view.open(key(view, 'chat.photos'))
+    wait('the photos', lambda: [isinstance(slot[0].get_paintable(), Gdk.Texture) for slot in view._photo_slots][-2:] == [True] * 2)
+
+
 def let_go(view):
     """What was drawn before is let go: a window that is open for days doesn't grow with every message."""
     import gc
@@ -312,7 +359,7 @@ def long(view):
     view.open(key(view, 'chat.sam')); settle()
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus, new_message, let_go, long)
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message, busy, let_go, long)
 
 
 def main(wanted):

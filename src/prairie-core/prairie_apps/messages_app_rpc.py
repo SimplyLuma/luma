@@ -15,6 +15,7 @@ from pathlib import Path
 import stat
 import tempfile
 import threading
+import time
 import uuid
 import heapq
 
@@ -59,6 +60,29 @@ XML = '''
 <signal name="MailboxError"><arg type="s"/></signal>
 <signal name="LoginStep"><arg type="s"/><arg type="s"/><arg type="s"/></signal>
 '''
+
+
+BUSY = 'org.projectluma.Messages.Agent1.Error.Busy'
+
+
+def busy(error):
+    """Whether the agent turned a request away because it had enough of them, so that nothing of it was done.
+
+    An older agent calls that Refused, as it does a caller it doesn't know, with other words.
+    """
+    text = str(error)
+    return BUSY in text or 'Error.Refused: The mailbox request was refused' in text
+
+
+def when_free(ask):
+    """ask(), again while the agent is busy, for a second and a half."""
+    for pause in (.03, .06, .12, .24, .4, .7):
+        try:
+            return ask()
+        except GLib.Error as error:
+            if not busy(error): raise
+        time.sleep(pause)
+    return ask()
 
 
 def pack(value):
@@ -229,14 +253,16 @@ class ApplicationMailbox:
         """Several requests to one mailbox as one: the writes in order, then the reads and what follows them.
 
         Each is held to the same rules as on its own. A write that fails ends the batch; a read
-        that fails is left out, so that the window asks for it alone and gets its error.
+        that fails is left out, so that the window asks for it alone and gets its error. So is
+        one the reply has no room for: the writes are done, and the window has to hear of it.
         """
         if any(name not in WRITES | {'authorize_send'} for name, _ in writes) or any(name not in READS for name, _ in reads):
             raise ValueError('Unsupported mailbox operation')
         done = [payload(self.execute(account, name, text)) for name, text in writes]
         answers, size = {}, 0
+        room = MAX_OUTPUT - len(payload({'writes': done, 'reads': []}).encode())
         def read(name, text):
-            nonlocal size
+            nonlocal size, room
             if (name, text) in answers or size > MAX_BATCH: return
             try:
                 result = self.execute(account, name, text)
@@ -244,7 +270,9 @@ class ApplicationMailbox:
             except Exception:
                 return
             if size and size + len(answer) > 2 * MAX_BATCH: return
-            answers[name, text] = answer; size += len(answer)
+            whole = len(json.dumps([name, text, answer], ensure_ascii=False).encode()) + 2  # as it is sent: quoted once more, and named
+            if whole > room: return
+            answers[name, text] = answer; size += len(answer); room -= whole
             field, following = FOLLOWS.get(name, ('', ()))
             for row in result if following else ():
                 for more in following: read(more, request(getattr(row, field)))
@@ -485,10 +513,11 @@ class ApplicationMailbox:
         try:
             if verified != self.APP:
                 self.authenticate(connection, sender)
-            if not self.slots.acquire(blocking=False):
-                raise RuntimeError('The mailbox is busy; try again')
         except Exception:
-            invocation.return_dbus_error('org.projectluma.Messages.Agent1.Error.Refused', 'The mailbox request was refused')
+            invocation.return_dbus_error('org.projectluma.Messages.Agent1.Error.Refused', 'The Messages request was refused')
+            return True
+        if not self.slots.acquire(blocking=False):
+            invocation.return_dbus_error(BUSY, 'Messages is busy. Try again.')
             return True
         values = parameters.unpack()
         incoming_fd = None
