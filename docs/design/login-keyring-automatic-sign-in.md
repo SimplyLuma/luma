@@ -412,7 +412,7 @@ something needs a saved password, it asks once, in Luma's sheet: "Unlock your
 saved passwords" and the password or PIN in use on this device. Once that is
 known not to open them (it was typed here, at the lock screen or at the
 sign-in, and did not) the sheet says that they were saved with an older one
-and offers "Start Fresh", which puts the keyring aside, kept under its date,
+and offers "Start Fresh" beside Cancel, which puts the keyring aside, kept under its date,
 and makes a new one on a sealed key. With a password,
 `repair.unlock_when_used`:
 
@@ -433,6 +433,41 @@ nothing and stays on the sheet. Closing the sheet answers neither way: apps
 are told the keyring is locked until the end of the session, with no further
 question in it. No keyring is ever deleted, and there is no notification,
 window or setting about any of this.
+
+### gnome-keyring stopped at its own question
+
+An app on the Secret Service (libsecret) is asked for on a thread of
+gnome-keyring's. The Secret portal, which every Flatpak uses, is not: its
+question stops the daemon's one main loop, and from then on no call is taken,
+neither the Secret Service's nor the control socket's, until the question is
+answered. So (`luma_keyring/asked.py`):
+
+- **No answer means locked.** A call without an answer raises `NoAnswer`,
+  which is not a `KeyringError`: it is never read as "wrong password", "no
+  keyring" or "nothing opens it". Nothing is created, re-keyed or put aside
+  before the daemon answers, and a re-key that got no answer keeps its
+  pending slots, since it may still have happened.
+- **The question is answered first,** with each key the slots give up for
+  what was typed, then with the password. gnome-keyring says itself whether
+  it was right. Only then come the steps above. The same goes for the device
+  seal, at the start of the session and before any sheet.
+- **Only gnome-keyring's own question for the login keyring** gets that
+  password: the asker's process owns `org.freedesktop.secrets`, and its words
+  name no other keyring. Anything else that comes to the prompter (gpg's
+  passphrase, another keyring) gets a sheet of its own, with its own words.
+- **Start Fresh and Cancel** answer it with "no" first. The app that asked is
+  told so and can ask again.
+- **The lock screen goes first.** `pam_gnome_keyring` hands every password
+  typed there to the control socket and waits without a limit, so a question
+  left open would keep the person out. While one is open, a connection that
+  waits there (`/proc/net/unix`) makes the question step aside: it is
+  declined, and comes back with the next app that asks.
+- A password typed at the lock screen that did not open the keyring is
+  remembered by gnome-keyring, which re-keys to it once its question is
+  answered. It may be a slip, so the service has it forgotten.
+- The service answers it when it ends (a sign-out, a change of desktop). When
+  it is killed or crashes, `luma-keyring --let-go` does (`ExecStopPost`):
+  gnome-keyring goes on waiting for a prompter that is gone.
 
 ## Storage hygiene
 

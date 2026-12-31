@@ -19,6 +19,13 @@ question does not come back.
 A password typed at the lock screen can still open it before that, and then
 nobody is asked at all (autounlock.screen_unlocked, which says "settled").
 
+gnome-keyring can be stopped at that very question, taking no call until it is
+answered (a Flatpak's, through the Secret portal; see asked). Then the sheet's
+password goes to the question first, and the rest follows. Nothing here waits
+for the keyring daemon on the main loop, which serves the prompter, while a
+question may be waiting. And while one is, somebody typing their password at
+the lock screen comes first: the question steps aside and comes back later.
+
 It holds the prompter from the session's first moments: the unit is ordered
 before the graphical session is reached and decides before GTK is even
 loaded, so no app's prompt comes up anywhere else. Only a TV never enrolled,
@@ -30,7 +37,10 @@ away when there is nothing to show, and never later than READY_BOUND_SECONDS.
 from __future__ import annotations
 
 import logging
+import signal
 import sys
+import threading
+import time
 
 import gi
 
@@ -39,9 +49,9 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib  # noqa: E402
 
-from . import autounlock  # noqa: E402
-from .ready import READY_BOUND_SECONDS, decide, notify_ready  # noqa: E402
-from .secrets import Keyring, KeyringError  # noqa: E402
+from . import asked, autounlock  # noqa: E402
+from .ready import LOOK_TIMEOUT_MS, READY_BOUND_SECONDS, decide, notify_ready  # noqa: E402
+from .secrets import Keyring, KeyringError, NoAnswer  # noqa: E402
 from .state import SETTLE_SECONDS, State, read  # noqa: E402
 
 __all__ = ("KeyringService", "main")
@@ -54,6 +64,13 @@ APP_ID = "org.projectluma.Keyring"
 GATE_WAIT_SECONDS = 5
 # After the first unlock, how long the sheet stays the keyring prompter with nothing asked.
 RELEASE_GRACE_SECONDS = 6
+# How often, while gnome-keyring waits for an answer, somebody at its door is looked for; and
+# how long its questions are declined once they stepped aside for the lock screen's password.
+DOOR_MS = 500
+ASIDE_SECONDS = 3
+# How long gnome-keyring gets to go on, once what stopped it had its answer.
+FREE_SECONDS = 10
+NOT_NOW = "Your saved passwords aren't available right now."
 # The use-time sheet's line, under "Unlock your saved passwords"; and the one once it is
 # known that the password in use now does not open them.
 USE_LINE = "Type the password or PIN you use on {noun}."
@@ -65,6 +82,7 @@ class KeyringService(Adw.Application):
         super().__init__(application_id=APP_ID,
                          flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self._keyring = Keyring()
+        self._look = Keyring(timeout_ms=LOOK_TIMEOUT_MS)   # a look that never waits long
         self._window = None
         self._checked = False
         self._ask_first = ask_first
@@ -79,6 +97,12 @@ class KeyringService(Adw.Application):
         self._declined = False               # the sheet was closed: not asked again this session
         self._fresh = False                  # started fresh: prompts for the old keyring end
         self._seal_tried = False             # the device seal had its turn before any question
+        self._offering = False               # the device seal answers a question right now
+        self._looking = False                # a first prompt is being looked at
+        self._door_timer = 0                 # a question of gnome-keyring's waits: who else does?
+        self._at_door = 0
+        self._aside_until = 0.0
+        self._logind = None                  # the lock screen is watched while locked
         if prompter is not None:
             self._adopt(prompter)
 
@@ -91,6 +115,8 @@ class KeyringService(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self.hold()
+        # The session ends, or changes its desktop: what waits here gets its "no" first.
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (self.quit(), GLib.SOURCE_REMOVE)[1])
         GLib.timeout_add_seconds(READY_BOUND_SECONDS, notify_ready)
         if self._ask_first:
             self._checked = True
@@ -107,6 +133,12 @@ class KeyringService(Adw.Application):
         # Activated by hand: show the window.
         self._open_window()
 
+    def do_shutdown(self) -> None:
+        if self._prompter is not None:
+            self._prompter.release()  # a question nobody will answer now gets its "no"
+            self._prompter = None
+        Adw.Application.do_shutdown(self)
+
     # -- the first unlock ---------------------------------------------------
     def _adopt(self, prompter) -> None:
         prompter.on_request = self._on_prompt
@@ -121,7 +153,7 @@ class KeyringService(Adw.Application):
         """
         from .first_unlock import is_automatic, should_ask
 
-        locked = read(self._keyring).state is State.LOCKED
+        locked = read(self._look).state is State.LOCKED
         if locked and self._prompter is None:
             from .prompter import LumaPrompter
 
@@ -129,9 +161,9 @@ class KeyringService(Adw.Application):
             if prompter.take(replace=True):
                 self._prompter = prompter
                 self._adopt(prompter)
-        wanted = should_ask(self._keyring) or (
+        wanted = should_ask(self._look) or (
             by_hand and autounlock.is_autologin() and not is_automatic()
-            and read(self._keyring).state in (State.LOCKED, State.UNLOCKED))
+            and read(self._look).state in (State.LOCKED, State.UNLOCKED))
         if not wanted:
             self._first_unlock_done(None)
             return GLib.SOURCE_REMOVE
@@ -151,7 +183,13 @@ class KeyringService(Adw.Application):
         from . import first_unlock, repair
         from .first_unlock import Kind, Result
 
-        opened = first_unlock.unlock(password, False, self._keyring)
+        if self._open_waiting([password]) == "":
+            return Result(Kind.WRONG_PASSWORD, "That password didn't unlock them. Try again.")
+        try:
+            opened = first_unlock.unlock(password, False, self._keyring)
+        except NoAnswer as error:
+            log.info("the keyring daemon: %s", error)
+            return Result(Kind.UNAVAILABLE, NOT_NOW)
         if opened.kind is not Kind.UNLOCKED or self._prompter is None:
             if opened.kind is Kind.UNLOCKED and automatic:
                 return first_unlock.unlock(password, True, self._keyring)
@@ -171,9 +209,6 @@ class KeyringService(Adw.Application):
 
     def _answer_waiting(self, secret: str) -> None:
         """Answer every prompt waiting for the login keyring with `secret` (on the sheet's thread)."""
-        import threading
-        import time
-
         done = threading.Event()
         GLib.idle_add(self._drain_start, secret)
         quiet_since = time.monotonic()
@@ -181,7 +216,7 @@ class KeyringService(Adw.Application):
         # sheet, holds the queue; the password stays in this process's memory only.
         deadline = quiet_since + 120
         while time.monotonic() < deadline:
-            pending = self._prompter.pending()
+            pending = self._prompter.pending() if self._prompter is not None else []
             busy = any(r not in self._parked for r in pending) or any(
                 r is self._prompter.active for r in self._parked)
             if busy:
@@ -194,49 +229,139 @@ class KeyringService(Adw.Application):
 
     def _drain_start(self, password: str) -> bool:
         self._draining = password
-        for request in self._prompter.pending():
+        for request in self._prompter.pending() if self._prompter is not None else ():
             self._on_prompt(request)
         return GLib.SOURCE_REMOVE
 
     def _drain_stop(self) -> None:
         self._draining = None
 
+    def _open_waiting(self, secrets) -> str | None:
+        """Where gnome-keyring is stopped at its question for the login keyring: answer that first.
+
+        On a worker thread. Returns the one of `secrets` that opened it, "" when
+        none did (the question still waits), None when gnome-keyring takes
+        calls or its question went away: the usual way is open then.
+        """
+        prompter = self._prompter
+        request = prompter.active if prompter is not None else None
+        if request is None or not request.waiting or not asked.for_login(request) or self._look.answers():
+            return None
+        for secret in secrets:
+            taken = self._offer(request, secret)
+            if taken:
+                log.info("the keyring daemon's own question was answered first")
+                # Whoever asked next is next, with the same one, before the key may change.
+                self._answer_waiting(secret)
+                return secret
+            if taken is None:
+                return None
+        return ""
+
+    @staticmethod
+    def _offer(request, secret: str) -> bool | None:
+        def post(answer) -> None:
+            GLib.idle_add(lambda: (answer(), GLib.SOURCE_REMOVE)[1])
+        return asked.offer(request, secret, lambda: time.sleep(0.05), post)
+
     def _on_prompt(self, request) -> None:
         """A prompt from gnome-keyring is waiting for its answer."""
+        if request.waiting and asked.by_keyring(request):
+            if time.monotonic() < self._aside_until:
+                request.answer(None)  # somebody is signing in; it can be asked again after that
+                return
+            self._watch_the_door()
+        if self._offering:
+            return  # the device seal's turn; what it leaves is looked at after that
+        login = asked.for_login(request)
         if self._holding_for_use and self._window is None and self._draining is None and request.waiting \
-                and request.answers == 0 and request.kind == "password":
-            if read(self._keyring).state is not State.LOCKED:
-                # Asked while it was locked, and it was opened since: the key answers.
-                self._answer_with_key()
-                return
-            if self._declined:
-                request.answer(None)
-                return
-            if self._ask_on_use and not self._seal_tried and autounlock.has_seal():
-                # The session's first moments: the seal may be opening it right now.
-                self._try_seal(request)
-                return
-            if self._ask_on_use:
-                # Something needs a saved password, and only a password opens them: ask now.
-                self._ask_on_use = False
-                self._ask_for_use()
-                return
+                and login and request not in self._parked:
+            self._look_at(request)
+            return
         if not request.waiting or request in self._parked:
             if request is getattr(self._prompt_sheet, "_request", None) and request.waiting:
                 self._prompt_sheet.prompt_again(request)
             return
-        if self._draining is not None and request.kind == "password" and request.answers == 0:
+        if self._draining is not None and login and request.answers == 0:
             request.answer(self._draining)
             return
-        if self._fresh and self._draining is not None:
-            request.answer(None)  # it asked for the keyring that was put aside
+        if self._fresh and login:
+            request.answer(None)  # it asked for the keyring that is put aside
             return
-        if self._draining is not None or request.answers > 0 or (self._window is None and not self._first_pending):
-            # Not opened by the sheet's password (another keyring, a key), or asked
-            # when no sheet is up: it gets a sheet of its own, once the first is done.
+        if request.ours and login and self._window is not None and self._draining is None:
+            return  # refused: the sheet says so, and its next answer goes here
+        if self._draining is not None or not login or request.answers > 0 \
+                or (self._window is None and not self._first_pending):
+            # Not opened by the sheet's password (another keyring, a key), not gnome-keyring's
+            # (gpg's passphrase), or asked when no sheet is up: it gets a sheet of its own,
+            # once the first is done.
             self._parked.append(request)
             self._show_parked(over_first=self._draining is not None)
         # Otherwise it waits: the first-unlock sheet is up, and its Unlock answers it.
+
+    def _look_at(self, request) -> None:
+        """Something asks while the login keyring is held as locked: is it still?
+
+        Looked up beside the main loop. No answer means locked: gnome-keyring
+        is stopped at this very question.
+        """
+        if self._looking:
+            return  # the others wait behind the first, and get its answer
+        self._looking = True
+        self.hold()
+
+        def looked(locked: bool) -> bool:
+            self._looking = False
+            if request.waiting and self._window is None:
+                self._ask_or_answer(request, locked)
+            self.release()
+            return GLib.SOURCE_REMOVE
+
+        def look() -> None:
+            GLib.idle_add(looked, read(self._look).state is State.LOCKED)
+
+        threading.Thread(target=look, name="luma-keyring-look", daemon=True).start()
+
+    def _ask_or_answer(self, request, locked: bool) -> None:
+        if not locked:
+            # Asked while it was locked, and it was opened since: the key answers.
+            self._answer_with_key()
+        elif self._declined:
+            request.answer(None)
+        elif not self._seal_tried and autounlock.has_seal():
+            # The session's first moments: the seal may be opening it right now.
+            self._try_seal(request)
+        elif self._ask_on_use:
+            # Something needs a saved password, and only a password opens them: ask now.
+            self._ask_on_use = False
+            self._ask_for_use()
+
+    # -- somebody else at gnome-keyring's door --------------------------------
+    def _watch_the_door(self) -> None:
+        if not self._door_timer:
+            self._at_door = 0
+            self._door_timer = GLib.timeout_add(DOOR_MS, self._look_at_the_door)
+
+    def _look_at_the_door(self) -> bool:
+        """A password typed at the lock screen waits, without a limit, for gnome-keyring to take it."""
+        waiting = [r for r in (self._prompter.pending() if self._prompter is not None else [])
+                   if r.waiting and asked.by_keyring(r)]
+        if not waiting:
+            self._door_timer = 0
+            return GLib.SOURCE_REMOVE
+        # Seen twice: a daemon that is merely busy lets everybody in within a moment.
+        self._at_door = self._at_door + 1 if asked.someone_at_the_door() else 0
+        if self._at_door >= 2 and not (self._window is not None and self._window.busy):
+            self._at_door = 0
+            log.info("somebody is signing in; the question for the saved passwords steps aside")
+            self._aside_until = time.monotonic() + ASIDE_SECONDS
+            GLib.timeout_add_seconds(ASIDE_SECONDS, self._forget_mistyped)
+            if self._holding_for_use and self._window is not None:
+                self._window._finish(None)  # answers what waits, and asks again at the next use
+            for request in waiting:
+                if request.waiting:
+                    request.answer(None)
+        return GLib.SOURCE_CONTINUE
 
     def _on_prompt_closed(self, request) -> None:
         if request in self._parked:
@@ -311,8 +436,11 @@ class KeyringService(Adw.Application):
         self._first_pending = False
         self._fresh = False
         if self._holding_for_use and (result is None or not result.unlocked):
-            # Not now: apps are told "locked" for this session, without another question.
-            self._declined = True
+            if time.monotonic() < self._aside_until:
+                self._ask_on_use = True  # nobody said no: it stepped aside for a sign-in
+            else:
+                # Not now: apps are told "locked" for this session, without another question.
+                self._declined = True
             self.hold()  # the sheet's close gives back the one it held
             return
         if self._holding_for_use:
@@ -345,11 +473,38 @@ class KeyringService(Adw.Application):
 
     # -- the check --------------------------------------------------------
     def _check(self) -> bool:
-        self._checked = True
+        """Once the session has settled: looked at beside the main loop, then decided on it.
+
+        A keyring daemon stopped at a question is left to it, and looked at again later.
+        """
+        self.hold()
+
+        def look() -> None:
+            reading = None
+            try:
+                if self._look.answers() or not self._look.running():
+                    reading = self._settle()
+            except (OSError, KeyringError, NoAnswer) as error:
+                log.info("login keyring: %s", error)
+            GLib.idle_add(looked, reading)
+
+        def looked(reading) -> bool:
+            if reading is None or not reading.answered:
+                GLib.timeout_add_seconds(SETTLE_SECONDS, self._check)
+            else:
+                self._checked = True
+                self._decide(reading)
+            self.release()
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=look, name="luma-keyring-check", daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def _settle(self):
+        """The state, once what needs nobody's password was put right (on a worker thread)."""
         reading = read(self._keyring)
         log.info("login keyring: %s", reading.sentence)
-        autologin = autounlock.is_autologin()
-        if autologin and reading.state is State.LOCKED and autounlock.tv():
+        if autounlock.is_autologin() and reading.state is State.LOCKED and autounlock.tv():
             # A TV never asks for a password (a remote cannot type one): the device seal
             # opens the keyring, or the TV starts a fresh one sealed to it.
             log.info("login keyring on a TV: %s", autounlock.ensure(self._keyring))
@@ -361,6 +516,9 @@ class KeyringService(Adw.Application):
                           autounlock.Result.UNLOCKED):
                 log.info("login keyring: %s", result)
                 reading = read(self._keyring)
+        return reading
+
+    def _decide(self, reading) -> bool:
         self._say_started_fresh()
         sealed = autounlock.credential_path().exists()
         if autounlock.tv() and reading.state is State.LOCKED:
@@ -394,9 +552,9 @@ class KeyringService(Adw.Application):
 
     def _hold_for_use(self) -> None:
         """Be the keyring prompter while the login keyring is locked, and ask at the first use."""
-        from .prompter import LumaPrompter
-
         if self._prompter is None:
+            from .prompter import LumaPrompter
+
             prompter = LumaPrompter()
             if not prompter.take(replace=True):
                 log.info("login keyring locked; the keyring prompter could not be taken")
@@ -407,27 +565,66 @@ class KeyringService(Adw.Application):
         log.info("login keyring locked; asked for when something needs a saved password")
         self._holding_for_use = True
         self._ask_on_use = True
+        self._forget_mistyped()
+        self._watch_the_lock_screen()
         for request in self._prompter.pending():
             self._on_prompt(request)
             if not self._ask_on_use:
                 break
 
+    def _watch_the_lock_screen(self) -> None:
+        """After each unlock of the screen: what was typed there is forgotten, or opened the keyring."""
+        if self._logind is not None:
+            return
+
+        def changed(_bus, _sender, _path, _iface, _signal, params) -> None:
+            if self._holding_for_use and params.unpack()[1].get("LockedHint") is False:
+                self._forget_mistyped()
+                GLib.timeout_add_seconds(1, self._settled)
+        try:
+            self._logind = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self._logind.signal_subscribe("org.freedesktop.login1", "org.freedesktop.DBus.Properties",
+                                          "PropertiesChanged", None, "org.freedesktop.login1.Session",
+                                          Gio.DBusSignalFlags.NONE, changed)
+        except GLib.Error as error:
+            log.info("the lock screen is not watched: %s", error.message)
+
+    def _forget_mistyped(self) -> bool:
+        """What was typed at the lock screen and did not open the keyring never becomes its password."""
+        def run() -> None:
+            try:
+                self._look.forget_mistyped()
+            except (KeyringError, NoAnswer) as error:
+                log.info("the keyring daemon: %s", error)
+
+        threading.Thread(target=run, name="luma-keyring-forget", daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
     def _try_seal(self, request) -> None:
         """The device seal before any question; then the prompt is looked at again."""
-        import threading
+        from . import repair
 
-        self._seal_tried = True
+        self._seal_tried = self._offering = True
         self.hold()
 
         def again() -> bool:
-            self._on_prompt(request)
+            self._offering = False
+            for waiting in self._prompter.pending() if self._prompter is not None else ():
+                self._on_prompt(waiting)
+            if not request.waiting:
+                self._settled()
             self.release()
             return GLib.SOURCE_REMOVE
 
         def run() -> None:
             try:
-                autounlock.open_with_slots(self._keyring)
-            except (OSError, KeyringError) as error:
+                if self._look.answers():
+                    autounlock.open_with_slots(self._keyring)
+                else:
+                    for key in repair.sealed_keys():
+                        if self._offer(request, key):
+                            break
+            except (OSError, KeyringError, NoAnswer) as error:
                 log.info("the device seal: %s", error)
             GLib.idle_add(again)
 
@@ -435,7 +632,7 @@ class KeyringService(Adw.Application):
 
     def _settled(self) -> None:
         """The login keyring was opened since (the lock screen's password, the device key)."""
-        if not self._holding_for_use or read(self._keyring).state is not State.UNLOCKED:
+        if not self._holding_for_use or read(self._look).state is not State.UNLOCKED:
             return
         if self._window is not None:
             from .first_unlock import Kind, Result
@@ -447,13 +644,15 @@ class KeyringService(Adw.Application):
 
     def _answer_with_key(self) -> None:
         """Answer what waits with the key the keyring is on, then let the prompter go."""
-        import threading
-
         self._ask_on_use = False
         self._first_pending = False
         self.hold()
 
         def let_go() -> bool:
+            for request in self._prompter.pending() if self._prompter is not None else ():
+                if request.waiting and request not in self._parked and asked.for_login(request):
+                    # Open, on a password that is not known here: "not now" rather than no answer.
+                    request.answer(None)
             if self._holding_for_use:
                 self._holding_for_use = False
                 self._maybe_release()
@@ -464,9 +663,12 @@ class KeyringService(Adw.Application):
         def run() -> None:
             from . import repair
 
-            secret = repair.device_key(self._keyring)
-            if secret is not None and self._prompter is not None and self._prompter.pending():
-                self._answer_waiting(secret)
+            try:
+                secret = repair.device_key(self._keyring)
+                if secret is not None and self._prompter is not None and self._prompter.pending():
+                    self._answer_waiting(secret)
+            except (OSError, KeyringError, NoAnswer) as error:
+                log.info("the device key: %s", error)
             GLib.idle_add(let_go)
 
         threading.Thread(target=run, name="luma-keyring-answer", daemon=True).start()
@@ -486,16 +688,35 @@ class KeyringService(Adw.Application):
                                        self._fresh_work, fresh_now=older)
         self._window.connect("close-request", self._closed)
         self._window.present()
+        self._window.keep_in_front()
 
     def _use_work(self, password: str, _automatic: bool):
         """The use-time sheet's Unlock (on its thread)."""
         from . import repair
         from .first_unlock import Kind, Result
 
-        secret = repair.unlock_when_used(password, self._keyring)
-        if secret is None:
-            return Result(Kind.WRONG_PASSWORD, "That didn't unlock them.")
-        if self._prompter is not None:
+        wrong = Result(Kind.WRONG_PASSWORD, "That didn't unlock them.")
+        opened = self._open_waiting(repair.secrets_for(password))
+        if opened == "":
+            return wrong
+        for again in (True, False):
+            try:
+                secret = repair.unlock_when_used(password, self._keyring)
+                break
+            except NoAnswer as error:
+                log.info("the keyring daemon: %s", error)
+                if opened:
+                    secret = None  # open; what makes it open by itself next time was not reached
+                    break
+                # Another app's question came in between: that one first, then.
+                opened = self._open_waiting(repair.secrets_for(password)) if again else None
+                if opened == "":
+                    return wrong
+                if opened is None:
+                    return Result(Kind.UNAVAILABLE, NOT_NOW)
+        if secret is None and not opened:
+            return wrong if self._keyring.running() else Result(Kind.UNAVAILABLE, NOT_NOW)
+        if secret is not None and self._prompter is not None:
             self._answer_waiting(secret)
         return Result(Kind.UNLOCKED)
 
@@ -503,17 +724,33 @@ class KeyringService(Adw.Application):
         """The use-time sheet's Start Fresh (on its thread): the old set is put aside, never deleted."""
         from .first_unlock import Kind, Result
 
-        if autounlock.start_fresh_on_device(self._keyring) != autounlock.Result.STARTED_FRESH:
+        # What waits asked for the old set. Told "no" first, one after the other: gnome-keyring
+        # may be stopped at it, and nothing can be made before it is free.
+        self._fresh = True
+        GLib.idle_add(self._decline_for_login)
+        started = None
+        try:
+            if autounlock.wait_until_free(self._look, FREE_SECONDS):
+                started = autounlock.start_fresh_on_device(self._keyring)
+        except (OSError, KeyringError, NoAnswer) as error:
+            log.info("start fresh: %s", error)
+        if started != autounlock.Result.STARTED_FRESH:
+            self._fresh = False
             return Result(Kind.UNAVAILABLE, "A new set couldn't be started right now. Nothing was changed.")
         autounlock.started_fresh_marker().unlink(missing_ok=True)  # chosen here, so known
         autounlock.note_wants_password(self._keyring)
-        self._fresh = True
         from . import repair
 
         secret = repair.device_key(self._keyring)
         if secret is not None and self._prompter is not None:
             self._answer_waiting(secret)
         return Result(Kind.UNLOCKED)
+
+    def _decline_for_login(self) -> bool:
+        for request in self._prompter.pending() if self._prompter is not None else ():
+            if request.waiting and asked.for_login(request):
+                request.answer(None)
+        return GLib.SOURCE_REMOVE
 
     def _done(self) -> None:
         if self._window is None and self._prompt_sheet is None:

@@ -25,7 +25,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-__all__ = ("Keyring", "KeyringError", "LOGIN_PATH")
+__all__ = ("Keyring", "KeyringError", "NoAnswer", "LOGIN_PATH")
 
 log = logging.getLogger("luma-keyring")
 
@@ -46,11 +46,29 @@ class KeyringError(Exception):
     """Something the person needs told in plain words."""
 
 
+class NoAnswer(Exception):
+    """The keyring daemon did not answer in time, or went away before it did.
+
+    It stops at its own question for a password (see asked): that is what
+    this nearly always means. Not a KeyringError, which is the daemon's own
+    "no": what was asked for may still happen once it is free. Whoever was
+    changing a key keeps the new one, and nobody may read it as "wrong
+    password" or "no keyring".
+    """
+
+
 @dataclass(frozen=True)
 class Collection:
     path: str
     locked: bool
     label: str
+    answered: bool = True  # False: the daemon did not say; it stops at a question for a password
+
+
+def _no_answer(error: GLib.Error) -> bool:
+    return (error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)
+            or any(error.matches(Gio.dbus_error_quark(), code) for code in (
+                Gio.DBusError.NO_REPLY, Gio.DBusError.TIMEOUT, Gio.DBusError.TIMED_OUT)))
 
 
 class Keyring:
@@ -71,7 +89,25 @@ class Keyring:
                 GLib.VariantType.new(reply) if reply else None,
                 Gio.DBusCallFlags.NONE, self._timeout_ms, None)
         except GLib.Error as error:
+            if _no_answer(error):
+                raise NoAnswer(error.message) from None
             raise KeyringError(error.message) from None
+
+    def answers(self) -> bool:
+        """Whether the daemon takes calls now (its own loop, not the bus library's thread)."""
+        try:
+            self._call(LOGIN_PATH, PROPERTIES_IFACE, "Get",
+                       GLib.Variant("(ss)", (COLLECTION_IFACE, "Locked")), "(v)")
+        except KeyringError:
+            return True  # no such keyring, but it said so
+        except NoAnswer:
+            return False
+        return True
+
+    def must_answer(self) -> None:
+        """Before anything that changes a key or a file: never leave that waiting at a closed door."""
+        if not self.answers():
+            raise NoAnswer("the keyring daemon is waiting for a password")
 
     def running(self) -> bool:
         try:
@@ -105,7 +141,7 @@ class Keyring:
         try:
             xml = self._call(SERVICE_PATH, "org.freedesktop.DBus.Introspectable",
                              "Introspect", None, "(s)").unpack()[0]
-        except KeyringError:
+        except (KeyringError, NoAnswer):
             return False
         return INTERNAL_IFACE in xml
 
@@ -135,6 +171,9 @@ class Keyring:
                                "(v)").unpack()[0]
         except KeyringError:
             return None
+        except NoAnswer:
+            # It is stopped at a question for a password: something is locked.
+            return Collection(path=path, locked=True, label="", answered=False)
         return Collection(path=path, locked=bool(locked), label=str(label))
 
     def items(self, path: str = LOGIN_PATH) -> list[str]:
@@ -196,8 +235,22 @@ class Keyring:
         except OSError as error:
             log.info("the keyring daemon's control socket: %s", error)
             return
-        if reply != struct.pack(">II", 8, 0):
+        if password and reply != struct.pack(">II", 8, 0):
             log.info("the keyring daemon did not take the login keyring's password")
+
+    def forget_mistyped(self) -> None:
+        """Have the daemon forget a password that did not open the login keyring.
+
+        The answer to its own question re-keys the keyring to that one (see
+        forget_failed_login), and it may be a slip at the lock screen: the
+        saved passwords would be on a password nobody knows. An empty one
+        takes its place, which the daemon leaves alone. Only for a keyring
+        that is there and locked: the daemon would make a missing one.
+        """
+        login = self.collection()
+        if login is None or not login.answered or not login.locked:
+            return
+        self.forget_failed_login("")
 
     def lock(self, path: str = LOGIN_PATH) -> None:
         """Shut the keyring again (what a login that cannot unlock leaves)."""
@@ -206,6 +259,7 @@ class Keyring:
 
     def change_password(self, old: str, new: str, path: str = LOGIN_PATH) -> None:
         """Re-key the keyring, keeping everything in it."""
+        self.must_answer()
         self._call(SERVICE_PATH, INTERNAL_IFACE, "ChangeWithMasterPassword",
                    GLib.Variant("(o(oayays)(oayays))",
                                 (path, self._secret(old), self._secret(new))), "")
@@ -217,6 +271,7 @@ class Keyring:
         makes this the login keyring -- the one pam_gnome_keyring opens at
         the next login.
         """
+        self.must_answer()
         attributes = {
             "org.freedesktop.Secret.Collection.Label": GLib.Variant("s", label),
         }

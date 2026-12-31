@@ -70,8 +70,15 @@ class Request:
         self.kind = ""            # "password" or "confirm" while a prompt waits for its answer
         self.waiting = False      # PerformPrompt arrived, not answered yet
         self.closed = False
+        self.finished = False     # closed by its client, once it had what it wanted or gave up
+        self.ours = False         # Luma's own sheet (or the device key) answers it, however often it asks
+        self.by_keyring: bool | None = None   # whether gnome-keyring itself asks (asked.by_keyring)
         self.watch = 0
         self.answers = 0          # how many answers this prompt has had (a retry comes back with a warning)
+
+    @property
+    def bus(self) -> Gio.DBusConnection:
+        return self._prompter._bus
 
     @property
     def warning(self) -> str:
@@ -149,6 +156,10 @@ class LumaPrompter:
                 log.info("could not release the prompter's name: %s", error.message)
             self._bus.unregister_object(self._registration)
             self._registration = 0
+        try:
+            self._bus.flush_sync(None)  # the answers are on their way before this process may end
+        except GLib.Error as error:
+            log.info("the session bus: %s", error.message)
 
     def pending(self) -> list[Request]:
         return ([self.active] if self.active else []) + list(self._queue)
@@ -221,7 +232,7 @@ class LumaPrompter:
         if request.closed:
             return
         log.info("keyring prompt %s %s", "stopped by its client" if done else "gone with its client", request.path)
-        request.closed = True
+        request.closed, request.finished = True, done
         if request.watch:
             Gio.bus_unwatch_name(request.watch)
         if request in self._queue:

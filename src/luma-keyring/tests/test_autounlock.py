@@ -43,6 +43,12 @@ class FakeKeyring:
     def activate(self):
         pass
 
+    def answers(self):
+        return True
+
+    def must_answer(self):
+        pass
+
     def collection(self, path=None):
         if self.password is None:
             return None

@@ -224,7 +224,7 @@ class Ready(unittest.TestCase):
             self.skipTest("needs gi")
 
         class Request:
-            kind, waiting, answers = "password", True, 0
+            kind, waiting, answers, by_keyring, properties = "password", True, 0, True, {}
 
             def answer(self, secret):
                 self.secret, self.waiting, self.answers = secret, False, 1
