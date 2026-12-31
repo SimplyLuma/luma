@@ -163,7 +163,29 @@ def places(view):
     assert covered() == space, (space, covered())
 
 
-CASES = (replies, reactions, names, files, places)
+def search(view):
+    """Search answers with the key, by name or number, and finds what was written without holding the window up."""
+    every = dict(view._rows)
+    def listed(): return {view._entry_by_id[k]['address'] for k, row in view._rows.items() if row.get_visible()}
+    settle(1); requests.clear()
+    for typed, found in (('sam l', {'chat.sam', 'chat.team'}), ('ROÉ', {'chat.alex', 'chat.team'}),
+                         ('555-0106', {'chat.photos'}), ('the team', {'chat.team'})):
+        view._search(typed)
+        assert listed() == found, (typed, listed())  # before anything was asked
+    view._search('look 17')  # said long before the last message
+    assert listed() == set()
+    assert named(view.sidebar, 'msg-no-results') is None, 'not before everything was looked at'
+    wait('what was written', lambda: listed() == {'chat.photos'})
+    view._search('nobody said this')
+    wait('no results', lambda: named(view.sidebar, 'msg-no-results') is not None); assert not listed()
+    assert not [request for request in requests if request[0]], 'nothing was asked on the main thread'
+    view.render_sidebar(); assert not listed(), 'still searched after a refresh'
+    view._search('')
+    assert len(listed()) == len(every) and named(view.sidebar, 'msg-no-results') is None
+    assert view._rows == every, 'the rows were kept'
+
+
+CASES = (replies, reactions, names, files, places, search)
 
 
 def main(wanted):

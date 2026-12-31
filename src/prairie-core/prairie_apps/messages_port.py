@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,33 @@ def _first_name(name: str) -> str:
     return words[0]
 
 
+def _plain(text: object) -> str:
+    """For comparing: no accents, no case."""
+    return "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c)).casefold()
+
+
+def _figures(text: object) -> str:
+    return "".join(c for c in str(text or "") if c.isdigit())
+
+
+def _matches(query: str, words: tuple, numbers: tuple = ()) -> bool:
+    """Whether every word typed is somewhere in it; a number typed in any spelling finds that number."""
+    text = _plain(" ".join(str(word or "") for word in words))
+    if all(word in text for word in _plain(query).split()):
+        return True
+    figures = _figures(query)
+    return len(figures) >= 3 and not any(c.isalpha() for c in query) and any(figures in _figures(n) for n in numbers)
+
+
+def _found_by(entry: dict) -> tuple[tuple, tuple]:
+    """What a conversation can be found by without looking into its messages: (words, numbers)."""
+    person = entry.get("person_data") or {}
+    people = tuple((entry.get("group_people") or {}).values())
+    return ((entry["name"], entry["preview"], entry["address"], person.get("name"), person.get("handle"),
+             *(member.get("name") for member in people)),
+            (entry["address"], person.get("phone"), *entry.get("phones", ())))
+
+
 def _first_names(names: dict[str, str]) -> dict[str, str]:
     """{who: first name}, or the whole name where two would be called the same."""
     first = {who: _first_name(name) for who, name in names.items()}
@@ -161,6 +189,9 @@ class MessagesSurface:
         self.selected_message: dict | None = None
         self.reply: dict | None = None
         self.query = ""
+        self._search_wait = 0
+        self._search_said: tuple[str, set[str]] = ("", set())  # what was looked for, and where it was written
+        self._search_hint: Gtk.ListBoxRow | None = None
         self._drafts: dict[str, str] = {}
         self._rich_drafts: dict[str, tuple[str, list[tuple[str, int, int]]]] = {}
         self._fixture_reply_index: dict[str, int] = {}
@@ -445,7 +476,7 @@ class MessagesSurface:
         except (OSError, ValueError):
             preferences = {}
         for service in self.owner.services:
-            for record in service.store.threads(self.query):
+            for record in service.store.threads():  # all of them; a search hides rows (_show_found)
                 flags = self.owner._luma_flags(service, record)
                 pref = preferences.get(service.key(record.address), {})
                 try:
@@ -459,13 +490,14 @@ class MessagesSurface:
                                 "hue": contact.hue} if contact else {})
                 group = self.owner._is_group(service, record)
                 reader = getattr(service.store, "conversation_participants", None)
-                participants = reader(record.address) if group and callable(reader) else ()
-                group_people = _unique_participants(participants)
+                participants = reader(record.address) if callable(reader) else ()
+                group_people = _unique_participants(participants) if group else {}
                 result.append({"id": service.key(record.address), "name": record.display_name,
                                "address": record.address, "record": record, "service": service,
                                "person": None, "person_data": person_data,
                                "group": tuple(group_people), "is_group": group,
                                "group_people": group_people,
+                               "phones": tuple(person.get("phone") for person in participants),
                                "sms": service.native, "unread": record.unread, "pinned": pref.get("pinned", False),
                                "muted": pref.get("muted", False), "preview": " ".join(record.preview.split()),
                                "request": bool(flags.get("request")),
@@ -517,7 +549,7 @@ class MessagesSurface:
             entries = [entry for entry in entries if self.query.casefold() in entry["search_text"]]
         self._entry_by_id = {entry["id"]: entry for entry in entries}
         listed = None if self.fixture or not entries else (
-            self.query, self._phone_mode, tuple(self._row_shows(entry) for entry in entries))
+            self._phone_mode, tuple(self._row_shows(entry) for entry in entries))
         if listed is not None and listed == self._listed:
             # Nothing a row shows has changed: keep the rows, and the pointer's place on them.
             row = self._rows.get(self.current["id"]) if self.current and not self._phone_mode else None
@@ -525,6 +557,7 @@ class MessagesSurface:
                 self.sidebar.list.unselect_all()
             elif self.sidebar.list.get_selected_row() is not row:
                 self.sidebar.list.select_row(row)
+            self._show_found()
             return
         self._listed = listed
         self.sidebar.clear()
@@ -533,19 +566,72 @@ class MessagesSurface:
         # has no Pinned / All Conversations headings (_entries sorts them).
         for entry in entries:
             self._append_sidebar_entry(entry)
-        if self.query and not entries:
-            hint = _label(f'No one matches “{self.query}”.', "caption", wrap=True)
-            hint.set_margin_start(12)
-            hint.set_margin_end(12)
-            hint.set_margin_top(12)
-            hint.set_name("msg-no-results")
-            self.sidebar.list.append(Gtk.ListBoxRow(child=hint, selectable=False, activatable=False))
+        self._search_hint = None  # went with the rows
+        if self.fixture and self.query and not entries:
+            self._append_no_results()
         elif not entries and not getattr(self.owner, "_host_loading", False):
             self.sidebar.list.append(Gtk.ListBoxRow(child=ListEmptyState('No conversations yet'),
                                                    selectable=False, activatable=False))
         # A phone's list-first page shows no selected row (v71 `.win.phone #m-side .crow.on`).
         if self.current and self.current["id"] in self._rows and not self._phone_mode:
             self.sidebar.list.select_row(self._rows[self.current["id"]])
+        self._show_found()
+
+    def _append_no_results(self) -> None:
+        hint = _label(f'No one matches “{self.query}”.', "caption", wrap=True)
+        hint.set_margin_start(12)
+        hint.set_margin_end(12)
+        hint.set_margin_top(12)
+        hint.set_name("msg-no-results")
+        self._search_hint = Gtk.ListBoxRow(child=hint, selectable=False, activatable=False)
+        self.sidebar.list.append(self._search_hint)
+
+    def _show_found(self) -> None:
+        """Shows the rows that match what is searched and hides the others; none is drawn anew."""
+        if self.fixture:
+            return
+        looked_for, written = self._search_said
+        listed = 0
+        for key, row in self._rows.items():
+            entry = self._entry_by_id.get(key)
+            fits = not self.query or (entry is not None and _matches(self.query, *_found_by(entry))) or (
+                looked_for == self.query and key in written)
+            if row.get_visible() != fits:
+                row.set_visible(fits)
+            listed += fits
+        if self._search_hint is not None:
+            self.sidebar.list.remove(self._search_hint)
+            self._search_hint = None
+        if self.query and self._rows and not listed and looked_for == self.query:  # once all of it was looked at
+            self._append_no_results()
+
+    def _look_through_messages(self, value: str) -> bool:
+        """What was written, in every conversation of every account; each store on its own connection, off the main thread."""
+        self._search_wait = 0
+
+        def look() -> None:
+            found: set[str] = set()
+            for service in tuple(self.owner.services):
+                if self.query != value or self.owner.closed:
+                    return
+                store = None
+                try:
+                    store = service.writer()
+                    found.update(service.key(record.address) for record in store.threads(value))
+                except Exception as error:
+                    print(f"messages: an account wasn't searched: {type(error).__name__}", file=sys.stderr)
+                finally:
+                    if store is not None:
+                        store.close()
+            GLib.idle_add(done, found)
+
+        def done(found: set[str]) -> bool:
+            if self.query == value and not self.owner.closed:
+                self._search_said = value, found
+                self._show_found()
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=look, daemon=True, name="messages-search").start()
+        return GLib.SOURCE_REMOVE
 
     @staticmethod
     def _row_shows(entry: dict) -> tuple:
@@ -601,8 +687,23 @@ class MessagesSurface:
         self._rows[entry["id"]] = row
 
     def _search(self, value: str) -> None:
+        if self.fixture:
+            self.query = value
+            self.render_sidebar()
+            return
+        value = value.strip()
+        if value == self.query:
+            return
         self.query = value
-        self.render_sidebar()
+        if self._search_wait:
+            GLib.source_remove(self._search_wait)
+            self._search_wait = 0
+        if value:  # the rows answer now, what was written once typing rests
+            self._search_wait = GLib.timeout_add(140, self._look_through_messages, value)
+        self._show_found()
+        view = self.sidebar.list.get_ancestor(Gtk.ScrolledWindow)
+        if view is not None:
+            view.get_vadjustment().set_value(0)
 
     def _row_activated(self, _box, row: Gtk.ListBoxRow) -> None:
         key = getattr(row, "entry_id", None)
