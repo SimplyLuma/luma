@@ -599,6 +599,9 @@ class EmergencyCall:
             return None
         begun, seen_radio, tried, attempt = self.clock(), False, False, 0
         self._move(self.state, State.READY)
+        # Keeps luma-modem-rest from putting the modem to rest under the call.
+        threading.Thread(target=backend.wake_modem, args=("emergency",), daemon=True,
+                         name="phone-emergency-wake").start()
         _airplane_off()
         self.on_status("radio" if self.raise_radio() else "calling")
         while self.clock() - begun < self.LIMIT:

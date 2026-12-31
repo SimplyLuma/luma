@@ -14,7 +14,7 @@ import time
 
 from .phone_backend import (CallPhase, CallSession, CallStore, ImsVoiceTransport, NativeCall,
                             IncomingCallMonitor, ModemCallMonitor, PhoneCapability, classify_call_outcome,
-                            ims_present, inspect_phone_capability, is_modem_call, preferred_voice_transport,
+                            ims_present, inspect_phone_capability, is_modem_call, preferred_voice_transport, wake_modem,
                             set_audio_input_muted, set_audio_output_route, voice_transport_for)
 from .phone_emergency import (EmergencyCall, NoRadio, State, _ImsRoute, _ModemRoute, emergency_number,
                               text as emergency_text)
@@ -43,6 +43,8 @@ class VoiceController:
         self._recorded = set()
         self._generation = 0
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-voice")
+        # Waking a rested modem takes a while; other work does not queue behind it.
+        self.modem_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-modem")
         # An emergency call waits for nothing queued above. It ignores the call monitors until it is
         # answered: they report each failed attempt as an ended call, and the next one follows.
         self.emergency_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-emergency")
@@ -115,6 +117,24 @@ class VoiceController:
                 provider = selected_provider(dispatch=self.dispatch)
             return provider, inspect_phone_capability() if provider is None else PhoneCapability(False, "Connecting to phone…")
         self._task(discover, self._discovered)
+        if supplied is _DISCOVER_PROVIDER:
+            self._task(self._wake_line, self._line_back, executor=self.modem_executor)
+
+    @staticmethod
+    def _wake_line():
+        """Opening Phone ends the rest of a refused line; its state once that line is back."""
+        if not wake_modem("dialer"):
+            return None
+        for _ in range(25):
+            capability = inspect_phone_capability()
+            if capability.available:
+                return capability
+            time.sleep(1)
+        return None
+
+    def _line_back(self, capability) -> None:
+        if capability is not None and self.provider is None:
+            self.on_capability(capability)
 
     def _discovered(self, found) -> None:
         self.provider, capability = found
@@ -485,4 +505,5 @@ class VoiceController:
         if self._emergency is not None:
             self._emergency.finish_attempt()
         self.executor.shutdown(wait=False, cancel_futures=True)
+        self.modem_executor.shutdown(wait=False)
         self.emergency_executor.shutdown(wait=False)

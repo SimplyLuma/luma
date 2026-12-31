@@ -1,0 +1,18 @@
+[Unit]
+Description=Rest a modem whose line is refused
+After=ModemManager.service NetworkManager.service
+ConditionPathExists=/usr/lib/systemd/system/ModemManager.service
+
+[Service]
+Type=dbus
+BusName=org.projectluma.ModemRest1
+ExecStart=/usr/libexec/luma-modem-rest
+Restart=always
+TimeoutStopSec=100
+ProtectSystem=strict
+ProtectHome=true
+PrivateNetwork=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
