@@ -2176,7 +2176,7 @@ class AccountProvider:
         rows = store._connection.execute(
             """SELECT m.uid, (SELECT token FROM send_tokens t WHERE t.message_uid=m.uid AND t.kind='send' AND t.state='authorized')
                  FROM messages m WHERE m.direction='outgoing' AND m.state IN ('queued','sending') AND m.transport_id IS NULL
-                ORDER BY m.timestamp""").fetchall()
+                ORDER BY m.timestamp, m.rowid""").fetchall()
         for uid, authorized in rows[:100]:
             if authorized:
                 self._send(uid, authorized)
@@ -2190,7 +2190,7 @@ class AccountProvider:
             return
         store = self._db()
         row = store._connection.execute(
-            "SELECT transport_id FROM messages WHERE address=? AND direction='incoming' AND transport_id IS NOT NULL ORDER BY timestamp DESC LIMIT 1",
+            "SELECT transport_id FROM messages WHERE address=? AND direction='incoming' AND transport_id IS NOT NULL ORDER BY timestamp DESC, rowid DESC LIMIT 1",
             (address,)).fetchone()
         if row:
             try:

@@ -441,7 +441,7 @@ class MessagesAgent:
         store = AccountStore(provider.store_path)
         try:
             row = store._connection.execute(
-                "SELECT uid FROM messages WHERE address=? AND direction='incoming' ORDER BY timestamp DESC LIMIT 1",
+                "SELECT uid FROM messages WHERE address=? AND direction='incoming' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
                 (address,)).fetchone()
         finally:
             store.close()
