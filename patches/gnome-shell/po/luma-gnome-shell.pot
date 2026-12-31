@@ -1748,6 +1748,15 @@ msgstr ""
 msgid "Tablet"
 msgstr ""
 
+#: js/ui/lumaPresentation/presentation.js:492
+#, javascript-format
+msgid "Unable to switch to %s"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:496
+msgid "Luma’s mode service didn’t answer."
+msgstr ""
+
 #: js/ui/lumaPresentation/presentation.js:1436
 #: js/ui/lumaPresentation/tabletTasks.js:587
 msgid "Unable to open application"
