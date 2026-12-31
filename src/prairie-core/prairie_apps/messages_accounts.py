@@ -205,6 +205,12 @@ def media_retry_delay(rounds: int, error: str = "") -> int:
         return MEDIA_WAITING_REASK
     return min(MEDIA_RETRY_CAP, MEDIA_RETRY_BASE * 4 ** max(0, rounds - 1))
 
+def is_reaction(text: str) -> bool:
+    """One emoji's worth of text. Families, flags and professions are several characters held together by a
+    zero-width joiner or by tag characters, which don't count as printable."""
+    return 0 < len(text) <= 16 and all(c.isprintable() or c == "\u200d" or "\U000e0020" <= c <= "\U000e007f" for c in text)
+
+
 class AccountStore(MessageStore):
     """A message store keyed by a network's conversation ids instead of phone numbers."""
 
@@ -880,7 +886,7 @@ class AccountStore(MessageStore):
                 continue
             sender, emoji = str(item.get("sender") or "")[:256], str(item.get("emoji") or "")
             # Stored as one reaction per person, as RCS shows them.
-            if sender and emoji and len(emoji) <= 16 and emoji.isprintable() and sender not in chosen:
+            if sender and is_reaction(emoji) and sender not in chosen:
                 chosen[sender] = emoji
         wanted = {(sender, emoji, "sent" if sender == "self" else "received") for sender, emoji in chosen.items()}
         current = {tuple(row) for row in self._connection.execute(
@@ -897,7 +903,7 @@ class AccountStore(MessageStore):
 
     def set_own_reaction(self, uid: str, emoji: str | None, *, state: str) -> None:
         """This account's one reaction to a message, or none; queued until the network confirms it."""
-        if state not in {"queued", "sent", "failed"} or (emoji is not None and not (0 < len(emoji) <= 16 and emoji.isprintable())):
+        if state not in {"queued", "sent", "failed"} or (emoji is not None and not is_reaction(emoji)):
             raise ValueError("That isn't a reaction.")
         with self._connection:
             self._connection.execute("DELETE FROM message_reactions WHERE message_uid=? AND sender='self'", (uid,))
@@ -2399,7 +2405,7 @@ def capture_browser_cookies(url: str, names: list[str], domains: list[str], *, o
     profile = Path(tempfile.mkdtemp(prefix="luma-messages-signin-"))
     os.chmod(profile, 0o700)
     (profile / "user.js").write_text(FIREFOX_PREFERENCES)
-    process = subprocess.Popen([firefox, "--no-remote", "--new-instance", "--profile", str(profile), url],
+    process = subprocess.Popen([*_own_scope(), firefox, "--no-remote", "--new-instance", "--profile", str(profile), url],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         deadline = time.monotonic() + timeout
@@ -2421,6 +2427,19 @@ def capture_browser_cookies(url: str, names: list[str], domains: list[str], *, o
             except subprocess.TimeoutExpired:
                 process.kill()
         shutil.rmtree(profile, ignore_errors=True)
+
+
+def _own_scope() -> list[str]:
+    """What starts a program outside this one's unit; it stays this process's child.
+
+    The agent signs a person in from its own unit, whose memory limit is a small
+    fraction of what a browser takes: Firefox was killed there, and the agent with it.
+    """
+    manager = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "systemd/private")
+    if not shutil.which("systemd-run") or not os.path.exists(manager):
+        return []
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice",
+            f"--unit=luma-messages-signin-{uuid.uuid4().hex[:8]}.scope", "--"]
 
 
 def _read_firefox_cookies(profile: Path, names: set[str], domains: list[str]) -> dict[str, str]:

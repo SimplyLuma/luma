@@ -73,9 +73,8 @@ class ApplicationStore:
     def close(self): pass
 
     def _call(self, operation, *args, **kwargs):
-        from .messages_app_rpc import pack
-        data = json.dumps({'args': pack(args), 'kwargs': pack(kwargs)}, allow_nan=False)
-        reply = self.client.call('ApplicationStore', GLib.Variant('(sss)', (self.account, operation, data)))
+        from .messages_app_rpc import FOLLOWS, request
+        reply = self.client.call('ApplicationStore', GLib.Variant('(sss)', (self.account, operation, request(*args, **kwargs))))
         value = json.loads(reply[0])
         def previews(row):
             if isinstance(row, list): return [previews(r) for r in row]
@@ -92,6 +91,11 @@ class ApplicationStore:
         elif operation == 'media_part' and result is not None and result.preview:
             from dataclasses import replace
             result = replace(result, preview=Path(result.preview))
+        elif operation in FOLLOWS:
+            # Usually answered along with the read; what a long conversation left out comes a batch at a time.
+            field, following = FOLLOWS[operation]
+            self.client.read_together(self.account, [(more, request(getattr(row, field)))
+                                                     for row in result for more in following])
         return result
 
     def __getattr__(self, name):
@@ -102,6 +106,20 @@ class ApplicationStore:
             return lambda *args, **kwargs: self._call(name, *args, **kwargs)
         raise AttributeError(name)
 
+    def prepare(self, address):
+        """Have a conversation's messages ready before it is opened; not for the main thread."""
+        self.client.prepare(self.account, address)
+
+    def add_and_authorize(self, address, text, *, attachment_uids=(), reply_to=None):
+        """A person pressed Send: store the message, authorize its one delivery, clear its draft: (record, token)."""
+        from .messages_app_rpc import request
+        uid = uuid.uuid4().hex
+        added, _sending, token, *_ = self.client.write(self.account, (
+            ('add', request(address, text, direction='outgoing', uid=uid, attachment_uids=attachment_uids, reply_to=reply_to)),
+            ('update_state', request(uid, 'sending')), ('authorize_send', request(uid)),
+            ('delete_draft', request(address)), ('set_draft_reply', request(address, None))))
+        return unpack(json.loads(added)), json.loads(token)
+
     def attach_file(self, address, source, *, name=None):
         fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
@@ -109,11 +127,12 @@ class ApplicationStore:
             if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_ATTACHMENT_BYTES:
                 raise ValueError('Choose a nonempty regular attachment under 25 MB')
             fds = Gio.UnixFDList.new(); index = fds.append(fd)
-            result, _ = self.client.connection.call_with_unix_fd_list_sync(
+            from .messages_app_rpc import when_free
+            result, _ = when_free(lambda: self.client.connection.call_with_unix_fd_list_sync(
                 'org.projectluma.Messages.Agent', '/org/projectluma/Messages/Agent',
                 'org.projectluma.Messages.Agent1', 'ApplicationImport',
                 GLib.Variant('(sssh)', (self.account, address, str(name or Path(source).name), index)),
-                GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 30000, fds, None)
+                GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 30000, fds, None))
             return unpack(json.loads(result.unpack()[0]))
         finally:
             os.close(fd)
@@ -123,25 +142,34 @@ class ApplicationStore:
     def attachment_path(self, attachment):
         return self._descriptor_file(attachment.uid, '', attachment.size, cache_key=attachment.storage_key)
 
+    def attachment_here(self, attachment):
+        """The file if this window has it already, else None; never asks the agent."""
+        path, here = self._kept_file(attachment.uid, '', attachment.size, attachment.storage_key)
+        return path if here else None
+
+    def _kept_file(self, uid, part, size, cache_key):
+        if cache_key and not re.fullmatch('[0-9a-f]{64}', cache_key): raise ValueError('Invalid attachment revision')
+        path = self.path.parent / hashlib.sha256((uid + ':' + part + ':' + cache_key).encode()).hexdigest()
+        if not cache_key: return path, False
+        try: cached = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError: return path, False
+        try:
+            info = os.fstat(cached)
+            return path, (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
+                          0 < info.st_size <= MAX_ATTACHMENT_BYTES and (size is None or info.st_size == size))
+        finally: os.close(cached)
+
     def _descriptor_file(self, uid, part, size=None, *, cache_key=''):
         # Select an attachment by its opaque ID. The server looks up its own
         # storage key; caller-provided filenames never select host files.
-        if cache_key and not re.fullmatch('[0-9a-f]{64}', cache_key): raise ValueError('Invalid attachment revision')
-        path = self.path.parent / hashlib.sha256((uid + ':' + part + ':' + cache_key).encode()).hexdigest()
-        if cache_key:
-            try: cached = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError: cached = None
-            if cached is not None:
-                try:
-                    info = os.fstat(cached)
-                    if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and 0 < info.st_size <= MAX_ATTACHMENT_BYTES and (size is None or info.st_size == size):
-                        return path
-                finally: os.close(cached)
-        result, fds = self.client.connection.call_with_unix_fd_list_sync(
+        path, here = self._kept_file(uid, part, size, cache_key)
+        if here: return path
+        from .messages_app_rpc import when_free
+        result, fds = when_free(lambda: self.client.connection.call_with_unix_fd_list_sync(
             'org.projectluma.Messages.Agent', '/org/projectluma/Messages/Agent',
             'org.projectluma.Messages.Agent1', 'ApplicationAttachment',
             GLib.Variant('(sss)', (self.account, uid, part)),
-            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.NO_AUTO_START, 10000, None, None)
+            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.NO_AUTO_START, 10000, None, None))
         fd = fds.get(result.unpack()[0]); temporary = None
         try:
             info = os.fstat(fd)

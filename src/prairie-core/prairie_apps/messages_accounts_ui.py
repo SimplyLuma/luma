@@ -188,6 +188,18 @@ class AccountsDialog(MessagesDialog):
             row.add_suffix(remove)
             accounts.add(row)
         box.append(accounts)
+        offered = self.window.send_services() if hasattr(self.window, "send_services") else []
+        if len(offered) > 1:
+            choices = [("", "The one used last"), *((service.id, f"{name} · {whose}") for service, name, whose in offered)]
+            new = Adw.PreferencesGroup(title="New conversations")
+            start = Adw.ComboRow(title="Start new conversations from", subtitle="You can still choose another each time.",
+                                 model=Gtk.StringList.new([name for _id, name in choices]))
+            wanted = self.window.recall("start-from")
+            start.set_selected(next((n for n, (identity, _name) in enumerate(choices) if identity == wanted), 0))
+            start.connect("notify::selected", lambda row, _property: self.window.remember("start-from", choices[row.get_selected()][0]))
+            start.set_name("messages-start-from")
+            new.add(start)
+            box.append(new)
         add = Gtk.Button(label="Add account", halign=Gtk.Align.CENTER)
         add.add_css_class("suggested-action"); add.add_css_class("pill")
         add.connect("clicked", lambda *_: self._show_networks())

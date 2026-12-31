@@ -165,6 +165,8 @@ class LumaUIMessagesWindow(MessagesWindow):
         self.surface.render_sidebar()
         self.surface.render_thread()
         self.surface.render_details()
+        if self.surface.fixture is None:
+            self.surface.restore_reply()
         self.surface._composer()
         self.surface.split.set_show_content(True)
         if self.surface._forward_text and self.surface.bar_entry is not None:

@@ -15,6 +15,7 @@ from pathlib import Path
 import stat
 import tempfile
 import threading
+import time
 import uuid
 import heapq
 
@@ -26,6 +27,7 @@ from .messages_mms import MmsMessagingTransport
 
 MAX_INPUT = 131072
 MAX_OUTPUT = 4 * 1024 * 1024
+MAX_BATCH = 1024 * 1024  # what a batch goes on reading up to; the window asks for the rest
 READS = frozenset({'message', 'thread', 'threads', 'draft', 'draft_attachments',
     'draft_reply', 'quote_for', 'reactions', 'incoming_revision', 'external_revision',
     'has_incoming', 'canonical_address', 'is_transport_deleted', 'sender', 'receipt',
@@ -36,6 +38,11 @@ WRITES = frozenset({'add', 'set_display_name', 'set_draft', 'delete_draft',
     'remove_draft_attachment', 'set_draft_reply', 'update_state', 'delete_message',
     'delete_thread', 'mark_read', 'mark_received_read', 'mark_unread', 'recover_interrupted',
     'reconcile_outgoing', 'reconcile_phone_identities', 'mark_message_read', 'mark_read_through', 'ingest', 'set_reaction', 'resolve_sent_conversation'})
+
+# What the window asks next for every row these reads return: their record's key and
+# the reads that take it. A batch answers them along with the read itself.
+FOLLOWS = {'threads': ('address', ('conversation_kind', 'conversation_participants', 'luma_flags')),
+           'thread': ('uid', ('reactions', 'media_parts', 'sender'))}
 
 XML = '''
 <method name="ApplicationAccounts"><arg type="s" direction="out"/></method>
@@ -53,6 +60,29 @@ XML = '''
 <signal name="MailboxError"><arg type="s"/></signal>
 <signal name="LoginStep"><arg type="s"/><arg type="s"/><arg type="s"/></signal>
 '''
+
+
+BUSY = 'org.projectluma.Messages.Agent1.Error.Busy'
+
+
+def busy(error):
+    """Whether the agent turned a request away because it had enough of them, so that nothing of it was done.
+
+    An older agent calls that Refused, as it does a caller it doesn't know, with other words.
+    """
+    text = str(error)
+    return BUSY in text or 'Error.Refused: The mailbox request was refused' in text
+
+
+def when_free(ask):
+    """ask(), again while the agent is busy, for a second and a half."""
+    for pause in (.03, .06, .12, .24, .4, .7):
+        try:
+            return ask()
+        except GLib.Error as error:
+            if not busy(error): raise
+        time.sleep(pause)
+    return ask()
 
 
 def pack(value):
@@ -79,6 +109,11 @@ def payload(value):
     if len(result.encode()) > MAX_OUTPUT:
         raise ValueError('The mailbox result exceeds the application limit')
     return result
+
+
+def request(*args, **kwargs):
+    """One request's text. A kept read is found by it, so both sides write it here."""
+    return json.dumps({'args': pack(args), 'kwargs': pack(kwargs)}, allow_nan=False)
 
 
 def arguments(text):
@@ -196,6 +231,8 @@ class ApplicationMailbox:
 
     def execute(self, account, operation, text):
         args, kwargs = arguments(text)
+        if operation == 'batch':
+            return self.batch(account, *args, **kwargs)
         store = self.store(account)
         if operation == 'authorize_send':
             fn = lambda *a, **k: self.authorize_request(store, *a, **k)
@@ -211,6 +248,36 @@ class ApplicationMailbox:
         if operation == 'ingest' and account != 'native':
             raise ValueError('Only the native mailbox ingests modem messages')
         return fn(*args, **kwargs)
+
+    def batch(self, account, writes, reads):
+        """Several requests to one mailbox as one: the writes in order, then the reads and what follows them.
+
+        Each is held to the same rules as on its own. A write that fails ends the batch; a read
+        that fails is left out, so that the window asks for it alone and gets its error. So is
+        one the reply has no room for: the writes are done, and the window has to hear of it.
+        """
+        if any(name not in WRITES | {'authorize_send'} for name, _ in writes) or any(name not in READS for name, _ in reads):
+            raise ValueError('Unsupported mailbox operation')
+        done = [payload(self.execute(account, name, text)) for name, text in writes]
+        answers, size = {}, 0
+        room = MAX_OUTPUT - len(payload({'writes': done, 'reads': []}).encode())
+        def read(name, text):
+            nonlocal size, room
+            if (name, text) in answers or size > MAX_BATCH: return
+            try:
+                result = self.execute(account, name, text)
+                answer = payload(result)
+            except Exception:
+                return
+            if size and size + len(answer) > 2 * MAX_BATCH: return
+            whole = len(json.dumps([name, text, answer], ensure_ascii=False).encode()) + 2  # as it is sent: quoted once more, and named
+            if whole > room: return
+            answers[name, text] = answer; size += len(answer); room -= whole
+            field, following = FOLLOWS.get(name, ('', ()))
+            for row in result if following else ():
+                for more in following: read(more, request(getattr(row, field)))
+        for name, text in reads: read(name, text)
+        return {'writes': done, 'reads': [[*key, answer] for key, answer in answers.items()]}
 
     def attachment(self, account, uid, part):
         store = self.store(account)
@@ -446,10 +513,11 @@ class ApplicationMailbox:
         try:
             if verified != self.APP:
                 self.authenticate(connection, sender)
-            if not self.slots.acquire(blocking=False):
-                raise RuntimeError('The mailbox is busy; try again')
         except Exception:
-            invocation.return_dbus_error('org.projectluma.Messages.Agent1.Error.Refused', 'The mailbox request was refused')
+            invocation.return_dbus_error('org.projectluma.Messages.Agent1.Error.Refused', 'The Messages request was refused')
+            return True
+        if not self.slots.acquire(blocking=False):
+            invocation.return_dbus_error(BUSY, 'Messages is busy. Try again.')
             return True
         values = parameters.unpack()
         incoming_fd = None
