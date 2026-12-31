@@ -56,7 +56,10 @@ and with sudo, from the first boot, with no network needed to set it up.
 ## Launchers of live changes
 
 rpm-ostree applies live changes through an overlay on `/usr` that running
-sessions do not see. After a live change the front end copies new launchers
+sessions do not see. After a live change the front end first makes the `/opt`
+links of software whose files belong there (the image keeps them in
+`/usr/lib/opt`; apply-live leaves the links to the next start, and a launcher
+whose program can't be found is not in the app list). It then copies new launchers
 and icons to `/run/luma/live-exports/share` (first in every session's
 `XDG_DATA_DIRS`, via the `61-luma-live-exports` user environment generator),
 hides removed launchers there, and reloads the session and system buses and

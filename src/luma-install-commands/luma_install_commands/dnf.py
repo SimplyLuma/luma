@@ -450,6 +450,11 @@ def install(ctx: Context, parsed: options.Parsed, args: list[str] | None = None,
         applied_live = code == 0
         if applied_live:
             live.refresh(before, ctx.run)
+            # Its files in /opt that nothing leads to yet: not ready, so say so.
+            unlinked = live.unlinked_opt(since=before)
+            if unlinked:
+                ctx.say(f"  Couldn't set up {_join([f'/opt/{name}' for name in unlinked])} on the running system.")
+                applied_live = False
         else:
             ctx.say(f"  Couldn't apply this to the running system ({last_error(output)}).")
     vitals.log("install", record | {"result": "live" if applied_live else "staged"}, ctx.run)

@@ -124,12 +124,13 @@ class World:
 
 class NoLive(unittest.TestCase):
     def setUp(self):
-        self._snapshot, self._refresh = live.snapshot, live.refresh
+        self._snapshot, self._refresh, self._unlinked = live.snapshot, live.refresh, live.unlinked_opt
+        live.unlinked_opt = lambda root=None, since=None: []
         live.snapshot = lambda root=None: {}
         live.refresh = lambda before, runner=None: {}
 
     def tearDown(self):
-        live.snapshot, live.refresh = self._snapshot, self._refresh
+        live.snapshot, live.refresh, live.unlinked_opt = self._snapshot, self._refresh, self._unlinked
 
 
 class OptionsTest(unittest.TestCase):
@@ -212,6 +213,29 @@ class DnfTest(NoLive):
                          [["install", "--idempotent", "--assumeyes", "htop"], ["apply-live"]])
         self.assertIn("ready to use", world.out.getvalue())
         self.assertIn("Installing:", world.out.getvalue())
+
+    def test_program_in_opt_that_nothing_leads_to_is_not_called_ready(self):
+        world = World(previews={"install htop": fixture("install-htop.txt")})
+        live.unlinked_opt = lambda root=None, since=None: ["example.com"]
+        self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertNotIn("ready to use", world.out.getvalue())
+        self.assertIn("/opt/example.com", world.out.getvalue())
+        self.assertIn("htop will be ready after you restart", world.out.getvalue())
+
+    def test_link_that_led_nowhere_before_does_not_hold_back_another_app(self):
+        # /opt/moved is the person's: that app is on a drive that isn't there.
+        with tempfile.TemporaryDirectory() as root_dir:
+            root = Path(root_dir)
+            (root / "usr/lib/opt/moved").mkdir(parents=True)
+            (root / "opt").mkdir()
+            (root / "opt/moved").symlink_to(root / "drive/moved")
+            world = World(previews={"install htop": fixture("install-htop.txt")})
+            live.snapshot, live.unlinked_opt = self._snapshot, self._unlinked
+            with mock.patch.object(live, "ROOT", root):
+                self.assertEqual(live.unlinked_opt(), ["moved"])
+                self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertIn("ready to use", world.out.getvalue())
+        self.assertNotIn("/opt/moved", world.out.getvalue())
 
     def test_live_apply_keeps_merged_mods_merged(self):
         # A merged system extension (a built-in Mod) makes /usr read-only:
@@ -755,6 +779,39 @@ class AptTest(unittest.TestCase):
 
 
 class LiveTest(unittest.TestCase):
+    def test_program_in_opt_is_linked_before_its_launcher_is_exported(self):
+        # What rpm-ostree apply-live leaves for a package with its program in
+        # /opt: the files in /usr/lib/opt, a /usr/bin link into /opt, and no
+        # /opt/NAME, which only systemd-tmpfiles makes.
+        with tempfile.TemporaryDirectory() as root_dir, tempfile.TemporaryDirectory() as exports_dir:
+            root, exports = Path(root_dir), Path(exports_dir)
+            for name in ("usr/share/applications", "usr/bin", "usr/lib/opt", "opt"):
+                (root / name).mkdir(parents=True)
+            launcher = exports / "applications/example-browser.desktop"
+            program = root / "opt/example.com/browser"
+            calls = []
+
+            def runner(argv, **_kwargs):
+                if argv[0] == "/usr/bin/systemd-tmpfiles":
+                    calls.append(argv)
+                    self.assertFalse(launcher.exists(), "the launcher came before its program")
+                    (root / "opt/example.com").symlink_to(root / "usr/lib/opt/example.com")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with mock.patch.object(live, "ROOT", root), mock.patch.object(live, "EXPORTS", exports):
+                before = live.snapshot()
+                live.refresh(before, runner)
+                self.assertEqual(calls, [])     # nothing in /opt: nothing to do
+                (root / "usr/lib/opt/example.com").mkdir()
+                (root / "usr/lib/opt/example.com/browser").write_text("#!/bin/sh\n")
+                (root / "usr/share/applications/example-browser.desktop").write_text(
+                    "[Desktop Entry]\nName=Example\nExec=/usr/bin/example-browser\n")
+                live.refresh(before, runner)
+                self.assertTrue(program.exists())
+                self.assertTrue(launcher.exists())
+                self.assertEqual(live.unlinked_opt(), [])
+            self.assertEqual(calls, [["/usr/bin/systemd-tmpfiles", "--create", "--prefix=/opt"]])
+
     def test_new_launcher_is_exported_and_removed_one_hidden(self):
         with tempfile.TemporaryDirectory() as root_dir, tempfile.TemporaryDirectory() as exports_dir:
             root, exports = Path(root_dir), Path(exports_dir)
