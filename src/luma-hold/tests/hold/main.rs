@@ -1712,20 +1712,37 @@ fn a_password_in_a_prompt_right_after_the_change() {
     nap(5000);
     assert_eq!((a.keys(), b.keys()), (vec![], vec![]));
 }
+/// Whether the desktop reads the keyboard already or not: every letter once and in order, and none in the window that had the keyboard before.
 #[test]
 fn a_program_that_comes_after_the_change_and_asks_gets_what_is_typed_soon() {
-    let (h, _d, e, mut a, _b, mut k) = typing("ask6");
-    e.say(Do::Focus("letter".into()));
-    key(&mut k, 44);
-    let mut c = App::new(&h.app(), &protos());
-    window(&mut c, "asks", 64);
-    assert!(e.shows("asks"));
-    e.say(Do::Focus("asks".into()));
-    nap(60);
-    secret(&mut k, false);
-    let t = Instant::now();
-    assert!(wait(3000, || (c.keys().len() == 8).then_some(())).is_some(), "{:?} {:?} {:?}", t.elapsed(), a.keys(), c.keys());
-    assert_eq!(a.keys(), [(44, 1), (44, 0)])
+    for reads in [false, true] {
+        let (h, _d, e, mut a, _b, mut k) = typing(&format!("ask6{reads}"));
+        let mut c = App::new(&h.app(), &protos());
+        e.say(Do::Focus("letter".into()));
+        key(&mut k, 44);
+        window(&mut c, "asks", 64);
+        assert!(e.shows("asks"));
+        e.say(Do::Focus("asks".into()));
+        // real time, not this computer's: a third of a second later the stream has ended and the desktop is the only one that brings a letter
+        std::thread::sleep(Duration::from_millis(40));
+        for n in [25, 30, 31, 32] {
+            let t = now();
+            let _ = k.write_all(format!("key {t} {n} 1\nkey {t} {n} 0\n").as_bytes());
+            if reads {
+                e.say(Do::Key(t, n, 1));
+                e.say(Do::Key(t, n, 0))
+            }
+            std::thread::sleep(Duration::from_millis(4))
+        }
+        let want = |l: &[u32]| l.iter().flat_map(|k| [(*k, 1), (*k, 0)]).collect::<Vec<_>>();
+        wait(3000, || (c.keys().len() == 8).then_some(()));
+        assert_eq!((a.keys(), c.keys()), (want(&[44]), want(&[25, 30, 31, 32])), "the desktop reads: {reads}");
+        nap(400);
+        e.say(Do::Key(now(), 48, 1));
+        e.say(Do::Key(now(), 48, 0));
+        wait(3000, || (c.keys().len() == 10).then_some(()));
+        assert_eq!((a.keys(), c.keys()), (want(&[44]), want(&[25, 30, 31, 32, 48])), "later, the desktop reads: {reads}")
+    }
 }
 #[test]
 fn a_menu_opened_and_closed_with_the_mouse_right_after_the_change() {

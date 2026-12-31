@@ -5,7 +5,7 @@ set -eu
 ALLOWED='wayland wl_fixes|wayland wp_drm_lease_device_v1|wayland wp_fifo_manager_v1|wayland wp_commit_timing_manager_v1' # a desktop's own affair, or worse with it: see OFFERED
 ALLOWED+='|wayland zwp_tablet_manager_v2|wayland gtk_shell1|wayland luma_borrow_manager_v1|wayland wp_color_manager_v1|wayland wp_color_representation_manager_v1|wayland xx_session_manager_v1|wayland zwlr_layer_shell_v1|wayland zxdg_(ex|im)porter_v1' # TODO before it is on for everybody
 ALLOWED+='|env (GNOME_SETUP_DISPLAY|XAUTHORITY|DESKTOP_SESSION|GDMSESSION|GDM_LANG|SHLVL|PWD|USERNAME|XDG_SESSION_EXTRA_DEVICE_ACCESS)' # of the sign-in's own program
-ALLOWED+='|unit (gnome-session.target|gnome-session-x11-.*|org.gnome.SettingsDaemon.XSettings.service|org.freedesktop.IBus.session.GNOME.service)' # the first waits for ever, everything it asks for is there; X11 settings: TODO
+ALLOWED+='|unit (gnome-session-x11-.*|org.gnome.SettingsDaemon.XSettings.service|org.freedesktop.IBus.session.GNOME.service)' # X11 settings: TODO; ibus is started by the Shell itself here
 case $1 in
  usual | held) u=$(id -u "$2"); mkdir -p "$3"; as() { runuser -u "$2" -- env XDG_RUNTIME_DIR="/run/user/$u" WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" "${@:3}"; }
    { as x "$2" python3 - <<'P'
