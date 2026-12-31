@@ -546,13 +546,16 @@ class ScreenOn:
     def keep(self, on: bool) -> None:
         if on == (self.cookie is not None):
             return
-        method, arguments = ("Inhibit", GLib.Variant("(susu)", (self.app, 0, self.reason, self.IDLE))) if on else \
-            ("Uninhibit", GLib.Variant("(u)", (self.cookie,)))
         try:
-            answer = self.session.call_sync(
-                "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", method,
-                arguments, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
-            self.cookie = answer.unpack()[0] if on else None
+            manager = ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager")
+            if on:
+                self.cookie = self.session.call_sync(
+                    *manager, "Inhibit", GLib.Variant("(susu)", (self.app, 0, self.reason, self.IDLE)), None,
+                    Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()[0]
+            else:
+                self.session.call_sync(*manager, "Uninhibit", GLib.Variant("(u)", (self.cookie,)), None,
+                                       Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+                self.cookie = None
         except GLib.Error as error:   # a preview without a session manager: asked again at the next look
             log.debug("screen: %s", error.message)
 
