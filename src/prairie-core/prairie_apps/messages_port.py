@@ -1469,7 +1469,8 @@ class MessagesSurface:
     def _hide_quick_soon(self) -> None:
         if self._quick_hide_source:
             GLib.source_remove(self._quick_hide_source)
-        self._quick_hide_source = GLib.timeout_add(160, self._quick_hide)
+        # Long enough to get there without aiming.
+        self._quick_hide_source = GLib.timeout_add(420, self._quick_hide)
 
     def _quick_hide(self) -> bool:
         self._quick_hide_source = 0
@@ -1490,6 +1491,9 @@ class MessagesSurface:
         if (self.selected_message is not None or
                 (x is not None and y is not None and self._over_bubble_control(anchor, x, y))):
             return
+        if self._quick_pop is not None and self._quick_pop.get_parent() is anchor:
+            self._cancel_quick_hide()  # there already: coming back to its message must not make it blink
+            return
         self._dismiss_quick()
         offered = ("❤️", "😂", "👍")
         if not self.fixture:
@@ -1498,6 +1502,8 @@ class MessagesSurface:
         pop = Gtk.Popover(position=Gtk.PositionType.LEFT if mine else Gtk.PositionType.RIGHT,
                           has_arrow=False, autohide=False)
         pop.set_name("msg-quick-actions")
+        pop.add_css_class("messages-quick")
+        pop.set_offset(-4 if mine else 4, 0)
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         for emoji in offered:
             action = make_control(BarAction("", emoji, on_activate=lambda symbol=emoji: (
@@ -2658,9 +2664,12 @@ class MessagesSurface:
             return
         pop = Gtk.Popover(position=Gtk.PositionType.TOP, has_arrow=False)
         pop.set_name("msg-emoji-pop")
+        pop.add_css_class("messages-emoji-pop")
         grid = Gtk.Grid(column_spacing=2, row_spacing=2)
         for index, symbol in enumerate(symbols):
-            button = Gtk.Button(label=symbol, has_frame=False, width_request=36, height_request=36)
+            button = Gtk.Button(label=symbol)
+            button.add_css_class("lumaui-mark-cell")
+            button.add_css_class("emoji")
             button.update_property([Gtk.AccessibleProperty.LABEL], ["Insert " + symbol])
             button.connect("clicked", lambda _button, emoji=symbol: (pop.popdown(), self._insert_emoji(emoji)))
             grid.attach(button, index % 6, index // 6, 1, 1)

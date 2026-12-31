@@ -197,7 +197,26 @@ def times(view):
     assert entry['when'] == _ago(entry['record'].updated)
 
 
-CASES = (replies, reactions, names, files, places, search, times)
+def menus(view):
+    """The emoji are a small menu; what one can do with a message stays beside it without blinking."""
+    view.open(key(view, 'chat.sam')); settle()
+    view._emoji_menu(); settle(.4)
+    grid = view._emoji_pop.get_child()
+    assert grid.get_width() <= 6 * 36 + 10 and view._emoji_pop.get_width() <= grid.get_width() + 40, \
+        (grid.get_width(), view._emoji_pop.get_width())
+    view._emoji_pop.popdown()
+    item = view._messages()[-1]
+    show, view._show_quick = view._show_quick, lambda *_: None  # the display's own pointer may rest on a message
+    row, other = (view._message_rows[view._messages()[i]['id']] for i in (-1, -2))
+    show(row, item, False); shown = view._quick_pop; settle(.1)
+    view._hide_quick_soon(); settle(.25); assert view._quick_pop is shown, 'time to get there'
+    show(row, item, False); assert view._quick_pop is shown, 'the same one'
+    settle(.6); assert view._quick_pop is shown, 'and it stays'
+    show(other, view._messages()[-2], False); assert view._quick_pop is not shown
+    view._hide_quick_soon(); settle(.6); assert view._quick_pop is None
+
+
+CASES = (replies, reactions, names, files, places, search, times, menus)
 
 
 def main(wanted):
