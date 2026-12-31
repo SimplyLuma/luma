@@ -1142,6 +1142,32 @@ def ims_profile(apn=b'ims'):
     return bytes(p)
 
 
+CALL_GUARD = '/usr/libexec/luma-call-guard'     # Luma's shared answer (luma-guards)
+SILENT_FOR = 120            # s a modem that doesn't answer counts as calling
+SILENT = {}                 # ps: since when it doesn't
+
+
+def call_up(channel, ps, clock=time.monotonic):
+    """Is a call listed? An emergency call runs on any network, also while the line is registered nowhere:
+    restarting the radio then would cut it. For the reader's own thread."""
+    try:
+        up = '+CLCC:' in channel.at('AT+CLCC', ps)
+    except (OSError, ValueError):       # no proof that there is none, but no block for ever either
+        return clock() - SILENT.setdefault(ps, clock()) < SILENT_FOR
+    SILENT.pop(ps, None)
+    return up
+
+
+def guard_waits():
+    """The answer all phones share: also for 15 minutes after an emergency call. The modem's own list above
+    stays the first word, it needs no other service. False where the system has no guard yet."""
+    import subprocess
+    try:
+        return subprocess.run([CALL_GUARD, 'busy'], stdout=subprocess.DEVNULL, timeout=40).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 class Registration:
     """Registration and IMS of the subscription on protocol ps, driven by
     indications. Returns the requests to send as (name, msg_id, TLVs)."""
@@ -1153,7 +1179,7 @@ class Registration:
         self.restarted = None
         self.radio_off = False      # radio switched off on request (airplane mode)
         self.ims_registered = False
-        self.busy = lambda: False   # True while the eUICC owner holds a lease
+        self.busy = lambda: False   # True while the eUICC owner holds a lease or a call is up
         self.on_radio_off = []      # called when the radio goes off
 
     def indication(self, msg_id, tlvs, now):
@@ -1212,7 +1238,7 @@ class Registration:
     def tick(self, now):
         if self.radio_off or self.lost is None or now - self.lost < REATTACH_AFTER:
             return []
-        if self.busy():             # a profile change is in progress; count again after it
+        if self.busy():             # a profile change or a call; count again after it
             self.lost = now
             return []
         if self.restarted is not None and now - self.restarted < REATTACH_EVERY:
@@ -1433,11 +1459,14 @@ def dns_probe(interface, server, timeout=3.0):
         return False
 
 
-def modem_manager_cycle(reason, while_disabled=lambda: None):
+def modem_manager_cycle(reason, while_disabled=lambda: None, calling=lambda: False):
     """Disable and enable the modem through ModemManager (blocking). Disable
     alone leaves the radio and the dead PDN binding as they were, so
     while_disabled restarts the radio in between."""
     from gi.repository import Gio, GLib
+    if calling():                       # Disable alone would already end a call
+        log('data:', reason + ': left alone, a call has begun')
+        return
     log('data:', reason + ': cycling the modem through ModemManager')
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -1623,9 +1652,23 @@ class DataService:
         self.on_dead, self.works, self.next_apn = on_dead, works, next_apn
         self.last_rebind = None
 
+    def calling(self):
+        try:
+            if self.ind is not None and self.ind.submit(lambda ind: call_up(ind, self.data.ps)):
+                return True
+        except (OSError, TimeoutError):
+            pass
+        return guard_waits()
+
     def check_data_path(self, cid, interface, settings):
-        """After a connect: ask for one radio restart if the path carries nothing."""
+        """After a connect: ask for one radio restart if the path carries nothing.
+        Never under a call: look again when it is over."""
         result = self.works(interface, settings.get('dns6', []))
+        if result is False and cid in self.data.active and self.calling():
+            log('data: %s carries no traffic; left alone during the call' % interface)
+            while self.calling():
+                self.sleep(5)
+            result = self.works(interface, settings.get('dns6', []))
         if result is not False or cid not in self.data.active:
             if result:
                 log('data: %s carries traffic (APN %s)' % (interface, self.data.bound.get(cid, (None, '?'))[1]))
@@ -1650,12 +1693,17 @@ class DataService:
         """Radio off and on, and forget the PDN binding, so the next connect
         activates a fresh data call (a reconnect alone reuses the dead one)."""
         def restart(ind):
+            if call_up(ind, self.data.ps):          # one that began since check_data_path looked
+                log('data: radio left on, a call is up')
+                return False
             self.data.radio_off()
             for name, state in (('off', b'\x00'), ('on', b'\x01')):
                 log('data: radio %s ->' % name, ind.request('NW_SET_RADIO_STATE ' + name, NW_SET_RADIO_STATE,
                                                             self.data.ps, [(0x0100, state)]))
+            return True
         seen = self.data.radio_offs
-        self.ind.submit(restart)
+        if not self.ind.submit(restart):
+            return
         # The modem reports the radio off seconds later; until then IMS still
         # reads registered and the report would drop a PDN bound before it.
         deadline = self.clock() + RADIO_REPORT_WAIT
@@ -1777,6 +1825,8 @@ def imei_watch():
     time.sleep(60)
     while True:
         if not imei_ok('settled'):
+            while guard_waits():        # the files are restored already; the modem stops after the call
+                time.sleep(5)
             try:
                 # DO_STOP_MD reads an unsigned int from user memory (0: normal stop).
                 log('DO_STOP_MD', md_ioctl(CCCI_IOC_DO_STOP_MD, struct.pack('<I', 0)))
@@ -1824,7 +1874,7 @@ def main():
                 mipc.close()
         esim_owner = esim_module.Owner(log, primary,
                                        attach=lambda mipc: attach_config(mipc, IA_PS, errors))
-        registration.busy = lambda: esim_owner.lease is not None
+        registration.busy = lambda: esim_owner.lease is not None or call_up(indications, IA_PS) or guard_waits()
         esim_owner.start()
         data = DataCalls(IA_PS)
         registration.on_radio_off.append(data.radio_off)
@@ -1832,7 +1882,7 @@ def main():
             service = DataService(indications, data, next_apn=ApnFallback(IA_PS).next,
                                   ready=lambda: registration.ims_registered or not registration.ims)
             service.on_dead = lambda reason: threading.Thread(
-                target=modem_manager_cycle, args=(reason, service.restart_radio), daemon=True).start()
+                target=modem_manager_cycle, args=(reason, service.restart_radio, service.calling), daemon=True).start()
             service.start()
         except Exception as e:          # calls and SMS work without packet data
             log('data service:', e)

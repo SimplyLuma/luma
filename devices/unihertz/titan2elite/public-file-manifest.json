@@ -10956,8 +10956,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-modemd",
-    "sha256": "00f8564c2296b8188b6017729c27b8fa7d6d551f2e213bbd0f7c7ed6dba716fa",
-    "bytes": 83734
+    "sha256": "c063399ebc86891106e7c10d9d294ea28f02b3536222c99743888139430786d7",
+    "bytes": 86119
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-audio-up",
@@ -11056,8 +11056,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-prime",
-    "sha256": "c0cc9e815b0529766db9f007e0ad89d8aa90bb2c8410e067be0e967275ed856b",
-    "bytes": 5650
+    "sha256": "faaf0b68fad0a7d8cf4fbeffa6f2c6832927100f4ccb3bce234482bfaa66d10b",
+    "bytes": 6472
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-prime.service",
@@ -11111,8 +11111,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",
-    "sha256": "d34215ad00125d4aed035156a359f348da7e418ca9ec279f9f4e3e6e8b316582",
-    "bytes": 74387
+    "sha256": "90194fab4ee12de7160fdbda81fe1e7113729f0e6d31490e084d2b4564f6bc93",
+    "bytes": 78929
   },
   {
     "path": "src/luma-titan2e-platform/test-key-light.py",
