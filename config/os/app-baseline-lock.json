@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "486599c00007ff38610c001dc14920f48695bf481c24605bd89b747929a07dd2"
+      "manifest_sha256": "61b776aa683ac01559cf437025fadf89ec467409d05d17a8ec086fdf2cc62088"
     },
     "x86_64": {
-      "manifest_sha256": "d6633011dd4b01243354d29b959f6c1d8ae0bad6be8228a54d44e81b76d86685"
+      "manifest_sha256": "3c17e3b07b8e854eb1cd71207eb89a6faa0bdc2e31ecafc87b5aaa488a14f346"
     }
   },
   "applications": {
@@ -27,16 +27,11 @@
     },
     "org.gnome.Nautilus": {
       "commits": {
-        "aarch64": "4c3307e9aa776151585a014ef5d840efbc42746d6b2f10d4cbcdda2bf9b9abec",
-        "x86_64": "80aacecb878b63634a394237aae1991d49cc4ba382db4f0142db894ee44e284f"
+        "aarch64": "290fed8e03eba162c9ce042ab5a66ba5364bf97780731d9e158bc62c84922c0d",
+        "x86_64": "9d070f341b636bf285f9bdf2ba9e2d4ae3aadaf953a9e5ddd366ac8d1271d8e4"
       },
-      "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
-      "version": "50.2.2.80",
-      "pending": {
-        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167), a selected photo is never opened (0168), My devices (0169), Windows programs never go to Terminal (0170); the installed app works as before; rebuild and reseal with its next release",
-        "expires": "2027-01-05",
-        "source_sha256": "572b036b56eac2bcda8f1c2313fb8b543fd4370f84b90e3cbf30ea51403c168f"
-      }
+      "source_sha256": "0d8d9e9b0a6e2b8f571a18ba46ef4a1957d519ddfec216c937dbfc6bd76c0e44",
+      "version": "50.2.2.88"
     },
     "org.projectluma.Ari": {
       "commits": {
@@ -162,16 +157,11 @@
     },
     "org.projectluma.Mods": {
       "commits": {
-        "aarch64": "79fbd7673f889e2572285a4f30140f536284e5c4ddeea2a4dd6d97c9aebe0c4d",
-        "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
+        "aarch64": "ebe3b956a4129e869c851f2d251493ba417351473957b600c97ede87d735c446",
+        "x86_64": "8638016b0acbebb40b0a615af80900f6629456d34c36bf1c2d41751bdf087665"
       },
-      "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12",
-      "pending": {
-        "reason": "Choosing another desktop reaches people with its next release, when the system that can do it is live; the installed app works as before",
-        "expires": "2027-01-05",
-        "source_sha256": "9fb4f6c88778c2bb6860e0f074f62fcbbe88c937c3d22798b288c9551beb5f16"
-      }
+      "source_sha256": "9572f6c212a8b61f79ec2d14181faf93a1dd684a193f9bd105278dbb433b0449",
+      "version": "0.1.13"
     },
     "org.projectluma.Notes": {
       "commits": {
@@ -240,16 +230,11 @@
     },
     "org.projectluma.Viewer": {
       "commits": {
-        "aarch64": "715c043a84d22c162a8500661d0784efe045a011a503c117eb8c412da9e31c8a",
-        "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
+        "aarch64": "444507bb5e7793fc6f56112e76c100a6c203ab58f3b87534e5eab56187f40614",
+        "x86_64": "a6b83ac8a1a661ce513e4c1423787b95f04d7fb2344e7335b7633281f12ba2d7"
       },
-      "pending": {
-        "expires": "2027-01-05",
-        "reason": "Opening one photo after another no longer stops the window; the installed app works as before; rebuild and reseal with its next release",
-        "source_sha256": "6430e2e63e481b21c77c4673efe963f3ab613d8bd810b5fcd852cb3698078a70"
-      },
-      "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
-      "version": "0.1.5"
+      "source_sha256": "f3fbf17b5e6054927b70786f7e121155435781133b1724be4bec0d1e881cf0da",
+      "version": "0.1.6"
     },
     "org.projectluma.VoiceMemos": {
       "commits": {
