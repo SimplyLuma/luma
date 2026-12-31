@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from luma_installer import network
-from luma_installer.errors import InstallerError
+from luma_installer import backends, network
+from luma_installer.errors import InstallerError, missing_requirement
 
 
 class GioError(Exception):
@@ -42,6 +42,29 @@ class Classification(unittest.TestCase):
         self.assertNotIn("Name or service not known", sentence)
         self.assertIn("network connection", sentence)
         self.assertTrue(sentence.endswith("try again."))
+
+    def test_a_missing_requirement_is_not_a_network_fault(self):
+        # What dnf5 says for a maker's package that needs a second one from
+        # the maker's own software source.
+        output = ("Failed to resolve the transaction:\nProblem: conflicting requests\n  - nothing provides "
+                  "example-keyring >= 1.11-1 needed by example-browser-1.104.30-1.x86_64 from @commandline\n")
+        failed = SimpleNamespace(returncode=1, stdout="", stderr=output)
+        with patch.object(backends.subprocess, "run", return_value=failed) as run, \
+                self.assertRaises(InstallerError) as caught:
+            backends._fetch(["podman", "exec", "c", "dnf5", "install"], source="the Fedora package index")
+        self.assertEqual(run.call_count, 1)     # nothing a retry could fix
+        self.assertIn("needs example-keyring,", str(caught.exception))
+        self.assertNotIn("network", str(caught.exception))
+        self.assertEqual(network.friendly(InstallerError("Failed to resolve the transaction:")), "")
+
+    def test_missing_requirements_by_name(self):
+        for output, name in (
+                ("  - nothing provides libfoo.so.1()(64bit) needed by a-1-1.x86_64", "needs libfoo.so.1,"),
+                (" a : Depends: b-keyring (>= 1.2) but it is not installable", "needs b-keyring,")):
+            self.assertIn(name, missing_requirement(output))
+        for output in ("dpkg: error processing archive",
+                       " a : Depends: b but it is not going to be installed"):     # a conflict, not a missing part
+            self.assertEqual(missing_requirement(output), "")
 
     def test_an_unrelated_failure_keeps_its_own_report(self):
         self.assertEqual(network.friendly(InstallerError("dpkg: error processing archive")), "")

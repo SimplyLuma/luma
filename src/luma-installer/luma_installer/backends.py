@@ -14,7 +14,7 @@ from . import appimage_payload, capsule_identity, capsule_runtime, network, stor
 from .desktop import (applications_root, capsule_declared_schemes, command_name, desktop_is_console,
                       desktop_mime_types, desktop_window_class, export_command, parse_desktop,
                       parse_desktop_entry, register_handlers, safe_id, write_launcher, write_record)
-from .errors import BackendError, InstallerError, tool_message
+from .errors import BackendError, InstallerError, missing_requirement, tool_message
 from .progress import phase
 from .model import PackageReport
 from .safety import fingerprint, require_free_space, stage_user_copy, transaction_lock
@@ -49,6 +49,9 @@ def _run(arguments: list[str], *, timeout: int = 1800) -> subprocess.CompletedPr
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallerError(f"The installer backend could not complete: {error}") from error
     if result.returncode != 0:
+        missing = missing_requirement(result.stdout + "\n" + result.stderr)
+        if missing:
+            raise InstallerError(missing)
         raise BackendError(tool_message(result.stdout, result.stderr, "Unknown backend error"))
     return result
 

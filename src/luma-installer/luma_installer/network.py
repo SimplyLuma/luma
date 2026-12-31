@@ -56,8 +56,10 @@ _TRANSIENT_TEXT = (
     "i/o error",
 )
 
-_NAME_TEXT = ("resolve", "name or service not known", "name resolution",
-              "no address associated with hostname")
+# Never a bare "resolve": dnf also says "Failed to resolve the transaction" when
+# a package needs something no software source has, with the network in order.
+_NAME_TEXT = ("could not resolve", "couldn't resolve", "resolve host", "error resolving",
+              "name or service not known", "name resolution", "no address associated with hostname")
 
 
 def error_text(error: object) -> str:
