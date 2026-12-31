@@ -1,12 +1,16 @@
 #!/usr/bin/python3 -sP
 # SPDX-License-Identifier: Apache-2.0
 
+from pathlib import Path
 import sys
 
 if "--agent" in sys.argv[1:]:
     # The reminders agent (ADR-033) loads no GTK: decide before importing the window.
     from prairie_apps.calendar_agent import main
 else:
+    if not Path('/.flatpak-info').exists():
+        from luma_installer.native_app_roles import launch_if_owned
+        launch_if_owned('org.projectluma.Calendar')
     from prairie_apps.calendar import main
 
 raise SystemExit(main())
