@@ -191,7 +191,7 @@ class MessagesAgent:
     def start(self, agent: Agent) -> None:
         self.agent = agent
         connection = agent.connection
-        self.notifier = Notifier(connection, APP_ID, "Messages")
+        self.notifier = Notifier(connection, APP_ID, "Messages", keep="luma-messages-notifications.json")
         self.reply_endpoint = ReplyEndpoint(connection, self._native_store_path(), self._reply_target,
                                             self._forget_reply_tokens, self._reply_token_for)
         # Replies to accounts go through the providers, not the modem.
@@ -199,6 +199,7 @@ class MessagesAgent:
         node = Gio.DBusNodeInfo.new_for_xml(API_XML)
         self._registration = connection.register_object(API_PATH, node.interfaces[0], self._call, None, None)
         self.reload()
+        self._adopt_notifications()
         self._watch_store(self._native_store_path().parent)
         self._count_unread()
 
@@ -377,8 +378,18 @@ class MessagesAgent:
             key, name, text, actions=actions, category="im.received", urgency=1,
             public_summary="Messages", public_body=f"New message · {label}",
             on_action=lambda action, account_id=account_id, address=address: self._action(account_id, address, action),
-            hints=hints)
+            hints=hints, note=token)
         self._schedule_count()
+
+    def _adopt_notifications(self) -> None:
+        """What the last agent showed and is still there keeps opening its conversation and taking a reply."""
+        for number, (key, token) in list(self.notifier.left.items()):
+            account_id, _, address = key.removeprefix("account:").partition("|")
+            if key.startswith("account:") and address and account_id in self.services:
+                self.notifier.adopt(number, lambda action, account_id=account_id, address=address:
+                                    self._action(account_id, address, action))
+                if token:
+                    self._reply_tokens[key] = token
 
     def _reply_target(self, notification_id: int, token: str):
         if self.notifier is None:
@@ -402,7 +413,8 @@ class MessagesAgent:
         provider = self.services.get(account_id)
         key = conversation_key(account_id, address)
         if action in {"default", "reply"}:
-            open_conversation(key)
+            token = self.notifier.take_activation_token() if self.notifier is not None else ""
+            open_conversation(key, token)
             if self.notifier is not None:
                 self.notifier.withdraw(key)
         elif action == "mark-read" and provider is not None:
@@ -692,9 +704,9 @@ def _hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:8]
 
 
-def open_conversation(key: str) -> None:
+def open_conversation(key: str, token: str = "") -> None:
     """Open Messages on one conversation; the agent itself never shows a window."""
-    launch_app(APP_ID, ["prairie-messages", f"--conversation={key}"])
+    launch_app(APP_ID, ["prairie-messages", f"--conversation={key}"], token=token)
 
 
 # ---------------------------------------------------------------------------
