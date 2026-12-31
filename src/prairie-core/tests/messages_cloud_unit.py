@@ -48,6 +48,17 @@ with tempfile.TemporaryDirectory() as root:
     covered = {"+15551230001": tuple(m for m in cloud["+15551230001"] if m.uid != "cloud:hub-new")}
     assert merge_threads(store.threads(), covered, store.thread) == store.threads()
 
+    # Within one second messages stay in the order they came, here and with cloud rows between them.
+    quick = "+15551230007"
+    for number in range(8):
+        store.add(quick, f"part {number}", direction="incoming", state="read", timestamp=3000, uid=f"{(number * 5) % 8}-quick")
+    parts = [f"part {number}" for number in range(8)]
+    assert [m.body for m in store.thread(quick)] == parts, store.thread(quick)
+    assert next(t for t in store.threads() if t.address == quick).preview == "part 7"
+    more = CloudHistory(reader=lambda: [row("before", quick, "earlier", 2990), row("after", quick, "later", 3010)]).by_address(store.canonical_address)
+    assert [m.body for m in merge_thread(store.thread(quick), more[quick])] == ["earlier", *parts, "later"]
+    store.delete_thread(quick)
+
     # Nothing was written to the local store.
     assert store.thread("+15551230001") == before
     assert store.thread(store.canonical_address("5551230002")) == ()

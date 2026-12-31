@@ -632,7 +632,8 @@ class MessageStore:
     def thread(self, address: str) -> tuple[MessageRecord, ...]:
         address = self.canonical_address(address)
         rows = self._connection.execute(
-            "SELECT * FROM messages WHERE address=? ORDER BY timestamp, uid", (address,)
+            # Timestamps are whole seconds; within one, the order the messages came in.
+            "SELECT * FROM messages WHERE address=? ORDER BY timestamp, rowid", (address,)
         )
         return tuple(self._message(row) for row in rows)
 

@@ -102,7 +102,8 @@ def merge_thread(local: tuple[MessageRecord, ...], cloud: tuple[MessageRecord, .
         extra.append(message)
     if not extra:
         return local
-    return tuple(sorted((*local, *extra), key=lambda m: (m.timestamp, m.uid)))
+    # Stable: within one second the local rows keep their order.
+    return tuple(sorted((*local, *extra), key=lambda m: m.timestamp))
 
 
 def merge_threads(local: tuple[ThreadRecord, ...], cloud: dict[str, tuple[MessageRecord, ...]],
