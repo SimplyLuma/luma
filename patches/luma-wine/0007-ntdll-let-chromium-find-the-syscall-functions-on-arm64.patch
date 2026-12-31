@@ -1,0 +1,104 @@
+ntdll: Chromium's sandbox finds the syscall functions it knows, on ARM64.
+
+Programs built on Chromium (Electron, CEF, browsers) for ARM64 end at once with
+"Cannot setup interception thunk" and need --no-sandbox without this.
+
+--- a/include/wine/asm.h
++++ b/include/wine/asm.h
+@@ -256,7 +256,14 @@
+                        "ldr x16, [x16]\n\t" \
+                        "blr x16\n\t" \
+                        "ret\n" \
+-                       "1:\t.quad " __ASM_NAME("__wine_syscall_dispatcher") )
++                       "1:\t.quad " __ASM_NAME("__wine_syscall_dispatcher") "\n\t" \
++                       /* 20: again, for when a sandbox has put a jump over the first 16 bytes */ \
++                       "mov x8, #(" #id ")\n\t" \
++                       "mov x9, x30\n\t" \
++                       "ldr x16, 1b\n\t" \
++                       "ldr x16, [x16]\n\t" \
++                       "blr x16\n\t" \
++                       "ret" )
+ #elif defined __arm64ec__
+ # define __ASM_SYSCALL_FUNC(id,name) \
+     asm( ".seh_proc \"#" #name "$hp_target\"\n\t" \
+--- a/dlls/ntdll/unix/virtual.c	2026-12-29 16:56:20
++++ b/dlls/ntdll/unix/virtual.c	2026-12-29 16:56:20
+@@ -6761,8 +6761,52 @@
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+     return status;
+ }
++
++
++#ifdef __aarch64__
++
++/* Chromium's sandbox reads the first 16 bytes of the syscall functions of a new
++ * process, expects "svc #id; ret" as on Windows, and gives up on anything else.
++ * It writes these bytes somewhere else, to be called there, and a jump over the
++ * function. On Linux that svc would be a Linux system call, so it's never in
++ * memory: it is shown when read, and what gets written calls the second copy in
++ * the function, see __ASM_SYSCALL_FUNC. */
++
++#define SYSCALL_COPY_OFFSET 0x20
++
++static void *syscall_funcs[0x2000];  /* functions that were read, by id */
+ 
++static void read_syscall_func( const void *addr, UINT *code )
++{
++    UINT id = (code[0] >> 5) & 0xffff;
+ 
++    if ((code[0] & 0xffe0001f) != 0xd2800008) return;       /* mov x8, #id */
++    if (code[1] != 0xaa1e03e9) return;                      /* mov x9, x30 */
++    if (code[2] != 0x58000090) return;                      /* ldr x16, .+16 */
++    if (code[3] != 0xf9400210) return;                      /* ldr x16, [x16] */
++    if (id >= ARRAY_SIZE(syscall_funcs)) return;
++    syscall_funcs[id] = (void *)addr;
++    code[0] = 0xd4000001 | (id << 5);                       /* svc #id */
++    code[1] = 0xd65f03c0;                                   /* ret */
++    code[2] = code[3] = 0;
++}
++
++static const void *write_syscall_func( const void *buffer, UINT *code )
++{
++    UINT id;
++
++    memcpy( code, buffer, 4 * sizeof(*code) );
++    id = (code[0] >> 5) & 0xffff;
++    if ((code[0] & 0xffe0001f) != 0xd4000001 || code[1] != 0xd65f03c0 || code[2] || code[3]) return buffer;
++    if (id >= ARRAY_SIZE(syscall_funcs) || !syscall_funcs[id]) return buffer;
++    code[0] = 0x58000050;                                   /* ldr x16, .+8 */
++    code[1] = 0xd61f0200;                                   /* br x16 */
++    *(void **)&code[2] = (char *)syscall_funcs[id] + SYSCALL_COPY_OFFSET;
++    return code;
++}
++
++#endif  /* __aarch64__ */
++
+ /***********************************************************************
+  *             NtReadVirtualMemory   (NTDLL.@)
+  *             ZwReadVirtualMemory   (NTDLL.@)
+@@ -6801,6 +6845,9 @@
+             if ((status = wine_server_call( req ))) size = 0;
+         }
+         SERVER_END_REQ;
++#ifdef __aarch64__
++        if (size == 4 * sizeof(UINT) && !((UINT_PTR)addr & 3)) read_syscall_func( addr, buffer );
++#endif
+     }
+     if (bytes_read) *bytes_read = size;
+     return status;
+@@ -6815,9 +6862,15 @@
+                                       SIZE_T size, SIZE_T *bytes_written )
+ {
+     unsigned int status;
++#ifdef __aarch64__
++    UINT code[4];
++#endif
+ 
+     if (virtual_check_buffer_for_read( buffer, size ))
+     {
++#ifdef __aarch64__
++        if (size == sizeof(code)) buffer = write_syscall_func( buffer, code );
++#endif
+         SERVER_START_REQ( write_process_memory )
+         {
+             req->handle     = wine_server_obj_handle( process );

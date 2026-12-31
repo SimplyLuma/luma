@@ -53,6 +53,11 @@ __all__ = ("UnlockSheet", "Use", "Posture", "posture", "FIRST_TITLE", "FIRST_LIN
 FIRST_TITLE = "Unlock your saved passwords"
 FIRST_LINE = "Wi-Fi, accounts and apps keep their passwords here."
 MANAGE_TITLE = "Saved passwords"
+# How long, and how often, the question comes back in front of windows that open over it.
+FRONT_SECONDS = 30
+FRONT_TIMES = 8
+FRONT_LOOK_MS = 500
+SETTLED_LOOKS = 10
 
 
 class Use(enum.Enum):
@@ -93,7 +98,7 @@ def automatic_label(noun: str) -> str:
 class _KitView:
     """Desktop dialog and phone drawer: the same LumaUI parts, laid out per posture."""
 
-    def __init__(self, phone: bool, noun: str, on_primary, on_cancel, on_toggle) -> None:
+    def __init__(self, phone: bool, noun: str, on_primary, on_cancel, on_toggle, on_fresh=None) -> None:
         self.phone = phone
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.body.add_css_class("luma-keyring-body")
@@ -117,14 +122,19 @@ class _KitView:
         size = "touch" if phone else "regular"
         self.primary = TextButton("Unlock", style="key", size=size, on_click=on_primary)
         self.cancel = TextButton("Cancel", size=size, on_click=on_cancel)
+        # Beside Cancel where the password may be forgotten (Use.FIRST, ask_password_only):
+        # never in its place, where a second press on Cancel would find it.
+        self.fresh = TextButton("Start Fresh", size=size, on_click=on_fresh or on_cancel)
+        self.fresh.set_visible(False)
         if phone:
             # Phone: actions full width, the primary on top, within the thumb's reach.
             self.buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=6)
-            for button in (self.primary, self.cancel):
+            for button in (self.primary, self.cancel, self.fresh):
                 button.set_hexpand(True)
                 self.buttons.append(button)
         else:
             self.buttons = Gtk.Box(spacing=10, homogeneous=True, halign=Gtk.Align.END, margin_top=6)
+            self.buttons.append(self.fresh)
             self.buttons.append(self.cancel)
             self.buttons.append(self.primary)
         for part in (self.title_label, self.line, self.field, self.message, self.switch_row, self.buttons):
@@ -164,7 +174,7 @@ class _KitView:
         return self.message.label.has_css_class("error")
 
     def set_busy(self, busy: bool, label: str) -> None:
-        for widget in (self.field, self.switch, self.primary, self.cancel):
+        for widget in (self.field, self.switch, self.primary, self.cancel, self.fresh):
             widget.set_sensitive(not busy)
         self.primary.label_widget.set_label(label)
 
@@ -174,6 +184,10 @@ class _KitView:
         self.buttons.set_visible(buttons)
         self.cancel.set_visible(cancel)
         self.primary.label_widget.set_label(primary)
+
+    def offer_fresh(self) -> None:
+        """Start Fresh, beside Cancel."""
+        self.fresh.set_visible(True)
 
     def shown(self) -> dict:
         return {"field": self.field.get_visible(), "switch": self.switch_row.get_visible(),
@@ -254,6 +268,8 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._finished = False
         self._modal = None
         self._keyring_password: str | None = None   # step two only: what opened the keyring
+        self._fresh_work: Callable[[], Result] | None = None   # Start Fresh, where offered
+        self._fresh_line = ""
 
         if self.presentation is Posture.TV:
             from .sheet_tv import KeyringTV
@@ -264,7 +280,7 @@ class UnlockSheet(Adw.ApplicationWindow):
         else:
             phone = self.presentation is Posture.PHONE
             self.view = _KitView(phone, self._noun, self._on_primary, self._on_cancel,
-                                 self._on_switch_toggled)
+                                 self._on_switch_toggled, self._on_fresh)
             if phone:
                 self._build_phone()
             else:
@@ -323,15 +339,59 @@ class UnlockSheet(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     # -- gnome-keyring's own questions ---------------------------------------
-    def ask_password_only(self, line: str) -> None:
+    def ask_password_only(self, line: str, fresh_line: str = "",
+                          fresh_work: Callable[[], Result] | None = None, fresh_now: bool = False) -> None:
         """The question asked when something needs a saved password: the password alone.
 
         Nothing about devices or keys: whatever opens them is also made to
-        open them by itself from then on (repair.unlock_when_used).
+        open them by itself from then on (repair.unlock_when_used). A new set,
+        with the old one kept, is offered with `fresh_line` once a password
+        did not open them, or at once when that is known (`fresh_now`).
         """
         self.view.set_texts(FIRST_TITLE, line)
         self.view.set_shown(field=True, switch=False, buttons=True, cancel=True, primary="Unlock")
+        if hasattr(self.view, "offer_fresh"):
+            self._fresh_work, self._fresh_line = fresh_work, fresh_line
+            if fresh_now:
+                self._offer_fresh()
         self.view.focus_field()
+
+    def keep_in_front(self) -> None:
+        """Stay in front while the app that asked opens its own windows, which come after the question.
+
+        A window cannot raise itself on Wayland, but one that is shown anew
+        comes to the front. Only for the first moments, a few times at most,
+        and never once something was typed or it stood in front for a while:
+        then whoever puts another window over it means to.
+        """
+        until = GLib.get_monotonic_time() + FRONT_SECONDS * GLib.USEC_PER_SEC
+        left = FRONT_TIMES
+        behind = ahead = 0
+
+        def look() -> bool:
+            nonlocal left, behind, ahead
+            if self._finished or self._busy or self.password or not left \
+                    or GLib.get_monotonic_time() > until:
+                return GLib.SOURCE_REMOVE
+            # Twice in a row: focus also wanders for an instant while windows open.
+            # It can have the keyboard and still be out of sight, under a window that has not.
+            seen = self.is_active() and not self.is_suspended()
+            behind, ahead = (0, ahead + 1) if seen else (behind + 1, 0)
+            if ahead >= SETTLED_LOOKS:
+                return GLib.SOURCE_REMOVE
+            if behind >= 2:
+                left, behind = left - 1, 0
+                self.set_visible(False)
+                self.present()
+                self.view.focus_field()
+            return GLib.SOURCE_CONTINUE
+
+        GLib.timeout_add(FRONT_LOOK_MS, look)
+
+    def _offer_fresh(self) -> None:
+        if self._fresh_work is not None:
+            self.view.set_texts(FIRST_TITLE, self._fresh_line)
+            self.view.offer_fresh()
 
     def prompt_again(self, request) -> None:
         """Show (again) what gnome-keyring asks: its words, its choice, its warning."""
@@ -452,6 +512,13 @@ class UnlockSheet(Adw.ApplicationWindow):
             work = lambda: first_unlock.unlock(password, automatic, self._keyring)  # noqa: E731
         else:
             work = lambda: first_unlock.set_automatic(automatic, password, self._keyring)  # noqa: E731
+        self._run(work, password)
+
+    def _on_fresh(self) -> None:
+        if not self._busy and self._fresh_work is not None:
+            self._run(self._fresh_work, None)
+
+    def _run(self, work: Callable[[], Result], password: str | None) -> None:
         self.view.say("", False)
         self._set_busy(True)
 
@@ -482,6 +549,8 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._result = result
         if result.kind in (Kind.WRONG_PASSWORD, Kind.UNAVAILABLE, Kind.NOT_CHANGED):
             self.view.say(result.message, True)
+            if result.kind is Kind.WRONG_PASSWORD:
+                self._offer_fresh()
             self.view.focus_field()
         elif self._use is Use.MANAGE:
             self._show_state()
@@ -510,7 +579,7 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._finish(None)
 
     def _on_close_request(self, _window) -> bool:
-        if self._busy:
+        if self._busy and not self._finished:
             return True  # the answer is on its way; closing now would drop it
         self._finish(self._result if self._result and self._result.unlocked else None,
                      destroy=False)

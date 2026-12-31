@@ -46,6 +46,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def has_launcher():
+    """Whether a desktop finds the image's own launcher of the app (its TryExec)."""
+    try:
+        return Gio.DesktopAppInfo.new_from_filename(f'/usr/share/applications/{APP}.desktop') is not None
+    except TypeError:
+        return False
+
+
 def expected_identities(manifest):
     expected = {}
     for row in manifest['bundles']:
@@ -284,6 +292,7 @@ def run(args, manifest, completion, marker_before, installation):
             pass
         else:
             raise ValueError('The native owner still resolved an uninstalled signed application.')
+        require(not has_launcher(), 'The removed app still has a launcher in /usr.')
         require(fingerprint(diagnostic) == data_before, 'Removal deleted or changed the owned application data.')
         require(fingerprint(MARKER) == marker_before and native_identity() == native_before,
                 'Removal changed the baseline marker or the native OS engines.')
@@ -291,6 +300,7 @@ def run(args, manifest, completion, marker_before, installation):
         restored = installed(installation, APP)
         require(restored.format_ref() == leaf_key and restored.get_commit() == row['commit'],
                 'Restore did not authenticate the exact original signed app head.')
+        require(has_launcher(), 'The restored app has no launcher.')
         require(identities() == before and remotes() == remotes_before,
                 'Restore changed another installed head or created a different origin.')
         require(fingerprint(MARKER) == marker_before and native_identity() == native_before

@@ -1,0 +1,32 @@
+powershell: a question is answered with no.
+
+Installers of Electron programs ask whether the program is running and stop at
+"yes".
+
+--- a/programs/powershell/main.c
++++ b/programs/powershell/main.c
+@@ -22,12 +22,15 @@
+ 
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
++    BOOL yes = FALSE, no = FALSE;
+     int i;
+ 
+     WINE_FIXME("stub.\n");
+     for (i = 0; i < argc; i++)
+     {
+         WINE_FIXME("argv[%d] %s\n", i, wine_dbgstr_w(argv[i]));
++        if (wcsstr(argv[i], L"exit 0")) yes = TRUE;
++        if (wcsstr(argv[i], L"exit 1")) no = TRUE;
+         if (!wcsicmp(argv[i], L"-command") && i < argc - 1 && !wcscmp(argv[i + 1], L"-"))
+         {
+             char command[4096], *p;
+@@ -44,5 +47,7 @@
+             }
+         }
+     }
+-    return 0;
++    /* A question: "if (...) { exit 0 } else { exit 1 }". Electron's installers ask
++     * whether their program is running, and "yes" stops them. */
++    return yes && no;
+ }

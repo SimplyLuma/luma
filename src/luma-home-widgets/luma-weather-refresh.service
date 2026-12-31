@@ -2,6 +2,11 @@
 Description=Refresh Weather data for Home widgets
 # The login screen and first-boot setup have no saved city.
 ConditionUser=!@system
+# No saved city, nothing to refresh: neither in Weather's own data nor in the
+# data of the Weather that is part of the system. Asked again at every turn of
+# the timer.
+ConditionFileNotEmpty=|%h/.var/app/org.projectluma.Weather/data/prairie/weather/places.json
+ConditionFileNotEmpty=|%h/.local/share/prairie/weather/places.json
 
 [Service]
 Type=oneshot

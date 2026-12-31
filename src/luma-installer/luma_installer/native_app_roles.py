@@ -169,7 +169,7 @@ REPAIRS = {
                        'Restore the source', None),
     'source-invalid': ("Luma’s app source on this computer was changed or turned off, so {name} can’t be checked.",
                        'Open Depot', 'settings'),
-    'not-installed': ('{name} is not installed.', 'Install in Depot', 'app'),
+    'not-installed': ('{name} can be installed again in Depot.', 'Install in Depot', 'app'),
     'several': ('More than one copy of {name} is installed.', 'Open in Depot', 'app'),
     'other-source': ('{name} was installed from somewhere other than Luma.', 'Reinstall in Depot', 'app'),
     'unsigned': ('This copy of {name} is not signed by Luma. Updating it replaces it with a signed one.',
@@ -177,6 +177,29 @@ REPAIRS = {
     'unknown': ('{name} could not be checked. The details are in Luma Vitals.', 'Open Depot', 'app'),
 }
 NAMES = {'com.rhyme.viola': 'Viola', 'org.gnome.Nautilus': 'Filer'}
+APPLICATIONS = Path('/usr/share/applications')
+
+
+def app_name(app_id, folder=None):
+    """The app's name for a person. Its launcher does not load as an application
+    without the app (TryExec), so the file itself is read."""
+    if app_id in NAMES:
+        return NAMES[app_id]
+    from gi.repository import GLib
+    entry = GLib.KeyFile()
+    try:
+        entry.load_from_file(str((folder or APPLICATIONS) / f'{app_id}.desktop'), GLib.KeyFileFlags.NONE)
+        return entry.get_locale_string('Desktop Entry', 'Name', None)
+    except GLib.Error:
+        return 'This application'
+
+
+def repair_text(app_id, code):
+    """(title, sentence, button, view) of the repair window."""
+    sentence, label, view = REPAIRS.get(code, REPAIRS['unknown'])
+    name = app_name(app_id)
+    title = f'{name} is not installed' if code == 'not-installed' else f'{name} needs repair'
+    return title, sentence.format(name=name), label, view
 
 
 def describe(error):
@@ -186,10 +209,18 @@ def describe(error):
     return 'unknown', f'{type(error).__name__}: {error}'
 
 
+def may_say_so(running=Path('/run/systemd/system')):
+    """Whether this is the computer itself. In another program's sandbox no
+    application can be checked, which says nothing about the application."""
+    return running.is_dir()
+
+
 def show_repair(app_id, code):
     """The repair window: what is wrong, and the one action that fixes it."""
-    sentence, label, view = REPAIRS.get(code, REPAIRS['unknown'])
-    name = NAMES.get(app_id, 'This application')
+    if not may_say_so():
+        print(f'{app_id}: it cannot be opened from here', file=sys.stderr)
+        return
+    title, sentence, label, view = repair_text(app_id, code)
     def repair(app):
         if view is None:
             from .depot_flatpak import ensure_luma_remote
@@ -212,9 +243,9 @@ def show_repair(app_id, code):
     def activate(app):
         install_appkit()
         window = AppWindow(application=app, app_id=app.get_application_id(),
-            title=f'{name} needs repair', icon_name='dialog-warning-symbolic',
+            title=title, icon_name='dialog-warning-symbolic',
             commands=CommandRegistry(()), minimum_width=360, default_width=560, default_height=380)
-        window.set_body(EmptyState(f'{name} needs repair', sentence.format(name=name),
+        window.set_body(EmptyState(title, sentence,
             'dialog-warning-symbolic', primary=(label, lambda *_: repair(app)),
             secondary=('Close', lambda *_: app.quit())))
         window.present()

@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 14:00:00 +0000
+Subject: [PATCH] Displays: the keep bar shows its countdown whole
+
+A bar chip is ellipsized at its end, so at phone width "Keep these settings?
+Going back in %d s" lost the seconds. The chip is now the countdown alone; Revert and Keep beside
+it are the question.
+---
+diff --git a/shell/cc-luma-view-displays.c b/shell/cc-luma-view-displays.c
+index 8178170..05ac8b2 100644
+--- a/shell/cc-luma-view-displays.c
++++ b/shell/cc-luma-view-displays.c
+@@ -211,7 +211,7 @@ static void live_display_bar (View *v)
+   if (!cc_luma_view_flag (v, "display.pending")) { luma_action_center_hide_bar (v->center); return; }
+   gboolean preview = cc_luma_view_flag (v, "display.preview");
+   JsonNode *remaining = cc_luma_fixture_get (v->model, "display.remaining");
+-  g_autofree char *message = preview ? g_strdup_printf (_("Keep these settings? Going back in %d s"), (int) json_node_get_int (remaining)) : g_strdup (_("Display changes are ready to apply"));
++  g_autofree char *message = preview ? g_strdup_printf (_("Reverts in %d s"), (int) json_node_get_int (remaining)) : g_strdup (_("Display changes are ready to apply"));
+   g_autoptr(LumaBarItem) context = luma_bar_item_new_chip (message, NULL, FALSE);
+   g_autoptr(LumaBarItem) cancel = luma_bar_item_new_action (NULL, preview ? _("Revert") : _("Cancel"), NULL);
+   g_autoptr(LumaBarItem) apply = luma_bar_item_new_action (NULL, preview ? _("Keep") : _("Apply"), NULL);

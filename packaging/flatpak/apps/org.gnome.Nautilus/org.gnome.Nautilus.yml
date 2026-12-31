@@ -28,6 +28,7 @@
     "--talk-name=org.gtk.MountOperationHandler",
     "--talk-name=org.gnome.Mutter.ServiceChannel",
     "--talk-name=org.projectluma.ApplicationInstaller2",
+    "--talk-name=org.projectluma.ApplicationUpdates1",
     "--talk-name=org.project_luma.shell",
     "--talk-name=org.projectluma.Terminal",
     "--talk-name=org.gnome.NautilusPreviewer",
@@ -39,7 +40,8 @@
     "--add-policy=Tracker3.dbus:org.freedesktop.Tracker3.Miner.Files=tracker:Music",
     "--add-policy=Tracker3.dbus:org.freedesktop.Tracker3.Miner.Files=tracker:Video",
     "--talk-name=org.projectluma.ApplicationDirectory1",
-    "--talk-name=org.projectluma.Nearby1.Hand"
+    "--talk-name=org.projectluma.Nearby1.Hand",
+    "--talk-name=org.projectluma.Files1"
   ],
   "modules": [
     {

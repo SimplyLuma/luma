@@ -1,0 +1,1 @@
+{"uuid": "borrow-rig@luma", "name": "Window list for the rig", "description": "Writes what the windows are to a file. Reads only.", "shell-version": ["49", "50", "51"], "session-modes": ["user", "unlock-dialog"]}

@@ -436,15 +436,15 @@ msgstr ""
 msgid "Not verified"
 msgstr ""
 
-#: js/ui/lumaBeamApproval.js:104 js/ui/lumaNearby.js:202
+#: js/ui/lumaBeamApproval.js:104 js/ui/lumaNearby.js:171
 msgid "Verified"
 msgstr ""
 
-#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:629
 msgid "Accept"
 msgstr ""
 
-#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:629
 msgid "Decline"
 msgstr ""
 
@@ -461,6 +461,7 @@ msgstr ""
 #: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
 #: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
 #: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaDeviceFiles.js:39
 #: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
 #: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
 #: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
@@ -953,6 +954,25 @@ msgstr ""
 msgid "Not you? Remove it from the quick panel."
 msgstr ""
 
+#: js/ui/lumaDeviceFiles.js:31
+#, javascript-format
+msgid "%s is using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:33
+#, javascript-format
+msgid "%s and %s are using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:34
+#, javascript-format
+msgid "%d of your devices are using files here"
+msgstr ""
+
+#: js/ui/lumaDeviceFiles.js:40
+msgid "Stop using files here"
+msgstr ""
+
 #: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
 #: js/ui/overview.js:535 js/ui/overview.js:669
 msgid "Applications"
@@ -1300,224 +1320,237 @@ msgstr ""
 msgid "Not now"
 msgstr ""
 
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "Contacts"
-msgstr ""
-
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "My devices"
-msgstr ""
-
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "Nobody"
-msgstr ""
-
-#: js/ui/lumaNearby.js:83
-msgid "Everyone for 10 minutes"
-msgstr ""
-
-#: js/ui/lumaNearby.js:86
-msgid "This device can’t be seen"
-msgstr ""
-
-#: js/ui/lumaNearby.js:87
-msgid "Only devices signed in to your Luma account"
-msgstr ""
-
-#: js/ui/lumaNearby.js:88
-msgid "People in your contacts, and your devices"
-msgstr ""
-
-#: js/ui/lumaNearby.js:89
-msgid "Anyone nearby can ask to send you something"
-msgstr ""
-
-#: js/ui/lumaNearby.js:93
-msgid "Everyone"
-msgstr ""
-
-#: js/ui/lumaNearby.js:141
+#: js/ui/lumaNearby.js:110
 #, javascript-format
 msgid "%d photos"
 msgstr ""
 
-#: js/ui/lumaNearby.js:141
+#: js/ui/lumaNearby.js:110
 msgid "a photo"
 msgstr ""
 
-#: js/ui/lumaNearby.js:143
+#: js/ui/lumaNearby.js:112
 #, javascript-format
 msgid "%d videos"
 msgstr ""
 
-#: js/ui/lumaNearby.js:143
+#: js/ui/lumaNearby.js:112
 msgid "a video"
 msgstr ""
 
-#: js/ui/lumaNearby.js:145
+#: js/ui/lumaNearby.js:114
 msgid "a link"
 msgstr ""
 
-#: js/ui/lumaNearby.js:147
+#: js/ui/lumaNearby.js:116
 msgid "some text"
 msgstr ""
 
-#: js/ui/lumaNearby.js:148
+#: js/ui/lumaNearby.js:117
 #, javascript-format
 msgid "%d files"
 msgstr ""
 
-#: js/ui/lumaNearby.js:148
+#: js/ui/lumaNearby.js:117
 msgid "a file"
 msgstr ""
 
-#: js/ui/lumaNearby.js:153 js/ui/lumaNearby.js:561 js/ui/lumaNearby.js:651
+#: js/ui/lumaNearby.js:122 js/ui/lumaNearby.js:518 js/ui/lumaNearby.js:608
 msgid "Someone"
 msgstr ""
 
-#: js/ui/lumaNearby.js:197
+#: js/ui/lumaNearby.js:166
 msgid "Not verified · the name is the one it gives itself"
 msgstr ""
 
-#: js/ui/lumaNearby.js:199
-msgid "In your contacts"
+#: js/ui/lumaNearby.js:168
+msgid "A device you saved"
 msgstr ""
 
-#: js/ui/lumaNearby.js:199
+#: js/ui/lumaNearby.js:168
 #, javascript-format
-msgid "In your contacts · %s"
+msgid "A device you saved · %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:201
+#: js/ui/lumaNearby.js:170
 msgid "One of your devices"
 msgstr ""
 
-#: js/ui/lumaNearby.js:216
+#: js/ui/lumaNearby.js:185
 #, javascript-format
 msgid "%d s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:219 js/ui/lumaPresentation/tvQuickPanel.js:656
+#: js/ui/lumaNearby.js:188 js/ui/lumaPresentation/tvQuickPanel.js:656
 #, javascript-format
 msgid "%d min"
 msgstr ""
 
-#: js/ui/lumaNearby.js:220
+#: js/ui/lumaNearby.js:189
 #, javascript-format
 msgid "%d h %d min"
 msgstr ""
 
-#: js/ui/lumaNearby.js:231
+#: js/ui/lumaNearby.js:194
 msgid "Saved in Photos › Received."
 msgstr ""
 
-#: js/ui/lumaNearby.js:232
+#: js/ui/lumaNearby.js:195
 msgid "Saved in Downloads."
 msgstr ""
 
-#: js/ui/lumaNearby.js:239
+#: js/ui/lumaNearby.js:202
 #, javascript-format
 msgid "Saved in %s."
 msgstr ""
 
-#: js/ui/lumaNearby.js:470
+#: js/ui/lumaNearby.js:427
 #, javascript-format
 msgid "Receiving %s from %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:522 js/ui/lumaNearby.js:543 js/ui/lumaNearby.js:630
-#: js/ui/lumaNearby.js:884 js/ui/lumaNearby.js:891 js/ui/lumaNearby.js:892
-#: js/ui/lumaNearby.js:983
+#: js/ui/lumaNearby.js:479 js/ui/lumaNearby.js:500 js/ui/lumaNearby.js:587
+#: js/ui/lumaNearby.js:842 js/ui/lumaNearby.js:849 js/ui/lumaNearby.js:850
+#: js/ui/lumaNearby.js:917
 msgid "Nearby"
 msgstr ""
 
-#: js/ui/lumaNearby.js:561
+#: js/ui/lumaNearby.js:518
 #, javascript-format
 msgid "%s from %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:566
+#: js/ui/lumaNearby.js:523
 msgid "Show"
 msgstr ""
 
-#: js/ui/lumaNearby.js:574
+#: js/ui/lumaNearby.js:531
 #, javascript-format
 msgid "Couldn’t receive %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:575
+#: js/ui/lumaNearby.js:532
 #, javascript-format
 msgid "%s stopped sending."
 msgstr ""
 
-#: js/ui/lumaNearby.js:575
+#: js/ui/lumaNearby.js:532
 msgid "The other device"
 msgstr ""
 
-#: js/ui/lumaNearby.js:651
+#: js/ui/lumaNearby.js:608
 #, javascript-format
 msgid "%s wants to send %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:682
+#: js/ui/lumaNearby.js:639
 msgid "this device"
 msgstr ""
 
-#: js/ui/lumaNearby.js:683 js/ui/lumaNearby.js:685
+#: js/ui/lumaNearby.js:640 js/ui/lumaNearby.js:642
 #, javascript-format
 msgid "Block %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:887
+#: js/ui/lumaNearby.js:845
 msgid "Open Nearby"
 msgstr ""
 
-#: js/ui/lumaNearby.js:900
-msgid "Who can see this device"
-msgstr ""
-
-#: js/ui/lumaNearby.js:913
+#: js/ui/lumaNearby.js:879 js/ui/lumaNearbyModel.js:88
 msgid "Ask before receiving"
 msgstr ""
 
-#: js/ui/lumaNearby.js:931
-msgid "Use a code"
-msgstr ""
-
-#: js/ui/lumaNearby.js:932 js/ui/lumaNearby.js:1004
-msgid "For a device that can’t see this one"
-msgstr ""
-
-#: js/ui/lumaNearby.js:938
+#: js/ui/lumaNearby.js:894
 msgid "Nearby settings"
 msgstr ""
 
-#: js/ui/lumaNearby.js:985
-#, javascript-format
-msgid "Nearby: everyone, %s left"
+#: js/ui/lumaNearbyModel.js:55
+msgid "Contacts"
 msgstr ""
 
-#: js/ui/lumaNearby.js:986
+#: js/ui/lumaNearbyModel.js:55
+msgid "My devices"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:55
+msgid "Nobody"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:56
+msgid "Everyone for 10 minutes"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:66
+msgid "This phone can’t be seen"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:67
+#, javascript-format
+msgid "%s can’t be seen"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:67
+msgid "This computer can’t be seen"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:70
+msgid "Nobody can send you anything"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:71
+msgid "Only devices you saved as yours"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:72
+msgid "Only devices you saved, yours and other people’s"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:73
+#, javascript-format
+msgid "%s left · then it goes back"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:74
+msgid "Anyone nearby can ask to send you something, then it goes back"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:78
+msgid "It can still be found with Beam. Change that in Displays, under Beam."
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:80
+msgid "For now, others can send you something only with Everyone"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:81
+msgid "Everyone"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:83
+msgid "Who can see this phone"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:84
+#, javascript-format
+msgid "Who can see %s"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:84
+msgid "Who can see this computer"
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:89
+msgid "From contacts. Your own devices never ask, strangers always do."
+msgstr ""
+
+#: js/ui/lumaNearbyModel.js:93
 #, javascript-format
 msgid "Nearby: %s"
 msgstr ""
 
-#: js/ui/lumaNearby.js:990
+#: js/ui/lumaNearbyModel.js:93
 #, javascript-format
-msgid "%s left · then back to Contacts"
-msgstr ""
-
-#: js/ui/lumaNearby.js:999
-msgid "Always on for everyone"
-msgstr ""
-
-#: js/ui/lumaNearby.js:999
-msgid "From contacts"
-msgstr ""
-
-#: js/ui/lumaNearby.js:1003
-#, javascript-format
-msgid "%s · type it on the other device"
+msgid "Nearby: everyone, %s left"
 msgstr ""
 
 #: js/ui/lumaNotificationBeacon.js:81 js/ui/lumaNotificationBeacon.js:477
@@ -1614,6 +1647,11 @@ msgstr ""
 msgid "Kind"
 msgstr ""
 
+#: js/ui/lumaPresentation/launcherFolders.js:160
+#: js/ui/lumaPresentation/launcherFolders.js:320
+msgid "Name"
+msgstr ""
+
 #: js/ui/lumaPresentation/launcherFolders.js:178 js/ui/quickSettings.js:1365
 msgid "Back"
 msgstr ""
@@ -1646,8 +1684,8 @@ msgstr ""
 msgid "Play"
 msgstr ""
 
-#: js/ui/lumaPresentation/optionsSurface.js:122 js/ui/status/system.js:364
-#: js/ui/status/system.js:481
+#: js/ui/lumaPresentation/optionsSurface.js:122 js/ui/status/system.js:374
+#: js/ui/status/system.js:491
 msgid "Power settings"
 msgstr ""
 
@@ -1681,7 +1719,7 @@ msgstr ""
 
 #: js/ui/lumaPresentation/powerButton.js:327
 #: js/ui/lumaPresentation/tvQuickPanel.js:547 js/ui/prairieLogin.js:237
-#: js/ui/status/system.js:342
+#: js/ui/status/system.js:352
 msgid "Sleep"
 msgstr ""
 
@@ -1690,7 +1728,7 @@ msgid "Lock"
 msgstr ""
 
 #: js/ui/lumaPresentation/presentation.js:176 js/ui/search.js:46
-#: js/ui/search.js:62 js/ui/shelf.js:2613
+#: js/ui/search.js:62 js/ui/shelf.js:2614
 msgid "Calendar"
 msgstr ""
 
@@ -2494,7 +2532,7 @@ msgstr ""
 msgid "Folders: where the folders pinned to the Dock appear"
 msgstr ""
 
-#: js/ui/shelf.js:1165
+#: js/ui/shelf.js:1166
 msgid "Your screen is being recorded"
 msgstr ""
 
@@ -2813,6 +2851,10 @@ msgstr ""
 msgid "Notification corner"
 msgstr ""
 
+#: js/ui/status/location.js:219
+msgid "Location"
+msgstr ""
+
 #: js/ui/status/mobileMode.js:27
 msgid "Mobile Data"
 msgstr ""
@@ -2899,55 +2941,59 @@ msgstr ""
 msgid "Airplane"
 msgstr ""
 
-#: js/ui/status/system.js:28 js/ui/status/system.js:30
+#: js/ui/status/system.js:35 js/ui/status/system.js:37
 msgid "Fully charged"
 msgstr ""
 
-#: js/ui/status/system.js:30
+#: js/ui/status/system.js:37
 msgid "Charging"
 msgstr ""
 
-#: js/ui/status/system.js:32
+#: js/ui/status/system.js:39
 msgid "Plugged in"
 msgstr ""
 
-#: js/ui/status/system.js:41
+#: js/ui/status/system.js:48
 msgid "Less than a minute left"
 msgstr ""
 
-#: js/ui/status/system.js:44
+#: js/ui/status/system.js:51
 #, javascript-format
 msgid "%d h %d min left"
 msgstr ""
 
-#: js/ui/status/system.js:45
+#: js/ui/status/system.js:52
 #, javascript-format
 msgid "%d min left"
 msgstr ""
 
-#: js/ui/status/system.js:198
+#: js/ui/status/system.js:208
 msgid "Standard"
 msgstr ""
 
-#: js/ui/status/system.js:199
+#: js/ui/status/system.js:209
 msgid "Account"
 msgstr ""
 
-#: js/ui/status/system.js:217
+#: js/ui/status/system.js:227
 msgid "About This Computer"
 msgstr ""
 
-#: js/ui/status/system.js:334
+#: js/ui/status/system.js:344
 msgctxt "title"
 msgid "Power off"
 msgstr ""
 
-#: js/ui/status/system.js:352
+#: js/ui/status/system.js:362
 msgid "Power off…"
 msgstr ""
 
-#: js/ui/status/system.js:359
+#: js/ui/status/system.js:369
 msgid "Sign out…"
+msgstr ""
+
+#: js/ui/status/system.js:497
+msgid "Battery level unknown"
 msgstr ""
 
 #: js/ui/status/torch.js:66 js/ui/status/torch.js:83
@@ -3072,4 +3118,221 @@ msgstr ""
 
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to show this computer’s files on your other devices"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Only devices you have in Luma Connect can open them, with this computer’s password."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "to open files on your other device"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js
+msgid "Your password makes sure that it’s you."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:10
+#, javascript-format
+msgid "From %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:11
+#, javascript-format
+msgid "From %s · slow connection"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:13
+msgid "Your PC is asking you something. Look at its screen."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:14
+msgid "Give back"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:15
+#, javascript-format
+msgid "Give back to %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:16
+#, javascript-format
+msgid "Let go to borrow from %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:17
+#, javascript-format
+msgid "Let go to show it on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:19
+msgid "Pull down to borrow"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:20
+#, javascript-format
+msgid "Coming from %s…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:23
+#, javascript-format
+msgid "Waiting for %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:24
+#, javascript-format
+msgid "%s is asleep"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:25
+#, javascript-format
+msgid "Waking %s…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:26
+msgid "The window is safe there, just as you left it."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:27
+msgid "Wake it up"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:28
+msgid "Put away"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:31
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:32
+msgid "It still runs here. Your work stays on this computer."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:33
+#, javascript-format
+msgctxt "app name, device name"
+msgid "%s is waiting for %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:34
+msgid "Bring back"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:35
+msgid "This window"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:38
+msgid "Show on"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:40
+msgctxt "finding out whether a device can be reached"
+msgid "Looking…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:41
+msgctxt "a device that cannot be reached"
+msgid "Away"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:44
+#, javascript-format
+msgid "Use windows from %s?"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:45
+#, javascript-format
+msgid "Enter the password of %s. You only do this once. Sound still plays there."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:46
+#, javascript-format
+msgid "Show windows on %s?"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:47
+#, javascript-format
+msgid "Enter your password once. After that, %s can show windows of this computer. Sound still plays here."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:48
+msgid "Password"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:49
+msgid "That didn’t work. Try again."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:50
+msgid "Too many tries. Wait a moment, then try again."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:51
+msgid "Checking…"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:52
+msgid "Allow"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:53
+msgid "Cancel"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:57
+#, javascript-format
+msgid "Can’t show the window from %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:58
+#, javascript-format
+msgid "Can’t show the window on %s"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:59
+msgid "your other device"
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:61
+msgid "Set up a screen lock on this device first."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:62
+msgid "Showing windows on other devices is switched off there."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:63
+msgid "It can’t be reached right now."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:64
+msgid "The window is no longer open."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:65
+msgid "This app can’t be shown on another device yet."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:66
+msgid "The window is already shown on another device."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:67
+msgid "Too many windows are shown there already."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:69
+msgid "Showing windows on other devices is switched off here."
+msgstr ""
+
+#: js/ui/lumaBorrowStrings.js:68
+msgid "Something went wrong. Try again."
 msgstr ""

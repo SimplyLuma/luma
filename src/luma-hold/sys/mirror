@@ -1,0 +1,4 @@
+#!/bin/bash
+# mirror PROGRAM: stands in for a desktop's own unit while the program runs in its login session
+for i in $(seq 100); do p=$(pgrep -u $UID -x "$1" -n) && break; sleep 0.05; done; [ -n "$p" ] || exit 0
+systemd-notify --ready 2>/dev/null; exec tail --pid="$p" -f /dev/null

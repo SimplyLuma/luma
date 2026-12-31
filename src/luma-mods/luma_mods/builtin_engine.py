@@ -401,12 +401,18 @@ def kept_data(manifest: dict) -> bool:
     return False
 
 
+def keeps_apps(name: str) -> bool:
+    """luma-hold can change to that desktop while apps stay open."""
+    from . import sessions
+    return bool(sessions.held_name(name))
+
+
 def describe(name: str) -> dict:
     manifest = load_or_offer(name)
     if offered_only(manifest):
         return {"name": name, "id": manifest["id"], "title": manifest["title"], "kind": DESKTOP,
                 "summary": manifest["summary"], "state": "removed", "code_bytes": 0, "data_bytes": 0,
-                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False,
+                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False, "keeps_apps": keeps_apps(name),
                 "presentations": list(presentations(manifest))}
     merged = name in merged_extensions()
     is_enabled = enabled(manifest)
@@ -429,7 +435,7 @@ def describe(name: str) -> dict:
     }
     if is_desktop(manifest):
         desktop = manifest.get("desktop", {})
-        described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
+        described.update(keeps_apps=keeps_apps(name), sessions=[Path(path).stem for path in desktop.get("sessions", [])],
                          desktop_names=distinct_desktop_names(manifest),
                          in_use=state not in {"removed", "held", "paused"} and bool(desktop_sessions(manifest)),
                          download=bool(mod_refs.offer(name)), presentations=list(presentations(manifest)))
@@ -609,7 +615,9 @@ def session_desktops(scope_procs: Path) -> tuple[set[str], set[str]]:
             continue
         for entry in environment:
             key, _sep, value = entry.partition(b"=")
-            if key == b"XDG_SESSION_DESKTOP" and value:
+            if key == b"LUMA_DESK" and value:  # luma-hold runs it, under a name of its own
+                session.add("luma-hold/" + value.decode("utf-8", "replace").casefold())
+            elif key == b"XDG_SESSION_DESKTOP" and value:
                 session.add(value.decode("utf-8", "replace").casefold())
             elif key == b"XDG_CURRENT_DESKTOP" and value:
                 current |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
@@ -621,6 +629,8 @@ def desktop_sessions(manifest: dict) -> list[str]:
     stems, declared = desktop_keys(manifest)
     if not stems and not declared:
         return []
+    from . import sessions
+    stems = stems | {"luma-hold/" + sessions.HELD.get(str(manifest.get("name", "")), "-")}
     listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
     ids = [line.split()[0] for line in listed.splitlines() if line.split()]
     if not ids:
@@ -967,9 +977,11 @@ def shipped_set() -> bool:
     each from its own image: the set the image's caches were composed with
     (the Mods' files are moved into their layers after the compose), so the
     base's caches already fit and none are rebuilt. A removed default Mod or
-    any other extension needs rebuilt caches."""
+    any other extension needs rebuilt caches. Only the image's own manifests
+    say what it was composed with: a desktop the OS merely offers has none
+    here (names() lists it, load() refuses it)."""
     defaults = {}
-    for name in names():
+    for name in sorted(path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem)):
         try:
             manifest = load(name)
         except (EngineError, OSError, ValueError):
@@ -1275,8 +1287,12 @@ def removal_health(manifest: dict, name: str) -> list[str]:
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
+        # luma-hold puts units of its own into the person's runtime directory, one of them under a name the
+        # Hyprland Mod has too (hyprland-session.target): that one stays, and it is not the Mod's.
         loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
-                   if state != "not-found"]
+                   if state != "not-found" and not run(
+                       "systemctl", *_user(user), "show", "-P", "FragmentPath", unit,
+                       check=False).stdout.startswith("/run/user/")]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
     names = set(manifest.get("dbus_names", [])) - {
@@ -1577,6 +1593,10 @@ def drill(booted: str) -> dict:
     the merge, roll back, prove the previous state is back exactly."""
     manifest = json.loads(DRILL_MANIFEST.read_text())
     name = manifest["name"]
+    if enabled(manifest):
+        # The computer went off in the middle of the last one, and nobody else ever links it.
+        set_link(manifest, False)
+        refresh()
     before = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
               "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
     marker = next(entry["path"] for entry in layer(manifest)["files"] if entry.get("type") == "file"
@@ -1718,6 +1738,9 @@ def recover_early() -> str:
     """At boot, before systemd-sysext merges: put the link back the way the
     snapshot had it, so the boot merges the known-good set. The rest of the
     rollback (launchers, units) runs in `recover` once the system is up."""
+    if DRILL_MANIFEST.is_file():
+        # The drill keeps no journal: what it left when the computer went off in the middle goes here.
+        set_link(json.loads(DRILL_MANIFEST.read_text()), False)
     record = read_journal()
     if not record or record.get("result") != "running" or "snapshot" not in record:
         return "none"

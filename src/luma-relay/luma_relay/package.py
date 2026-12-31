@@ -8,6 +8,7 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import identify, msi
 from .errors import RelayError
 
 
@@ -32,6 +33,13 @@ class WindowsPackage:
     suggested_action: str
     authenticode_present: bool
     dotnet_metadata_present: bool
+    kind: str = "program"
+    console: bool = False
+    name: str = ""
+    version: str = ""
+    publisher: str = ""
+    blocked_by: str = ""
+    maker: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -39,13 +47,13 @@ class WindowsPackage:
 
 def _pe_metadata(fd: int, size: int) -> tuple[str, bool]:
     if size < 64 or os.pread(fd, 2, 0) != b"MZ":
-        raise RelayError("This file is not a valid Windows executable.")
+        raise RelayError("This isn't a Windows program. It may be damaged or only partly downloaded.")
     pe_offset = struct.unpack("<I", os.pread(fd, 4, 0x3C))[0]
     if pe_offset < 64 or pe_offset + 24 > size:
-        raise RelayError("The Windows executable header is malformed.")
+        raise RelayError("This program is damaged. Download it again where you got it.")
     header = os.pread(fd, 24, pe_offset)
     if header[:4] != b"PE\0\0":
-        raise RelayError("This file does not contain a valid Windows PE header.")
+        raise RelayError("This program is damaged. Download it again where you got it.")
     machine = PE_MACHINES.get(struct.unpack("<H", header[4:6])[0], "unknown")
     optional_size = struct.unpack("<H", header[20:22])[0]
     optional = os.pread(fd, optional_size, pe_offset + 24)
@@ -86,11 +94,18 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
         suffix = path.suffix.lower()
         if first.startswith(OLE_MAGIC) and suffix == ".msi":
             package_format = "msi"
+            name, version, maker = msi.describe(path)
+            what = identify.Program(kind="installer", name=name or identify.name_from_file(path), version=version,
+                                    publisher=maker)
             processor = "determined by Windows Installer"
             signed = False
         else:
-            processor, signed = _pe_metadata(fd, info.st_size)
             package_format = "exe"
+            what = identify.look(path)
+            if what.kind in {"dos", "windows16"}:
+                processor, signed = "unknown", False
+            else:
+                processor, signed = _pe_metadata(fd, info.st_size)
 
         digest = hashlib.sha256()
         dotnet = False
@@ -106,10 +121,7 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
                 dotnet = True
             overlap = block[-32:]
 
-        stem = path.stem.lower()
-        action = "install" if package_format == "msi" or any(
-            word in stem for word in INSTALLER_WORDS
-        ) else "open"
+        action = "install" if what.kind == "installer" else "open"
         return WindowsPackage(
             path=str(path),
             filename=path.name,
@@ -120,25 +132,50 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
             suggested_action=action,
             authenticode_present=signed,
             dotnet_metadata_present=dotnet,
+            kind=what.kind,
+            console=what.console,
+            name=what.name,
+            version=what.version,
+            publisher=what.publisher,
+            blocked_by=what.blocked_by,
+            maker="msi" if package_format == "msi" else what.maker,
         )
     finally:
         os.close(fd)
 
 
+def cannot_run(package: WindowsPackage) -> str:
+    """Why this kind of file can never run here, else nothing.
+
+    The first sentence stands alone: Valet shows it as the heading.
+    """
+    if package.kind in {"dos", "windows16"}:
+        return "This program is for DOS or Windows 3. Today's computers can't run it."
+    if package.kind in {"driver", "library"}:
+        return "This is a part of Windows, not a program. It can't be opened by itself."
+    if package.blocked_by:
+        return f"This game only works in Windows itself. It's protected by {package.blocked_by}, which runs nowhere else."
+    return ""
+
+
 def host_supports(package: WindowsPackage, host_machine: str, *, fex_available: bool = False) -> tuple[bool, str]:
+    reason = cannot_run(package)
+    if reason:
+        return False, reason
     if package.package_format == "msi":
-        return True, "Windows Installer will validate the package architecture."
-    if host_machine == "x86_64" and package.processor in {"x86", "x86_64"}:
-        return True, "Runs through Wine 11 WoW64 without CPU emulation."
-    if host_machine in {"aarch64", "arm64"} and fex_available:
+        return True, ""
+    if host_machine == "x86_64":
         if package.processor in {"x86", "x86_64"}:
-            return True, "Uses the optional FEX and Wine ARM preview; performance and power use vary."
-        return False, "This FEX backend runs x86 Windows applications, not ARM64 Windows executables."
-    if host_machine in {"aarch64", "arm64"} and package.processor == "arm64":
-        return True, "Uses the native ARM64 Windows ABI when the runner is available."
-    if package.processor == "unknown":
-        return False, "Relay could not identify this executable's processor architecture."
-    return False, (
-        f"This {package.processor} Windows application needs a Relay processor "
-        f"backend that is not available on this {host_machine} device."
-    )
+            return True, ""
+        if package.processor in {"arm64", "armv7"}:
+            return False, ("This program is for ARM computers. This one has an Intel or AMD processor. "
+                           "Look for the version called x64 or 64-bit where you got it.")
+    if host_machine in {"aarch64", "arm64"}:
+        if package.processor == "arm64":
+            return True, ""
+        if package.processor in {"x86", "x86_64"} and fex_available:
+            return True, ""
+        if package.processor in {"x86", "x86_64"}:
+            return False, ("This program is for Intel and AMD computers. This one has an ARM processor and can't "
+                           "run it yet. Look for the version called ARM64 where you got it.")
+    return False, "This program is for another kind of processor. This computer can't run it."

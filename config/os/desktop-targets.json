@@ -23,6 +23,18 @@
     "callaudiod": [
       "aarch64"
     ],
+    "luma-wine": [
+      "aarch64"
+    ],
+    "luma-wine-mono": [
+      "aarch64"
+    ],
+    "wine-mono": [
+      "x86_64"
+    ],
+    "fex-emu-wine": [
+      "aarch64"
+    ],
     "kernel-luma-rpi": [
       "aarch64"
     ],

@@ -1,0 +1,4 @@
+#!/bin/bash
+systemctl --user start gnome-session-shutdown.target
+PATH=$LUMA_SWAP_LIB/shim:$PATH /usr/libexec/luma-mod-gnome/gnome-session-env --end
+exec $LUMA_SWAP_LIB/end-mod gnome

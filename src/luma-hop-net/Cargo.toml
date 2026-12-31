@@ -18,6 +18,8 @@ path = "src/bin/luma-hop-rendezvous.rs"
 
 [dependencies]
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+quinn-proto = { version = "0.11", default-features = false }
+ring = "0.17" # the QUIC reset key; already here through quinn
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal"] }
 ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "zeroize"] }

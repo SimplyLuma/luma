@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.262%{?dist}
++Release:        1.luma.275%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,488 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,519 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -398,19 +398,40 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1426:      0426-dock-menu-first-party-background-always-allowed.patch
 +Patch1427:      0427-glide-every-outer-screen-edge.patch
 +Patch1428:      0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch
++Patch1429:      0429-brightness-ignore-own-write-echo.patch
++Patch1430:      0430-keyboard-open-without-rest.patch
++Patch1431:      0431-introspect-answers-luma-vitals.patch
 +Patch1435:      0435-power-button-every-session-mode.patch
 +Patch1436:      0436-handheld-full-screen-window-square-corners.patch
 +Patch1437:      0437-osk-before-input-sources.patch
 +Patch1438:      0438-session-reopen-apps-choice.patch
-+Patch1429:      0429-brightness-ignore-own-write-echo.patch
-+Patch1430:      0430-keyboard-open-without-rest.patch
-+Patch1431:      0431-introspect-answers-luma-vitals.patch
 +Patch1440:      0440-move-windows-between-desktops.patch
 +Patch1441:      0441-luma-torch-quick-toggle.patch
 +Patch1442:      0442-dates-follow-the-locale.patch
 +Patch1443:      0443-dash-auto-hide.patch
 +Patch1444:      0444-maximized-fill-screen.patch
 +Patch1445:      0445-battery-level-unknown.patch
++Patch1448:      0448-camera-monitor-remove-the-hooks-once.patch
++Patch1449:      0449-gvc-keep-trying-while-the-server-is-away.patch
++Patch1450:      0450-nearby-quick-options-says-who-can-send.patch
++Patch1451:      0451-application-files-onto-applications.patch
++Patch1452:      0452-missing-favorites-keep-their-place.patch
++Patch1453:      0453-valet-asks-open-apps-to-close.patch
++Patch1460:      0460-dock-battery-percentage-in-full.patch
++Patch1480:      0480-only-the-allowed-over-the-lock-screen.patch
++Patch1481:      0481-a-replaced-password-check-stays-out.patch
++Patch1482:      0482-the-calendar-icon-shows-today.patch
++Patch1483:      0483-connect-sync-approval-card-steps-aside.patch
++Patch1484:      0484-the-screenshot-preview-in-the-hand.patch
++Patch1485:      0485-flicks-that-never-counted.patch
++Patch1488:      0488-seal-says-what-my-devices-asks-for.patch
++Patch1489:      0489-the-wallpaper-at-the-size-of-the-screens.patch
++Patch1490:      0490-my-devices-who-uses-files-here.patch
++Patch1492:      0492-windows-on-the-persons-other-computers.patch
++Patch1493:      0493-pull-a-window-out-of-another-computer.patch
++Patch1494:      0494-every-app-in-sight-on-a-small-screen.patch
++Patch1495:      0495-an-automation-script-is-there-before-the-start-up.patch
++Patch1496:      0496-a-drag-ends-when-the-screen-locks.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -497,13 +518,23 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9100:     windowCarry.js
 +Source9101:     windowCarryModel.js
 +Source9102:     window-carry.js
++# Quick Options › Nearby against the real luma-nearby-hand (0450).
++Source9105:     luma-nearby-hand.tar.gz
++Source9106:     nearby-who-can-send.js
++Source9107:     nearbyModel.js
++Source9108:     missing-favorites.js
++Source9130:     locked-screen.js
++Source9132:     calendar-icon.js
++Source9133:     calendar-icon.svg
++Source9131:     unlock-check.js
++Source9134:     flick.js
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source9103:     luma-po-pt_BR.po
 +Source9104:     luma-po-pl.po
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,6 +553,9 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,9 +584,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -513,15 +544,24 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  # for rst2man
  BuildRequires:  python3-docutils
-@@ -90,6 +575,18 @@ Conflicts: %{name} < 48~rc-5
++# %%check runs luma-nearby-hand on a bus of its own (0450).
++BuildRequires:  dbus-daemon
++BuildRequires:  python3dist(cryptography)
++BuildRequires:  python3-gobject-base
+ # for barriers
+ BuildRequires:  libXfixes-devel >= 5.0
+ # used in unused BigThemeImage
+@@ -90,6 +610,20 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
 +Requires:       luma-shell-state >= 0.2.0-1.luma.36
 +Requires:       luma-home-widgets >= 0.1.0-1.luma.3
++# Who can send is chosen there for Beam too (0450).
++Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +# Older ones loop with uresourced once the Shell answers them (0431).
 +Conflicts:      luma-vitals < 0.1.0-1.luma.21
-+Requires:       mutter >= 50.4-1.luma.8.preview20260919.1
++Requires:       mutter >= 50.6-1.luma.50
 +Requires:       libtinysparql%{?_isa}
 +Recommends:     localsearch
 +# On-screen keyboard words: spelling and frequency ranking.
@@ -532,7 +572,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +685,78 @@ BuildArch: noarch
+@@ -189,8 +723,79 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -597,6 +637,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9092} js/ui/lumaPresentation/materialTokens.js
 +cp %{SOURCE9100} js/ui/lumaPresentation/windowCarry.js
 +cp %{SOURCE9101} js/ui/lumaPresentation/windowCarryModel.js
++cp %{SOURCE9107} js/ui/lumaPresentation/nearbyModel.js
 +# Keycap icons, derived from Stevia's Lucide outlines (generate-keycap-shell-icons.py).
 +tar -xf %{SOURCE9034} -C data/icons/scalable/status --exclude=LICENSE
 +tar -xOf %{SOURCE9034} LICENSE > LUCIDE-KEYCAP-LICENSE.txt
@@ -611,7 +652,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +774,50 @@ BuildArch: noarch
+@@ -208,9 +813,61 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -646,6 +687,11 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9059} js/ui/dateMenu.js js/ui/calendar.js src/calendar-server/gnome-shell-calendar-server.c
 +gjs -m %{SOURCE9061} js/ui/lumaSearch.js
 +gjs -m %{SOURCE9062} js/ui/lumaFileDragModel.js js/ui/lumaFileDrag.js js/ui/lumaDockFolders.js js/ui/lumaPresentation/launcherFolders.js js/ui/xdndHandler.js
++gjs -m %{SOURCE9108} js/ui/appFavorites.js
++gjs -m %{SOURCE9130} js/ui
++gjs -m %{SOURCE9132} js/ui/lumaCalendarIcon.js %{SOURCE9133}
++gjs -m %{SOURCE9131} js/gdm/util.js js/gdm/batch.js
++gjs -m %{SOURCE9134} js/ui/lumaFlick.js js/ui/lumaContinue.js js/ui/lumaPresentation/switcherDrag.js
 +gjs -m %{SOURCE9063} js/ui/lumaWellModel.js js/ui/lumaWell.js js/ui/notificationDaemon.js
 +gjs -m %{SOURCE9064} js/ui/status/volume.js js/ui/quickSettings.js js/ui/panel.js js/ui/lumaPresentation/fillSlider.js
 +gjs -m %{SOURCE9069} js/ui/lumaPresentation/soundPageModel.js js/ui/lumaPresentation/mediaRowTokens.js js/ui/lumaPresentation/soundPage.js js/ui/lumaPresentation/mediaRow.js js/ui/lumaPresentation/tvQuickPanel.js js/ui/status/volume.js js/ui/quickSettings.js
@@ -659,10 +705,16 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9096} js/ui/lumaGlidePointer.js js/ui/lumaGlide.js
 +gjs -m %{SOURCE9098} js/ui/lumaPresentation/powerButtonModel.js js/ui/lumaPresentation/powerButton.js js/ui/main.js js/ui/lumaPresentation/presentation.js
 +gjs -m %{SOURCE9102} js/ui/lumaPresentation/windowCarryModel.js
++# What Quick Options › Nearby shows and sets is what the service that receives files does: real sends, both postures.
++tar -xf %{SOURCE9105}
++for posture in "" phone; do
++  timeout -k 10 300 python3 luma-nearby-hand/tests/who_can_send.py ${posture:+--phone} -- \
++    gjs -m %{SOURCE9106} js/ui/lumaPresentation/nearbyModel.js js/ui/lumaNearby.js $posture
++done
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +825,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +875,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -671,19 +723,18 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +857,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +907,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
 +%{_datadir}/icons/hicolor/scalable/status/luma-*-symbolic.svg
 +%{_datadir}/icons/hicolor/LUMA-STUDIO-ICONS-LICENSE.txt
-+%{_libexecdir}/luma-capture-drag
 +%{_userunitdir}/luma-screenshot-shortcuts-migrate.service
 +%{_userunitdir}/graphical-session.target.wants/luma-screenshot-shortcuts-migrate.service
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +884,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +933,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog

@@ -7,4 +7,9 @@ ConditionPathExists=/run/ostree-booted
 
 [Service]
 Type=oneshot
+# Every published status, every half hour and every sign-in come through here,
+# nearly always with nothing to say. Something to say needs an update that waits
+# for a restart, a rollback, or a notice from before to withdraw; anything else
+# is skipped before Python starts (test_notifier_unit.py: never one too many).
+ExecCondition=/usr/bin/grep -Eqs '"staged_version": *"[^"]|"rolled_back_at": *"?[1-9]|"ready_commit": *"[^"]' /run/luma-update/status.json %S/luma-update/notifier.json
 ExecStart=/usr/libexec/luma-update-notifier sync

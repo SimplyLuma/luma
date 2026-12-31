@@ -1,0 +1,290 @@
+From 41e88b8362b9da06c4f6a10de4e6328d94eea367 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:14:07 +0100
+Subject: [PATCH] Settings: mark Power
+
+---
+ shell/cc-luma-live-power.c   | 43 ++++++++++----------
+ shell/cc-luma-view-devices.c | 77 ++++++++++++++++++------------------
+ 2 files changed, 61 insertions(+), 59 deletions(-)
+
+diff --git a/shell/cc-luma-live-power.c b/shell/cc-luma-live-power.c
+index 6881862..244ab00 100644
+--- a/shell/cc-luma-live-power.c
++++ b/shell/cc-luma-live-power.c
+@@ -6,6 +6,7 @@
+ #include "cc-luma-live-gsettings.h"
+ #include "cc-luma-power-reads.h"
+ #include "cc-luma-device-options.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ #define UPOWER "org.freedesktop.UPower"
+@@ -63,9 +64,9 @@ static char *
+ duration (gint64 seconds)
+ {
+   gint64 minutes = (seconds + 30) / 60;
+-  if (minutes < 60) return g_strdup_printf ("%" G_GINT64_FORMAT " min", MAX (minutes, 1));
+-  if (minutes % 60 == 0) return g_strdup_printf ("%" G_GINT64_FORMAT " h", minutes / 60);
+-  return g_strdup_printf ("%" G_GINT64_FORMAT " h %" G_GINT64_FORMAT " min", minutes / 60, minutes % 60);
++  if (minutes < 60) return g_strdup_printf (_("%d min"), (int) MAX (minutes, 1));
++  if (minutes % 60 == 0) return g_strdup_printf (_("%d h"), (int) (minutes / 60));
++  return g_strdup_printf (_("%d h %d min"), (int) (minutes / 60), (int) (minutes % 60));
+ }
+ 
+ /* The laptop's own battery: the power-supply battery the panel's charge
+@@ -77,7 +78,7 @@ system_battery (Power *self)
+   gpointer path, proxy;
+   g_hash_table_iter_init (&iter, self->devices);
+   while (g_hash_table_iter_next (&iter, &path, &proxy))
+-    if (prop_int (proxy, "Type") == KIND_BATTERY && prop_boolean (proxy, "PowerSupply") && prop_boolean (proxy, "IsPresent"))
++    if (prop_int (proxy, "Type") == KIND_BATTERY && prop_boolean (proxy, "PowerSupply") && prop_boolean (proxy, "IsPresent")) /* i18n: ignore */
+       return proxy;
+   return NULL;
+ }
+@@ -162,35 +163,35 @@ publish (gpointer data)
+   else { g_autoptr (JsonNode) none = json_node_init_null (json_node_alloc ()); cc_luma_fixture_publish (self->model, "charge", none); }
+ 
+   /* The display device summarises the system batteries. No battery: no facts. */
+-  if (!self->display || !prop_boolean (self->display, "IsPresent") || !isfinite (prop_double (self->display, "Percentage")))
++  if (!self->display || !prop_boolean (self->display, "IsPresent") || !isfinite (prop_double (self->display, "Percentage"))) /* i18n: ignore */
+     return G_SOURCE_REMOVE;
+   JsonObject *facts = json_object_new ();
+-  gint64 percentage = (gint64) round (prop_double (self->display, "Percentage"));
++  gint64 percentage = (gint64) round (prop_double (self->display, "Percentage")); /* i18n: ignore */
+   gboolean known = percentage > 0; /* 0: UPower has no reading */
+-  gint64 state = prop_int (self->display, "State");
++  gint64 state = prop_int (self->display, "State"); /* i18n: ignore */
+   g_autofree char *status = NULL, *remaining = NULL, *time = NULL;
+   if (state == STATE_DISCHARGING || state == STATE_PENDING_DISCHARGE)
+     {
+       gint64 seconds = prop_int (self->display, "TimeToEmpty");
+       time = seconds > 0 ? duration (seconds) : NULL;
+-      remaining = time ? g_strdup_printf ("About %s left", time) : g_strdup ("");
+-      status = time ? g_strdup_printf ("On battery · about %s left", time) : g_strdup ("On battery");
++      remaining = time ? g_strdup_printf (_("About %s left"), time) : g_strdup ("");
++      status = time ? g_strdup_printf (_("On battery · about %s left"), time) : g_strdup (_("On battery"));
+     }
+   else if (state == STATE_CHARGING)
+     {
+       gint64 seconds = prop_int (self->display, "TimeToFull");
+       time = seconds > 0 ? duration (seconds) : NULL;
+-      remaining = time ? g_strdup_printf ("Full in %s", time) : g_strdup ("");
+-      status = time ? g_strdup_printf ("Charging · full in %s", time) : g_strdup ("Charging");
++      remaining = time ? g_strdup_printf (_("Full in %s"), time) : g_strdup ("");
++      status = time ? g_strdup_printf (_("Charging · full in %s"), time) : g_strdup (_("Charging"));
+     }
+   else if (state == STATE_FULL)
+-    status = g_strdup ("Fully charged"), remaining = g_strdup ("");
++    status = g_strdup (_("Fully charged")), remaining = g_strdup ("");
+   else if (state == STATE_PENDING_CHARGE)
+-    status = g_strdup ("Plugged in · not charging"), remaining = g_strdup ("");
++    status = g_strdup (_("Plugged in · not charging")), remaining = g_strdup ("");
+   else if (state == STATE_EMPTY && known)
+-    status = g_strdup ("Empty"), remaining = g_strdup ("");
++    status = g_strdup (_("Empty")), remaining = g_strdup ("");
+   else if (!known)
+-    status = g_strdup ("Battery level unknown"), remaining = g_strdup ("");
++    status = g_strdup (_("Battery level unknown")), remaining = g_strdup ("");
+   else
+     status = g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage), remaining = g_strdup ("");
+   json_object_set_string_member (facts, "status", status);
+@@ -206,13 +207,13 @@ publish (gpointer data)
+   for (GList *l = paths; l; l = l->next)
+     {
+       GDBusProxy *proxy = g_hash_table_lookup (self->devices, l->data);
+-      gint64 kind = prop_int (proxy, "Type");
+-      double level = prop_double (proxy, "Percentage");
++      gint64 kind = prop_int (proxy, "Type"); /* i18n: ignore */
++      double level = prop_double (proxy, "Percentage"); /* i18n: ignore */
+       if (kind <= KIND_BATTERY || kind == 3 /* ups */ || kind == 4 /* monitor */ || prop_boolean (proxy, "PowerSupply") ||
+           !prop_boolean (proxy, "IsPresent") || !isfinite (level)) continue;
+       g_autoptr (GVariant) model_hold = NULL, vendor_hold = NULL;
+-      const char *name = prop_string (proxy, "Model", &model_hold);
+-      if (!name || !*name) name = prop_string (proxy, "Vendor", &vendor_hold);
++      const char *name = prop_string (proxy, "Model", &model_hold); /* i18n: ignore */
++      if (!name || !*name) name = prop_string (proxy, "Vendor", &vendor_hold); /* i18n: ignore */
+       if (!name || !*name) continue;
+       JsonObject *item = json_object_new ();
+       json_object_set_string_member (item, "name", name);
+@@ -412,7 +413,7 @@ power_write (gpointer state, const char *key, JsonNode *value, GError **error)
+                             g_strcmp0 (text, "save") == 0 ? "power-saver" : NULL;
+       if (!profile || !self->profiles)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Power modes aren’t available");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Power modes aren’t available"));
+           return FALSE;
+         }
+       /* As the panel: set the daemon's ActiveProfile property. */
+@@ -427,7 +428,7 @@ power_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       GDBusProxy *battery = system_battery (self);
+       if ((g_strcmp0 (text, "max") != 0 && g_strcmp0 (text, "health") != 0) || !battery || !prop_boolean (battery, "ChargeThresholdSupported"))
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This battery has no charge limit");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("This battery has no charge limit"));
+           return FALSE;
+         }
+       g_dbus_connection_call (g_dbus_proxy_get_connection (battery), UPOWER, g_dbus_proxy_get_object_path (battery),
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+index fcdb932..74b4a04 100644
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -3,6 +3,7 @@
+  * pages' shared wiring: the v70 row builders routed to each page's owner. */
+ #include "cc-luma-view-devices.h"
+ #include "cc-luma-device-options.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ static GtkWidget *find (GtkWidget *w, GType type, const char *cls);
+@@ -395,25 +396,29 @@ static void mode_clicked (GtkButton *button, GtkWidget *root)
+   commit (v, G_OBJECT (button), value, TRUE);
+ }
+ 
+-/* Live: a minutes value outside v70's choices is shown as it is. */
++static char *minutes_label (gint64 minutes)
++{
++  if (minutes == 0) return g_strdup (_("Never"));
++  if (minutes % 60 == 0) return g_strdup_printf (ngettext ("%d hour", "%d hours", minutes / 60), (int) (minutes / 60));
++  return g_strdup_printf (ngettext ("%d minute", "%d minutes", minutes), (int) minutes);
++}
++
++/* The minutes on offer with their labels. Live: a value outside v70's choices is shown as it is. */
+ static char **with_current (View *v, const char *key, const char * const *choices)
+ {
+   GPtrArray *all = g_ptr_array_new ();
+   const char *current = cc_luma_view_text (v, key);
+   gboolean listed = !cc_luma_fixture_is_live (v->model) || !*current;
+-  for (guint i = 0; choices[i]; i += 2)
++  for (guint i = 0; choices[i]; i++)
+     {
+       listed |= g_str_equal (choices[i], current);
+       g_ptr_array_add (all, g_strdup (choices[i]));
+-      g_ptr_array_add (all, g_strdup (choices[i + 1]));
++      g_ptr_array_add (all, minutes_label (g_ascii_strtoll (choices[i], NULL, 10)));
+     }
+   if (!listed)
+     {
+-      gint64 minutes = g_ascii_strtoll (current, NULL, 10);
+       g_ptr_array_add (all, g_strdup (current));
+-      g_ptr_array_add (all, minutes == 0 ? g_strdup ("Never") :
+-                            minutes % 60 == 0 ? g_strdup_printf (minutes == 60 ? "%" G_GINT64_FORMAT " hour" : "%" G_GINT64_FORMAT " hours", minutes / 60) :
+-                            g_strdup_printf (minutes == 1 ? "%" G_GINT64_FORMAT " minute" : "%" G_GINT64_FORMAT " minutes", minutes));
++      g_ptr_array_add (all, minutes_label (g_ascii_strtoll (current, NULL, 10)));
+     }
+   g_ptr_array_add (all, NULL);
+   return (char **) g_ptr_array_free (all, FALSE);
+@@ -423,7 +428,7 @@ static GtkWidget *battery_day (JsonArray *history, JsonArray *charging)
+ {
+   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   GtkWidget *bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
+-  const char *labels[] = { "Midnight", "6 AM", "Noon", "6 PM", "", NULL };
++  const char *labels[] = { _("Midnight"), _("6 AM"), _("Noon"), _("6 PM"), "", NULL };
+   guint n = history ? json_array_get_length (history) : 0;
+   gtk_widget_add_css_class (box, "cf-daych");
+   gtk_widget_add_css_class (bars, "cf-bars");
+@@ -462,7 +467,7 @@ void cc_luma_view_power_render (View *v)
+   JsonObject *facts = facts_node && JSON_NODE_HOLDS_OBJECT (facts_node) ? json_node_get_object (facts_node) : NULL;
+   gboolean known = facts && json_object_has_member (facts, "percentage");
+   gint64 percentage = known ? json_object_get_int_member (facts, "percentage") : 0;
+-  cf_header (v, "Power", facts ? json_object_get_string_member (facts, "status") : "No battery", NULL);
++  cf_header (v, _("Power"), facts ? json_object_get_string_member (facts, "status") : _("No battery"), NULL);
+ 
+   GtkWidget *hero = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   if (facts) {
+@@ -472,7 +477,7 @@ void cc_luma_view_power_render (View *v)
+   GtkWidget *fill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   GtkWidget *nub = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-  g_autofree char *level = known ? g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage) : g_strdup ("Unknown");
++  g_autofree char *level = known ? g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage) : g_strdup (_("Unknown"));
+   gtk_widget_add_css_class (battery, "cf-bat");
+   gtk_widget_add_css_class (cell, "cf-cell");
+   gtk_widget_add_css_class (fill, "cf-cell-fill");
+@@ -498,9 +503,9 @@ void cc_luma_view_power_render (View *v)
+   gtk_widget_add_css_class (modes, "cf-modes");
+   gtk_widget_set_name (modes, "cf-power-modes");
+   const char *ids[] = { "perf", "bal", "save" };
+-  const char *titles[] = { "Performance", "Balanced", "Power saver" };
++  const char *titles[] = { _("Performance"), _("Balanced"), _("Power saver") };
+   const char *icons[] = { "zap", "gauge", "battery-medium" };
+-  const char *hints[] = { "Fast, runs warmer", "Speed and battery", "Longer battery" };
++  const char *hints[] = { _("Fast, runs warmer"), _("Speed and battery"), _("Longer battery") };
+   for (guint i = 0; i < G_N_ELEMENTS (ids); i++)
+     {
+       GtkWidget *card = cc_luma_dev_choice_card (icons[i], titles[i], hints[i], g_str_equal (cc_luma_view_text (v, "pmode"), ids[i]));
+@@ -516,11 +521,11 @@ void cc_luma_view_power_render (View *v)
+   if (gtk_widget_get_first_child (hero)) cf_hero (v, hero, "cf-power");
+   else g_object_ref_sink (hero), g_object_unref (hero);
+ 
+-  GtkBox *card = cf_group (v, "Charging", NULL);
+-  cc_luma_dev_rd (v, card, "charge", "max", "Charge to full", "Uses the whole battery. It wears out faster.", power_set);
+-  cc_luma_dev_rd (v, card, "charge", "health", "Stop at 80%", "The battery lasts more years", power_set);
++  GtkBox *card = cf_group (v, _("Charging"), NULL);
++  cc_luma_dev_rd (v, card, "charge", "max", _("Charge to full"), _("Uses the whole battery. It wears out faster."), power_set);
++  cc_luma_dev_rd (v, card, "charge", "health", _("Stop at 80%"), _("The battery lasts more years"), power_set);
+ 
+-  card = cf_group (v, "Connected devices", NULL);
++  card = cf_group (v, _("Connected devices"), NULL);
+   JsonArray *devices = facts ? json_object_get_array_member (facts, "devices") : NULL;
+   for (guint i = 0; devices && i < json_array_get_length (devices); i++)
+     {
+@@ -530,40 +535,36 @@ void cc_luma_view_power_render (View *v)
+              cf_lead_icon (json_object_get_string_member (device, "icon")));
+     }
+ 
+-  card = cf_group (v, "Saving power", NULL);
+-  cc_luma_dev_sw (v, card, "autoBright", "Automatic brightness", "Follows the light in the room", NULL, power_set);
+-  cc_luma_dev_sw (v, card, "dim", "Dim when idle", NULL, NULL, power_set);
+-  GtkWidget *saver = cc_luma_dev_sw (v, card, "autoSaver", "Power saver when low", "Turns on at 20%", NULL, power_set);
++  card = cf_group (v, _("Saving power"), NULL);
++  cc_luma_dev_sw (v, card, "autoBright", _("Automatic brightness"), _("Follows the light in the room"), NULL, power_set);
++  cc_luma_dev_sw (v, card, "dim", _("Dim when idle"), NULL, NULL, power_set);
++  GtkWidget *saver = cc_luma_dev_sw (v, card, "autoSaver", _("Power saver when low"), _("Turns on at 20%"), NULL, power_set);
+   if (!facts) gtk_widget_set_visible (saver, FALSE);
+   JsonArray *minutes = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFMINS");
+-  g_auto (GStrv) choices = g_new0 (char *, json_array_get_length (minutes) * 2 + 1);
++  g_auto (GStrv) choices = g_new0 (char *, json_array_get_length (minutes) + 1);
+   for (guint i = 0; i < json_array_get_length (minutes); i++)
+-    {
+-      JsonArray *pair = json_array_get_array_element (minutes, i);
+-      choices[i * 2] = g_strdup (json_array_get_string_element (pair, 0));
+-      choices[i * 2 + 1] = g_strdup (json_array_get_string_element (pair, 1));
+-    }
++    choices[i] = g_strdup (json_array_get_string_element (json_array_get_array_element (minutes, i), 0));
+   g_auto (GStrv) blank = with_current (v, "blank", (const char * const *) choices);
+-  cc_luma_dev_pk (v, card, "blank", "Turn the screen off after", NULL, (const char * const *) blank);
++  cc_luma_dev_pk (v, card, "blank", _("Turn the screen off after"), NULL, (const char * const *) blank);
+ 
+-  card = cf_group (v, "Sleep", NULL);
+-  const char * const battery_after[] = { "15", "15 minutes", "20", "20 minutes", "30", "30 minutes", "60", "1 hour", NULL };
+-  const char * const ac_after[] = { "30", "30 minutes", "60", "1 hour", "120", "2 hours", NULL };
++  card = cf_group (v, _("Sleep"), NULL);
++  const char * const battery_after[] = { "15", "20", "30", "60", NULL };
++  const char * const ac_after[] = { "30", "60", "120", NULL };
+   g_auto (GStrv) bat_after = with_current (v, "susBatD", battery_after), plug_after = with_current (v, "susAcD", ac_after);
+   if (facts || !cc_luma_fixture_is_live (v->model))
+     {
+-      cc_luma_dev_sw (v, card, "susBat", "Sleep on battery", NULL, NULL, power_set);
+-      if (cc_luma_view_flag (v, "susBat")) cc_luma_dev_pk (v, card, "susBatD", "After", NULL, (const char * const *) bat_after);
++      cc_luma_dev_sw (v, card, "susBat", _("Sleep on battery"), NULL, NULL, power_set);
++      if (cc_luma_view_flag (v, "susBat")) cc_luma_dev_pk (v, card, "susBatD", C_("Sleep", "After"), NULL, (const char * const *) bat_after);
+     }
+-  cc_luma_dev_sw (v, card, "susAc", "Sleep when plugged in", NULL, NULL, power_set);
+-  if (cc_luma_view_flag (v, "susAc")) cc_luma_dev_pk (v, card, "susAcD", "After", NULL, (const char * const *) plug_after);
++  cc_luma_dev_sw (v, card, "susAc", _("Sleep when plugged in"), NULL, NULL, power_set);
++  if (cc_luma_view_flag (v, "susAc")) cc_luma_dev_pk (v, card, "susAcD", C_("Sleep", "After"), NULL, (const char * const *) plug_after);
+ 
+-  card = cf_group (v, "General", NULL);
+-  const char * const button[] = { "suspend", "Sleep", "off", "Power off", "nothing", "Nothing", NULL };
++  card = cf_group (v, _("General"), NULL);
++  const char * const button[] = { "suspend", C_("Power button", "Sleep"), "off", C_("Power button", "Power off"), "nothing", C_("Power button", "Nothing"), NULL };
+   /* GNOME Shell's power button (gnome-shell 0435): this is the short press;
+    * holding the button always opens the power menu. */
+-  cc_luma_dev_pk (v, card, "pbtn", "Power button", "Hold it to power off or restart", button);
+-  GtkWidget *pct = cc_luma_dev_sw (v, card, "pct", "Battery percentage", "Shown in the shelf", NULL, power_set);
++  cc_luma_dev_pk (v, card, "pbtn", _("Power button"), _("Hold it to power off or restart"), button);
++  GtkWidget *pct = cc_luma_dev_sw (v, card, "pct", _("Battery percentage"), _("Shown in the shelf"), NULL, power_set);
+   if (!facts) gtk_widget_set_visible (pct, FALSE);
+   cc_luma_dev_prune (v);
+ }

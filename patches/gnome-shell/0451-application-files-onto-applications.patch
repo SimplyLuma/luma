@@ -1,0 +1,159 @@
+From: Project Luma <builds@project-luma.local>
+Subject: [PATCH] Application files dropped on the dock's Applications start Valet
+
+Applications on the dock took no files: getFileDropDirectory() is null for it
+and the drop went on to whatever lay beneath, which refused it as something
+that can't be pinned. A drop target can now say takesApplicationFiles(): the
+folder tile does for Applications, and on the desktop the All apps button
+(lumaPresentation/launcherFolders.js), which stands for that folder there.
+
+Taken are regular files whose names Valet installs, and only when every file
+of the drag is one. That they are files and not links is read once, when the
+drag starts. The drop is a copy to look at (cursor and highlight), the files
+stay, and RequestInstallFiles on org.projectluma.ApplicationInstaller2 asks
+about them one after the other. Any other file ends at the same target
+without a highlight and without an effect. A dragged folder is still pinned.
+---
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+index 670a628..f2b7a02 100644
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -536,6 +536,11 @@ class FolderTile extends St.Button {
+         return this.model.isApplications ? null : this.model.file ?? null;
+     }
+ 
++    // Files dropped on Applications are installed, not stored.
++    takesApplicationFiles() {
++        return this.model.isApplications;
++    }
++
+     _syncLift() {
+         if (!St.Settings.get().enable_animations) {
+             this._mark.translation_y = this.hover ? -3 : 0;
+diff --git a/js/ui/lumaFileDragModel.js b/js/ui/lumaFileDragModel.js
+index fdea963..792b1e6 100644
+--- a/js/ui/lumaFileDragModel.js
++++ b/js/ui/lumaFileDragModel.js
+@@ -20,6 +20,12 @@ export const LONG_PRESS_MS = 450;
+ export const TOUCH_SLOP = 12;           // px a finger may wander during the long press
+ export const MAX_FILES = 64;            // what the Shell's own targets accept
+ 
++// What Valet installs, by name: the list in luma_installer/model.py.
++const APPLICATION_SUFFIXES = [
++    '.apk', '.apks', '.xapk', '.apkx', '.apkm', '.exe', '.msi', '.rpm', '.deb',
++    '.appimage', '.flatpak', '.flatpakref', '.flatpakrepo', '.snap',
++];
++
+ // Clutter.ModifierType bits.
+ const SHIFT_MASK = 1 << 0;
+ 
+@@ -50,6 +56,15 @@ export function travelled(dx, dy, threshold) {
+     return Math.hypot(dx, dy) > threshold;
+ }
+ 
++// Whether Applications takes these files: every one is an application file, or
++// the drop isn't taken at all.
++export function areApplicationFiles(paths) {
++    return paths.length > 0 && paths.every(path => {
++        const name = path?.toLowerCase() ?? '';
++        return APPLICATION_SUFFIXES.some(suffix => name.endsWith(suffix));
++    });
++}
++
+ // Where the pointer took hold of the item, as fractions of its size, so the
+ // drag image stays under the same spot of the item.
+ export function hotspot(x, y, ax, ay, aw, ah) {
+diff --git a/js/ui/xdndHandler.js b/js/ui/xdndHandler.js
+index 171dfee..35ba152 100644
+--- a/js/ui/xdndHandler.js
++++ b/js/ui/xdndHandler.js
+@@ -5,6 +5,7 @@ import Shell from 'gi://Shell';
+ import * as Signals from '../misc/signals.js';
+ 
+ import * as DND from './dnd.js';
++import {areApplicationFiles} from './lumaFileDragModel.js';
+ import * as Main from './main.js';
+ 
+ export class XdndHandler extends Signals.EventEmitter {
+@@ -176,7 +177,8 @@ export class XdndHandler extends Signals.EventEmitter {
+ 
+         const token = GLib.uuid_string_random();
+         this._fileDrag = {sender, token, files, target: null, folders,
+-            externalEnded: false, sourceEnded: false};
++            installable: false, externalEnded: false, sourceEnded: false};
++        this._checkInstallable(this._fileDrag);
+         this.emit('file-drag-begin', folders);
+         // A crashed or disconnected source must not leave an armed drop target.
+         this._fileDrag.timeout = GLib.timeout_add_seconds(
+@@ -251,6 +253,12 @@ export class XdndHandler extends Signals.EventEmitter {
+                 target = {actor, directory, inert};
+                 break;
+             }
++            // Applications has Valet install application files. Any other
++            // file ends here too: nothing beneath may open or pin it instead.
++            if (!drag.folders && actor._delegate?.takesApplicationFiles?.()) {
++                target = {actor, install: true, inert: !drag.installable};
++                break;
++            }
+             // Somewhere that takes folders answers first, and answers for
+             // either kind: a file dropped there has to be refused out loud
+             // rather than fall through and look like nothing happened.
+@@ -266,7 +274,8 @@ export class XdndHandler extends Signals.EventEmitter {
+             }
+             actor = actor.get_parent();
+         }
+-        if (drag.target?.actor === target?.actor && drag.target?.directory === target?.directory)
++        if (drag.target?.actor === target?.actor && drag.target?.directory === target?.directory &&
++            drag.target?.inert === target?.inert)
+             return;
+         if (drag.target) {
+             drag.target.actor.disconnect(drag.target.destroyId);
+@@ -322,6 +331,10 @@ export class XdndHandler extends Signals.EventEmitter {
+             this._transferDroppedFiles(target.directory, files, action);
+             return;
+         }
++        if (target.install) {
++            this._installDroppedFiles(files);
++            return;
++        }
+         if (folderDrop) {
+             if (!folders) {
+                 Main.notifyError(_('Only folders can be pinned to the dock'),
+@@ -334,6 +347,37 @@ export class XdndHandler extends Signals.EventEmitter {
+         this._openDroppedFiles(target.appInfo, files);
+     }
+ 
++    // The names say application files; read once, off the main thread, that
++    // they are files and not links, long before the pointer is at the dock.
++    async _checkInstallable(drag) {
++        const files = drag.files.map(([uri]) => Gio.File.new_for_uri(uri));
++        if (drag.folders || !areApplicationFiles(files.map(file => file.get_path())))
++            return;
++        try {
++            const infos = await Promise.all(files.map(file => file.query_info_async('standard::type',
++                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, null)));
++            drag.installable = infos.every(info => info.get_file_type() === Gio.FileType.REGULAR);
++        } catch (error) {
++            console.debug(`Luma file drop: not installable: ${error.message}`);
++        }
++        if (drag.installable && this._fileDrag === drag && drag.target?.install)
++            this._updateFileDropTarget(drag.target.actor);
++    }
++
++    // Valet asks about each file in one window, as after a drop on
++    // Applications in Filer. The files stay where they are.
++    async _installDroppedFiles(files) {
++        const name = 'org.projectluma.ApplicationInstaller2';
++        try {
++            await Gio.DBus.session.call(name, '/org/projectluma/ApplicationInstaller2', name,
++                'RequestInstallFiles', new GLib.Variant('(as)', [files.map(([uri]) => uri)]),
++                null, Gio.DBusCallFlags.NONE, 30000, null);
++        } catch (error) {
++            Gio.DBusError.strip_remote_error(error);
++            Main.notifyError(_('Unable to open dropped files'), error.message);
++        }
++    }
++
+     // Into a folder, the way Filer does it: Filer's own file operations, with
+     // its progress, conflict questions and undo. Without Filer, GIO copies or
+     // moves each file and never replaces one that is already there.

@@ -1,0 +1,98 @@
+From 3b00bc8258f457ee747e5f1a3b63624990bed883 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:40:32 +0100
+Subject: [PATCH] Settings: mark Mouse & Touchpad
+
+---
+ shell/cc-luma-view-devices.c | 54 ++++++++++++++++++------------------
+ 1 file changed, 27 insertions(+), 27 deletions(-)
+
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+index 74b4a04..4f0d3f9 100644
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -649,10 +649,10 @@ static GtkWidget *pointer_demo (View *v)
+   gtk_box_append (GTK_BOX (demo), things);
+   caption = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   gtk_widget_add_css_class (caption, "cf-dl");
+-  GtkWidget *what = cf_text (natural ? "Natural" : "Traditional", "cf-dl-title");
+-  GtkWidget *how = cf_text (mouse ? (natural ? "Roll the wheel towards you and the page moves down" :
+-                                                "Roll the wheel towards you and the page moves up") :
+-                            natural ? "The page follows your fingers" : "Fingers move the scroll bar, the page goes the other way",
++  GtkWidget *what = cf_text (natural ? _("Natural") : _("Traditional"), "cf-dl-title");
++  GtkWidget *how = cf_text (mouse ? (natural ? _("Roll the wheel towards you and the page moves down") :
++                                                _("Roll the wheel towards you and the page moves up")) :
++                            natural ? _("The page follows your fingers") : _("Fingers move the scroll bar, the page goes the other way"),
+                             "cf-dl-sub");
+   gtk_label_set_xalign (GTK_LABEL (what), .5);
+   gtk_label_set_xalign (GTK_LABEL (how), .5);
+@@ -666,19 +666,19 @@ static GtkWidget *pointer_demo (View *v)
+ 
+ static char *scroll_speed_label (double position)
+ {
+-  if (fabs (position) < 2.5) return g_strdup ("Normal");
++  if (fabs (position) < 2.5) return g_strdup (C_("Scroll speed", "Normal"));
+   return g_strdup_printf ("%.2g×", exp2 (position / 50));
+ }
+ 
+ void cc_luma_view_pointer_render (View *v)
+ {
+-  const char * const device[] = { "mouse", "Mouse", "touchpad", "Touchpad", NULL };
+-  const char * const buttons[] = { "left", "Left", "right", "Right", NULL };
+-  const char * const direction[] = { "false", "Traditional", "true", "Natural", NULL };
+-  const char * const scroll[] = { "two", "Two fingers", "edge", "The edge", NULL };
+-  cf_header (v, "Mouse & Touchpad", cc_luma_fixture_is_live (v->model) ? "Mouse and touchpad" : "MX Master 3S and the built-in touchpad", NULL);
++  const char * const device[] = { "mouse", _("Mouse"), "touchpad", _("Touchpad"), NULL };
++  const char * const buttons[] = { "left", C_("Mouse button", "Left"), "right", C_("Mouse button", "Right"), NULL };
++  const char * const direction[] = { "false", _("Traditional"), "true", _("Natural"), NULL };
++  const char * const scroll[] = { "two", _("Two fingers"), "edge", _("The edge"), NULL };
++  cf_header (v, _("Mouse & Touchpad"), cc_luma_fixture_is_live (v->model) ? _("Mouse and touchpad") : "MX Master 3S and the built-in touchpad", NULL); /* i18n: ignore */
+   GtkWidget *hero = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-  GtkWidget *tabs = cc_luma_dev_seg (v, "mtab", "Device", device, FALSE, pointer_set);
++  GtkWidget *tabs = cc_luma_dev_seg (v, "mtab", _("Device"), device, FALSE, pointer_set);
+   luma_mode_switch_set_compact (LUMA_MODE_SWITCH (tabs), FALSE); /* v70 hero .seg: 36 tall */
+   gtk_widget_add_css_class (tabs, "cf-join");
+   gtk_widget_set_halign (tabs, GTK_ALIGN_CENTER);
+@@ -688,26 +688,26 @@ void cc_luma_view_pointer_render (View *v)
+   GtkBox *card = cf_group (v, NULL, NULL);
+   if (g_str_equal (cc_luma_view_text (v, "mtab"), "mouse"))
+     {
+-      cc_luma_dev_sg (v, card, "mBtn", "Primary button", "The one you click with", buttons, FALSE, pointer_set);
+-      cc_luma_dev_rg (v, card, "mSpeed", "Pointer speed", NULL, -100, 100, 1, "Slow", "Fast", NULL, pointer_set);
+-      cc_luma_dev_sw (v, card, "mAccel", "Acceleration", "The pointer goes further when you move quickly", NULL, pointer_set);
+-      cc_luma_dev_sg (v, card, "mNat", "Scrolling", NULL, direction, TRUE, pointer_set);
+-      cc_luma_dev_rg (v, card, "mScrollSpeed", "Scroll speed", "How far the page moves with the wheel",
++      cc_luma_dev_sg (v, card, "mBtn", _("Primary button"), _("The one you click with"), buttons, FALSE, pointer_set);
++      cc_luma_dev_rg (v, card, "mSpeed", _("Pointer speed"), NULL, -100, 100, 1, _("Slow"), _("Fast"), NULL, pointer_set);
++      cc_luma_dev_sw (v, card, "mAccel", _("Acceleration"), _("The pointer goes further when you move quickly"), NULL, pointer_set);
++      cc_luma_dev_sg (v, card, "mNat", _("Scrolling"), NULL, direction, TRUE, pointer_set);
++      cc_luma_dev_rg (v, card, "mScrollSpeed", _("Scroll speed"), _("How far the page moves with the wheel"),
+                        -100, 100, 1, NULL, NULL, scroll_speed_label, pointer_set);
+       cc_luma_dev_prune (v);
+       return;
+     }
+-  cc_luma_dev_sw (v, card, "tp", "Touchpad", NULL, NULL, pointer_set);
+-  cc_luma_dev_sw (v, card, "tpType", "Off while typing", NULL, NULL, pointer_set);
+-  cc_luma_dev_rg (v, card, "tSpeed", "Pointer speed", NULL, -100, 100, 1, "Slow", "Fast", NULL, pointer_set);
+-  card = cf_group (v, "Clicking", NULL);
+-  cc_luma_dev_sw (v, card, "tTap", "Tap to click", "A light tap counts as a click", NULL, pointer_set);
+-  cc_luma_dev_rd (v, card, "tSec", "two", "Two fingers for a right click", NULL, pointer_set);
+-  cc_luma_dev_rd (v, card, "tSec", "corner", "Click the bottom right corner to right click", NULL, pointer_set);
+-  card = cf_group (v, "Scrolling", NULL);
+-  cc_luma_dev_sg (v, card, "tScroll", "Scroll with", NULL, scroll, FALSE, pointer_set);
+-  cc_luma_dev_sg (v, card, "tNat", "Direction", "Natural moves the page with your fingers", direction, TRUE, pointer_set);
+-  cc_luma_dev_rg (v, card, "tScrollSpeed", "Scroll speed", "How far the page moves with your fingers",
++  cc_luma_dev_sw (v, card, "tp", _("Touchpad"), NULL, NULL, pointer_set);
++  cc_luma_dev_sw (v, card, "tpType", _("Off while typing"), NULL, NULL, pointer_set);
++  cc_luma_dev_rg (v, card, "tSpeed", _("Pointer speed"), NULL, -100, 100, 1, _("Slow"), _("Fast"), NULL, pointer_set);
++  card = cf_group (v, _("Clicking"), NULL);
++  cc_luma_dev_sw (v, card, "tTap", _("Tap to click"), _("A light tap counts as a click"), NULL, pointer_set);
++  cc_luma_dev_rd (v, card, "tSec", "two", _("Two fingers for a right click"), NULL, pointer_set);
++  cc_luma_dev_rd (v, card, "tSec", "corner", _("Click the bottom right corner to right click"), NULL, pointer_set);
++  card = cf_group (v, _("Scrolling"), NULL);
++  cc_luma_dev_sg (v, card, "tScroll", _("Scroll with"), NULL, scroll, FALSE, pointer_set);
++  cc_luma_dev_sg (v, card, "tNat", _("Direction"), _("Natural moves the page with your fingers"), direction, TRUE, pointer_set);
++  cc_luma_dev_rg (v, card, "tScrollSpeed", _("Scroll speed"), _("How far the page moves with your fingers"),
+                    -100, 100, 1, NULL, NULL, scroll_speed_label, pointer_set);
+   cc_luma_dev_prune (v);
+ }

@@ -1472,7 +1472,7 @@
 +    g_assert_cmpuint(mode(file),==,02641);
 +    click(w,"permission_cancel");g_assert_cmpuint(mode(file),==,02641);
 +    begin_permissions(w);gtk_check_button_set_active(group,TRUE);click(w,"permission_apply");
-+    for(guint i=0;i<200 && mode(file)!=02651;i++)spin(20);
++    for(guint i=0;i<3000 && mode(file)!=02651;i++)spin(20);
 +    g_assert_cmpuint(mode(file),==,02651);
 +    spin(200);
 +    click(w,"rename_button");gtk_editable_set_text(GTK_EDITABLE(required(w,"rename_entry")),"cancelled.sh");click(w,"rename_cancel_button");

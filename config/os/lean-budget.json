@@ -1,0 +1,22 @@
+{
+  "machine": "4 GB, 2 processors (i7-11700K), eMMC-class drive (250/120 MB/s, 8000/4000 IO/s), no GPU, no network; one person signed in, nothing open; Luma nightly 20261228.1",
+  "reasons": {
+    "budget": "today's figure plus its spread: a nightly may not be heavier than this one. Lower it with every change that wins.",
+    "goal": "Fedora Workstation 44 of the same week on the same machine for the start and the memory (login 7.8 s, desktop 11.5 s, 1174 MB); for the background, what is left when no service of ours is an interpreter and none polls.",
+    "margin": "how much worse than the last nightly counts: about twice the spread between runs"
+  },
+  "figures": {
+    "login_s": {"budget": 15.0, "goal": 7.5, "margin": 2.5},
+    "desktop_s": {"budget": 27.0, "goal": 11.0, "margin": 5.0},
+    "finished_s": {"budget": 60.0, "goal": 15.0, "margin": 8.0},
+    "used_mb": {"budget": 1920, "goal": 1150, "margin": 60},
+    "swap_mb": {"budget": 20, "goal": 0, "margin": 20},
+    "pss_mb": {"budget": 1540, "goal": 850, "margin": 50},
+    "python_mb": {"budget": 620, "goal": 60, "margin": 15},
+    "python_count": {"budget": 30, "goal": 3, "margin": 0},
+    "process_count": {"budget": 165, "goal": 110, "margin": 4},
+    "cpu_ms_per_minute": {"budget": 1000, "goal": 60, "margin": 250},
+    "wakeups_per_second": {"budget": 45, "goal": 10, "margin": 6},
+    "programs_started_per_minute": {"budget": 40, "goal": 2, "margin": 10}
+  }
+}

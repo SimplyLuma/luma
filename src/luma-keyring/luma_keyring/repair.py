@@ -115,6 +115,7 @@ def start_again(login_password: str, keyring: Keyring | None = None,
     if wrong is not None:
         return wrong
 
+    keyring.must_answer()  # nothing moves while gnome-keyring is stopped at a question
     path = keyring_path()
     kept = _keep_aside(path, now)
 
@@ -166,8 +167,10 @@ def _enrol(password: str, keyring: Keyring, rekey, seal=None) -> Outcome:
     Crash-safe: the new slots are written and fsynced as ``*.new`` before
     `rekey(key)` moves the keyring, and promoted after; ensure() and
     recover() try ``*.new`` too, so some slot on disk always opens it. If
-    nothing can be sealed, nothing changes (fail closed).
+    nothing can be sealed, nothing changes (fail closed). A daemon that
+    gives no answer (NoAnswer) leaves ``*.new`` too: it may still re-key.
     """
+    autounlock.settle_pending(keyring)
     key = autounlock.new_key()
     try:
         sealed = (seal or autounlock.seal_key)(key)
@@ -341,6 +344,7 @@ def start_again_with_auto_unlock(login_password: str, keyring: Keyring | None = 
     wrong = _login_password_is_right(login_password, verify)
     if wrong is not None:
         return wrong
+    keyring.must_answer()  # nothing moves while gnome-keyring is stopped at a question
     path = keyring_path()
     kept = _keep_aside(path, now)
     try:
@@ -366,9 +370,10 @@ def use_login_password(login_password: str, keyring: Keyring | None = None,
     return onto_login_password(login_password, keyring, unseal)
 
 
-def _keys(login_password: str, unseal):
-    """Every key the slots hold, seals first, then the wraps the password opens."""
-    credential, wrap = autounlock.credential_path(), autounlock.wrap_path()
+def sealed_keys(unseal=None):
+    """Each key a device seal gives up here."""
+    unseal = unseal or autounlock.unseal_key
+    credential = autounlock.credential_path()
     for path in (credential, autounlock.pending(credential)):
         if not path.exists():
             continue
@@ -376,6 +381,12 @@ def _keys(login_password: str, unseal):
             yield unseal(path)
         except KeyringError as error:
             log.info("%s did not open: %s", path.name, error)
+
+
+def _keys(login_password: str, unseal):
+    """Every key the slots hold, seals first, then the wraps the password opens."""
+    wrap = autounlock.wrap_path()
+    yield from sealed_keys(unseal)
     for path in (wrap, autounlock.pending(wrap), autounlock.previous(wrap)):
         try:
             data = autounlock.read_slot(path)
@@ -502,6 +513,7 @@ def hold_on_device_until_sign_in(old_password: str, keyring: Keyring | None = No
     when nothing could be sealed (the keyring stays on the older password).
     """
     keyring = keyring or Keyring()
+    autounlock.settle_pending(keyring)
     key = autounlock.new_key()
     try:
         sealed = (seal or autounlock.seal_key)(key)
@@ -534,6 +546,31 @@ def _key_in_use(password: str, keyring: Keyring, unseal) -> str | None:
     for key in _keys(password, unseal):
         try:
             keyring.change_password(key, key)
+        except KeyringError:
+            continue
+        return key
+    return None
+
+
+def secrets_for(password: str, unseal=None):
+    """What may open the login keyring for somebody who typed PASSWORD: each key the
+    slots give up (the device seal, a recovery copy on this password), then the password."""
+    yield from _keys(password, unseal)
+    yield password
+
+
+def device_key(keyring: Keyring | None = None, unseal=None) -> str | None:
+    """The key sealed to this device, when the login keyring is on it."""
+    keyring = keyring or Keyring()
+    unseal = unseal or autounlock.unseal_key
+    credential = autounlock.credential_path()
+    for path in (credential, autounlock.pending(credential)):
+        if not path.exists():
+            continue
+        try:
+            key = unseal(path)
+            keyring.change_password(key, key)
+            keyring.unlock_with(key)
         except KeyringError:
             continue
         return key

@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.5%{?dist}
+Release:        1.luma.9%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
@@ -72,7 +72,9 @@ with how the account signs in by itself (pam_luma_keyring.so in
 gdm-password): onto the password when automatic sign-in is off, onto a
 sealed key with its recovery copy on that password when it is on. Nothing
 is told at sign-in; where only a password can open the keyring, it is asked
-for when something needs a saved password.
+for when something needs a saved password, unless the lock screen's password
+opened it first. A keyring nothing opens that holds nothing is put aside for a
+new one, and no keyring is ever made from what was typed at the lock screen.
 
 luma-keyring --check prints the state for the capability and first-boot
 checks: a login keyring that cannot be unlocked automatically is a broken
@@ -97,6 +99,9 @@ ln -s ../luma-keyring-autologin.service \
 install -d %{buildroot}%{_userunitdir}/sockets.target.wants
 ln -s ../luma-keyring-verify.socket \
   %{buildroot}%{_userunitdir}/sockets.target.wants/luma-keyring-verify.socket
+# pam_luma_keyring.so hands over the password that unlocked the screen here.
+ln -s ../luma-keyring-unlock.socket \
+  %{buildroot}%{_userunitdir}/sockets.target.wants/luma-keyring-unlock.socket
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Keyring.desktop
@@ -104,8 +109,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Keyri
 for key in NoDisplay=true DBusActivatable=true Name=Saved\ Passwords; do
   grep -Fqx "$key" %{buildroot}%{_datadir}/applications/org.projectluma.Keyring.desktop
 done
-# The repair asks PAM about the person's own password; the stack must be there.
-grep -Fq "auth       include      system-auth" %{buildroot}%{_sysconfdir}/pam.d/luma-keyring
+# The repair asks PAM about the person's own password, never about a finger; the stack must be there.
+grep -Fq "auth       include      password-auth" %{buildroot}%{_sysconfdir}/pam.d/luma-keyring
 # No password may be written anywhere: they are arguments to a D-Bus call.
 ! grep -rn "log\.\(info\|warning\|error\)(.*password[^s]" %{buildroot}%{python3_sitelib}/luma_keyring/
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_keyring.state, luma_keyring.repair, luma_keyring.secrets, luma_keyring.autounlock, luma_keyring.first_unlock, luma_keyring.ready, luma_keyring.prompt_gate"
@@ -144,6 +149,9 @@ fi
 %{_userunitdir}/luma-keyring-verify.socket
 %{_userunitdir}/luma-keyring-verify@.service
 %{_userunitdir}/sockets.target.wants/luma-keyring-verify.socket
+%{_userunitdir}/luma-keyring-unlock.socket
+%{_userunitdir}/luma-keyring-unlock@.service
+%{_userunitdir}/sockets.target.wants/luma-keyring-unlock.socket
 %{_datadir}/applications/org.projectluma.Keyring.desktop
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 

@@ -244,7 +244,7 @@ The Print-key defaults are removed. `luma-screenshot-shortcuts-migrate.service` 
 - `WindowManager.revealWindow(actor)` plays the opening for a window that was held hidden until placed.
 - Unit test at package build: `tests/gnome-shell/window-motion.js`. Evidence harness: `tests/gnome-shell/beam-shelf/motion.js`, `matrix101.sh`.
 
-`0144-luma-capture-thumbnail-drag.patch` lets the Capture thumbnail be dragged into apps. The Shell starts `luma-capture-drag` (GTK 4, libexecdir) as its own Wayland client (`Meta.WaylandClient`, hidden from the window list, above, on every workspace, never keeping focus) and lays its transparent window over the thumbnail. A drag offers text/uri-list (plus the portal file transfer) and x-special/gnome-copied-files; not image/png, which Files and other GTK apps would prefer and save as "Dropped Image.png". A drop dismisses the thumbnail and keeps the file; a click still opens it. Evidence harness: the `drag` case in `tests/gnome-shell/capture/` (GTK 4 on Wayland and Xwayland, Chromium on Wayland and X11, Files).
+`0144-luma-capture-thumbnail-drag.patch` let the Capture thumbnail be dragged into apps through a helper window laid over it. 0484 replaces the helper: the Shell starts the drag itself. Evidence harness: the `drag` case in `tests/gnome-shell/capture/` (GTK 4 on Wayland and Xwayland, Chromium on Wayland and X11, Files).
 
 `0145-luma-now-playing-island-stays-whole.patch` (`js/ui/lumaMediaIslandGuard.js`):
 - The now-playing island's show and hide end in a known state however they stop: a show cut short by anything but a hide still leaves the island opaque at its natural size, and a hide cut short by anything but a show still hides it. A stopped title or artwork fade leaves it opaque.
@@ -293,7 +293,7 @@ The Print-key defaults are removed. `luma-screenshot-shortcuts-migrate.service` 
 
 `0161-luma-quick-options-highlights-as-one.patch`: no segment of the Quick Options island (Well items and extension indicators, status icons, clock) paints a fill or ring of its own; the shelf washes the whole island on hover, presses it while one of its menus is open and rings the whole island for keyboard focus. Also fixes a blank symbolic extension glyph in the Well (its gicon was cleared after its name was set). `tests/gnome-shell/island-segments/` checks every segment at rest, hovered and focused in all four modes.
 
-`0162-luma-capture-thumbnail-throw-menu-keys.patch`: the screenshot thumbnail is dismissed by a throw toward the right edge (at least 40 px, mostly level, peak 0.6 px/ms, not resting before release); short or slow drags spring back and drops still deliver the file. A right-click, Shift+F10 or Menu opens Open, Open With (default first, Other Application… via the portal), Copy, Copy File, Show in Filer, Rename… (in place) and Move to Trash (with an Undo pill for six seconds); the thumbnail stays while its menu is open. Delete trashes, Escape dismisses, Enter opens. `tests/gnome-shell/capture-thumbnail/` drives each of these with a virtual pointer and keyboard.
+`0162-luma-capture-thumbnail-throw-menu-keys.patch`: menu and keys of the screenshot thumbnail (its rule for a throw is replaced by 0484). A right-click, Shift+F10 or Menu opens Open, Open With (default first, Other Application… via the portal), Copy, Copy File, Show in Filer, Rename… (in place) and Move to Trash (with an Undo pill for six seconds); the thumbnail stays while its menu is open. Delete trashes, Escape dismisses, Enter opens. `tests/gnome-shell/capture-thumbnail/` drives each of these with a virtual pointer and keyboard.
 
 `0163-luma-sticky-dock-only-with-sticky-notes.patch`: the sticky note stack (0078, 0079) is built only while Sticky Notes is installed (its desktop entry is known, or `org.projectluma.StickyNotes` is activatable), rechecked on `installed-changed` and added or removed live; without it there is no dead "+" rail and nothing is logged as an error. `tests/gnome-shell/sticky-dock/` starts without the app, installs and removes its desktop entry, then a D-Bus service file alone.
 
@@ -772,7 +772,9 @@ is read over D-Bus because the AppIndicator host does not keep it. Its name,
 face and pin key come from that app. A browser
 notification whose origin line is an installed web app's site goes to that
 web app. Rules: `js/ui/lumaWellModel.js` (no gi imports). Test:
-`well-overflow-policy.js` in %check. Shell .187.
+`well-overflow-policy.js` in %check. Shell .187. A right click on an embedded
+(XEmbed) icon, which is what Wine makes, goes to the app, which opens its own
+menu; the Well has none to show for it.
 
 `0350-app-mixer.patch`: the Sound output page lists System sounds and every
 app with a sound stream under the outputs, from
@@ -1207,7 +1209,7 @@ working name Hand): the Shell's part of sending to and receiving from devices
 nearby (luma-nearbyd, `org.projectluma.Nearby1.Hand`). Quick Options gains a
 Nearby control labelled with the current reach; its page holds the one choice
 (Nobody, My devices, Contacts, Everyone for 10 minutes with its countdown), Ask
-before receiving, Use a code and the Settings link. An incoming offer is Connect
+before receiving and the Settings link. An incoming offer is Connect
 Sync's approval card (sender, what and how much, verified or not, preview,
 Decline/Accept, Block): top centre on a desktop, a bottom sheet on a phone, x1.5
 at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
@@ -1228,6 +1230,17 @@ Tiling's page header switch turns tiling on and off. Tested by
 `tests/gnome-shell/presentation/options-menu-toggles.js`.
 Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
 runs every surface in a headless Shell against a stand-in for the service.
+
+`0450-nearby-quick-options-says-who-can-send.patch`: what Quick Options ›
+Nearby says and sets is `src/luma-shell-presentation/nearbyModel.js`: the state of
+`org.projectluma.Nearby1.Hand` (luma-nearby-hand, which receives the files and
+passes the choice on to Beam) and the words of Settings › Nearby. Only saved
+devices count as My devices and Contacts; Beam still open to more, and no saved
+device, are said under the choices. Use a code is left out until a code can be
+typed somewhere. `%check` runs the model against the real service, with three
+made-up devices that try to send: `src/luma-nearby-hand/tests/who_can_send.py`
+with `tests/gnome-shell/nearby-who-can-send.js`. The words are held to
+`src/luma-nearby-hand/data/who-can-send.json`, as Settings' are.
 
 `0417-beam-page-island-approval-card-and-room-code.patch`: the Beam UI
 (ADR-060 §4, §6) on `org.projectluma.Beam1` (luma-nearbyd). Quick Options'
@@ -1459,3 +1472,152 @@ of `build-gnome-shell.sh`.
 `0445-battery-level-unknown.patch`: UPower reports 0% for a level the kernel
 can't read. The status area shows the missing-battery icon without a number
 then, and the full menu says the level is unknown.
+
+`0460-dock-battery-percentage-in-full.patch`: the status slots in the Dock are
+a grid of equal 26 px cells (`src/luma-shell-presentation/statusGrid.js`). A
+slot takes one, or as many whole ones as its widest value needs: the battery
+with its percentage takes two, measured from "100%" as the person's language
+writes it, so nothing moves between 0 and 100. Past eight cells the last slots
+give way to "+N"; camera, microphone and battery never do. The Dock measures
+the island again when the slots change, not only when the clock does. The glyph
+follows level and charging, as on the phone (`statusGlyph`), and is left out
+without a battery. While the Dock shows the number, Quick Options' header says
+the time left instead of repeating it. Test: `tests/shell-surfaces/status-grid.mjs`.
+
+`0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
+(`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
+and once more when the Shell ends. If PipeWire was not back by then (it tries
+again after 5 seconds), it wrote into the freed registry and core, and the
+Shell crashed on whatever had that memory. Upstream has the same code
+(25 December 2026).
+
+`0449-gvc-keep-trying-while-the-server-is-away.patch`: the mixer behind the
+volume controls gave up when the sound server was still away at the first
+retry, five seconds after it was lost, and the volume stayed gone until the
+next login. It happens when the server's address is given (`PULSE_SERVER`).
+Settings has the same fix (`gnome-control-center` 0168). Test:
+`tests/gnome-shell/sound-server-away`.
+
+`0451-application-files-onto-applications.patch`: application files dropped on
+the dock's Applications (on the desktop the All apps button) go to
+`RequestInstallFiles` on `org.projectluma.ApplicationInstaller2`, and Valet
+asks about each. Taken only when every file is a regular file with a name
+Valet installs; anything else ends there without an effect. Folders are still
+pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
+`tests/unit/test_application_file_types.py` for the type list.
+
+`0452-missing-favorites-keep-their-place.patch`: pinning, unpinning and moving
+an app wrote back only the pins on show, so an app that was missing just then
+lost its pin. The list keeps it after the app it followed. Test:
+`tests/gnome-shell/missing-favorites.js` in %check.
+
+`0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
+`RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
+an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.
+
+`0480-only-the-allowed-over-the-lock-screen.patch`: while the session is locked,
+every child of `uiGroup` that isn't allowed over the lock screen stands under
+it (`js/ui/lumaShield.js`, held by LayoutManager), and goes back to its place
+afterwards. What belongs there says so with `allowOverShield()`: the panel,
+dialogs, the keyboard, on-screen displays, notifications, a phone's status bar,
+the choice of input source, Ctrl+Alt+Tab, the screenshot tool. What takes the
+keyboard while it is locked has to be on that list, or it takes it unseen.
+The notification lip's `updated` handler no longer returns a value: `true`
+ended the signal, and nothing connected after it heard that the screen locks.
+`screenShield.js` notes in the runtime directory that it is locked, and a
+session that gdm signs in again after a crash (gdm 0003, automatic sign-in only)
+comes back locked.
+An open Dock folder closes when the screen locks. Test:
+`tests/gnome-shell/locked-screen.js` in %check.
+
+`0481-a-replaced-password-check-stays-out.patch`: the lock screen begins a
+password check when it appears and again when the session is reported idle. A
+first check whose channel to GDM was open already went on after the second had
+begun and took its place with a closed channel; the password got no answer and
+the prompt kept its spinner. Every await in `js/gdm/util.js` is followed by the
+question whether its check is still the current one, and a channel that closes or
+any other error begins a new check instead of leaving the prompt waiting. GNOME
+50 has the fault; 51 rewrote these files (`userVerifier.js`,
+`authServices.js`), with the same open question after its first await. Drop this
+with GNOME 51 after looking at `begin()` there. Test:
+`tests/gnome-shell/unlock-check.js` in %check.
+
+`0482-the-calendar-icon-shows-today.patch`: the icon of the calendar had its
+date painted in and said "SUN 27" every day. `js/ui/lumaCalendarIcon.js` writes
+today's weekday and day into the icon theme's drawing, which names their places
+(`class="calendar-weekday"`, `class="calendar-day"`, from
+`assets/icon-theme/tools/size-icon-family.py`), and gives it to the application
+with `shell_app_set_live_icon()`; everything that shows a `ShellApp` follows. The
+top bar's `GnomeDesktop.WallClock` renews it. The result is a file in
+`$XDG_RUNTIME_DIR/gnome-shell`. The drawing itself shows a month without a date,
+which is what applications such as Filer show. Test:
+`tests/gnome-shell/calendar-icon.js` in %check, with the theme's own drawing.
+
+`0483-connect-sync-approval-card-steps-aside.patch`: Approve on Connect Sync's
+card asks for the password in a dialog that a 1280x800 desktop showed under the
+card. The card is hidden while it is open and is back when it was cancelled.
+
+`0484-the-screenshot-preview-in-the-hand.patch`: the screenshot preview is moved
+by the Shell, under the pointer or finger from the first pixel, and
+`js/ui/lumaFlick.js` says what letting go means. One rule for every direction:
+momentum (speed x 500 ms) gives the place it would come to rest; mostly off the
+screen, or further than its own size, it was thrown and flies on that way at the
+hand's speed; anything else springs back starting with that speed. Speed is the
+slope through the last 80 ms, fades while the hand rests, and what the screen's
+edge stops doesn't count as rest at once. It can be caught in flight. It has the
+pointer grabbed while it is held: on a slow frame the pointer is already over the
+window behind it, and that window would get the movements. Slow, over
+a window or a dock tile, it is offered as a file through `lumaFileDrag.js`
+(Mutter 0031) with the preview itself as the picture; fast again, it is taken
+back. That removes `luma-capture-drag` (0144): its window took the press, a drag
+began 8 px later with another picture, and only a mouse could throw.
+`lumaFlick.js` knows nothing of the Shell and is meant for whatever else can be
+flicked away. Tests: `tests/gnome-shell/flick.js` in %check (440 made-up hands;
+`--compare` shows the rule before), `tests/gnome-shell/capture-thumbnail/`.
+
+`0485-flicks-that-never-counted.patch`: a flick down on the Continue drawer puts
+it away, and a flick up on a card in the window switcher asks its app to close
+(`lumaPresentation/switcherDrag.js`, no patch). Both compared
+`Clutter.PanGesture.get_velocity()`, which is pixels per millisecond, with 600,
+so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
+screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
+comparison in both files.
+
+`0488-seal-says-what-my-devices-asks-for.patch`: Seal's table (0146) has the two
+questions of My devices (`org.projectluma.files.*`, luma-device-files): showing
+this computer's files on the person's other devices, and opening theirs after a
+restart. They asked for "administrator access". Independent of 0486. Test:
+`tests/gnome-shell/seal-conversations.js`.
+
+`0490-my-devices-who-uses-files-here.patch`: while another device of the person
+uses files here (`org.projectluma.Files1`, luma-device-files), the lip says which
+one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes
+a tab after six seconds. Nothing is drawn without the service, and the Shell
+never starts it.
+`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0079, which
+loads a background at the size the monitors can show. `background.js` waits for
+the image its `Meta.Background` uses (`load_image`) instead of loading the file
+through the cache; `layout.js` makes the background actors for changed monitors
+before it destroys the old ones, so the picture in memory stays on screen until
+the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
+(sizes per style, SVG, broken and transparent files, a 4K monitor that comes
+and goes with a colour check all the while, a file that changes).
+
+`0496-a-drag-ends-when-the-screen-locks.patch`: an icon held with the mouse hung on
+the pointer after the unlock, because the lock took the release. Drags of
+`dnd.js` and of the Dock's folders end with the lock.
+Test: `tests/gnome-shell/drag-at-lock/`.
+
+`0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
+The script of `--automation-script` is loaded before the start-up begins. It was
+loaded during it, and a start-up that was over first left the script waiting for
+`startup-complete` for ever (seen in half the runs of `wallpaper-size`).
+`0494-every-app-in-sight-on-a-small-screen.patch`: where the dock and what is
+beside it don't fit on their edge, the dock's icons and folders get smaller
+together, from 40 px to 32 at the least (`Shelf._fitDock`). From there the pinned
+apps scroll and the open ones that aren't pinned stay at the end
+(`_syncDockTail`); a pinned app that comes to the front is scrolled to, once. The
+status, the clock and the dock's depth keep their size, so no window moves.
+Nothing changes under the pointer. The button for all apps
+(`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
+now, not in it. Test: `tests/gnome-shell/dock-scroll/`.

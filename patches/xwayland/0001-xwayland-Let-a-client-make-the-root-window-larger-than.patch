@@ -1,0 +1,56 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] xwayland: Let a client make the root window larger than the
+ outputs
+
+RRSetScreenSize was accepted and ignored. The window manager uses it now for
+windows that draw at a scale of their own: their coordinates reach further to
+the right and down than the outputs do, and the server confines the pointer to
+the root window. The size is never smaller than the outputs need, and a change
+of the outputs fits the root window to them again, as before.
+---
+ hw/xwayland/xwayland-output.c | 25 +++
+ 1 file changed
+
+--- a/hw/xwayland/xwayland-output.c
++++ b/hw/xwayland/xwayland-output.c
+@@ -681,8 +681,10 @@
+ 	--xwl_screen->expecting_event;
+     }
+ 
+-    if (xwl_screen->fixed_output == NULL)
++    if (xwl_screen->fixed_output == NULL) {
+         update_screen_size(xwl_screen, width, height);
++        xwl_screen->screen->ConstrainCursorHarder = RRConstrainCursorHarder;
++    }
+     else
+         RRTellChanged(xwl_screen->screen);
+ 
+@@ -1042,6 +1044,28 @@
+                           CARD16 height,
+                           CARD32 mmWidth, CARD32 mmHeight)
+ {
++    struct xwl_screen *xwl_screen = xwl_screen_get(pScreen);
++    struct xwl_output *it;
++    int output_width = 0, output_height = 0;
++    int new_width, new_height;
++
++    if (!xwl_screen->rootless || xwl_screen->fixed_output)
++        return TRUE;
++
++    xorg_list_for_each_entry(it, &xwl_screen->output_list, link)
++        output_get_new_size(it, &output_width, &output_height);
++
++    new_width = max(width, output_width);
++    new_height = max(height, output_height);
++    if (xwl_screen_get_width(xwl_screen) != new_width ||
++        xwl_screen_get_height(xwl_screen) != new_height)
++        update_screen_size(xwl_screen, new_width, new_height);
++
++    /* RandR would keep the pointer inside an output. */
++    pScreen->ConstrainCursorHarder =
++        new_width > output_width || new_height > output_height ?
++        NULL : RRConstrainCursorHarder;
++
+     return TRUE;
+ }
+ 

@@ -1,0 +1,4 @@
+#!/bin/bash
+export XDG_RUNTIME_DIR; e=$XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env
+export PATH=$LUMA_SWAP_LIB/shim:$PATH
+exec /usr/libexec/luma-mod-gnome/gnome-session-env bash -c 'PATH=${PATH#*:}; env | grep -E "^(XDG_DATA_DIRS|XDG_CONFIG_DIRS|GSETTINGS_SCHEMA_DIR|DCONF_PROFILE)=" > '"$e"'; [ -n "$LUMA_FIRST" ] || export LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so; exec /usr/lib/luma-mod-gnome/bin/gnome-shell --mode=luma-swap --no-x11 --wayland-display wayland-gnome'

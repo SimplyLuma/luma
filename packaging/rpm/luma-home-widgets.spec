@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 Name:           luma-home-widgets
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.8%{?dist}
 Summary:        Shared native Weather and Calendar Home widgets
 License:        GPL-3.0-or-later
 URL:            https://github.com/SimplyLuma/luma
@@ -10,6 +10,8 @@ Requires:       python3-gobject-base
 Requires:       prairie-core-apps >= 0.1.0-1.luma.106.creator20261030.1
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  gcc
+BuildRequires:  gettext
+BuildRequires:  glibc-langpack-en
 BuildRequires:  python3-gobject-base
 BuildRequires:  dbus-daemon
 BuildRequires:  xorg-x11-server-Xvfb
@@ -44,9 +46,10 @@ Headers, introspection metadata and pkg-config files for native widget hosts.
 %meson_build
 %install
 %meson_install
+%find_lang %{name}
 %check
 %meson_test
-%files
+%files -f %{name}.lang
 %license LICENSE
 %doc README.md
 %{_libexecdir}/luma-weather-refresh

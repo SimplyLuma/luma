@@ -17,6 +17,8 @@
 .lumaui-drawer-empty { font-size: 14px; color: rgba(255,255,255,.72); }
 .lumaui-launcher-button { padding: 0; border: 0; border-radius: 10px; background-color: transparent; }
 .lumaui-launcher-button:hover { background-color: rgba(255,255,255,.04); }
+.lumaui-launcher-drop { border-radius: 10px; }
+.lumaui-launcher-button:drop .lumaui-launcher-drop { border: 3px solid rgb(128, 168, 210); background-color: rgba(128, 168, 210, 0.20); }
 .lumaui-launcher-button:focus { border: 2px solid rgba(255,255,255,.7); }
 .lumaui-launcher-divider { background-color: rgba(255,255,255,.08); margin: 0 3px; }
 .lumaui-folder-panel .luma-dockf-surface { background-color: rgba(32,33,36,.65); border: 1px solid rgba(255,255,255,.06); border-radius: 24px; padding: 14px; box-shadow: 0 8px 24px -4px rgba(0,0,0,.4); }

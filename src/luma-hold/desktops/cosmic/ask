@@ -1,0 +1,3 @@
+#!/bin/bash
+# after a desktop with a program of its own for it this one found the place taken: cosmic-session starts it again. Otherwise it may be asking for a password just now
+case " $LUMA_BEFORE " in *" kde "*|*" hyprland "*) pkill -u $UID -x cosmic-osd;; esac; true

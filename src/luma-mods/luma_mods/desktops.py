@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+import socket
 from typing import Callable
 
 BUS_NAME = "org.projectluma.ModTransactions1"
@@ -51,6 +52,7 @@ class Desktop:
     held: bool = False
     download: bool = False
     paused: bool = False
+    keeps_apps: bool = False
 
     def current(self, environ=os.environ) -> bool:
         """Whether this window's own session is this desktop: by XDG_SESSION_DESKTOP, the session file's
@@ -61,6 +63,20 @@ class Desktop:
             return session in {name.casefold() for name in self.sessions}
         current = {name.casefold() for name in environ.get("XDG_CURRENT_DESKTOP", "").split(":") if name}
         return bool(current & {name.casefold() for name in self.desktop_names})
+
+
+def held_now(path: str = "/run/luma-swap/ask") -> str:
+    """The desktop on the screen, asked from the part of Luma that changes desktops under open apps ("" where
+    it isn't used). A window's own surroundings are those of the desktop it was opened in."""
+    try:
+        with socket.socket(socket.AF_UNIX) as door:
+            door.settimeout(0.4)
+            door.connect(path)
+            door.sendall(b"now\n")
+            words = door.recv(4096).decode(errors="replace").split()
+    except OSError:
+        return ""
+    return {"kde": "kde-plasma"}.get(words[1], words[1]) if words[:1] == ["now"] and len(words) > 1 else ""
 
 
 @dataclass(frozen=True)
@@ -148,6 +164,7 @@ def parse_listing(text: str) -> Listing:
             summary=_string(entry.get("summary")), on=state == "installed", needs_repair=state == "needs-repair",
             in_use=entry.get("in_use") is True, size=_count(entry.get("code_bytes")),
             held=state == "held", download=entry.get("download") is True, paused=state == "paused",
+            keeps_apps=entry.get("keeps_apps") is True,
             sessions=tuple(item for item in entry.get("sessions") or () if isinstance(item, str)),
             desktop_names=tuple(item for item in entry.get("desktop_names") or () if isinstance(item, str))))
     desktops.sort(key=lambda desktop: desktop.title.casefold())
@@ -311,3 +328,30 @@ class DesktopsClient:
         """The next sign-in is NAME ("prairie" or a turned-on desktop), and this session ends."""
         from gi.repository import GLib
         self._call("UseDesktop", GLib.Variant("(s)", (name,)), reply, returns="()")
+
+    def unsaved(self, reply) -> None:
+        """The names of the apps with work that isn't saved, as reply(list): empty where nobody knows."""
+        from gi.repository import GLib, Gio
+        from .profile_host import BUS, OBJECT
+
+        def answered(bus, result) -> None:
+            try:
+                value = json.loads(bus.call_finish(result).unpack()[0])["unsaved"]
+                reply([_string(name)[:90] for name in value if _string(name)])
+            except (GLib.Error, ValueError, KeyError, TypeError):
+                reply([])
+
+        def got(_source, result) -> None:
+            try:
+                bus = Gio.bus_get_finish(result)
+            except GLib.Error:
+                reply([])
+                return
+            bus.call(BUS, OBJECT, BUS, "Call", GLib.Variant("(s)", ('{"operation": "unsaved"}',)), GLib.VariantType.new("(s)"),
+                     Gio.DBusCallFlags.NONE, 10_000, self.cancellable, answered)
+
+        Gio.bus_get(Gio.BusType.SESSION, self.cancellable, got)
+
+    def keep_apps(self, reply: Reply) -> None:
+        """From the next sign-in on, desktops change under open apps. This session goes on as it is."""
+        self._call("KeepApps", None, reply, returns="()")

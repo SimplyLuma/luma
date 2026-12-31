@@ -29,6 +29,15 @@ class DesktopProfiles(unittest.TestCase):
         self.assertTrue({'luma-relay', 'luma-application-installer', 'luma-apk-metadata', 'prairie-core-apps'}.issubset(names))
         self.assertTrue({'luma-android-runtime', 'luma-android-images'}.issubset(names))
         self.assertNotIn('wine-luma-relay-explorer', names)
+        # Windows programs: Luma's own Wine and translator, on ARM only.
+        self.assertTrue({'luma-wine', 'fex-emu-wine'}.issubset(names))
+        x86 = {t.package_name(p) for p in t.packages(ROOT, 'x86_64')}
+        self.assertFalse({'luma-wine', 'fex-emu-wine'} & x86)
+        # .NET for them: one package each, and Fedora's (config/os/fedora-packages.txt: wine) is replaced.
+        self.assertIn('luma-wine-mono', names)
+        self.assertNotIn('wine-mono', names)
+        self.assertIn('wine-mono', x86)
+        self.assertNotIn('luma-wine-mono', x86)
         # Casting is a preview capability on ARM too: every Luma Cast backend is selected.
         self.assertTrue({'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna',
                          'luma-cast-miracast'}.issubset(names))
@@ -69,7 +78,7 @@ class DesktopProfiles(unittest.TestCase):
 
     def test_capabilities_describe_preview_honestly(self):
         self.assertEqual(t.capabilities(ROOT, 'aarch64', 'arm-preview')['capabilities'],
-                         dict(desktop=True, android_apps=True, windows_apps=False, casting=True, phone=True))
+                         dict(desktop=True, android_apps=True, windows_apps=True, casting=True, phone=True))
 
     def test_shell_environment_passes_profile_and_rejects_x86(self):
         env = {**os.environ, 'LUMA_TARGET_ARCHITECTURE': 'aarch64', 'LUMA_OS_PROFILE': 'arm-preview'}

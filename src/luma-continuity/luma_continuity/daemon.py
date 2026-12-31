@@ -116,6 +116,7 @@ class Daemon:
     companion=None;companion_effects=None;companion_network_timer=None
     # The ADR-033 agent presence (agent.ConnectAgent), when started as the agent.
     agent=None
+    presence=None;away=False;_account_readers=None
 
     def __init__(self,connection,model,config=None,*,observe_environment=True,relay_runtime=None):
         from gi.repository import Gio,GLib
@@ -277,13 +278,13 @@ class Daemon:
         self.companion_network_timer=None
         self.companion,self.companion_effects=self._make_companion(directory)
         self.registration=connection.register_object(PATH,Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0],self._call,None,None)
-        self._connect_listeners=set()
+        self._connect_listeners=set();self._account_readers=set()
         self._listener_subscription=connection.signal_subscribe('org.freedesktop.DBus','org.freedesktop.DBus',
             'NameOwnerChanged','/org/freedesktop/DBus',None,Gio.DBusSignalFlags.NONE,
-            lambda _c,_s,_p,_i,_n,parameters:self._connect_listeners.discard(parameters.unpack()[0])
+            lambda _c,_s,_p,_i,_n,parameters:self._client_gone(parameters.unpack()[0])
             if not parameters.unpack()[2] else None)
         from .lifecycle import Recovery
-        self.recovery=Recovery(lambda:self._schedule(self.model.refresh),
+        self.recovery=Recovery(lambda:self._schedule(self.model.renew_lease),
             later=lambda seconds,callback:GLib.timeout_add(max(1,int(seconds*1000)),callback),cancel=GLib.source_remove)
         self.secret_subscription=connection.signal_subscribe('org.freedesktop.secrets',
             'org.freedesktop.DBus.Properties','PropertiesChanged',None,
@@ -297,6 +298,8 @@ class Daemon:
                 self.sleep_subscription=self.system_bus.signal_subscribe('org.freedesktop.login1',
                     'org.freedesktop.login1.Manager','PrepareForSleep','/org/freedesktop/login1',None,
                     Gio.DBusSignalFlags.NONE,self._sleep_changed)
+                from .presence import Presence
+                self.presence=Presence(connection,self.system_bus,self._presence_changed,Gio=Gio,GLib=GLib)
             except GLib.Error:pass  # no wake support is inferred on this platform
         self.recovery.request()
         self.companion.set_enabled(self.enabled)
@@ -492,6 +495,30 @@ class Daemon:
         self._pause_connection();self.recovery.environment(awake=self.awake)
         if self.awake and self.network_monitor:self._network_changed(self.network_monitor,True)
 
+    def _presence_changed(self,away):
+        if self.closed:return
+        self.away=away;self._update_quiet()
+
+    def _lease_in_use(self):
+        """A paired device works over the account while nobody is at the screen (a phone in a pocket)."""
+        if not self.enabled:return False
+        return bool(self.relay_runtime or self.calls.relay or self.latest.get('message_devices')
+                    or self.latest.get('call_devices'))
+
+    def _update_quiet(self):
+        # Quiet: no renewals, so the lease runs out as it does without the server.
+        if self.presence is None:return
+        self.recovery.set_quiet(self.away and not self._lease_in_use(),self.latest)
+
+    def _account_opened(self,sender):
+        """Someone opened something that shows the account: its views are read again, at most once a minute."""
+        readers=self._account_readers
+        if readers is None or sender in readers or len(readers)>=256:return
+        readers.add(sender)
+        age=self.model.details_age()
+        if age is None or age<60 or self.closed or not self.awake or not self.online or self.away:return
+        self._schedule(self.model.refresh)
+
     def _credentials_changed(self,*args):
         # Secret Service owns unlocking. Refresh on its event, never replay a password.
         interface,changed,invalidated=args[-1].unpack()
@@ -507,7 +534,7 @@ class Daemon:
                                service_status='unavailable')
             self._signal()
         elif changed.get('Locked') is False:self.credential_locked=False
-        if not self.awake or not self.online or not self._schedule(self.model.refresh):self.credentials_pending=True
+        if not self.awake or not self.online or not self._schedule(self.model.renew_lease):self.credentials_pending=True
 
     def _publish(self,state,error=None,environment_generation=None):
         if self.closed: return False
@@ -519,7 +546,7 @@ class Daemon:
         if self.credentials_pending:
             self.credentials_pending=False
             if self.awake and self.online:
-                self._schedule(self.model.refresh)
+                self._schedule(self.model.renew_lease)
                 return False
         self.latest=state
         self.latest['enabled']=self.enabled
@@ -539,6 +566,7 @@ class Daemon:
                 self.calls.relay.resume();self.calls.relay.refreshed()
             else:self.calls.relay.pause()
         self._signal()
+        self._update_quiet()
         self.recovery.completed(self.latest)
         self._cancel_lease()
         deadline=self.latest.get('valid_until')
@@ -677,7 +705,9 @@ class Daemon:
             from .quick_state import quick_state
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(quick_state(self.latest,self.enabled)),)));return
         if method=='GetState':
-            invocation.return_value(self.GLib.Variant('(s)',(json.dumps(self._public_state(),allow_nan=False),)));return
+            invocation.return_value(self.GLib.Variant('(s)',(json.dumps(self._public_state(),allow_nan=False),)))
+            if _sender:self._account_opened(_sender)
+            return
         if method=='GetCallState':
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(self.calls.state()),)));return
         values=parameters.unpack()
@@ -889,6 +919,9 @@ class Daemon:
         for listener in sorted(getattr(self,'_connect_listeners',())):
             self.connection.emit_signal(listener,PATH,BUS,'CompanionReplyRequested',payload)
 
+    def _client_gone(self,sender):
+        self._connect_listeners.discard(sender);self._account_readers.discard(sender)
+
     def _remember_connect(self,sender):
         listeners=getattr(self,'_connect_listeners',None)
         if listeners is not None and len(listeners)<64:listeners.add(sender)
@@ -905,6 +938,7 @@ class Daemon:
         self.call_worker.shutdown(wait=True,cancel_futures=True)
         if self.login: self.login.deadline=0
         self.recovery.close()
+        if self.presence is not None:self.presence.close()
         if self.lease_timer is not None:self.GLib.source_remove(self.lease_timer)
         if self.route_check:self.route_check.cancel()
         if self.network_monitor and self.network_handler:self.network_monitor.disconnect(self.network_handler)

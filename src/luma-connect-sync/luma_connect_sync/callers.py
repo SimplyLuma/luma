@@ -122,6 +122,7 @@ def facts(pid: int, proc: Path = PROC) -> dict[str, Any]:
         found["exe"] = os.readlink(base / "exe")
         info = os.stat(base / "exe")          # the running file itself, even once replaced on disk
         found["exe_stat"] = (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink)
+        found["exe_file"] = str(base / "exe")
     except OSError:
         found["exe"] = found["exe_stat"] = None
     return found
@@ -170,6 +171,19 @@ def sandbox_reason(found: Mapping[str, Any]) -> str:
     return ""
 
 
+def same_bytes(one: str, other: str) -> bool:
+    try:
+        with open(one, "rb") as a, open(other, "rb") as b:
+            if os.fstat(a.fileno()).st_size != os.fstat(b.fileno()).st_size:
+                return False
+            while chunk := a.read(1 << 20):
+                if chunk != b.read(1 << 20):
+                    return False
+            return True
+    except OSError:
+        return False
+
+
 def same_program(found: Mapping[str, Any], path: str, *, root_uid: int = 0) -> bool:
     """The caller runs the root-owned, not group- or world-writable file at ``path``: the same inode, or the file
     that was at ``path`` until an update replaced it while it ran."""
@@ -185,6 +199,10 @@ def same_program(found: Mapping[str, Any], path: str, *, root_uid: int = 0) -> b
         info = None
     if info is not None and (info.st_dev, info.st_ino) == (dev, ino):
         return info.st_uid == root_uid and not info.st_mode & 0o022
+    if info is not None and links and found.get("exe") == path and found.get("exe_file"):
+        # /usr was laid over while the program ran (a Mod or Android added without a restart: systemd-sysext merge), so
+        # the same file has another inode number at its path now. It is the same program when it is the same bytes.
+        return info.st_uid == root_uid and not info.st_mode & 0o022 and same_bytes(found["exe_file"], path)
     return links == 0 and found.get("exe") == f"{path} (deleted)"
 
 
@@ -306,6 +324,25 @@ def broker_credentials(connection, sender: str) -> Credentials:
     owner, pid = values.get("UnixUserID"), values.get("ProcessID")
     label = bytes(values.get("LinuxSecurityLabel") or b"").rstrip(b"\0").decode("utf-8", "replace")
     return (owner if isinstance(owner, int) else -1), (pid if isinstance(pid, int) else 0), pidfd, label
+
+
+BORROW_GROUP = "luma-borrow"
+
+
+def is_borrowd(connection, sender: str, *, group: str = BORROW_GROUP) -> bool:
+    """The caller is luma-borrowd (docs/borrow). It hides itself from the person's other programs, because it may ask
+    the compositor for their windows, so /proc says nothing about it. Its file is setgid to a group without members
+    and it connects to the bus before it gives the group up: the kernel told the broker the groups of whoever opened
+    this connection (SO_PEERCRED, SO_PEERGROUPS), and no other program of the person can have that one."""
+    import grp
+    from gi.repository import Gio, GLib
+    try:
+        gid = grp.getgrnam(group).gr_gid
+        values = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionCredentials",
+                                      GLib.Variant("(s)", (sender,)), GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    except (KeyError, GLib.Error):
+        return False
+    return values.get("UnixUserID") == os.getuid() and gid in (values.get("UnixGroupIDs") or ())
 
 
 def name_owner(connection, name: str) -> str:

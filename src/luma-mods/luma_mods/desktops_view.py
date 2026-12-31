@@ -38,6 +38,11 @@ def _text(value: str, role: str, *, muted: bool = False) -> Gtk.Label:
     return apply_type(label, role, muted=muted)
 
 
+def has_gallery(shells: bool, held: str, desktops) -> bool:
+    """The gallery is for a system that can keep apps open while the desktop changes; an older one keeps its list."""
+    return not shells and (bool(held) or any(desktop.keeps_apps for desktop in desktops))
+
+
 class DesktopsSection:
     """Reads the desktops, switches one, follows the change. `changed()` asks the window to redraw the
     sections (build() again); `toast(text)` says how a change ended."""
@@ -59,6 +64,7 @@ class DesktopsSection:
         self._listing = False
         self._poll = 0
         self._closed = False
+        self.held = ""
         self._views: dict[str, tuple[ProgressLine, Gtk.Label]] = {}
 
     # ── the service ───────────────────────────────────────────────────────
@@ -172,7 +178,11 @@ class DesktopsSection:
         self.client.switch(name, on, started)
 
     def use(self, where: Gtk.Widget, name: str, title: str) -> None:
-        """Use now (a Mod) or Use Prairie: the sheet, then UseDesktop."""
+        """Use now (a Mod) or Use Prairie: the sheet, then UseDesktop. Where desktops change under open apps
+        the gallery does it."""
+        if model.held_now():
+            self.open_gallery()
+            return
         question, line = model.use_words(title)
         Confirm.ask(where, title=question, body=line, icon="log-out", destructive=False,
                     action="Use Prairie" if name == "prairie" else "Use now",
@@ -214,6 +224,7 @@ class DesktopsSection:
         """The section (heading and cards), or None when there is nothing to show: no desktop Mods here
         (a phone, or a computer without any), or, with `only_on`, none turned on."""
         self._views.clear()
+        self.held = model.held_now()
         if not self.loaded:
             self.load()
             return None
@@ -227,10 +238,22 @@ class DesktopsSection:
                                   "Turn one on, then pick it when you sign in.") + " Prairie is always there.",
                                  "body", muted=True))
         if not only_on:
+            if has_gallery(self.shells, self.held, self.desktops):
+                section.append(self._gallery_button())
             section.append(self._prairie())
         for desktop in desktops:
             section.append(self._card(desktop))
         return section
+
+    def _gallery_button(self) -> Gtk.Widget:
+        button = Button("See the desktops", variant="fill", size="md", icon=ICON)
+        button.set_halign(Gtk.Align.START)
+        button.connect("clicked", lambda _b: self.open_gallery())
+        return button
+
+    def open_gallery(self) -> None:
+        from . import desktop_change
+        desktop_change.start()
 
     def _head(self, title: str, summary: str, status: str) -> tuple[Gtk.Box, Gtk.Box]:
         head = Gtk.Box(spacing=12)
@@ -245,8 +268,11 @@ class DesktopsSection:
         head.append(words)
         return head, words
 
+    def _current(self, desktop: model.Desktop) -> bool:
+        return desktop.name == self.held if self.held else desktop.current(self.environ)
+
     def _prairie(self) -> Gtk.Widget:
-        current = not any(desktop.current(self.environ) for desktop in self.desktops)
+        current = not any(self._current(desktop) for desktop in self.desktops)
         head, words = self._head(model.PRAIRIE, "Luma's own shell." if self.shells else "Luma's own desktop.",
                                  "In use now" if current else "Always on")
         if not current and self.can_use:
@@ -263,7 +289,7 @@ class DesktopsSection:
         words.append(button)
 
     def _card(self, desktop: model.Desktop) -> Gtk.Widget:
-        current = desktop.current(self.environ)
+        current = self._current(desktop)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         head, words = self._head(desktop.title, desktop.summary, model.status_words(desktop, current))
         running = self.transaction if self.busy and self.transaction.mod == desktop.name else None

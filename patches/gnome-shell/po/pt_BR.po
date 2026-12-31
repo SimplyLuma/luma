@@ -439,15 +439,15 @@ msgstr "%s · verificado"
 msgid "Not verified"
 msgstr "Não verificado"
 
-#: js/ui/lumaBeamApproval.js:104 js/ui/lumaNearby.js:202
+#: js/ui/lumaBeamApproval.js:104 js/ui/lumaNearby.js:171
 msgid "Verified"
 msgstr "Verificado"
 
-#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:629
 msgid "Accept"
 msgstr "Aceitar"
 
-#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:629
 msgid "Decline"
 msgstr "Recusar"
 
@@ -464,6 +464,7 @@ msgstr "Digite este código no seu dispositivo"
 #: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
 #: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
 #: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaDeviceFiles.js:39
 #: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
 #: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
 #: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
@@ -844,8 +845,12 @@ msgid "Wi-Fi Direct isn’t available right now"
 msgstr "O Wi-Fi Direct não está disponível no momento"
 
 #: js/ui/lumaCast.js:70
-msgid "It can’t be used while this network is in use. Luma will reconnect when you stop casting."
-msgstr "Não pode ser usado enquanto esta rede estiver em uso. O Luma reconectará quando você parar de transmitir."
+msgid ""
+"It can’t be used while this network is in use. Luma will reconnect when you "
+"stop casting."
+msgstr ""
+"Não pode ser usado enquanto esta rede estiver em uso. O Luma reconectará "
+"quando você parar de transmitir."
 
 #: js/ui/lumaCast.js:74
 #, javascript-format
@@ -854,7 +859,9 @@ msgstr "%s conecta diretamente"
 
 #: js/ui/lumaCast.js:75
 msgid "Casting to screens that need Wi-Fi Direct is turned off in Settings."
-msgstr "A transmissão para telas que precisam de Wi-Fi Direct está desativada nas Configurações."
+msgstr ""
+"A transmissão para telas que precisam de Wi-Fi Direct está desativada nas "
+"Configurações."
 
 #: js/ui/lumaCast.js:80
 msgid "Casting stopped because the screen stopped responding."
@@ -932,8 +939,11 @@ msgid "Accept on %s"
 msgstr "Aceite em %s"
 
 #: js/ui/lumaCastDialogs.js:47
-msgid "The screen is showing a code to make sure you’re casting to the right place."
-msgstr "A tela está exibindo um código para garantir que você transmita para o lugar certo."
+msgid ""
+"The screen is showing a code to make sure you’re casting to the right place."
+msgstr ""
+"A tela está exibindo um código para garantir que você transmita para o lugar "
+"certo."
 
 #: js/ui/lumaCastDialogs.js:48
 msgid "Type these numbers using the screen’s remote."
@@ -955,6 +965,25 @@ msgstr "O código não confere. Tente novamente."
 #: js/ui/lumaConnectSync.js:708
 msgid "Not you? Remove it from the quick panel."
 msgstr "Não é você? Remova-o do painel rápido."
+
+#: js/ui/lumaDeviceFiles.js:31
+#, javascript-format
+msgid "%s is using files here"
+msgstr "%s está usando arquivos daqui"
+
+#: js/ui/lumaDeviceFiles.js:33
+#, javascript-format
+msgid "%s and %s are using files here"
+msgstr "%s e %s estão usando arquivos daqui"
+
+#: js/ui/lumaDeviceFiles.js:34
+#, javascript-format
+msgid "%d of your devices are using files here"
+msgstr "%d dos seus dispositivos estão usando arquivos daqui"
+
+#: js/ui/lumaDeviceFiles.js:40
+msgid "Stop using files here"
+msgstr "Parar de usar arquivos daqui"
 
 #: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
 #: js/ui/overview.js:535 js/ui/overview.js:669
@@ -1303,225 +1332,240 @@ msgstr "agora"
 msgid "Not now"
 msgstr "Agora não"
 
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "Contacts"
-msgstr "Contatos"
-
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "My devices"
-msgstr "Meus dispositivos"
-
-#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
-msgid "Nobody"
-msgstr "Ninguém"
-
-#: js/ui/lumaNearby.js:83
-msgid "Everyone for 10 minutes"
-msgstr "Todos por 10 minutos"
-
-#: js/ui/lumaNearby.js:86
-msgid "This device can’t be seen"
-msgstr "Este dispositivo não pode ser visto"
-
-#: js/ui/lumaNearby.js:87
-msgid "Only devices signed in to your Luma account"
-msgstr "Somente dispositivos conectados à sua conta Luma"
-
-#: js/ui/lumaNearby.js:88
-msgid "People in your contacts, and your devices"
-msgstr "Pessoas dos seus contatos e seus dispositivos"
-
-#: js/ui/lumaNearby.js:89
-msgid "Anyone nearby can ask to send you something"
-msgstr "Qualquer pessoa por perto pode pedir para enviar algo a você"
-
-#: js/ui/lumaNearby.js:93
-msgid "Everyone"
-msgstr "Todos"
-
-#: js/ui/lumaNearby.js:141
+#: js/ui/lumaNearby.js:110
 #, javascript-format
 msgid "%d photos"
 msgstr "%d fotos"
 
-#: js/ui/lumaNearby.js:141
+#: js/ui/lumaNearby.js:110
 msgid "a photo"
 msgstr "uma foto"
 
-#: js/ui/lumaNearby.js:143
+#: js/ui/lumaNearby.js:112
 #, javascript-format
 msgid "%d videos"
 msgstr "%d vídeos"
 
-#: js/ui/lumaNearby.js:143
+#: js/ui/lumaNearby.js:112
 msgid "a video"
 msgstr "um vídeo"
 
-#: js/ui/lumaNearby.js:145
+#: js/ui/lumaNearby.js:114
 msgid "a link"
 msgstr "um link"
 
-#: js/ui/lumaNearby.js:147
+#: js/ui/lumaNearby.js:116
 msgid "some text"
 msgstr "um texto"
 
-#: js/ui/lumaNearby.js:148
+#: js/ui/lumaNearby.js:117
 #, javascript-format
 msgid "%d files"
 msgstr "%d arquivos"
 
-#: js/ui/lumaNearby.js:148
+#: js/ui/lumaNearby.js:117
 msgid "a file"
 msgstr "um arquivo"
 
-#: js/ui/lumaNearby.js:153 js/ui/lumaNearby.js:561 js/ui/lumaNearby.js:651
+#: js/ui/lumaNearby.js:122 js/ui/lumaNearby.js:518 js/ui/lumaNearby.js:608
 msgid "Someone"
 msgstr "Alguém"
 
-#: js/ui/lumaNearby.js:197
+#: js/ui/lumaNearby.js:166
 msgid "Not verified · the name is the one it gives itself"
 msgstr "Não verificado · o nome é o que ele mesmo informa"
 
-#: js/ui/lumaNearby.js:199
-msgid "In your contacts"
-msgstr "Nos seus contatos"
+#: js/ui/lumaNearby.js:168
+msgid "A device you saved"
+msgstr "Um dispositivo que você salvou"
 
-#: js/ui/lumaNearby.js:199
+#: js/ui/lumaNearby.js:168
 #, javascript-format
-msgid "In your contacts · %s"
-msgstr "Nos seus contatos · %s"
+msgid "A device you saved · %s"
+msgstr "Um dispositivo que você salvou · %s"
 
-#: js/ui/lumaNearby.js:201
+#: js/ui/lumaNearby.js:170
 msgid "One of your devices"
 msgstr "Um dos seus dispositivos"
 
-#: js/ui/lumaNearby.js:216
+#: js/ui/lumaNearby.js:185
 #, javascript-format
 msgid "%d s"
 msgstr "%d s"
 
-#: js/ui/lumaNearby.js:219 js/ui/lumaPresentation/tvQuickPanel.js:656
+#: js/ui/lumaNearby.js:188 js/ui/lumaPresentation/tvQuickPanel.js:656
 #, javascript-format
 msgid "%d min"
 msgstr "%d min"
 
-#: js/ui/lumaNearby.js:220
+#: js/ui/lumaNearby.js:189
 #, javascript-format
 msgid "%d h %d min"
 msgstr "%d h %d min"
 
-#: js/ui/lumaNearby.js:231
+#: js/ui/lumaNearby.js:194
 msgid "Saved in Photos › Received."
 msgstr "Salvo em Fotos › Recebidos."
 
-#: js/ui/lumaNearby.js:232
+#: js/ui/lumaNearby.js:195
 msgid "Saved in Downloads."
 msgstr "Salvo em Downloads."
 
-#: js/ui/lumaNearby.js:239
+#: js/ui/lumaNearby.js:202
 #, javascript-format
 msgid "Saved in %s."
 msgstr "Salvo em %s."
 
-#: js/ui/lumaNearby.js:470
+#: js/ui/lumaNearby.js:427
 #, javascript-format
 msgid "Receiving %s from %s"
 msgstr "Recebendo %s de %s"
 
-#: js/ui/lumaNearby.js:522 js/ui/lumaNearby.js:543 js/ui/lumaNearby.js:630
-#: js/ui/lumaNearby.js:884 js/ui/lumaNearby.js:891 js/ui/lumaNearby.js:892
-#: js/ui/lumaNearby.js:983
+#: js/ui/lumaNearby.js:479 js/ui/lumaNearby.js:500 js/ui/lumaNearby.js:587
+#: js/ui/lumaNearby.js:842 js/ui/lumaNearby.js:849 js/ui/lumaNearby.js:850
+#: js/ui/lumaNearby.js:917
 msgid "Nearby"
 msgstr "Por perto"
 
-#: js/ui/lumaNearby.js:561
+#: js/ui/lumaNearby.js:518
 #, javascript-format
 msgid "%s from %s"
 msgstr "%s de %s"
 
-#: js/ui/lumaNearby.js:566
+#: js/ui/lumaNearby.js:523
 msgid "Show"
 msgstr "Mostrar"
 
-#: js/ui/lumaNearby.js:574
+#: js/ui/lumaNearby.js:531
 #, javascript-format
 msgid "Couldn’t receive %s"
 msgstr "Não foi possível receber %s"
 
-#: js/ui/lumaNearby.js:575
+#: js/ui/lumaNearby.js:532
 #, javascript-format
 msgid "%s stopped sending."
 msgstr "%s parou de enviar."
 
-#: js/ui/lumaNearby.js:575
+#: js/ui/lumaNearby.js:532
 msgid "The other device"
 msgstr "O outro dispositivo"
 
-#: js/ui/lumaNearby.js:651
+#: js/ui/lumaNearby.js:608
 #, javascript-format
 msgid "%s wants to send %s"
 msgstr "%s quer enviar %s"
 
-#: js/ui/lumaNearby.js:682
+#: js/ui/lumaNearby.js:639
 msgid "this device"
 msgstr "este dispositivo"
 
-#: js/ui/lumaNearby.js:683 js/ui/lumaNearby.js:685
+#: js/ui/lumaNearby.js:640 js/ui/lumaNearby.js:642
 #, javascript-format
 msgid "Block %s"
 msgstr "Bloquear %s"
 
-#: js/ui/lumaNearby.js:887
+#: js/ui/lumaNearby.js:845
 msgid "Open Nearby"
 msgstr "Abrir Nearby"
 
-#: js/ui/lumaNearby.js:900
-msgid "Who can see this device"
-msgstr "Quem pode ver este dispositivo"
-
-#: js/ui/lumaNearby.js:913
+#: js/ui/lumaNearby.js:879 js/ui/lumaNearbyModel.js:88
 msgid "Ask before receiving"
 msgstr "Perguntar antes de receber"
 
-#: js/ui/lumaNearby.js:931
-msgid "Use a code"
-msgstr "Usar um código"
-
-#: js/ui/lumaNearby.js:932 js/ui/lumaNearby.js:1004
-msgid "For a device that can’t see this one"
-msgstr "Para um dispositivo que não consegue ver este"
-
-#: js/ui/lumaNearby.js:938
+#: js/ui/lumaNearby.js:894
 msgid "Nearby settings"
 msgstr "Configurações do Nearby"
 
-#: js/ui/lumaNearby.js:985
-#, javascript-format
-msgid "Nearby: everyone, %s left"
-msgstr "Nearby: todos, restam %s"
+#: js/ui/lumaNearbyModel.js:55
+msgid "Contacts"
+msgstr "Contatos"
 
-#: js/ui/lumaNearby.js:986
+#: js/ui/lumaNearbyModel.js:55
+msgid "My devices"
+msgstr "Meus dispositivos"
+
+#: js/ui/lumaNearbyModel.js:55
+msgid "Nobody"
+msgstr "Ninguém"
+
+#: js/ui/lumaNearbyModel.js:56
+msgid "Everyone for 10 minutes"
+msgstr "Todos por 10 minutos"
+
+#: js/ui/lumaNearbyModel.js:66
+msgid "This phone can’t be seen"
+msgstr "Este telefone não pode ser visto"
+
+#: js/ui/lumaNearbyModel.js:67
+#, javascript-format
+msgid "%s can’t be seen"
+msgstr "%s não pode ser visto"
+
+#: js/ui/lumaNearbyModel.js:67
+msgid "This computer can’t be seen"
+msgstr "Este computador não pode ser visto"
+
+#: js/ui/lumaNearbyModel.js:70
+msgid "Nobody can send you anything"
+msgstr "Ninguém pode enviar nada a você"
+
+#: js/ui/lumaNearbyModel.js:71
+msgid "Only devices you saved as yours"
+msgstr "Somente dispositivos salvos como seus"
+
+#: js/ui/lumaNearbyModel.js:72
+msgid "Only devices you saved, yours and other people’s"
+msgstr "Somente dispositivos salvos, seus e de outras pessoas"
+
+#: js/ui/lumaNearbyModel.js:73
+#, javascript-format
+msgid "%s left · then it goes back"
+msgstr "Restam %s · depois volta ao que era"
+
+#: js/ui/lumaNearbyModel.js:74
+msgid "Anyone nearby can ask to send you something, then it goes back"
+msgstr ""
+"Qualquer pessoa por perto pode pedir para enviar algo a você; depois volta "
+"ao que era"
+
+#: js/ui/lumaNearbyModel.js:78
+msgid "It can still be found with Beam. Change that in Displays, under Beam."
+msgstr "Ele ainda pode ser encontrado com o Beam. Mude isso em Telas, em Beam."
+
+#: js/ui/lumaNearbyModel.js:80
+msgid "For now, others can send you something only with Everyone"
+msgstr "Por enquanto, outras pessoas só podem enviar algo a você com Todos"
+
+#: js/ui/lumaNearbyModel.js:81
+msgid "Everyone"
+msgstr "Todos"
+
+#: js/ui/lumaNearbyModel.js:83
+msgid "Who can see this phone"
+msgstr "Quem pode ver este telefone"
+
+#: js/ui/lumaNearbyModel.js:84
+#, javascript-format
+msgid "Who can see %s"
+msgstr "Quem pode ver %s"
+
+#: js/ui/lumaNearbyModel.js:84
+msgid "Who can see this computer"
+msgstr "Quem pode ver este computador"
+
+#: js/ui/lumaNearbyModel.js:89
+msgid "From contacts. Your own devices never ask, strangers always do."
+msgstr "De contatos. Seus dispositivos nunca perguntam; desconhecidos sempre."
+
+#: js/ui/lumaNearbyModel.js:93
 #, javascript-format
 msgid "Nearby: %s"
 msgstr "Nearby: %s"
 
-#: js/ui/lumaNearby.js:990
+#: js/ui/lumaNearbyModel.js:93
 #, javascript-format
-msgid "%s left · then back to Contacts"
-msgstr "restam %s · depois volta para Contatos"
-
-#: js/ui/lumaNearby.js:999
-msgid "Always on for everyone"
-msgstr "Sempre ativo para todos"
-
-#: js/ui/lumaNearby.js:999
-msgid "From contacts"
-msgstr "De contatos"
-
-#: js/ui/lumaNearby.js:1003
-#, javascript-format
-msgid "%s · type it on the other device"
-msgstr "%s · digite no outro dispositivo"
+msgid "Nearby: everyone, %s left"
+msgstr "Nearby: todos, restam %s"
 
 #: js/ui/lumaNotificationBeacon.js:81 js/ui/lumaNotificationBeacon.js:477
 #: js/ui/lumaNotificationBeacon.js:755
@@ -1587,7 +1631,9 @@ msgstr "Concluir reorganização do Início"
 
 #: js/ui/lumaPresentation/homeEditor.js:188
 msgid "Drag to resize. Arrow keys change width and height; Escape cancels."
-msgstr "Arraste para redimensionar. As teclas de seta alteram largura e altura; Esc cancela."
+msgstr ""
+"Arraste para redimensionar. As teclas de seta alteram largura e altura; Esc "
+"cancela."
 
 #: js/ui/lumaPresentation/homeEditor.js:210
 #, javascript-format
@@ -1616,6 +1662,11 @@ msgstr "Mais recentes"
 #: js/ui/lumaPresentation/launcherFolders.js:320
 msgid "Kind"
 msgstr "Tipo"
+
+#: js/ui/lumaPresentation/launcherFolders.js:160
+#: js/ui/lumaPresentation/launcherFolders.js:320
+msgid "Name"
+msgstr ""
 
 #: js/ui/lumaPresentation/launcherFolders.js:178 js/ui/quickSettings.js:1365
 msgid "Back"
@@ -1649,8 +1700,8 @@ msgstr "Os arquivos adicionados a esta pasta aparecerão aqui."
 msgid "Play"
 msgstr "Reproduzir"
 
-#: js/ui/lumaPresentation/optionsSurface.js:122 js/ui/status/system.js:364
-#: js/ui/status/system.js:481
+#: js/ui/lumaPresentation/optionsSurface.js:122 js/ui/status/system.js:374
+#: js/ui/status/system.js:491
 msgid "Power settings"
 msgstr "Configurações de energia"
 
@@ -1684,7 +1735,7 @@ msgstr "Reiniciar"
 
 #: js/ui/lumaPresentation/powerButton.js:327
 #: js/ui/lumaPresentation/tvQuickPanel.js:547 js/ui/prairieLogin.js:237
-#: js/ui/status/system.js:342
+#: js/ui/status/system.js:352
 msgid "Sleep"
 msgstr "Suspender"
 
@@ -1693,7 +1744,7 @@ msgid "Lock"
 msgstr "Bloquear"
 
 #: js/ui/lumaPresentation/presentation.js:176 js/ui/search.js:46
-#: js/ui/search.js:62 js/ui/shelf.js:2613
+#: js/ui/search.js:62 js/ui/shelf.js:2614
 msgid "Calendar"
 msgstr "Agenda"
 
@@ -1949,24 +2000,35 @@ msgid "to install an app for everyone on this computer"
 msgstr "instalar um aplicativo para todos neste computador"
 
 #: js/ui/lumaSealCopy.js:321
-msgid "The app and its updates will be available to every account. Installing for everyone needs an administrator."
-msgstr "O aplicativo e suas atualizações ficarão disponíveis para todas as contas. Instalar para todos requer um administrador."
+msgid ""
+"The app and its updates will be available to every account. Installing for "
+"everyone needs an administrator."
+msgstr ""
+"O aplicativo e suas atualizações ficarão disponíveis para todas as contas. "
+"Instalar para todos requer um administrador."
 
 #: js/ui/lumaSealCopy.js:324
 msgid "to change the date and time"
 msgstr "alterar a data e a hora"
 
 #: js/ui/lumaSealCopy.js:325
-msgid "The clock affects every account, and the certificates apps use to connect securely."
-msgstr "O relógio afeta todas as contas e os certificados que os aplicativos usam para se conectar com segurança."
+msgid ""
+"The clock affects every account, and the certificates apps use to connect "
+"securely."
+msgstr ""
+"O relógio afeta todas as contas e os certificados que os aplicativos usam "
+"para se conectar com segurança."
 
 #: js/ui/lumaSealCopy.js:331
 msgid "to run a command as administrator"
 msgstr "executar um comando como administrador"
 
 #: js/ui/lumaSealCopy.js:332
-msgid "The command below will have full control of this computer while it runs."
-msgstr "O comando abaixo terá controle total deste computador enquanto estiver em execução."
+msgid ""
+"The command below will have full control of this computer while it runs."
+msgstr ""
+"O comando abaixo terá controle total deste computador enquanto estiver em "
+"execução."
 
 #: js/ui/lumaSealCopy.js:333
 msgid "Command"
@@ -1998,8 +2060,12 @@ msgid "Everything on this machine, in one place."
 msgstr "Tudo neste computador, em um só lugar."
 
 #: js/ui/lumaSearch.js:138
-msgid "Applications and settings first, then your files, mail, people, days and music."
-msgstr "Primeiro aplicativos e configurações, depois seus arquivos, e-mails, pessoas, dias e músicas."
+msgid ""
+"Applications and settings first, then your files, mail, people, days and "
+"music."
+msgstr ""
+"Primeiro aplicativos e configurações, depois seus arquivos, e-mails, "
+"pessoas, dias e músicas."
 
 #: js/ui/lumaSearch.js:150
 msgid "Files"
@@ -2101,8 +2167,11 @@ msgstr "Um aplicativo"
 #. second is who will see it.
 #: js/ui/lumaShare.js:1878
 #, javascript-format
-msgid "Choose a window or a whole screen. %s will see it until you stop sharing."
-msgstr "Escolha uma janela ou uma tela inteira. %s verá até você parar de compartilhar."
+msgid ""
+"Choose a window or a whole screen. %s will see it until you stop sharing."
+msgstr ""
+"Escolha uma janela ou uma tela inteira. %s verá até você parar de "
+"compartilhar."
 
 #. Translators: the first %s is what is shared, the second is who sees it.
 #: js/ui/lumaShare.js:1949
@@ -2487,7 +2556,8 @@ msgstr "Bandeja do sistema"
 
 #: js/ui/shelf.js:128
 msgid "System tray: where app and system icons appear"
-msgstr "Bandeja do sistema: onde aparecem os ícones de aplicativos e do sistema"
+msgstr ""
+"Bandeja do sistema: onde aparecem os ícones de aplicativos e do sistema"
 
 #: js/ui/shelf.js:130 js/ui/shelfArrange.js:150
 msgid "Folders"
@@ -2497,7 +2567,7 @@ msgstr "Pastas"
 msgid "Folders: where the folders pinned to the Dock appear"
 msgstr "Pastas: onde aparecem as pastas fixadas no Dock"
 
-#: js/ui/shelf.js:1165
+#: js/ui/shelf.js:1166
 msgid "Your screen is being recorded"
 msgstr "Sua tela está sendo gravada"
 
@@ -2626,8 +2696,12 @@ msgid "Islands reset to the default layout"
 msgstr "Ilhas redefinidas para o layout padrão"
 
 #: js/ui/shelfArrange.js:608
-msgid "Arrange islands. Drag an island, or press Control Alt and an arrow key to move the selected island. Escape to finish."
-msgstr "Organizar ilhas. Arraste uma ilha ou pressione Control Alt e uma tecla de seta para mover a ilha selecionada. Esc para concluir."
+msgid ""
+"Arrange islands. Drag an island, or press Control Alt and an arrow key to "
+"move the selected island. Escape to finish."
+msgstr ""
+"Organizar ilhas. Arraste uma ilha ou pressione Control Alt e uma tecla de "
+"seta para mover a ilha selecionada. Esc para concluir."
 
 #: js/ui/shelfArrange.js:641
 msgid "Islands arranged"
@@ -2816,6 +2890,10 @@ msgstr "Escolher canto das notificações"
 msgid "Notification corner"
 msgstr "Canto das notificações"
 
+#: js/ui/status/location.js:219
+msgid "Location"
+msgstr ""
+
 #: js/ui/status/mobileMode.js:27
 msgid "Mobile Data"
 msgstr "Dados móveis"
@@ -2902,56 +2980,60 @@ msgstr "Economia de bateria"
 msgid "Airplane"
 msgstr "Avião"
 
-#: js/ui/status/system.js:28 js/ui/status/system.js:30
+#: js/ui/status/system.js:35 js/ui/status/system.js:37
 msgid "Fully charged"
 msgstr "Totalmente carregada"
 
-#: js/ui/status/system.js:30
+#: js/ui/status/system.js:37
 msgid "Charging"
 msgstr "Carregando"
 
-#: js/ui/status/system.js:32
+#: js/ui/status/system.js:39
 msgid "Plugged in"
 msgstr "Conectado à energia"
 
-#: js/ui/status/system.js:41
+#: js/ui/status/system.js:48
 msgid "Less than a minute left"
 msgstr "Menos de um minuto restante"
 
-#: js/ui/status/system.js:44
+#: js/ui/status/system.js:51
 #, javascript-format
 msgid "%d h %d min left"
 msgstr "%d h %d min restantes"
 
-#: js/ui/status/system.js:45
+#: js/ui/status/system.js:52
 #, javascript-format
 msgid "%d min left"
 msgstr "%d min restantes"
 
-#: js/ui/status/system.js:198
+#: js/ui/status/system.js:208
 msgid "Standard"
 msgstr "Padrão"
 
-#: js/ui/status/system.js:199
+#: js/ui/status/system.js:209
 msgid "Account"
 msgstr "Conta"
 
-#: js/ui/status/system.js:217
+#: js/ui/status/system.js:227
 msgid "About This Computer"
 msgstr "Sobre este computador"
 
-#: js/ui/status/system.js:334
+#: js/ui/status/system.js:344
 msgctxt "title"
 msgid "Power off"
 msgstr "Desligar"
 
-#: js/ui/status/system.js:352
+#: js/ui/status/system.js:362
 msgid "Power off…"
 msgstr "Desligar…"
 
-#: js/ui/status/system.js:359
+#: js/ui/status/system.js:369
 msgid "Sign out…"
 msgstr "Encerrar sessão…"
+
+#: js/ui/status/system.js:497
+msgid "Battery level unknown"
+msgstr ""
 
 #: js/ui/status/torch.js:66 js/ui/status/torch.js:83
 msgid "Torch"
@@ -3057,7 +3139,8 @@ msgstr "Somente pastas podem ser fixadas no dock"
 
 #: js/ui/xdndHandler.js:328
 msgid "Drop a folder here, or drop a file on an application to open it."
-msgstr "Solte uma pasta aqui ou solte um arquivo sobre um aplicativo para abri-lo."
+msgstr ""
+"Solte uma pasta aqui ou solte um arquivo sobre um aplicativo para abri-lo."
 
 #: js/ui/xdndHandler.js:379
 #, javascript-format

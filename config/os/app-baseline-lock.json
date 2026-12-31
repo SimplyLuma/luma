@@ -2,20 +2,20 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "9ddc6ef856abb3621268b09d073958591161b828abc1b51be7de5200d592e694"
+      "manifest_sha256": "61b776aa683ac01559cf437025fadf89ec467409d05d17a8ec086fdf2cc62088"
     },
     "x86_64": {
-      "manifest_sha256": "bcfc24256cbd551b063d8aa48b8c6a2eabbcd2165e84c04b4aceb332312e4209"
+      "manifest_sha256": "3c17e3b07b8e854eb1cd71207eb89a6faa0bdc2e31ecafc87b5aaa488a14f346"
     }
   },
   "applications": {
     "com.rhyme.viola": {
       "commits": {
-        "aarch64": "1e70396ad12c17319e52c3ac6c840f87d2e900d7e88d3ce8c797c7ee38b7d258",
-        "x86_64": "251024c2150fd82fd9a90873dd244532b907614541c7ba1c5aa8008797329810"
+        "aarch64": "9198c5e7a6111e752e0eb5e4fbb69af47264adb6a5b030f666e2768b9acd89e1",
+        "x86_64": "029bf8e0788b16bed30922dc6b203b553b365d2b287e1329e89a2f52298516ce"
       },
-      "source_sha256": "effd391bf75caf7a78f0a783c3f36e348a7218c87bafb0570fa268cc6a0f97be",
-      "version": "0.2.10.43"
+      "source_sha256": "faefebc2aeadec2879db85cde62cd56b6a3e02005499d3e5acd890027149c3d1",
+      "version": "0.2.10.45"
     },
     "io.luma.Monitor": {
       "commits": {
@@ -27,24 +27,19 @@
     },
     "org.gnome.Nautilus": {
       "commits": {
-        "aarch64": "4c3307e9aa776151585a014ef5d840efbc42746d6b2f10d4cbcdda2bf9b9abec",
-        "x86_64": "80aacecb878b63634a394237aae1991d49cc4ba382db4f0142db894ee44e284f"
+        "aarch64": "290fed8e03eba162c9ce042ab5a66ba5364bf97780731d9e158bc62c84922c0d",
+        "x86_64": "9d070f341b636bf285f9bdf2ba9e2d4ae3aadaf953a9e5ddd366ac8d1271d8e4"
       },
-      "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
-      "version": "50.2.2.80"
+      "source_sha256": "0d8d9e9b0a6e2b8f571a18ba46ef4a1957d519ddfec216c937dbfc6bd76c0e44",
+      "version": "50.2.2.88"
     },
     "org.projectluma.Ari": {
       "commits": {
-        "aarch64": "d9d4922a827d38de929cf86b325d4dc373b3139efe5f719266f1c219857100d6",
-        "x86_64": "b2e99562dfd2621fc36e5985c86ad0eb02f7b8ed01956ae3c9f87bb62059e858"
+        "aarch64": "6c19fd00a05df5e0234a0605b38fc6cbb487ce07758934d30e41a1c1e9da9a47",
+        "x86_64": "a993df92be48fac9d59488c16acc460159b927b0e40959519563fb69f51c833f"
       },
-      "source_sha256": "51192da4caa8573b2b884177ebd28f89fe1f3f9aaf72bcb52242ac6b9efec780",
-      "version": "0.2.3",
-      "pending": {
-        "reason": "Ari's provider sheet scrolls in a small window (ari_ui); rebuild and reseal after merge",
-        "expires": "2027-01-05",
-        "source_sha256": "6cd6c549a5e64bccbd3653b1a57efb4832246fcb186041da4a8c446fb74a01bd"
-      }
+      "source_sha256": "f02a6b3becbc14402a1d1ada0d3c34c95e2e1cf9ec866de16d77b75cf446dcad",
+      "version": "0.2.4"
     },
     "org.projectluma.Calendar": {
       "commits": {
@@ -52,7 +47,12 @@
         "x86_64": "b022ee6f975a6b74b8b91b7fda197edc06681fc4ca0fdfff4b9e71cf8153ff24"
       },
       "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Wording for one event, and an icon without a painted date; the installed app works unchanged; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "99e58ff85aefff3d23cec0a21d4951af038a478fbdb5f0654b9d4fcb6d267ef4"
+      }
     },
     "org.projectluma.Camera": {
       "commits": {
@@ -60,7 +60,12 @@
         "x86_64": "2f48684bf2b33ef8daeacc201e0d5b5e401a5f6b82a1eeba3a45da5de63aee0f"
       },
       "source_sha256": "0eab49b23506e570993efc67b3460494070c64bfbfa153f69fb257beb489eaa3",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "f2f0c0db678c97bd614032c3d2044aca431d3c6b76c0abfb3bfe9436ebf02889"
+      }
     },
     "org.projectluma.Charlie": {
       "commits": {
@@ -76,7 +81,12 @@
         "x86_64": "b485c1d68b4ad98103aea5d53d037428559910f23000c61f11d5bd8dc051301c"
       },
       "source_sha256": "3d09f3da9bdc374acc6009bd172961c4c70e1dbec72ba6257d8e2f0a10a7966f",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "998a616ce939be7930bd6bfb32caaa166c290fd3ca73e27238550985bf0ab2f7"
+      }
     },
     "org.projectluma.Connect": {
       "commits": {
@@ -84,7 +94,12 @@
         "x86_64": "643839e262b7fd8b944681bf1a1f1fc25d433a6be0215f6dcfab482a831f8800"
       },
       "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
-      "version": "0.68.0"
+      "version": "0.68.0",
+      "pending": {
+        "reason": "Connect asks for the account when its relay page opens, says when Sync is off and turns it on (application.py, connect_*.py, finish-arg ConnectSync1); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
+        "expires": "2027-01-05",
+        "source_sha256": "69f311cd3bbdd7cdbe88f2caffa78edff1c03795b40288e3829a8110eea95a3f"
+      }
     },
     "org.projectluma.Contacts": {
       "commits": {
@@ -92,7 +107,12 @@
         "x86_64": "5a0c2bb278a45c2146fc8c520afc23ee09cdc94997d0e05b2621d5855750bb31"
       },
       "source_sha256": "48ee23c22c7274b18f51c684537465280411d87c650a621668ace7a00b651492",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "b470420a99404d19ca91ceea534e903ef6ddeb497e444bb10d64c9abe56df38d"
+      }
     },
     "org.projectluma.Depot": {
       "commits": {
@@ -100,7 +120,12 @@
         "x86_64": "bbb6c89f8cd155bed4219e54b082c2972b745c33f60da4ea7fcc3167606436e4"
       },
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
-      "version": "0.1.25"
+      "version": "0.1.25",
+      "pending": {
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts, the repair window stays away inside another program's sandbox; the installed app works as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "11269cb997809a54776f0b4ba92bf76d41205208fc6eed362592be2e24761887"
+      }
     },
     "org.projectluma.Imager": {
       "commits": {
@@ -123,15 +148,25 @@
         "x86_64": "79bad3256529afcb661418ae4e5a3de4e5e95dfdb9bf3328958d8324778ae4af"
       },
       "source_sha256": "7e773f7bbc65d96ba71a22b44cec17e6ca165b5d36c8ef0778f91e16ec94702f",
-      "version": "0.1.15"
+      "version": "0.1.15",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "c73873b55df6682631b4f1f55646d2dc062e57c8961c4f160a61b334c6e55326"
+      }
     },
     "org.projectluma.Mods": {
       "commits": {
-        "aarch64": "79fbd7673f889e2572285a4f30140f536284e5c4ddeea2a4dd6d97c9aebe0c4d",
-        "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
+        "aarch64": "ebe3b956a4129e869c851f2d251493ba417351473957b600c97ede87d735c446",
+        "x86_64": "8638016b0acbebb40b0a615af80900f6629456d34c36bf1c2d41751bdf087665"
       },
-      "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12"
+      "source_sha256": "9572f6c212a8b61f79ec2d14181faf93a1dd684a193f9bd105278dbb433b0449",
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Turning Hyprland off, and a restart in the middle of the first change, are the system's side (luma-mods); the installed app works as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "4d95807d54e9af00101c1cf0a68a2b3712382b6bfa176fe82abf1dba990f2410"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
@@ -139,15 +174,25 @@
         "x86_64": "8c7a9fb27c727e01abb59f64ca4cdd3ce4740e00c947fa92fbeec354ae54e684"
       },
       "source_sha256": "f85a7dcef2654025887c7f4bf322c65136a4262e2e52df34a81bbb6d0b20525b",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Character codes, Esc and list keys while composing, and Ctrl+F; the installed app works as before without them; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "66355ec7c98d6daa9d259e503042e50bb522f2d723f262feef1287b60460351e"
+      }
     },
     "org.projectluma.Phone": {
       "commits": {
-        "aarch64": "7f5aafd649c546e0593b53d86cbd29b4f3daa1955d4b447a66227a7706d7ed52",
-        "x86_64": "6a63fa3194cbffac8b71b00ede596fd85e59fd6f597fc928af04e5a18e4323f0"
+        "aarch64": "2c564a1834837fcb428d3c0ed4b078c5943a648812b0ebbd12d3d2d5623f322f",
+        "x86_64": "cd2492d0f938fce5d22abf062bf7af1c42a43b55d66f0a308421cc96b678bc0b"
       },
-      "source_sha256": "1becef667b694066461e59810caa5ef32f7113a242bc75678a2ed8927d927e09",
-      "version": "0.1.14"
+      "source_sha256": "8baa68b38fed189ccb8369ef1bc6f77362578ec58c714b9d5b2b8eeaf43feead",
+      "version": "0.1.15",
+      "pending": {
+        "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus; the installed app works as before without it; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "adacb6dc0f2943fb6b12bb78ec1951013618070cae81562f348def150a5371ea"
+      }
     },
     "org.projectluma.Photos": {
       "commits": {
@@ -155,7 +200,12 @@
         "x86_64": "07372d5be6464cda41e7f40af9eb1d4bff4eac4b85d1f53d83ff2612fb83f7b8"
       },
       "source_sha256": "354e920916ca7e5e0c9d9e9c5eb2cd87da72d7eec1b489dd6cb2259b41d3644a",
-      "version": "0.1.14"
+      "version": "0.1.14",
+      "pending": {
+        "reason": "Plays videos, with sound; the installed app works as before without it; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "5b0d9bfefbcbaba2437be840696418b68872a344e87323498291083411a85248"
+      }
     },
     "org.projectluma.Tasks": {
       "commits": {
@@ -163,7 +213,12 @@
         "x86_64": "14c35f063dd68d02df332cc22c4bf2127b2ccfb89dcd5db86d3f7b58c79671d6"
       },
       "source_sha256": "79951ffb610ab8a94acacf2ba0a0a25a49636fecea9f203de1fdecd4225a76e1",
-      "version": "0.1.14"
+      "version": "0.1.14",
+      "pending": {
+        "reason": "An empty list stays above the phone bar, and wording for one task; the installed app works unchanged; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "f74ae01a3efb71d5e6b1312b298ce56d9368d3d5cfb9dcbb1cf7c2d2440b28d8"
+      }
     },
     "org.projectluma.Tide": {
       "commits": {
@@ -171,15 +226,20 @@
         "x86_64": "da0ac27c1806238a0fc331cfff6c27eec9695d18d49b9c16c3d0d84e18bb419d"
       },
       "source_sha256": "af013f2d4e5244227467c07a713e86033b58fcf7503c0508816392ac943a041a",
-      "version": "0.1.4"
+      "version": "0.1.4",
+      "pending": {
+        "reason": "The system's own package retires an old development override only where there is one; the app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "5835444dc127ff7982e106132154ce485357448ae8a712eaec4e23229ea411ed"
+      }
     },
     "org.projectluma.Viewer": {
       "commits": {
-        "aarch64": "715c043a84d22c162a8500661d0784efe045a011a503c117eb8c412da9e31c8a",
-        "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
+        "aarch64": "444507bb5e7793fc6f56112e76c100a6c203ab58f3b87534e5eab56187f40614",
+        "x86_64": "a6b83ac8a1a661ce513e4c1423787b95f04d7fb2344e7335b7633281f12ba2d7"
       },
-      "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
-      "version": "0.1.5"
+      "source_sha256": "f3fbf17b5e6054927b70786f7e121155435781133b1724be4bec0d1e881cf0da",
+      "version": "0.1.6"
     },
     "org.projectluma.VoiceMemos": {
       "commits": {
@@ -187,7 +247,12 @@
         "x86_64": "0c572f3aeb2240506944521ea2d64b4bafc9d328d62edd767741b294f572e2e5"
       },
       "source_sha256": "550049dc7ee463e930148e01955655e3710922e0d60f0a977bc8908b8182176b",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "601f7590489d0a606c93eae05a65f93d642b6ff4aa9748ff3571423e52efd2a7"
+      }
     },
     "org.projectluma.Weather": {
       "commits": {
@@ -195,7 +260,12 @@
         "x86_64": "31aaea51ee1c8b8754ac03f3db843021b0119d8e623fdec0deb45f71294308d0"
       },
       "source_sha256": "9b0413e5424b604aa174e746fb1c3b766dd05adfc419fb1ef2c5ef2c3c5f8164",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "1195ea07c0f7fed1357ac0396bdaaadf5e6a15be093086213e5fbf758f7f4349"
+      }
     }
   }
 }

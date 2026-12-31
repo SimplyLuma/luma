@@ -182,6 +182,38 @@ class Transactions(unittest.TestCase):
         self.assertEqual(journal.record["result"], "done")
 
 
+class InterruptedDrill(unittest.TestCase):
+    """The computer went off in the middle of the undo drill: its link is there, no journal says so."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.manifest = make_manifest(root, "luma-mod-drill")
+        path = root / "drill.json"
+        path.write_text(json.dumps(self.manifest))
+        for name, value in (("DRILL_MANIFEST", path), ("JOURNAL", root / "transaction.json"),
+                            ("DRILL_RECORD", root / "record.json")):
+            patch = mock.patch.object(engine, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        engine.set_link(self.manifest, True)
+
+    def test_the_next_start_takes_it_out(self):
+        self.assertEqual(engine.recover_early(), "none")
+        self.assertFalse(engine.enabled(self.manifest))
+
+    def test_the_next_drill_takes_it_out(self):
+        seen = []
+        with mock.patch.object(engine, "refresh", lambda: seen.append(engine.enabled(self.manifest))), \
+                mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                mock.patch.object(engine, "execute", lambda journal: journal.record.update(
+                    result="rolled-back", error="forced failure at checking")):
+            record = engine.drill("commit")
+        self.assertEqual(seen, [False])
+        self.assertFalse(record["before"]["enabled"])
+
+
 class Homes(unittest.TestCase):
     def test_root_home_is_resolved_and_included(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -385,9 +417,9 @@ class Caches(unittest.TestCase):
 
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
-    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=()):
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=(), runtime=()):
         self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
-        self.stoppable, self.jobs = stoppable, set(jobs)
+        self.stoppable, self.jobs, self.runtime = stoppable, set(jobs), set(runtime)
 
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
@@ -410,6 +442,9 @@ class Commands:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        elif words[1:4] == ["show", "-P", "FragmentPath"]:
+            out = "\n".join(f"/run/user/1000/systemd/user/{unit}" if unit in self.runtime
+                            else f"/usr/lib/systemd/user/{unit}" for unit in words[4:])
         elif words[1:2] == ["list-jobs"]:
             out = "\n".join(f"{number} {unit} start waiting" for number, unit in enumerate(sorted(self.jobs)))
         elif words[1:2] == ["stop"] and self.stoppable:
@@ -514,9 +549,12 @@ class Units(unittest.TestCase):
                     "name": name, "default_enabled": default,
                     "layers": {"sysext": {"path": str(image), "enable": str(etc / f"{name}.raw")}}}))
             os.symlink(image, etc / "android.raw")
+            # Every image offers desktops this computer has not downloaded: no manifest, no layer.
             merged = {"android"}
             with mock.patch.object(engine, "BUILTIN", builtin), \
+                    mock.patch.object(engine.mod_refs, "offers", lambda: ["kde"]), \
                     mock.patch.object(engine, "merged_extensions", lambda: set(merged)):
+                self.assertEqual(engine.names(), ["android", "drill", "kde"])
                 self.assertTrue(engine.shipped_set())
                 merged.clear()  # android removed: the base caches still carry it
                 self.assertFalse(engine.shipped_set())
@@ -525,6 +563,11 @@ class Units(unittest.TestCase):
                 merged.discard("kde")
                 (etc / "android.raw").unlink()
                 os.symlink(top / "other.raw", etc / "android.raw")
+                self.assertFalse(engine.shipped_set())
+                (etc / "android.raw").unlink()
+                os.symlink(image, etc / "android.raw")
+                self.assertTrue(engine.shipped_set())
+                (builtin / "drill.json").write_text("{")  # an unreadable manifest of the image's own
                 self.assertFalse(engine.shipped_set())
 
     def test_boot_merge_is_not_repeated_without_a_cache_layer(self):
@@ -605,6 +648,14 @@ class Units(unittest.TestCase):
                                  [f"units still loaded: luma-mod-gnome-shell@wayland.service{suffix}"])
                 self.assertEqual(self.removal(units, loaded={"zz-after.service"}),
                                  [f"units still loaded: zz-after.service{suffix}"])
+
+    def test_removal_leaves_luma_holds_own_unit_of_the_same_name(self):
+        units = ["/usr/lib/systemd/user/hyprland-session.target", "/usr/lib/systemd/user/mako.service"]
+        both = {"hyprland-session.target", "mako.service"}
+        self.assertEqual(self.removal(units, loaded=both, runtime={"hyprland-session.target"}),
+                         ["units still loaded: mako.service (luma)"])
+        self.assertEqual(self.removal(units, loaded={"hyprland-session.target"}),
+                         ["units still loaded: hyprland-session.target (luma)"])
 
     def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
         units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]

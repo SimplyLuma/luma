@@ -16,7 +16,8 @@ charger mode does:
   display is switched off;
 - a press of the power key shows it again; holding the key for two seconds
   starts the phone (the full boot), unless the battery is still too low;
-- when the charger has been gone for ten seconds the phone powers off;
+- when the charger has been gone for ten seconds the phone powers off (five
+  minutes while the charger firmware does not report the battery);
 - the modem, Wi-Fi and compute processors are stopped while it charges (the
   audio DSP stays: it runs the charger), and restarted for the full boot.
 """
@@ -43,6 +44,9 @@ LONG_PRESS_SECONDS = 2.0
 SHOW_SECONDS = 4.0
 #: Android's charger powers off when the charger has been gone this long.
 UNPLUGGED_SECONDS = 10.0
+#: How long a battery without a level (charger firmware still starting, or
+#: gone) may hide a missing charger: a phone that is off must not stay on.
+SILENT_SECONDS = 300.0
 #: A fallback for a power supply that sends no change events.
 POLL_SECONDS = 60.0
 #: The battery appears once the charger firmware is up.
@@ -111,7 +115,8 @@ class Supplies:
             if kind != "Battery" or read(entry / "present") == "0":
                 continue
             text = read(entry / "capacity")
-            capacity = int(text) if text.lstrip("-").isdigit() else None
+            # Anything but a percentage (an error code, 255) is no level.
+            capacity = int(text) if text.isdecimal() and int(text) <= 100 else None
             return capacity, read(entry / "status") or "Unknown"
         return None
 
@@ -302,6 +307,7 @@ class Charger:
         self.hide_at: float | None = None
         self.held_since: float | None = None
         self.unplugged_since: float | None = None
+        self.offline_since: float | None = None
         self.floor_since: float | None = None
 
     def show(self, too_low: bool = False) -> None:
@@ -317,7 +323,10 @@ class Charger:
         systemctl("isolate", default_target())
 
     def power_off(self) -> None:
-        log("Charger removed: powering off", 5, battery=self.supplies.battery())
+        battery = self.supplies.battery()
+        silent = battery is None or battery[0] is None
+        log("No charger and no battery level: powering off" if silent else "Charger removed: powering off",
+            4 if silent else 5, battery=battery)
         systemctl("poweroff")
 
     def key(self, down: bool) -> None:
@@ -352,12 +361,28 @@ class Charger:
                 return "empty"
         else:
             self.floor_since = None
+        # Only trust an "unplugged" reading once the charger firmware is up and
+        # reporting the battery. On a charger boot the bootloader has already
+        # found a charger present (androidboot.mode=charger), but the pmic-glink
+        # power-supply stack can take tens of seconds to initialise: until it
+        # does, every USB/Mains supply reads offline even though the charger is
+        # in. Powering off during that window only lets the bootloader start
+        # another charger boot, which on the Fairphone 6/6+ loops until the
+        # stack finally comes up. Wait for it instead, but not for ever: it may
+        # never come up, or stop, on a phone whose charger is long gone.
         if self.supplies.external():
-            self.unplugged_since = None
-        elif self.unplugged_since is None:
-            self.unplugged_since = now
-        elif now - self.unplugged_since >= UNPLUGGED_SECONDS:
-            return "off"
+            self.unplugged_since = self.offline_since = None
+        else:
+            if self.offline_since is None:
+                self.offline_since = now
+            if battery is None or battery[0] is None:
+                self.unplugged_since = None
+            elif self.unplugged_since is None:
+                self.unplugged_since = now
+            if self.unplugged_since is not None and now - self.unplugged_since >= UNPLUGGED_SECONDS:
+                return "off"
+            if now - self.offline_since >= SILENT_SECONDS:
+                return "off"
         if self.hide_at is not None and now >= self.hide_at and self.held_since is None:
             self.hide_at = None
             self.screen.off()
@@ -372,6 +397,8 @@ class Charger:
             deadlines.append(self.held_since + LONG_PRESS_SECONDS)
         if self.unplugged_since is not None:
             deadlines.append(self.unplugged_since + UNPLUGGED_SECONDS)
+        if self.offline_since is not None:
+            deadlines.append(self.offline_since + SILENT_SECONDS)
         if self.floor_since is not None:
             deadlines.append(self.floor_since + FLOOR_SECONDS)
         return max(0.05, min(deadlines) - now)

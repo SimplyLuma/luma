@@ -91,13 +91,15 @@ luma_os_podman run --rm --net=none --privileged --security-opt label=disable \
   --volume "$build_dir/oci:/run/luma-import/oci:ro" \
   --volume "$import_repo:/run/luma-import/repo" \
   --entrypoint /usr/bin/ostree \
-  "$LUMA_IMAGE_TAG" container image pull /run/luma-import/repo "$image_ref" >"$build_dir/logs/import.out" 2>&1 || {
-  cat "$build_dir/logs/import.out" >>"$log"
-  luma_os_die "container import failed; log: $build_dir/logs/import.out"
+  "$LUMA_IMAGE_TAG" container image pull /run/luma-import/repo "$image_ref" >"$build_dir/logs/import.out" 2>"$build_dir/logs/import.err" || {
+  cat "$build_dir/logs/import.err" "$build_dir/logs/import.out" >>"$log"
+  luma_os_die "container import failed; log: $build_dir/logs/import.err"
 }
-cat "$build_dir/logs/import.out" >>"$log"
+cat "$build_dir/logs/import.err" "$build_dir/logs/import.out" >>"$log"
 # The importer reports "Wrote: <image> => <merged commit>" (or "No changes in
-# <image> => <merged commit>" when the same image was imported before).
+# <image> => <merged commit>" when the same image was imported before) on
+# stdout. Its warnings go to stderr, unterminated while it writes them: in one
+# file they can land in front of that line and hide the commit.
 merge=$(sed -n -E 's/^(Wrote:|No changes in) .* => ([0-9a-f]{64})$/\2/p' "$build_dir/logs/import.out" | tail -n 1)
 [[ "$merge" =~ ^[0-9a-f]{64}$ ]] || luma_os_die "the importer reported no merged commit; log: $build_dir/logs/import.out"
 ostree show --repo="$import_repo" "$merge" >/dev/null || luma_os_die "imported commit $merge is not in $import_repo"

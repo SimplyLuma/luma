@@ -24,7 +24,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
+from . import appdata, callers, camera_media, crypto, files, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline, SignIn  # noqa: E402
 from .hub import refuses as hub_turns_away  # noqa: E402
@@ -58,7 +58,13 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
 APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
 # Calls on the offers thread (see Service.offers_pool).
 OFFER_METHODS = {"PublishGlideOffer", "WithdrawGlideOffer", "PublishHopOffer", "WithdrawHopOffer", "PublishNearbyOffer",
-                 "WithdrawNearbyOffer"}
+                 "WithdrawNearbyOffer", "PublishBorrowOffer", "WithdrawBorrowOffer", "PublishFilesOffer", "WithdrawFilesOffer"}
+BORROW_NAME = "org.projectluma.Borrow1"
+# luma-borrowd's own, and what else it reads (callers.is_borrowd).
+BORROW_METHODS = {"PublishBorrowOffer", "WithdrawBorrowOffer", "BorrowPeers"}
+BORROWD_READS = {"GetState", "ListDevices"}
+# luma-device-files' own (files.py); it reads the same.
+FILES_METHODS = {"PublishFilesOffer", "WithdrawFilesOffer", "FilesPeers"}
 # Seconds between tries to offer again while the Hub can't be reached after the network came back (about a minute).
 OFFER_RETRY = (1, 2, 4, 8, 15, 30)
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
@@ -68,7 +74,12 @@ TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 # Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
 # and its Install button's chips. Nothing else, and no other sandboxed app.
 SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
-                                              "GetAppTargets", "SetAppTargets"}}
+                                              "GetAppTargets", "SetAppTargets"},
+                     # Luma Connect is the page about all this: what it shows, its switches, and Settings for the rest
+                     # (turning Sync on or off, the recovery key, removing a device stay there).
+                     "org.projectluma.Connect": {"GetState", "GetDevices", "GetCategories", "GetStorage", "GetProgress", "SyncNow",
+                                                 "SetCategory", "GetDock", "SetDock", "AnswerDeviceData", "OpenSettings"}}
+SETTINGS_PAGES = {"sync": ("users", ("sync",)), "join": ("users", ("sync", "join")), "system": ("system", ())}
 
 
 def introspection() -> str:
@@ -154,6 +165,7 @@ class Service(OverviewMethods, RecordsMethods):
         self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
+        self.new_key = None         # (the Sync, its entropy): words of a new recovery key that were shown and don't count yet
         self.closed_at: dict[str, float] = {}
         self.settings_wake = threading.Event()
         self._settings_names: set[str] | None = set()
@@ -399,6 +411,8 @@ class Service(OverviewMethods, RecordsMethods):
             self.next_sign_in()
             if self.sync is None:
                 continue
+            if self.sync.account.waiting_join():
+                continue                        # no account key yet: nothing here can be read
             try:
                 offer = self.sync.clipboard.refresh(listed=self.sync._listed_for(self.seq))
             except Offline:
@@ -422,12 +436,28 @@ class Service(OverviewMethods, RecordsMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()",
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()", "BorrowPeersChanged": "()", "FilesPeersChanged": "()",
                      "SettingsApplied": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
+        if name == "BorrowPeersChanged":
+            self.offers_pool.submit(self._wake_borrowd)
         return False
+
+    def _wake_borrowd(self) -> None:
+        """luma-borrowd runs only while somebody uses it (docs/borrow/README.md, "When it runs"). An offer of another
+        computer of the account says that somebody there wants to: then it has to answer here as well. It ends by
+        itself. Without the package, or while it runs, nothing happens."""
+        try:
+            bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+            names = self.connection.call_sync(*bus, "ListActivatableNames", None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+            if BORROW_NAME not in names or callers.name_owner(self.connection, BORROW_NAME) or self.sync is None or not self._peers(self.sync.borrow):
+                return
+            self.connection.call_sync(*bus, "StartServiceByName", GLib.Variant("(su)", (BORROW_NAME, 0)), GLib.VariantType("(u)"),
+                                      Gio.DBusCallFlags.NONE, 30000, None)
+        except (GLib.Error, SyncStateError, HubError) as error:
+            log.info("luma-borrowd was not started (%s)", error)
 
     # ------------------------------------------------------------ D-Bus
     def run(self) -> None:
@@ -484,11 +514,17 @@ class Service(OverviewMethods, RecordsMethods):
                                          approvers=callers.session_approvers() if method in APPROVAL_METHODS else None)
         if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
             kind = ""
+        if method in BORROW_METHODS or (kind and method in BORROWD_READS and callers.is_borrowd(connection, sender)):
+            kind, why = ("", "") if callers.is_borrowd(connection, sender) else (kind or "borrow", why or "not luma-borrowd")
+        elif method in FILES_METHODS or (kind and method in BORROWD_READS):
+            kind, why = ("", "") if callers.is_borrowd(connection, sender, group=files.GROUP) else (kind or "files", why or "not luma-device-files")
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))
                 log.warning("refused %s from %s (pid %s): %s", method, sender, pid, why)
             invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync." if kind == "sandbox"
+                                         else "Only luma-borrowd may do this." if kind == "borrow"
+                                         else "Only luma-device-files may do this." if kind == "files"
                                          else "Only the Shell or Settings may do this.")
             return
 
@@ -559,6 +595,18 @@ class Service(OverviewMethods, RecordsMethods):
         self._settings_changed(None)                   # a settings pass now, not after a full cycle
         return None
 
+    def m_OpenSettings(self, _sender, page, token):
+        """Settings at one of SETTINGS_PAGES, for an app that can't start it itself; ``token`` lets it come to the front."""
+        if page not in SETTINGS_PAGES:
+            raise SyncStateError("bad_page", "Settings has no such page.")
+        panel, rest = SETTINGS_PAGES[page]
+        launch = GLib.Variant("(sav)", (panel, [GLib.Variant("s", part) for part in rest]))
+        platform = {"activation-token": GLib.Variant("s", token), "desktop-startup-id": GLib.Variant("s", token)} if token else {}
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.gnome.Settings", "/org/gnome/Settings", "org.freedesktop.Application", "ActivateAction",
+            GLib.Variant("(sava{sv})", ("launch-panel", [launch], platform)), None, Gio.DBusCallFlags.NONE, 20000, None)
+        return None
+
     def m_SyncNow(self, _sender):
         self.wake.set()
         return None
@@ -590,23 +638,34 @@ class Service(OverviewMethods, RecordsMethods):
         return GLib.Variant("(as)", (self.sync.account.recovery_words(),))
 
     def m_ReplaceRecoveryKey(self, sender):
-        """A new recovery key with every device kept. The words come back once, in this reply, after the same check
-        as RevealRecoveryKey; the "new key" notice stays until AcknowledgeRecoveryKey."""
+        """The words of a new recovery key, after the same check as RevealRecoveryKey. They count from
+        AcknowledgeRecoveryKey on, when the person has them; until then, and when they close the window, the old ones do."""
         self._require(sender, REVEAL_ACTION)
         with self.sync.exclusive():
-            epoch, words, left_out = self.sync.account.replace_recovery()
-        self.sync.emit("StateChanged")
-        self.wake.set()
-        return GLib.Variant("(ass)", (words, json.dumps({"epoch": epoch, "left_out": left_out})))
+            _kept, left_out = self.sync.account.replace_recovery_preview()
+        return GLib.Variant("(ass)", (self._new_words(), json.dumps({"epoch": self.sync.account.bundle().epoch, "left_out": left_out})))
+
+    def _new_words(self) -> list[str]:
+        setup = self.sync.account.begin_setup()
+        self.new_key = (self.sync, setup.entropy)
+        return setup.words
 
     def m_AcknowledgeRecoveryKey(self, _sender):
+        """The person has the words that were shown. New ones (ReplaceRecoveryKey, RemoveDevice) replace the old key now."""
+        shown_for, entropy = self.new_key or (None, None)
+        if shown_for is self.sync:
+            with self.sync.exclusive():
+                self.sync.account.replace_recovery(entropy)
+            self.wake.set()
+        self.new_key = None
+        self.sync.local.put("recovery_saved_at", int(time.time()))
         self.sync.local.delete("recovery_replaced")
         self.sync.emit("StateChanged")
         return None
 
     # Joining (this device)
     def _join_json(self, view) -> GLib.Variant:
-        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers}
+        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers, "approved": view.approved}
         GLib.idle_add(self._signal, "JoinChanged", (json.dumps(value),))
         return self._json(value)
 
@@ -722,16 +781,23 @@ class Service(OverviewMethods, RecordsMethods):
     def m_ListDevices(self, _sender):
         return self._json(self.sync.devices())
 
-    def m_RemoveDevice(self, sender, device, new_recovery_key):
-        """Remove a device; with new_recovery_key, also replace the recovery key (returns the new words, else [])."""
+    def m_RemoveDevice(self, sender, device, lost):
+        """Remove a device. Returns the words of a new recovery key when the device knew the one there is; as with
+        ReplaceRecoveryKey they count from AcknowledgeRecoveryKey on. ``lost``: lost or stolen; the old words end now
+        and the new ones, returned, already count."""
         self._require(sender, MANAGE_ACTION)
+        if lost:
+            self.new_key = None
+            with self.sync.exclusive():
+                words = self.sync.account.lost(device)
+            self.wake.set()
+            self.sync.emit("StateChanged")
+            return GLib.Variant("(as)", (words,))
         with self.sync.exclusive():
-            _epoch, words = self.sync.account.revoke(device, new_recovery=bool(new_recovery_key))
-        if words:
-            self.sync.local.put("recovery_saved_at", int(time.time()))
+            self.sync.account.revoke(device)
+        due = self.sync.account.recovery_due()
         self.sync.emit("StateChanged")
-        # Words come back whenever the recovery key was replaced, including automatically because the device held it.
-        return GLib.Variant("(as)", (words or [],))
+        return GLib.Variant("(as)", (self._new_words() if due and due["why"] == "removed" else [],))
 
     def m_DeleteAllSyncedData(self, sender, words):
         """Everything synced for the account, from the Hub. The Hub asks for the recovery key (review C2.4)."""
@@ -951,6 +1017,28 @@ class Service(OverviewMethods, RecordsMethods):
     def m_HopPeers(self, _sender):
         return self._json(self._peers(self.sync.hop))
 
+    # Borrow (borrow.py): luma-borrowd offers its transport key and reads which devices may connect.
+    def m_PublishBorrowOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.borrow.publish(int(port), bytes(key)),))
+
+    def m_WithdrawBorrowOffer(self, _sender):
+        self.sync.borrow.withdraw()
+        return None
+
+    def m_BorrowPeers(self, _sender):
+        return self._json(self._peers(self.sync.borrow))
+
+    # My devices (files.py): luma-device-files offers its transport key and reads which devices may connect.
+    def m_PublishFilesOffer(self, _sender, port, key, shares):
+        return GLib.Variant("(s)", (self.sync.files.publish(int(port), bytes(key), shares=bytes([bool(shares)])),))
+
+    def m_WithdrawFilesOffer(self, _sender):
+        self.sync.files.withdraw()
+        return None
+
+    def m_FilesPeers(self, _sender):
+        return self._json(self._peers(self.sync.files))
+
     # Nearby (nearby.py, ADR-059/060): luma-nearbyd offers its transport and token keys and reads which devices are
     # "mine". Same gate as Glide.
     def m_PublishNearbyOffer(self, _sender, port, key, token):
@@ -1071,19 +1159,19 @@ class Service(OverviewMethods, RecordsMethods):
             sync.hub.signed_in = lambda: self.sign_in.holds(sync.registration)
         if old is not None:
             sync.previous = old
-            for name in ("glide", "hop", "nearby"):     # what those services listen on is offered to this account's devices next
+            for name in ("glide", "hop", "nearby", "borrow", "files"):     # what those services listen on is offered to this account's devices next
                 getattr(sync, name)._asked = getattr(old, name)._asked
 
     def _signed_in(self, old: Sync | None) -> None:
         """Another sign-in, or none, is the device's now: whoever shows or uses the account's things looks again."""
-        self.setup, self.settings_toasts, self._rate_at = None, {}, 0.0
+        self.setup, self.new_key, self.settings_toasts, self._rate_at = None, None, {}, 0.0
         if old is not None:
             try:
                 old.cameras.shutdown()
             except Exception:  # noqa: BLE001 - logged; its Hub is closed to it anyway
                 log.exception("Ending the account's cameras failed")
             for name in ("StateChanged", "AppsChanged", "ContinueOfferChanged", "CamerasChanged", "GlidePeersChanged",
-                         "HopPeersChanged", "NearbyPeersChanged"):
+                         "HopPeersChanged", "NearbyPeersChanged", "BorrowPeersChanged", "FilesPeersChanged"):
                 GLib.idle_add(self._signal, name, ())
         self._apps_status_changed()
         self.switched.set()

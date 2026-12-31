@@ -1,0 +1,2181 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] background: Load images at the size the monitors need
+
+A background image was decoded and uploaded whole, with mipmaps, and kept for
+as long as it was shown, beside the copies drawn from it for each monitor. A
+6016x3384 wallpaper took 108 MB on a 1920x1080 display that can show 8 MB of
+it, in system memory on every machine whose GPU has none of its own.
+
+MetaBackground now says what its monitors can show of an image in its style:
+enough to cover them, to fit inside them or to be stretched over them, or the
+middle of an image that is centered or tiled and never scaled. The thread that
+decodes the image scales it down to that before anything is uploaded
+(Catmull-Rom, with premultiplied alpha), in every pixel format that is
+accepted. Images are never enlarged, except vector images, which are rendered
+at the size they are shown at.
+
+When the monitors change, the same file is loaded for the new ones, and the
+image that is shown stays until the new one is there.
+
+An opaque image that has exactly the pixels of a monitor is drawn as it is,
+without a copy for the monitor, and mipmaps are only made when they are used.
+
+A tiled image was stretched to the monitor, whatever its size, because the
+texture coordinates were scaled by the size of the tile rather than by that of
+the monitor. It is now shown at its own size, as it was meant to be.
+
+meta_background_load_image() tells the shell when the image that a background
+uses is loaded. meta_background_image_cache_load() returns an image that is in
+use already before it loads the file in full.
+---
+ src/compositor/meta-background-content.c       |   9 +-
+ src/compositor/meta-background-image-private.h |  12 +
+ src/compositor/meta-background-image.c         | 305 ++++++++++--
+ src/compositor/meta-background-scale.c         | 573 +++++++++++++++++++++++
+ src/compositor/meta-background-scale.h         | 105 +++++
+ src/compositor/meta-background.c               | 360 ++++++++++++--
+ src/meson.build                                |   2 +
+ src/meta/meta-background.h                     |   6 +
+ src/tests/background-scale-test.c              | 383 +++++++++++++++
+ src/tests/meson.build                          |   8 +
+ 10 files changed, 1676 insertions(+), 87 deletions(-)
+
+diff --git a/src/compositor/meta-background-content.c b/src/compositor/meta-background-content.c
+index fdefa66..9a8f506 100644
+--- a/src/compositor/meta-background-content.c
++++ b/src/compositor/meta-background-content.c
+@@ -635,12 +635,17 @@ paint_clipped_rectangle (MetaBackgroundContent *self,
+                          MtkRectangle          *rect)
+ {
+   g_autoptr (ClutterPaintNode) pipeline_node = NULL;
++  MtkRectangle geometry;
+   float h_scale, v_scale;
+   float x1, y1, x2, y2;
+   float tx1, ty1, tx2, ty2;
+ 
+-  h_scale = self->texture_area.width / clutter_actor_box_get_width (actor_box);
+-  v_scale = self->texture_area.height / clutter_actor_box_get_height (actor_box);
++  /* The texture area is relative to the monitor, which the actor may show at
++   * another size. It is as large as the monitor unless the image is tiled.
++   */
++  meta_display_get_monitor_geometry (self->display, self->monitor, &geometry);
++  h_scale = geometry.width / clutter_actor_box_get_width (actor_box);
++  v_scale = geometry.height / clutter_actor_box_get_height (actor_box);
+ 
+   x1 = rect->x;
+   y1 = rect->y;
+diff --git a/src/compositor/meta-background-image-private.h b/src/compositor/meta-background-image-private.h
+index d29260d..a28433e 100644
+--- a/src/compositor/meta-background-image-private.h
++++ b/src/compositor/meta-background-image-private.h
+@@ -21,6 +21,18 @@
+ #pragma once
+ 
+ #include "clutter/clutter.h"
++#include "compositor/meta-background-scale.h"
+ #include "meta/meta-background-image.h"
+ 
++MetaBackgroundImage * meta_background_image_cache_load_for_target (MetaBackgroundImageCache   *cache,
++                                                                   GFile                      *file,
++                                                                   const MetaBackgroundTarget *target);
++
++MetaBackgroundImage * meta_background_image_cache_find_loaded (MetaBackgroundImageCache *cache,
++                                                               GFile                    *file);
++
++const MetaBackgroundTarget * meta_background_image_get_target (MetaBackgroundImage *self);
++
++gboolean meta_background_image_is_opaque (MetaBackgroundImage *self);
++
+ ClutterColorState * meta_background_image_get_color_state (MetaBackgroundImage *self);
+diff --git a/src/compositor/meta-background-image.c b/src/compositor/meta-background-image.c
+index 6cf9187..28a18a2 100644
+--- a/src/compositor/meta-background-image.c
++++ b/src/compositor/meta-background-image.c
+@@ -22,6 +22,7 @@
+ 
+ #include <glycin.h>
+ #include <gio/gio.h>
++#include <math.h>
+ 
+ #include "clutter/clutter.h"
+ #include "clutter/clutter-backend-private.h"
+@@ -47,6 +48,7 @@ struct _MetaBackgroundImageCache
+ {
+   GObject parent_instance;
+ 
++  /* The images, by file and target. Does not hold references. */
+   GHashTable *images;
+ };
+ 
+@@ -59,19 +61,64 @@ struct _MetaBackgroundImage
+ {
+   GObject parent_instance;
+   GFile *file;
++  MetaBackgroundTarget target;
+   MetaBackgroundImageCache *cache;
+   gboolean in_cache;
+   gboolean loaded;
++  gboolean opaque;
+   CoglTexture *texture;
+   ClutterColorState *color_state;
+ };
+ 
++typedef struct _LoadedImage
++{
++  GBytes *bytes;
++  int width;
++  int height;
++  size_t row_stride;
++  CoglPixelFormat format;
++  gboolean has_alpha;
++  gboolean opaque;
++  GlyCicp *cicp;
++} LoadedImage;
++
++static void
++loaded_image_free (LoadedImage *loaded)
++{
++  g_clear_pointer (&loaded->bytes, g_bytes_unref);
++  g_clear_pointer (&loaded->cicp, gly_cicp_free);
++  g_free (loaded);
++}
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (LoadedImage, loaded_image_free)
++
+ G_DEFINE_TYPE (MetaBackgroundImageCache, meta_background_image_cache, G_TYPE_OBJECT);
+ 
++static guint
++image_hash (gconstpointer key)
++{
++  const MetaBackgroundImage *image = key;
++
++  return (g_file_hash (image->file) ^
++          (guint) (image->target.width * 31 + image->target.height) ^
++          (guint) image->target.fit);
++}
++
++static gboolean
++image_equal (gconstpointer a,
++             gconstpointer b)
++{
++  const MetaBackgroundImage *image_a = a;
++  const MetaBackgroundImage *image_b = b;
++
++  return (meta_background_target_equal (&image_a->target, &image_b->target) &&
++          g_file_equal (image_a->file, image_b->file));
++}
++
+ static void
+ meta_background_image_cache_init (MetaBackgroundImageCache *cache)
+ {
+-  cache->images = g_hash_table_new (g_file_hash, (GEqualFunc) g_file_equal);
++  cache->images = g_hash_table_new (image_hash, image_equal);
+ }
+ 
+ static void
+@@ -155,6 +202,40 @@ gly_memory_format_to_cogl (GlyMemoryFormat format)
+     }
+ }
+ 
++static MetaBackgroundPixelLayout
++gly_memory_format_to_pixel_layout (GlyMemoryFormat format)
++{
++  switch ((guint) format)
++    {
++    case GLY_MEMORY_B8G8R8A8_PREMULTIPLIED:
++    case GLY_MEMORY_R8G8B8A8_PREMULTIPLIED:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U8, 4, 3, TRUE };
++    case GLY_MEMORY_A8R8G8B8_PREMULTIPLIED:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U8, 4, 0, TRUE };
++    case GLY_MEMORY_B8G8R8A8:
++    case GLY_MEMORY_R8G8B8A8:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U8, 4, 3, FALSE };
++    case GLY_MEMORY_A8R8G8B8:
++    case GLY_MEMORY_A8B8G8R8:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U8, 4, 0, FALSE };
++    case GLY_MEMORY_R8G8B8:
++    case GLY_MEMORY_B8G8R8:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U8, 3, -1, FALSE };
++    case GLY_MEMORY_R16G16B16A16_PREMULTIPLIED:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U16, 4, 3, TRUE };
++    case GLY_MEMORY_R16G16B16A16:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_U16, 4, 3, FALSE };
++    case GLY_MEMORY_R16G16B16A16_FLOAT:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_F16, 4, 3, FALSE };
++    case GLY_MEMORY_R32G32B32A32_FLOAT_PREMULTIPLIED:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_F32, 4, 3, TRUE };
++    case GLY_MEMORY_R32G32B32A32_FLOAT:
++      return (MetaBackgroundPixelLayout) { META_BACKGROUND_SAMPLE_F32, 4, 3, FALSE };
++    default:
++      g_assert_not_reached ();
++    }
++}
++
+ static GlyMemoryFormatSelection
+ glycin_supported_memory_formats (void)
+ {
+@@ -184,6 +265,85 @@ gly_cicp_to_clutter (const GlyCicp *gly_cicp,
+   clutter_cicp->video_full_range_flag = gly_cicp->video_full_range_flag;
+ }
+ 
++/* A vector image has no pixels of its own: ask for those the monitors have */
++static GlyFrameRequest *
++create_frame_request (MetaBackgroundImage *self,
++                      GlyImage            *image)
++{
++  GlyFrameRequest *frame_request = gly_frame_request_new ();
++
++  if (g_str_has_prefix (gly_image_get_mime_type (image), "image/svg"))
++    {
++      int width = (int) gly_image_get_width (image);
++      int height = (int) gly_image_get_height (image);
++      float scale =
++        meta_background_target_get_vector_scale (&self->target, width, height);
++
++      if (scale != 1.0f)
++        {
++          gly_frame_request_set_scale (frame_request,
++                                       (uint32_t) ceilf (width * scale),
++                                       (uint32_t) ceilf (height * scale));
++        }
++    }
++
++  return frame_request;
++}
++
++static LoadedImage *
++loaded_image_new_from_frame (MetaBackgroundImage *self,
++                             GlyFrame            *frame)
++{
++  LoadedImage *loaded = g_new0 (LoadedImage, 1);
++  GlyMemoryFormat format = gly_frame_get_memory_format (frame);
++  MetaBackgroundPixelLayout pixels = gly_memory_format_to_pixel_layout (format);
++  MetaBackgroundLayout layout;
++
++  loaded->width = (int) gly_frame_get_width (frame);
++  loaded->height = (int) gly_frame_get_height (frame);
++  loaded->row_stride = gly_frame_get_stride (frame);
++  loaded->bytes = g_bytes_ref (gly_frame_get_buf_bytes (frame));
++  loaded->format = gly_memory_format_to_cogl (format);
++  loaded->has_alpha = gly_memory_format_has_alpha (format);
++  loaded->cicp = gly_frame_get_color_cicp (frame);
++
++  if (meta_background_target_get_layout (&self->target,
++                                         loaded->width, loaded->height,
++                                         &layout))
++    {
++      int bpp = meta_background_pixel_layout_get_bpp (&pixels);
++      size_t row_stride = ((size_t) layout.width * bpp + 3) & ~(size_t) 3;
++      size_t size = row_stride * layout.height;
++      uint8_t *data = g_malloc (size);
++
++      meta_background_scale (g_bytes_get_data (loaded->bytes, NULL),
++                             loaded->row_stride,
++                             loaded->width, loaded->height,
++                             &pixels,
++                             &layout,
++                             data, row_stride,
++                             &loaded->opaque);
++
++      g_bytes_unref (loaded->bytes);
++      loaded->bytes = g_bytes_new_take (data, size);
++      loaded->width = layout.width;
++      loaded->height = layout.height;
++      loaded->row_stride = row_stride;
++      if (loaded->has_alpha)
++        loaded->format |= COGL_PREMULT_BIT;
++    }
++  else
++    {
++      loaded->opaque =
++        meta_background_is_opaque (g_bytes_get_data (loaded->bytes, NULL),
++                                   loaded->row_stride,
++                                   loaded->width, loaded->height,
++                                   &pixels);
++    }
++
++  return loaded;
++}
++
+ static void
+ load_file (GTask               *task,
+            MetaBackgroundImage *source,
+@@ -193,7 +353,8 @@ load_file (GTask               *task,
+   g_autoptr (GFileInputStream) stream = NULL;
+   g_autoptr (GlyLoader) loader = NULL;
+   g_autoptr (GlyImage) image = NULL;
+-  GlyFrame *frame;
++  g_autoptr (GlyFrameRequest) frame_request = NULL;
++  g_autoptr (GlyFrame) frame = NULL;
+   GError *error = NULL;
+ 
+   stream = g_file_read (source->file, NULL, &error);
+@@ -214,14 +375,17 @@ load_file (GTask               *task,
+       return;
+     }
+ 
+-  frame = gly_image_next_frame (image, &error);
++  frame_request = create_frame_request (source, image);
++  frame = gly_image_get_specific_frame (image, frame_request, &error);
+   if (!frame)
+     {
+       g_task_return_error (task, error);
+       return;
+     }
+ 
+-  g_task_return_pointer (task, frame, (GDestroyNotify) g_object_unref);
++  g_task_return_pointer (task,
++                         loaded_image_new_from_frame (source, frame),
++                         (GDestroyNotify) loaded_image_free);
+ }
+ 
+ static void
+@@ -236,16 +400,12 @@ file_loaded (GObject      *source_object,
+   g_autoptr (GError) local_error = NULL;
+   GTask *task;
+   CoglTexture *texture;
+-  g_autoptr (GlyFrame) frame = NULL;
+-  int width, height, row_stride;
+-  GlyMemoryFormat format;
+-  g_autoptr (GlyCicp) cicp = NULL;
+-  GBytes *bytes;
++  g_autoptr (LoadedImage) loaded = NULL;
+ 
+   task = G_TASK (result);
+-  frame = g_task_propagate_pointer (task, &error);
++  loaded = g_task_propagate_pointer (task, &error);
+ 
+-  if (frame == NULL)
++  if (loaded == NULL)
+     {
+       char *uri = g_file_get_uri (image->file);
+       g_warning ("Failed to load background '%s': %s",
+@@ -254,23 +414,16 @@ file_loaded (GObject      *source_object,
+       goto out;
+     }
+ 
+-  width = gly_frame_get_width (frame);
+-  height = gly_frame_get_height (frame);
+-  row_stride = gly_frame_get_stride (frame);
+-  bytes = gly_frame_get_buf_bytes (frame);
+-  format = gly_frame_get_memory_format (frame);
+-  cicp = gly_frame_get_color_cicp (frame);
+-
+-  texture = meta_create_texture (width, height, ctx,
+-                                 gly_memory_format_has_alpha (format)
++  texture = meta_create_texture (loaded->width, loaded->height, ctx,
++                                 loaded->has_alpha
+                                    ? COGL_TEXTURE_COMPONENTS_RGBA
+                                    : COGL_TEXTURE_COMPONENTS_RGB,
+                                  META_TEXTURE_ALLOW_SLICING);
+ 
+   if (!cogl_texture_set_data (texture,
+-                              gly_memory_format_to_cogl (format),
+-                              row_stride,
+-                              g_bytes_get_data (bytes, NULL), 0,
++                              loaded->format,
++                              loaded->row_stride,
++                              g_bytes_get_data (loaded->bytes, NULL), 0,
+                               &local_error))
+     {
+       g_warning ("Failed to create texture for background: %s",
+@@ -279,15 +432,16 @@ file_loaded (GObject      *source_object,
+     }
+ 
+   image->texture = texture;
++  image->opaque = loaded->opaque;
+ 
+-  if (cicp)
++  if (loaded->cicp)
+     {
+       ClutterCicp clutter_cicp;
+       ClutterBackend *clutter_backend = clutter_get_default_backend ();
+       ClutterContext *clutter_context = clutter_backend->context;
+       g_autoptr (GError) local_error2 = NULL;
+ 
+-      gly_cicp_to_clutter (cicp, &clutter_cicp);
++      gly_cicp_to_clutter (loaded->cicp, &clutter_cicp);
+ 
+       image->color_state =
+         clutter_color_state_params_new_from_cicp (clutter_context,
+@@ -306,6 +460,34 @@ out:
+   g_signal_emit (image, signals[LOADED], 0);
+ }
+ 
++static MetaBackgroundImage *
++find_image (MetaBackgroundImageCache *cache,
++            GFile                    *file,
++            gboolean                  only_loaded)
++{
++  GHashTableIter iter;
++  gpointer key;
++
++  g_hash_table_iter_init (&iter, cache->images);
++  while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++      MetaBackgroundImage *image = key;
++
++      if ((!only_loaded || image->texture) && g_file_equal (image->file, file))
++        return image;
++    }
++
++  return NULL;
++}
++
++/* Returns: (transfer none): @file at any size that can be shown at once */
++MetaBackgroundImage *
++meta_background_image_cache_find_loaded (MetaBackgroundImageCache *cache,
++                                         GFile                    *file)
++{
++  return find_image (cache, file, TRUE);
++}
++
+ /**
+  * meta_background_image_cache_load:
+  * @cache: a #MetaBackgroundImageCache
+@@ -314,6 +496,9 @@ out:
+  * Loads an image to use as a background, or returns a reference to an
+  * image that is already in the process of loading or loaded.
+  *
++ * An image that a [class@Meta.Background] uses already may be smaller than the
++ * file, see [method@Meta.Background.load_image].
++ *
+  * In either case, what is returned is a [class@Meta.BackgroundImage] which can be dereferenced
+  * to get a [class@Cogl.Texture]. If [method@Meta.BackgroundImage.is_loaded] returns %TRUE,
+  * the background is loaded, otherwise the [signal@Meta.BackgroundImage::loaded]
+@@ -326,13 +511,43 @@ MetaBackgroundImage *
+ meta_background_image_cache_load (MetaBackgroundImageCache *cache,
+                                   GFile                    *file)
+ {
++  MetaBackgroundTarget target = { .fit = META_BACKGROUND_FIT_ORIGINAL };
++  MetaBackgroundImage *image;
++
++  g_return_val_if_fail (META_IS_BACKGROUND_IMAGE_CACHE (cache), NULL);
++  g_return_val_if_fail (file != NULL, NULL);
++
++  image = find_image (cache, file, FALSE);
++  if (image)
++    return g_object_ref (image);
++
++  return meta_background_image_cache_load_for_target (cache, file, &target);
++}
++
++/**
++ * meta_background_image_cache_load_for_target: (skip)
++ * @cache: a #MetaBackgroundImageCache
++ * @file: #GFile to load
++ * @target: what is needed of the image
++ *
++ * Like [method@Meta.BackgroundImageCache.load], but what the monitors cannot
++ * show of a larger image is not kept.
++ *
++ * Return value: (transfer full): a #MetaBackgroundImage to dereference to get the loaded texture
++ */
++MetaBackgroundImage *
++meta_background_image_cache_load_for_target (MetaBackgroundImageCache   *cache,
++                                             GFile                      *file,
++                                             const MetaBackgroundTarget *target)
++{
++  MetaBackgroundImage key = { .file = file, .target = *target };
+   MetaBackgroundImage *image;
+   GTask *task;
+ 
+   g_return_val_if_fail (META_IS_BACKGROUND_IMAGE_CACHE (cache), NULL);
+   g_return_val_if_fail (file != NULL, NULL);
+ 
+-  image = g_hash_table_lookup (cache->images, file);
++  image = g_hash_table_lookup (cache->images, &key);
+   if (image != NULL)
+     return g_object_ref (image);
+ 
+@@ -340,7 +555,8 @@ meta_background_image_cache_load (MetaBackgroundImageCache *cache,
+   image->cache = cache;
+   image->in_cache = TRUE;
+   image->file = g_object_ref (file);
+-  g_hash_table_insert (cache->images, image->file, image);
++  image->target = *target;
++  g_hash_table_add (cache->images, image);
+ 
+   task = g_task_new (image, NULL, file_loaded, NULL);
+ 
+@@ -355,24 +571,30 @@ meta_background_image_cache_load (MetaBackgroundImageCache *cache,
+  * @cache: a #MetaBackgroundImageCache
+  * @file: file to remove from the cache
+  *
+- * Remove an entry from the cache; this would be used if monitoring
++ * Remove a file from the cache; this would be used if monitoring
+  * showed that the file changed.
+  */
+ void
+ meta_background_image_cache_purge (MetaBackgroundImageCache *cache,
+                                    GFile                    *file)
+ {
+-  MetaBackgroundImage *image;
++  GHashTableIter iter;
++  gpointer key;
+ 
+   g_return_if_fail (META_IS_BACKGROUND_IMAGE_CACHE (cache));
+   g_return_if_fail (file != NULL);
+ 
+-  image = g_hash_table_lookup (cache->images, file);
+-  if (image == NULL)
+-    return;
++  g_hash_table_iter_init (&iter, cache->images);
++  while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++      MetaBackgroundImage *image = key;
++
++      if (!g_file_equal (image->file, file))
++        continue;
+ 
+-  g_hash_table_remove (cache->images, image->file);
+-  image->in_cache = FALSE;
++      g_hash_table_iter_remove (&iter);
++      image->in_cache = FALSE;
++    }
+ }
+ 
+ G_DEFINE_TYPE (MetaBackgroundImage, meta_background_image, G_TYPE_OBJECT);
+@@ -388,7 +610,7 @@ meta_background_image_finalize (GObject *object)
+   MetaBackgroundImage *image = META_BACKGROUND_IMAGE (object);
+ 
+   if (image->in_cache)
+-    g_hash_table_remove (image->cache->images, image->file);
++    g_hash_table_remove (image->cache->images, image);
+ 
+   if (image->texture)
+     g_object_unref (image->texture);
+@@ -470,3 +692,16 @@ meta_background_image_get_color_state (MetaBackgroundImage *image)
+ 
+   return image->color_state;
+ }
++
++const MetaBackgroundTarget *
++meta_background_image_get_target (MetaBackgroundImage *image)
++{
++  return &image->target;
++}
++
++/* Whether nothing behind the image can be seen through it */
++gboolean
++meta_background_image_is_opaque (MetaBackgroundImage *image)
++{
++  return image->opaque;
++}
+diff --git a/src/compositor/meta-background-scale.c b/src/compositor/meta-background-scale.c
+new file mode 100644
+index 0000000..0147281
+--- /dev/null
++++ b/src/compositor/meta-background-scale.c
+@@ -0,0 +1,573 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * Background images are often much larger than the monitors they are shown on.
++ * This decides how much of an image the monitors can show, and scales it down
++ * to that in the thread that loads it, so the rest is never uploaded or kept.
++ */
++
++#include "config.h"
++
++#include "compositor/meta-background-scale.h"
++
++#include <math.h>
++#include <string.h>
++
++#include "cogl/cogl.h"
++#include "cogl/cogl-half-float.h"
++
++/* The least alpha, of 1, that counts as opaque. Tools that write images leave
++ * 254 of 255 at edges; what would be seen through it is below one step.
++ */
++#define MIN_OPAQUE_ALPHA (254.0f / 255.0f)
++
++/* A vector image is rendered at any size asked for; stay within reason */
++#define MAX_VECTOR_SIZE 16384.0f
++
++typedef float Pixel __attribute__ ((vector_size (16)));
++
++typedef struct _Filter
++{
++  int max_taps;
++  int *first;
++  int *n_taps;
++  float *weights;
++} Filter;
++
++gboolean
++meta_background_target_equal (const MetaBackgroundTarget *a,
++                              const MetaBackgroundTarget *b)
++{
++  return (a->fit == b->fit &&
++          a->width == b->width &&
++          a->height == b->height);
++}
++
++/* The size at which an image covers, or fits inside, the target. Rounds the
++ * way get_texture_area() in meta-background.c places the result.
++ */
++static float
++get_scaled_size (const MetaBackgroundTarget *target,
++                 int                         image_width,
++                 int                         image_height,
++                 int                        *width,
++                 int                        *height)
++{
++  float x_scale = target->width / (float) image_width;
++  float y_scale = target->height / (float) image_height;
++  gboolean contain = target->fit == META_BACKGROUND_FIT_CONTAIN;
++
++  if (contain ? x_scale < y_scale : x_scale > y_scale)
++    {
++      *width = target->width;
++      *height = (int) (image_height * x_scale);
++      *height = contain ? MAX (*height, 1) : MAX (*height, target->height);
++      return x_scale;
++    }
++  else
++    {
++      *width = (int) (image_width * y_scale);
++      *width = contain ? MAX (*width, 1) : MAX (*width, target->width);
++      *height = target->height;
++      return y_scale;
++    }
++}
++
++/**
++ * meta_background_target_get_layout:
++ * @target: what the monitors can show
++ * @image_width: the width of the image
++ * @image_height: the height of the image
++ * @layout: (out): the size to scale to and the part to keep
++ *
++ * Images are never enlarged.
++ *
++ * Returns: %TRUE if less than the whole image is needed
++ */
++gboolean
++meta_background_target_get_layout (const MetaBackgroundTarget *target,
++                                   int                         image_width,
++                                   int                         image_height,
++                                   MetaBackgroundLayout       *layout)
++{
++  int width = image_width;
++  int height = image_height;
++
++  *layout = (MetaBackgroundLayout) {
++    .scaled_width = image_width,
++    .scaled_height = image_height,
++    .width = image_width,
++    .height = image_height,
++  };
++
++  if (image_width <= 0 || image_height <= 0 ||
++      target->width <= 0 || target->height <= 0)
++    return FALSE;
++
++  switch (target->fit)
++    {
++    case META_BACKGROUND_FIT_ORIGINAL:
++      return FALSE;
++    case META_BACKGROUND_FIT_COVER:
++    case META_BACKGROUND_FIT_COVER_CROPPED:
++    case META_BACKGROUND_FIT_CONTAIN:
++      if (get_scaled_size (target, image_width, image_height,
++                           &width, &height) >= 1.0f)
++        return FALSE;
++      break;
++    case META_BACKGROUND_FIT_STRETCH:
++      width = MIN (target->width, image_width);
++      height = MIN (target->height, image_height);
++      break;
++    case META_BACKGROUND_FIT_CENTER:
++      break;
++    }
++
++  layout->scaled_width = layout->width = width;
++  layout->scaled_height = layout->height = height;
++
++  if (target->fit == META_BACKGROUND_FIT_COVER_CROPPED ||
++      target->fit == META_BACKGROUND_FIT_CENTER)
++    {
++      layout->width = MIN (target->width, width);
++      layout->height = MIN (target->height, height);
++      layout->x = width / 2 - layout->width / 2;
++      layout->y = height / 2 - layout->height / 2;
++    }
++
++  return layout->width != image_width || layout->height != image_height;
++}
++
++/**
++ * meta_background_target_get_vector_scale:
++ *
++ * Returns: the scale at which an image that has no pixels of its own (SVG)
++ *   should be rendered to be as sharp as the monitors
++ */
++float
++meta_background_target_get_vector_scale (const MetaBackgroundTarget *target,
++                                         int                         image_width,
++                                         int                         image_height)
++{
++  float scale;
++
++  if (image_width <= 0 || image_height <= 0 ||
++      target->width <= 0 || target->height <= 0)
++    return 1.0f;
++
++  switch (target->fit)
++    {
++    case META_BACKGROUND_FIT_COVER:
++    case META_BACKGROUND_FIT_COVER_CROPPED:
++    case META_BACKGROUND_FIT_STRETCH:
++      scale = MAX (target->width / (float) image_width,
++                   target->height / (float) image_height);
++      break;
++    case META_BACKGROUND_FIT_CONTAIN:
++      scale = MIN (target->width / (float) image_width,
++                   target->height / (float) image_height);
++      break;
++    case META_BACKGROUND_FIT_ORIGINAL:
++    case META_BACKGROUND_FIT_CENTER:
++    default:
++      return 1.0f;
++    }
++
++  return MIN (scale, MAX_VECTOR_SIZE / MAX (image_width, image_height));
++}
++
++static int
++sample_type_get_size (MetaBackgroundSampleType type)
++{
++  switch (type)
++    {
++    case META_BACKGROUND_SAMPLE_U8:
++      return 1;
++    case META_BACKGROUND_SAMPLE_U16:
++    case META_BACKGROUND_SAMPLE_F16:
++      return 2;
++    case META_BACKGROUND_SAMPLE_F32:
++      return 4;
++    }
++
++  g_assert_not_reached ();
++}
++
++int
++meta_background_pixel_layout_get_bpp (const MetaBackgroundPixelLayout *pixels)
++{
++  return pixels->n_channels * sample_type_get_size (pixels->type);
++}
++
++/* Catmull-Rom: as sharp as what sampling the full image from its mipmaps
++ * gives, without its aliasing.
++ */
++static float
++filter_kernel (float x)
++{
++  x = fabsf (x);
++
++  if (x < 1.0f)
++    return (1.5f * x - 2.5f) * x * x + 1.0f;
++  else if (x < 2.0f)
++    return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
++  else
++    return 0.0f;
++}
++
++static void
++filter_init (Filter *filter,
++             int     src_size,
++             int     scaled_size,
++             int     offset,
++             int     dst_size)
++{
++  double scale = src_size / (double) scaled_size;
++  double support = 2.0 * MAX (scale, 1.0);
++  int i;
++
++  filter->max_taps = (int) ceil (support) * 2 + 1;
++  filter->first = g_new (int, dst_size);
++  filter->n_taps = g_new (int, dst_size);
++  filter->weights = g_new0 (float, (size_t) dst_size * filter->max_taps);
++
++  for (i = 0; i < dst_size; i++)
++    {
++      double center = (i + offset + 0.5) * scale;
++      int first = MAX ((int) floor (center - support + 0.5), 0);
++      int last = MIN ((int) floor (center + support + 0.5), src_size);
++      float *weights = &filter->weights[(size_t) i * filter->max_taps];
++      float sum = 0.0f;
++      int j;
++
++      last = MIN (last, first + filter->max_taps);
++
++      for (j = first; j < last; j++)
++        {
++          weights[j - first] =
++            filter_kernel ((float) ((j + 0.5 - center) / MAX (scale, 1.0)));
++          sum += weights[j - first];
++        }
++
++      for (j = first; j < last; j++)
++        weights[j - first] /= sum;
++
++      filter->first[i] = first;
++      filter->n_taps[i] = last - first;
++    }
++}
++
++static void
++filter_clear (Filter *filter)
++{
++  g_clear_pointer (&filter->first, g_free);
++  g_clear_pointer (&filter->n_taps, g_free);
++  g_clear_pointer (&filter->weights, g_free);
++}
++
++static float
++get_max_value (MetaBackgroundSampleType type)
++{
++  switch (type)
++    {
++    case META_BACKGROUND_SAMPLE_U8:
++      return 255.0f;
++    case META_BACKGROUND_SAMPLE_U16:
++      return 65535.0f;
++    case META_BACKGROUND_SAMPLE_F16:
++    case META_BACKGROUND_SAMPLE_F32:
++      return 1.0f;
++    }
++
++  g_assert_not_reached ();
++}
++
++static inline float
++read_sample (const uint8_t            *data,
++             int                       index,
++             MetaBackgroundSampleType  type)
++{
++  switch (type)
++    {
++    case META_BACKGROUND_SAMPLE_U8:
++      return data[index];
++    case META_BACKGROUND_SAMPLE_U16:
++      return ((const uint16_t *) data)[index];
++    case META_BACKGROUND_SAMPLE_F16:
++      return cogl_half_to_float (((const uint16_t *) data)[index]);
++    case META_BACKGROUND_SAMPLE_F32:
++      return ((const float *) data)[index];
++    }
++
++  g_assert_not_reached ();
++}
++
++static inline void
++write_sample (uint8_t                  *data,
++              int                       index,
++              MetaBackgroundSampleType  type,
++              float                     value)
++{
++  switch (type)
++    {
++    case META_BACKGROUND_SAMPLE_U8:
++      data[index] = (uint8_t) (CLAMP (value, 0.0f, 255.0f) + 0.5f);
++      break;
++    case META_BACKGROUND_SAMPLE_U16:
++      ((uint16_t *) data)[index] =
++        (uint16_t) (CLAMP (value, 0.0f, 65535.0f) + 0.5f);
++      break;
++    case META_BACKGROUND_SAMPLE_F16:
++      ((uint16_t *) data)[index] = cogl_float_to_half (value);
++      break;
++    case META_BACKGROUND_SAMPLE_F32:
++      ((float *) data)[index] = value;
++      break;
++    }
++}
++
++/* Reads pixels with premultiplied alpha. Returns whether all are opaque. */
++static gboolean
++unpack_row (const uint8_t                   *src,
++            const MetaBackgroundPixelLayout *pixels,
++            int                              first,
++            int                              last,
++            Pixel                           *row)
++{
++  const float max_value = get_max_value (pixels->type);
++  const int n_channels = pixels->n_channels;
++  float min_alpha = max_value;
++  int x, c;
++
++  if (pixels->type == META_BACKGROUND_SAMPLE_U8 && n_channels == 4)
++    {
++      for (x = first; x < last; x++)
++        {
++          const uint8_t *p = &src[(size_t) x * 4];
++
++          row[x] = (Pixel) { p[0], p[1], p[2], p[3] };
++        }
++    }
++  else
++    {
++      for (x = first; x < last; x++)
++        {
++          Pixel pixel = { 0.0f, 0.0f, 0.0f, 0.0f };
++
++          for (c = 0; c < n_channels; c++)
++            {
++              pixel[c] = read_sample (src, x * n_channels + c,
++                                      pixels->type);
++            }
++
++          row[x] = pixel;
++        }
++    }
++
++  if (pixels->alpha < 0)
++    return TRUE;
++
++  for (x = first; x < last; x++)
++    min_alpha = MIN (min_alpha, row[x][pixels->alpha]);
++
++  if (min_alpha >= max_value * MIN_OPAQUE_ALPHA)
++    {
++      for (x = first; x < last; x++)
++        row[x][pixels->alpha] = max_value;
++
++      return TRUE;
++    }
++
++  if (!pixels->premultiplied)
++    {
++      for (x = first; x < last; x++)
++        {
++          float alpha = row[x][pixels->alpha];
++
++          row[x] *= alpha / max_value;
++          row[x][pixels->alpha] = alpha;
++        }
++    }
++
++  return FALSE;
++}
++
++static void
++pack_row (const Pixel                     *row,
++          const MetaBackgroundPixelLayout *pixels,
++          int                              width,
++          uint8_t                         *dst)
++{
++  const float max_value = get_max_value (pixels->type);
++  const int n_channels = pixels->n_channels;
++  int x, c;
++
++  for (x = 0; x < width; x++)
++    {
++      Pixel pixel = row[x];
++
++      if (pixels->alpha >= 0)
++        {
++          float alpha = CLAMP (pixel[pixels->alpha], 0.0f, max_value);
++
++          /* The filter overshoots at edges, and no premultiplied color of an
++           * integer format is more than its alpha.
++           */
++          if (max_value > 1.0f)
++            {
++              for (c = 0; c < n_channels; c++)
++                pixel[c] = MIN (pixel[c], alpha);
++            }
++
++          pixel[pixels->alpha] = alpha;
++        }
++
++      for (c = 0; c < n_channels; c++)
++        write_sample (dst, x * n_channels + c, pixels->type, pixel[c]);
++    }
++}
++
++/**
++ * meta_background_scale:
++ * @src: the pixels of the image
++ * @src_stride: the bytes in a row of @src
++ * @src_width: the width of the image
++ * @src_height: the height of the image
++ * @pixels: how a pixel is stored in @src and @dst
++ * @layout: what to scale to and which part of it to write
++ * @dst: room for the pixels of @layout
++ * @dst_stride: the bytes in a row of @dst
++ * @opaque: (out): whether the part that was read has no transparency
++ *
++ * Scales the image down. The colors in @dst are premultiplied with alpha.
++ */
++void
++meta_background_scale (const uint8_t                   *src,
++                       size_t                           src_stride,
++                       int                              src_width,
++                       int                              src_height,
++                       const MetaBackgroundPixelLayout *pixels,
++                       const MetaBackgroundLayout      *layout,
++                       uint8_t                         *dst,
++                       size_t                           dst_stride,
++                       gboolean                        *opaque)
++{
++  Filter horizontal, vertical;
++  g_autofree void *memory = NULL;
++  Pixel *src_row, *dst_row, *rows;
++  int first_column, last_column;
++  int next_row = 0;
++  size_t n_pixels;
++  int x, y, i;
++
++  filter_init (&horizontal, src_width, layout->scaled_width,
++               layout->x, layout->width);
++  filter_init (&vertical, src_height, layout->scaled_height,
++               layout->y, layout->height);
++
++  first_column = horizontal.first[0];
++  last_column = (horizontal.first[layout->width - 1] +
++                 horizontal.n_taps[layout->width - 1]);
++
++  /* One source row, one destination row, and as many rows scaled
++   * horizontally as the vertical filter reaches.
++   */
++  n_pixels = (size_t) src_width + layout->width +
++             (size_t) vertical.max_taps * layout->width;
++  memory = g_malloc ((n_pixels + 1) * sizeof (Pixel));
++  src_row = (Pixel *) (((uintptr_t) memory + sizeof (Pixel) - 1) &
++                       ~(uintptr_t) (sizeof (Pixel) - 1));
++  dst_row = src_row + src_width;
++  rows = dst_row + layout->width;
++
++  *opaque = TRUE;
++
++  for (y = 0; y < layout->height; y++)
++    {
++      const float *weights = &vertical.weights[(size_t) y * vertical.max_taps];
++      int first = vertical.first[y];
++      int last = first + vertical.n_taps[y];
++
++      for (next_row = MAX (next_row, first); next_row < last; next_row++)
++        {
++          Pixel *row = &rows[(size_t) (next_row % vertical.max_taps) *
++                             layout->width];
++
++          if (!unpack_row (src + src_stride * next_row, pixels,
++                           first_column, last_column, src_row))
++            *opaque = FALSE;
++
++          for (x = 0; x < layout->width; x++)
++            {
++              const Pixel *in = &src_row[horizontal.first[x]];
++              const float *w =
++                &horizontal.weights[(size_t) x * horizontal.max_taps];
++              Pixel sum = { 0.0f, 0.0f, 0.0f, 0.0f };
++
++              for (i = 0; i < horizontal.n_taps[x]; i++)
++                sum += in[i] * w[i];
++
++              row[x] = sum;
++            }
++        }
++
++      memset (dst_row, 0, layout->width * sizeof (Pixel));
++      for (i = first; i < last; i++)
++        {
++          const Pixel *row = &rows[(size_t) (i % vertical.max_taps) *
++                                   layout->width];
++          float weight = weights[i - first];
++
++          for (x = 0; x < layout->width; x++)
++            dst_row[x] += row[x] * weight;
++        }
++
++      pack_row (dst_row, pixels, layout->width, dst + dst_stride * y);
++    }
++
++  filter_clear (&horizontal);
++  filter_clear (&vertical);
++}
++
++gboolean
++meta_background_is_opaque (const uint8_t                   *src,
++                           size_t                           src_stride,
++                           int                              src_width,
++                           int                              src_height,
++                           const MetaBackgroundPixelLayout *pixels)
++{
++  const float max_value = get_max_value (pixels->type);
++  int x, y;
++
++  if (pixels->alpha < 0)
++    return TRUE;
++
++  for (y = 0; y < src_height; y++)
++    {
++      const uint8_t *row = src + src_stride * y;
++
++      for (x = 0; x < src_width; x++)
++        {
++          if (read_sample (row, x * pixels->n_channels + pixels->alpha,
++                           pixels->type) < max_value * MIN_OPAQUE_ALPHA)
++            return FALSE;
++        }
++    }
++
++  return TRUE;
++}
+diff --git a/src/compositor/meta-background-scale.h b/src/compositor/meta-background-scale.h
+new file mode 100644
+index 0000000..9eb6b71
+--- /dev/null
++++ b/src/compositor/meta-background-scale.h
+@@ -0,0 +1,105 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <stdint.h>
++
++/* What the monitors can show of an image. The sizes are in device pixels. */
++typedef enum _MetaBackgroundFit
++{
++  /* The image as it is in the file */
++  META_BACKGROUND_FIT_ORIGINAL,
++  /* Covers monitors of up to width x height */
++  META_BACKGROUND_FIT_COVER,
++  /* Covers monitors that are all width x height; nothing else is kept */
++  META_BACKGROUND_FIT_COVER_CROPPED,
++  /* Fits inside monitors of up to width x height */
++  META_BACKGROUND_FIT_CONTAIN,
++  /* Is stretched to width x height */
++  META_BACKGROUND_FIT_STRETCH,
++  /* Is never scaled; only the width x height in its middle can be seen */
++  META_BACKGROUND_FIT_CENTER,
++} MetaBackgroundFit;
++
++typedef struct _MetaBackgroundTarget
++{
++  MetaBackgroundFit fit;
++  int width;
++  int height;
++} MetaBackgroundTarget;
++
++/* The image is scaled to scaled_width x scaled_height, and of that the
++ * rectangle x, y, width, height is kept.
++ */
++typedef struct _MetaBackgroundLayout
++{
++  int scaled_width;
++  int scaled_height;
++  int x;
++  int y;
++  int width;
++  int height;
++} MetaBackgroundLayout;
++
++typedef enum _MetaBackgroundSampleType
++{
++  META_BACKGROUND_SAMPLE_U8,
++  META_BACKGROUND_SAMPLE_U16,
++  META_BACKGROUND_SAMPLE_F16,
++  META_BACKGROUND_SAMPLE_F32,
++} MetaBackgroundSampleType;
++
++typedef struct _MetaBackgroundPixelLayout
++{
++  MetaBackgroundSampleType type;
++  int n_channels;
++  /* Which channel is alpha, or -1 */
++  int alpha;
++  gboolean premultiplied;
++} MetaBackgroundPixelLayout;
++
++gboolean meta_background_target_equal (const MetaBackgroundTarget *a,
++                                       const MetaBackgroundTarget *b);
++
++gboolean meta_background_target_get_layout (const MetaBackgroundTarget *target,
++                                            int                         image_width,
++                                            int                         image_height,
++                                            MetaBackgroundLayout       *layout);
++
++float meta_background_target_get_vector_scale (const MetaBackgroundTarget *target,
++                                               int                         image_width,
++                                               int                         image_height);
++
++int meta_background_pixel_layout_get_bpp (const MetaBackgroundPixelLayout *pixels);
++
++void meta_background_scale (const uint8_t                   *src,
++                            size_t                           src_stride,
++                            int                              src_width,
++                            int                              src_height,
++                            const MetaBackgroundPixelLayout *pixels,
++                            const MetaBackgroundLayout      *layout,
++                            uint8_t                         *dst,
++                            size_t                           dst_stride,
++                            gboolean                        *opaque);
++
++gboolean meta_background_is_opaque (const uint8_t                   *src,
++                                    size_t                           src_stride,
++                                    int                              src_width,
++                                    int                              src_height,
++                                    const MetaBackgroundPixelLayout *pixels);
+diff --git a/src/compositor/meta-background.c b/src/compositor/meta-background.c
+index 18833ff..3905712 100644
+--- a/src/compositor/meta-background.c
++++ b/src/compositor/meta-background.c
+@@ -63,10 +63,15 @@ struct _MetaBackground
+   CoglColor                 color;
+   CoglColor                 second_color;
+ 
++  /* A pending image replaces the background image, which is the same file for
++   * other monitors, once it is loaded.
++   */
+   GFile *file1;
+   MetaBackgroundImage *background_image1;
++  MetaBackgroundImage *pending_image1;
+   GFile *file2;
+   MetaBackgroundImage *background_image2;
++  MetaBackgroundImage *pending_image2;
+ 
+   CoglTexture *color_texture;
+   CoglTexture *wallpaper_texture;
+@@ -137,12 +142,6 @@ invalidate_monitor_backgrounds (MetaBackground *self)
+     }
+ }
+ 
+-static void
+-on_monitors_changed (MetaBackground *self)
+-{
+-  invalidate_monitor_backgrounds (self);
+-}
+-
+ static void
+ set_display (MetaBackground *self,
+              MetaDisplay    *display)
+@@ -217,13 +216,6 @@ mark_changed (MetaBackground *self)
+   g_signal_emit (self, signals[CHANGED], 0);
+ }
+ 
+-static void
+-on_background_loaded (MetaBackgroundImage *image,
+-                      MetaBackground      *self)
+-{
+-  mark_changed (self);
+-}
+-
+ static gboolean
+ file_equal0 (GFile *file1,
+              GFile *file2)
+@@ -237,34 +229,203 @@ file_equal0 (GFile *file1,
+   return g_file_equal (file1, file2);
+ }
+ 
++/* What of an image, shown in @style, the monitors can show */
+ static void
+-set_file (MetaBackground       *self,
+-          GFile               **filep,
+-          MetaBackgroundImage **imagep,
+-          GFile                *file,
+-          gboolean              force_reload)
++get_image_target (MetaBackground          *self,
++                  GDesktopBackgroundStyle  style,
++                  MetaBackgroundTarget    *target)
+ {
+-  if (force_reload || !file_equal0 (*filep, file))
++  MetaContext *context = meta_display_get_context (self->display);
++  MetaBackend *backend = meta_context_get_backend (context);
++  gboolean views_scaled = meta_backend_is_stage_views_scaled (backend);
++  gboolean same_size = TRUE;
++  float max_scale = 0.0f;
++  int width = 0;
++  int height = 0;
++  int n_monitors;
++  int i;
++
++  /* While the monitors change, self->n_monitors can still be the old count */
++  n_monitors = MIN (self->n_monitors,
++                    meta_display_get_n_monitors (self->display));
++
++  for (i = 0; i < n_monitors; i++)
+     {
+-      if (*imagep)
++      MtkRectangle geometry;
++      float scale;
++
++      meta_display_get_monitor_geometry (self->display, i, &geometry);
++      scale = meta_display_get_monitor_scale (self->display, i);
++
++      if (views_scaled || style == G_DESKTOP_BACKGROUND_STYLE_CENTERED)
+         {
+-          g_signal_handlers_disconnect_by_func (*imagep,
+-                                                (gpointer)on_background_loaded,
+-                                                self);
+-          g_clear_object (imagep);
++          geometry.width = (int) (geometry.width * scale);
++          geometry.height = (int) (geometry.height * scale);
+         }
+ 
+-      g_set_object (filep, file);
++      if (i > 0 && (geometry.width != width || geometry.height != height))
++        same_size = FALSE;
+ 
+-      if (file)
++      width = MAX (width, geometry.width);
++      height = MAX (height, geometry.height);
++      max_scale = MAX (max_scale, scale);
++    }
++
++  switch (style)
++    {
++    case G_DESKTOP_BACKGROUND_STYLE_ZOOM:
++      target->fit = same_size ? META_BACKGROUND_FIT_COVER_CROPPED
++                              : META_BACKGROUND_FIT_COVER;
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_SCALED:
++      target->fit = META_BACKGROUND_FIT_CONTAIN;
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_CENTERED:
++      target->fit = META_BACKGROUND_FIT_CENTER;
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_WALLPAPER:
++      meta_display_get_size (self->display, &width, &height);
++      target->fit = META_BACKGROUND_FIT_CENTER;
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_SPANNED:
++      meta_display_get_size (self->display, &width, &height);
++      if (views_scaled)
+         {
+-          MetaBackgroundImageCache *cache = meta_background_image_cache_get_default ();
++          width = (int) (width * max_scale);
++          height = (int) (height * max_scale);
++        }
++      target->fit = META_BACKGROUND_FIT_STRETCH;
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_STRETCHED:
++    case G_DESKTOP_BACKGROUND_STYLE_NONE:
++    default:
++      target->fit = META_BACKGROUND_FIT_STRETCH;
++      break;
++    }
++
++  if (n_monitors == 0)
++    target->fit = META_BACKGROUND_FIT_ORIGINAL;
++
++  target->width = width;
++  target->height = height;
++}
++
++static void on_background_loaded (MetaBackgroundImage *image,
++                                  MetaBackground      *self);
++
++static void
++clear_image (MetaBackground       *self,
++             MetaBackgroundImage **imagep)
++{
++  if (!*imagep)
++    return;
++
++  g_signal_handlers_disconnect_by_func (*imagep,
++                                        (gpointer) on_background_loaded,
++                                        self);
++  g_clear_object (imagep);
++}
++
++static void
++on_background_loaded (MetaBackgroundImage *image,
++                      MetaBackground      *self)
++{
++  MetaBackgroundImage **imagep = NULL;
++  MetaBackgroundImage **pendingp = NULL;
++
++  if (image == self->pending_image1)
++    {
++      imagep = &self->background_image1;
++      pendingp = &self->pending_image1;
++    }
++  else if (image == self->pending_image2)
++    {
++      imagep = &self->background_image2;
++      pendingp = &self->pending_image2;
++    }
+ 
+-          *imagep = meta_background_image_cache_load (cache, file);
+-          g_signal_connect (*imagep, "loaded",
+-                            G_CALLBACK (on_background_loaded), self);
++  if (pendingp)
++    {
++      /* The file may be gone by now; then what is shown stays */
++      if (meta_background_image_get_success (image))
++        {
++          clear_image (self, imagep);
++          *imagep = g_steal_pointer (pendingp);
++        }
++      else
++        {
++          clear_image (self, pendingp);
+         }
+     }
++
++  free_wallpaper_texture (self);
++  mark_changed (self);
++}
++
++static void
++set_file (MetaBackground          *self,
++          GFile                  **filep,
++          MetaBackgroundImage    **imagep,
++          MetaBackgroundImage    **pendingp,
++          GFile                   *file,
++          GDesktopBackgroundStyle  style,
++          gboolean                 force_reload)
++{
++  MetaBackgroundImageCache *cache = meta_background_image_cache_get_default ();
++  MetaBackgroundImage *latest = *pendingp ? *pendingp : *imagep;
++  MetaBackgroundImage *image;
++  MetaBackgroundTarget target;
++
++  if (file)
++    get_image_target (self, style, &target);
++
++  if (!force_reload && file_equal0 (*filep, file) &&
++      (!latest ||
++       self->n_monitors == 0 ||
++       meta_background_target_equal (meta_background_image_get_target (latest),
++                                     &target)))
++    return;
++
++  clear_image (self, pendingp);
++  if (force_reload || !file_equal0 (*filep, file))
++    clear_image (self, imagep);
++
++  g_set_object (filep, file);
++
++  if (!file)
++    return;
++
++  image = meta_background_image_cache_load_for_target (cache, file, &target);
++
++  /* The same file at another size is better than nothing */
++  if (!*imagep && !meta_background_image_is_loaded (image))
++    {
++      g_set_object (imagep,
++                    meta_background_image_cache_find_loaded (cache, file));
++    }
++
++  if (*imagep && !meta_background_image_is_loaded (image))
++    {
++      *pendingp = image;
++    }
++  else
++    {
++      clear_image (self, imagep);
++      *imagep = image;
++    }
++
++  g_signal_connect (image, "loaded", G_CALLBACK (on_background_loaded), self);
++}
++
++static void
++on_monitors_changed (MetaBackground *self)
++{
++  invalidate_monitor_backgrounds (self);
++
++  set_file (self, &self->file1, &self->background_image1, &self->pending_image1,
++            self->file1, self->style, FALSE);
++  set_file (self, &self->file2, &self->background_image2, &self->pending_image2,
++            self->file2, self->style, FALSE);
+ }
+ 
+ static void
+@@ -281,13 +442,15 @@ on_gl_video_memory_purged (MetaBackground *self)
+   if (self->file1)
+     {
+       meta_background_image_cache_purge (cache, self->file1);
+-      set_file (self, &self->file1, &self->background_image1, self->file1, TRUE);
++      set_file (self, &self->file1, &self->background_image1,
++                &self->pending_image1, self->file1, self->style, TRUE);
+     }
+ 
+   if (self->file2)
+     {
+       meta_background_image_cache_purge (cache, self->file2);
+-      set_file (self, &self->file2, &self->background_image2, self->file2, TRUE);
++      set_file (self, &self->file2, &self->background_image2,
++                &self->pending_image2, self->file2, self->style, TRUE);
+     }
+ 
+   mark_changed (self);
+@@ -301,8 +464,10 @@ meta_background_dispose (GObject *object)
+   free_color_texture (self);
+   free_wallpaper_texture (self);
+ 
+-  set_file (self, &self->file1, &self->background_image1, NULL, FALSE);
+-  set_file (self, &self->file2, &self->background_image2, NULL, FALSE);
++  set_file (self, &self->file1, &self->background_image1,
++            &self->pending_image1, NULL, self->style, FALSE);
++  set_file (self, &self->file2, &self->background_image2,
++            &self->pending_image2, NULL, self->style, FALSE);
+ 
+   set_display (self, NULL);
+ 
+@@ -755,6 +920,58 @@ get_best_mipmap_level (CoglTexture *texture,
+   return MAX (0, halves - 1);
+ }
+ 
++/* An image that was loaded for monitors of this size is what would be drawn;
++ * a copy of it for the monitor would show nothing else.
++ */
++static gboolean
++is_image_monitor_sized (MetaBackground *self,
++                        int             width,
++                        int             height)
++{
++  CoglTexture *texture;
++
++  if (!self->background_image1 || self->background_image2 ||
++      self->blend_factor != 0.0f)
++    return FALSE;
++
++  switch (self->style)
++    {
++    case G_DESKTOP_BACKGROUND_STYLE_STRETCHED:
++    case G_DESKTOP_BACKGROUND_STYLE_SCALED:
++    case G_DESKTOP_BACKGROUND_STYLE_ZOOM:
++      break;
++    case G_DESKTOP_BACKGROUND_STYLE_SPANNED:
++      if (self->n_monitors > 1)
++        return FALSE;
++      break;
++    default:
++      return FALSE;
++    }
++
++  texture = meta_background_image_get_texture (self->background_image1);
++
++  return (texture &&
++          cogl_texture_get_width (texture) == width &&
++          cogl_texture_get_height (texture) == height &&
++          !cogl_texture_is_sliced (texture) &&
++          meta_background_image_is_opaque (self->background_image1));
++}
++
++static void
++set_max_mipmap_level (CoglPipeline *pipeline,
++                      int           mipmap_level)
++{
++  cogl_pipeline_set_layer_max_mipmap_level (pipeline, 0, mipmap_level);
++
++  /* Do not make mipmaps that would not be used */
++  if (mipmap_level == 0)
++    {
++      cogl_pipeline_set_layer_filters (pipeline, 0,
++                                       COGL_PIPELINE_FILTER_LINEAR,
++                                       COGL_PIPELINE_FILTER_LINEAR);
++    }
++}
++
+ CoglTexture *
+ meta_background_get_texture (MetaBackground       *self,
+                              int                   monitor_index,
+@@ -766,6 +983,7 @@ meta_background_get_texture (MetaBackground       *self,
+   MtkRectangle monitor_area;
+   CoglTexture *texture1, *texture2;
+   float monitor_scale;
++  int texture_width, texture_height;
+   MetaContext *context = meta_display_get_context (self->display);
+   MetaBackend *backend = meta_context_get_backend (context);
+   ClutterBackend *clutter_backend = meta_backend_get_clutter_backend (backend);
+@@ -808,22 +1026,34 @@ meta_background_get_texture (MetaBackground       *self,
+       return self->wallpaper_texture;
+     }
+ 
++  if (meta_backend_is_stage_views_scaled (backend))
++    {
++      texture_width = (int) (monitor_area.width * monitor_scale);
++      texture_height = (int) (monitor_area.height * monitor_scale);
++    }
++  else
++    {
++      texture_width = monitor_area.width;
++      texture_height = monitor_area.height;
++    }
++
++  if (is_image_monitor_sized (self, texture_width, texture_height))
++    {
++      g_clear_object (&monitor->fbo);
++      g_clear_object (&monitor->texture);
++      monitor->dirty = TRUE;
++
++      if (texture_area)
++        set_texture_area_from_monitor_area (&geometry, texture_area);
++      if (wrap_mode)
++        *wrap_mode = COGL_PIPELINE_WRAP_MODE_CLAMP_TO_EDGE;
++      return texture1;
++    }
++
+   if (monitor->dirty)
+     {
+       GError *catch_error = NULL;
+       gboolean bare_region_visible = FALSE;
+-      int texture_width, texture_height;
+-
+-      if (meta_backend_is_stage_views_scaled (backend))
+-        {
+-          texture_width = (int) (monitor_area.width * monitor_scale);
+-          texture_height = (int) (monitor_area.height * monitor_scale);
+-        }
+-      else
+-        {
+-          texture_width = monitor_area.width;
+-          texture_height = monitor_area.height;
+-        }
+ 
+       if (monitor->texture == NULL)
+         {
+@@ -881,7 +1111,7 @@ meta_background_get_texture (MetaBackground       *self,
+           cogl_pipeline_set_color (pipeline, &color);
+           cogl_pipeline_set_layer_texture (pipeline, 0, texture2);
+           cogl_pipeline_set_layer_wrap_mode (pipeline, 0, get_wrap_mode (self->style));
+-          cogl_pipeline_set_layer_max_mipmap_level (pipeline, 0, mipmap_level);
++          set_max_mipmap_level (pipeline, mipmap_level);
+ 
+           bare_region_visible = draw_texture (self,
+                                               monitor->fbo, pipeline,
+@@ -913,7 +1143,7 @@ meta_background_get_texture (MetaBackground       *self,
+           cogl_pipeline_set_color (pipeline, &color);
+           cogl_pipeline_set_layer_texture (pipeline, 0, texture1);
+           cogl_pipeline_set_layer_wrap_mode (pipeline, 0, get_wrap_mode (self->style));
+-          cogl_pipeline_set_layer_max_mipmap_level (pipeline, 0, mipmap_level);
++          set_max_mipmap_level (pipeline, mipmap_level);
+ 
+           bare_region_visible = bare_region_visible || draw_texture (self,
+                                                                      monitor->fbo, pipeline,
+@@ -1006,6 +1236,34 @@ meta_background_set_file (MetaBackground            *self,
+   meta_background_set_blend (self, file, NULL, 0.0, style);
+ }
+ 
++/**
++ * meta_background_load_image:
++ * @self: a #MetaBackground
++ * @file: a #GFile representing the background file
++ * @style: the background style to load it for
++ *
++ * Loads the image that @self uses for @file, to know when it can be shown: a
++ * file that is larger than the monitors can show in @style is loaded at the
++ * size they need.
++ *
++ * Returns: (transfer full): a #MetaBackgroundImage
++ */
++MetaBackgroundImage *
++meta_background_load_image (MetaBackground          *self,
++                            GFile                   *file,
++                            GDesktopBackgroundStyle  style)
++{
++  MetaBackgroundTarget target;
++
++  g_return_val_if_fail (META_IS_BACKGROUND (self), NULL);
++  g_return_val_if_fail (G_IS_FILE (file), NULL);
++
++  get_image_target (self, style, &target);
++
++  return meta_background_image_cache_load_for_target (meta_background_image_cache_get_default (),
++                                                      file, &target);
++}
++
+ void
+ meta_background_set_blend (MetaBackground          *self,
+                            GFile                   *file1,
+@@ -1016,8 +1274,10 @@ meta_background_set_blend (MetaBackground          *self,
+   g_return_if_fail (META_IS_BACKGROUND (self));
+   g_return_if_fail (blend_factor >= 0.0 && blend_factor <= 1.0);
+ 
+-  set_file (self, &self->file1, &self->background_image1, file1, FALSE);
+-  set_file (self, &self->file2, &self->background_image2, file2, FALSE);
++  set_file (self, &self->file1, &self->background_image1,
++            &self->pending_image1, file1, style, FALSE);
++  set_file (self, &self->file2, &self->background_image2,
++            &self->pending_image2, file2, style, FALSE);
+ 
+   self->blend_factor = (float) blend_factor;
+   self->style = style;
+diff --git a/src/meson.build b/src/meson.build
+index e64a2a9..109c052 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -294,6 +294,8 @@ mutter_sources = [
+   'compositor/meta-background-group.c',
+   'compositor/meta-background-image.c',
+   'compositor/meta-background-private.h',
++  'compositor/meta-background-scale.c',
++  'compositor/meta-background-scale.h',
+   'compositor/meta-compositor-server.c',
+   'compositor/meta-compositor-server.h',
+   'compositor/meta-compositor-view.c',
+diff --git a/src/meta/meta-background.h b/src/meta/meta-background.h
+index 18eb302..fd546d2 100644
+--- a/src/meta/meta-background.h
++++ b/src/meta/meta-background.h
+@@ -24,6 +24,7 @@
+ 
+ #include "clutter/clutter.h"
+ #include "meta/display.h"
++#include "meta/meta-background-image.h"
+ 
+ /**
+  * MetaBackground:
+@@ -64,6 +65,11 @@ void meta_background_set_file     (MetaBackground            *self,
+                                    GFile                     *file,
+                                    GDesktopBackgroundStyle    style);
+ 
++META_EXPORT
++MetaBackgroundImage *meta_background_load_image (MetaBackground          *self,
++                                                 GFile                   *file,
++                                                 GDesktopBackgroundStyle  style);
++
+ META_EXPORT
+ void meta_background_set_blend    (MetaBackground            *self,
+                                    GFile                     *file1,
+diff --git a/src/tests/background-scale-test.c b/src/tests/background-scale-test.c
+new file mode 100644
+index 0000000..376f4e2
+--- /dev/null
++++ b/src/tests/background-scale-test.c
+@@ -0,0 +1,383 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include <math.h>
++#include <string.h>
++
++#include "compositor/meta-background-scale.h"
++
++#include "cogl/cogl.h"
++#include "cogl/cogl-half-float.h"
++
++static const MetaBackgroundPixelLayout rgba8 =
++  { META_BACKGROUND_SAMPLE_U8, 4, 3, FALSE };
++static const MetaBackgroundPixelLayout rgb8 =
++  { META_BACKGROUND_SAMPLE_U8, 3, -1, TRUE };
++
++static const struct {
++  int width;
++  int height;
++} images[] = {
++  { 6016, 3384 }, { 2400, 1350 }, { 11608, 8708 }, { 4000, 6000 },
++  { 5120, 1440 }, { 1921, 1081 }, { 10000, 101 }, { 1920, 1080 },
++}, monitors[] = {
++  { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 }, { 7680, 4320 },
++  { 1080, 1920 }, { 3440, 1440 }, { 2256, 1504 }, { 1080, 2424 }, { 1366, 768 },
++};
++
++/* get_texture_area() of meta-background.c for zoom (cover) and scaled */
++static void
++get_area (gboolean cover,
++          int      monitor_width,
++          int      monitor_height,
++          int      width,
++          int      height,
++          int     *area)
++{
++  float x_scale = monitor_width / (float) width;
++  float y_scale = monitor_height / (float) height;
++
++  if (cover ? x_scale > y_scale : x_scale < y_scale)
++    {
++      area[2] = monitor_width;
++      area[3] = (int) (height * x_scale);
++    }
++  else
++    {
++      area[2] = (int) (width * y_scale);
++      area[3] = monitor_height;
++    }
++
++  area[0] = monitor_width / 2 - area[2] / 2;
++  area[1] = monitor_height / 2 - area[3] / 2;
++}
++
++static void
++test_place (void)
++{
++  size_t i, m, n;
++
++  for (i = 0; i < G_N_ELEMENTS (images); i++)
++    {
++      for (m = 0; m < G_N_ELEMENTS (monitors); m++)
++        {
++          int w = images[i].width, h = images[i].height;
++          int mw = monitors[m].width, mh = monitors[m].height;
++          MetaBackgroundTarget target =
++            { META_BACKGROUND_FIT_COVER_CROPPED, mw, mh };
++          MetaBackgroundLayout layout;
++          int area[4], now[4];
++
++          get_area (TRUE, mw, mh, w, h, area);
++          if (meta_background_target_get_layout (&target, w, h, &layout))
++            {
++              /* A pixel of the image for each of the monitor, in its place */
++              g_assert_cmpint (layout.width, ==, mw);
++              g_assert_cmpint (layout.height, ==, mh);
++              g_assert_cmpint (ABS (-layout.x - area[0]), <=, 1);
++              g_assert_cmpint (ABS (-layout.y - area[1]), <=, 1);
++              g_assert_cmpint (ABS (layout.scaled_width - area[2]), <=, 1);
++              g_assert_cmpint (ABS (layout.scaled_height - area[3]), <=, 1);
++              get_area (TRUE, mw, mh, layout.width, layout.height, now);
++              g_assert_true (now[0] == 0 && now[1] == 0);
++              g_assert_true (now[2] == mw && now[3] == mh);
++            }
++          else
++            {
++              g_assert_true (w == mw || h == mh || w < mw || h < mh);
++              g_assert_cmpint (layout.width, ==, w);
++              g_assert_cmpint (layout.height, ==, h);
++            }
++
++          /* Two monitors: each finds the image large enough and in place */
++          for (n = 0; n < G_N_ELEMENTS (monitors); n++)
++            {
++              int nw = monitors[n].width, nh = monitors[n].height;
++              int cover;
++
++              for (cover = 0; cover < 2; cover++)
++                {
++                  MetaBackgroundTarget both = {
++                    cover ? META_BACKGROUND_FIT_COVER
++                          : META_BACKGROUND_FIT_CONTAIN,
++                    MAX (mw, nw), MAX (mh, nh),
++                  };
++
++                  meta_background_target_get_layout (&both, w, h, &layout);
++                  g_assert_cmpint (layout.width, <=, w);
++                  g_assert_cmpint (layout.height, <=, h);
++                  g_assert_cmpint (layout.x, ==, 0);
++                  g_assert_cmpint (layout.y, ==, 0);
++                  get_area (cover, nw, nh, w, h, area);
++                  get_area (cover, nw, nh, layout.width, layout.height, now);
++                  g_assert_cmpint (layout.width, >=, MIN (area[2], w) - 1);
++                  g_assert_cmpint (layout.height, >=, MIN (area[3], h) - 1);
++
++                  if (h > 1000)
++                    {
++                      g_assert_cmpint (ABS (now[2] - area[2]), <=, 4);
++                      g_assert_cmpint (ABS (now[3] - area[3]), <=, 4);
++                    }
++                }
++            }
++        }
++    }
++}
++
++static void
++test_fits (void)
++{
++  MetaBackgroundLayout layout;
++  MetaBackgroundTarget target = { META_BACKGROUND_FIT_ORIGINAL, 1920, 1080 };
++
++  g_assert_false (meta_background_target_get_layout (&target, 6016, 3384, &layout));
++
++  target.fit = META_BACKGROUND_FIT_STRETCH;
++  g_assert_true (meta_background_target_get_layout (&target, 6016, 600, &layout));
++  g_assert_true (layout.width == 1920 && layout.height == 600);
++
++  /* Not scaled; the middle, at the place the whole image would have it */
++  target.fit = META_BACKGROUND_FIT_CENTER;
++  g_assert_true (meta_background_target_get_layout (&target, 11608, 900, &layout));
++  g_assert_true (layout.scaled_width == 11608 && layout.scaled_height == 900);
++  g_assert_true (layout.width == 1920 && layout.height == 900);
++  g_assert_cmpint (1920 / 2 - 11608 / 2 + layout.x, ==, 0);
++  g_assert_false (meta_background_target_get_layout (&target, 800, 600, &layout));
++
++  /* No monitor, or an image that makes no sense */
++  target.width = 0;
++  g_assert_false (meta_background_target_get_layout (&target, 800, 600, &layout));
++  target.width = 1920;
++  g_assert_false (meta_background_target_get_layout (&target, 0, 0, &layout));
++}
++
++static void
++test_vector (void)
++{
++  MetaBackgroundTarget target = { META_BACKGROUND_FIT_COVER, 3840, 2160 };
++
++  g_assert_cmpfloat (meta_background_target_get_vector_scale (&target, 64, 64), ==, 60.0f);
++  g_assert_cmpfloat (meta_background_target_get_vector_scale (&target, 7680, 4320), ==, 0.5f);
++  target.fit = META_BACKGROUND_FIT_CONTAIN;
++  g_assert_cmpfloat (meta_background_target_get_vector_scale (&target, 64, 64), ==, 33.75f);
++  target.fit = META_BACKGROUND_FIT_CENTER;
++  g_assert_cmpfloat (meta_background_target_get_vector_scale (&target, 64, 64), ==, 1.0f);
++  /* A line one pixel wide does not become an image of 8 million rows */
++  target.fit = META_BACKGROUND_FIT_COVER;
++  g_assert_cmpfloat (meta_background_target_get_vector_scale (&target, 1, 2160) * 2160, <=, 16384.5f);
++}
++
++static void
++test_flat (void)
++{
++  const MetaBackgroundSampleType types[] = {
++    META_BACKGROUND_SAMPLE_U8, META_BACKGROUND_SAMPLE_U16,
++    META_BACKGROUND_SAMPLE_F16, META_BACKGROUND_SAMPLE_F32,
++  };
++  MetaBackgroundLayout layout = { 37, 23, 3, 2, 30, 20 };
++  size_t t;
++  int n, i;
++
++  for (t = 0; t < G_N_ELEMENTS (types); t++)
++    {
++      for (n = 3; n <= 4; n++)
++        {
++          MetaBackgroundPixelLayout pixels = { types[t], n, n == 4 ? 0 : -1, TRUE };
++          int bpp = meta_background_pixel_layout_get_bpp (&pixels);
++          int sample = bpp / n;
++          g_autofree uint8_t *src = g_malloc (200 * 100 * bpp);
++          g_autofree uint8_t *dst = g_malloc0 (30 * 20 * bpp);
++          uint8_t one[4][4];
++          gboolean opaque;
++          int c;
++
++          for (c = 0; c < n; c++)
++            {
++              float value = c == 0 ? 1.0f : 0.25f * c;
++              uint8_t u8 = (uint8_t) (value * 255);
++              uint16_t u16 = types[t] == META_BACKGROUND_SAMPLE_U16
++                ? (uint16_t) (value * 65535) : cogl_float_to_half (value);
++
++              memcpy (one[c], sample == 1 ? (void *) &u8
++                              : sample == 2 ? (void *) &u16 : (void *) &value,
++                      sample);
++            }
++          for (i = 0; i < 200 * 100 * n; i++)
++            memcpy (src + i * sample, one[i % n], sample);
++
++          meta_background_scale (src, 200 * bpp, 200, 100, &pixels, &layout,
++                                 dst, 30 * bpp, &opaque);
++          g_assert_true (opaque);
++
++          for (i = 0; i < 30 * 20 * n; i++)
++            {
++              if (types[t] == META_BACKGROUND_SAMPLE_F32)
++                {
++                  float value;
++
++                  memcpy (&value, dst + i * sample, sample);
++                  g_assert_cmpfloat (fabsf (value - (i % n ? 0.25f * (i % n) : 1.0f)), <, 1e-5f);
++                }
++              else if (types[t] == META_BACKGROUND_SAMPLE_F16)
++                {
++                  uint16_t half;
++
++                  memcpy (&half, dst + i * sample, sample);
++                  g_assert_cmpfloat (fabsf (cogl_half_to_float (half) - (i % n ? 0.25f * (i % n) : 1.0f)), <, 1e-3f);
++                }
++              else
++                {
++                  g_assert_cmpmem (dst + i * sample, sample, one[i % n], sample);
++                }
++            }
++        }
++    }
++}
++
++static void
++test_crop_is_a_copy (void)
++{
++  MetaBackgroundLayout layout = { 64, 48, 11, 7, 40, 30 };
++  g_autofree uint8_t *src = g_malloc (64 * 48 * 3);
++  g_autofree uint8_t *dst = g_malloc0 (40 * 30 * 3);
++  gboolean opaque;
++  int i, y;
++
++  for (i = 0; i < 64 * 48 * 3; i++)
++    src[i] = (uint8_t) g_test_rand_int ();
++
++  meta_background_scale (src, 64 * 3, 64, 48, &rgb8, &layout, dst, 40 * 3, &opaque);
++  g_assert_true (opaque);
++  for (y = 0; y < 30; y++)
++    g_assert_cmpmem (dst + y * 120, 120, src + ((y + 7) * 64 + 11) * 3, 120);
++}
++
++static void
++test_place_of_content (void)
++{
++  /* A ramp stays the same ramp: nothing moves, not by half a pixel */
++  MetaBackgroundLayout layout = { 85, 50, 0, 0, 85, 50 };
++  g_autofree uint8_t *src = g_malloc (255 * 100 * 3);
++  g_autofree uint8_t *dst = g_malloc0 (85 * 50 * 3);
++  gboolean opaque;
++  int x, y;
++
++  for (y = 0; y < 100; y++)
++    for (x = 0; x < 255; x++)
++      memset (src + (y * 255 + x) * 3, x, 3);
++
++  meta_background_scale (src, 255 * 3, 255, 100, &rgb8, &layout, dst, 85 * 3, &opaque);
++  for (y = 0; y < 50; y++)
++    for (x = 3; x < 82; x++)
++      g_assert_cmpint (dst[(y * 85 + x) * 3], ==, x * 3 + 1);
++}
++
++static void
++test_alpha (void)
++{
++  /* Left half: red that cannot be seen. Right half: opaque blue. */
++  MetaBackgroundLayout layout = { 10, 10, 0, 0, 10, 10 };
++  g_autofree uint8_t *src = g_malloc0 (100 * 100 * 4);
++  g_autofree uint8_t *dst = g_malloc0 (10 * 10 * 4);
++  gboolean opaque;
++  int x, y;
++
++  for (y = 0; y < 100; y++)
++    {
++      for (x = 0; x < 100; x++)
++        {
++          uint8_t *p = src + (y * 100 + x) * 4;
++
++          p[x < 45 ? 0 : 2] = 255;
++          p[3] = x < 45 ? 0 : 255;
++        }
++    }
++
++  meta_background_scale (src, 400, 100, 100, &rgba8, &layout, dst, 40, &opaque);
++  g_assert_false (opaque);
++  g_assert_false (meta_background_is_opaque (src, 400, 100, 100, &rgba8));
++  for (x = 0; x < 100; x++)
++    {
++      g_assert_cmpint (dst[x * 4], ==, 0);
++      g_assert_cmpint (dst[x * 4 + 2], <=, dst[x * 4 + 3]);
++    }
++  g_assert_cmpint (dst[4 * 4 + 3], >, 100);
++  g_assert_cmpint (dst[4 * 4 + 3], <, 155);
++
++  /* 254 is opaque */
++  for (x = 0; x < 100 * 100; x++)
++    src[x * 4 + 3] = MAX (src[x * 4 + 3], 254);
++  meta_background_scale (src, 400, 100, 100, &rgba8, &layout, dst, 40, &opaque);
++  g_assert_true (opaque);
++  g_assert_true (meta_background_is_opaque (src, 400, 100, 100, &rgba8));
++  g_assert_cmpint (dst[0], ==, 255);
++  g_assert_cmpint (dst[3], ==, 255);
++  src[45 * 4 - 1] = 0;
++
++  /* Only the part that is kept counts */
++  layout = (MetaBackgroundLayout) { 100, 100, 50, 0, 50, 100 };
++  g_clear_pointer (&dst, g_free);
++  dst = g_malloc0 (50 * 100 * 4);
++  meta_background_scale (src, 400, 100, 100, &rgba8, &layout, dst, 200, &opaque);
++  g_assert_true (opaque);
++}
++
++static void
++test_sharp (void)
++{
++  /* Lines three pixels wide at a third of the size: a pixel each, and still
++   * close to black and white.
++   */
++  MetaBackgroundLayout layout = { 100, 40, 0, 0, 100, 40 };
++  g_autofree uint8_t *src = g_malloc (300 * 120 * 3);
++  g_autofree uint8_t *dst = g_malloc0 (100 * 40 * 3);
++  gboolean opaque;
++  int x, y;
++
++  for (y = 0; y < 120; y++)
++    for (x = 0; x < 300; x++)
++      memset (src + (y * 300 + x) * 3, (x / 3) % 2 ? 255 : 0, 3);
++
++  meta_background_scale (src, 900, 300, 120, &rgb8, &layout, dst, 300, &opaque);
++  for (x = 2; x < 98; x++)
++    {
++      if (x % 2)
++        g_assert_cmpint (dst[(20 * 100 + x) * 3], >, 205);
++      else
++        g_assert_cmpint (dst[(20 * 100 + x) * 3], <, 50);
++    }
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/background/scale/place", test_place);
++  g_test_add_func ("/background/scale/fits", test_fits);
++  g_test_add_func ("/background/scale/vector", test_vector);
++  g_test_add_func ("/background/scale/flat", test_flat);
++  g_test_add_func ("/background/scale/crop-is-a-copy", test_crop_is_a_copy);
++  g_test_add_func ("/background/scale/place-of-content", test_place_of_content);
++  g_test_add_func ("/background/scale/alpha", test_alpha);
++  g_test_add_func ("/background/scale/sharp", test_sharp);
++
++  return g_test_run ();
++}
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index a5a234a..4097ceb 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -284,6 +284,14 @@ backlight_client = executable('monitor-backlight-client',
+ )
+ 
+ test_cases += [
++  {
++    'name': 'background-scale',
++    'suite': 'unit',
++    'sources': [
++      'background-scale-test.c',
++      '../compositor/meta-background-scale.c',
++    ],
++  },
+   {
+     'name': 'unit',
+     'suite': 'unit',
+-- 
+2.51.0

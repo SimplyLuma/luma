@@ -19,8 +19,14 @@ log = logging.getLogger("luma-keyring")
 
 READY_BOUND_SECONDS = 8
 DECIDE_TIMEOUT_MS = 3000
+# One look at a keyring daemon that may be stopped at a question held here (see asked).
+LOOK_TIMEOUT_MS = 1000
 # How long, at the session's start, the keyring daemon gets to come onto the bus.
 DAEMON_WAIT_SECONDS = 8
+# How long the device seal gets to open the keyring before a question is prepared, and what
+# asked for it meanwhile to take its answer.
+SEAL_WAIT_SECONDS = 10
+ANSWER_SECONDS = 3
 # How long the service waits, before the Shell, for the display the sheet needs.
 DISPLAY_WAIT_SECONDS = 120
 
@@ -53,31 +59,27 @@ def notify_ready() -> bool:
 def decide(argv: list[str]):
     """Whether this service run starts with the first-unlock sheet, and its prompter.
 
-    Runs before graphical-session-pre.target, before the Shell: when Luma will
-    ask, it takes the keyring prompter's name now, so no prompt in the session
-    reaches anything else first. Then it tells systemd it is ready and waits
-    for the display the sheet needs. Returns (ask, prompter or None).
+    Runs before graphical-session-pre.target, before the Shell: while the
+    login keyring is locked it takes the keyring prompter's name now, so no
+    prompt in the session reaches anything else first. Then it tells systemd
+    it is ready and waits for the display a sheet needs. Returns (ask,
+    prompter or None): not asking with a prompter means hold it and ask only
+    when something needs a saved password.
     """
     if "--gapplication-service" not in argv:
         return False, None
     from .autounlock import is_autologin
     from .first_unlock import is_automatic, should_ask
     from .secrets import Keyring
+    from .state import State, keyring_path, read
 
-    # The name first, before anything that can take time: an automatic sign-in
-    # with no device seal is the case Luma asks in, and that much is two file
-    # reads. An app whose prompt came before this would find no prompter.
+    # The name first, before anything that can take time: an app whose prompt
+    # came before this would find no prompter. Given back at once where the
+    # keyring turns out to be open.
     prompter = None
-    if is_autologin() and not is_automatic():
-        try:
-            from .prompter import LumaPrompter
-
-            prompter = LumaPrompter()
-            if not prompter.take(replace=True):
-                prompter = None
-        except Exception as error:  # noqa: BLE001 - the sheet still asks, the Shell may too
-            log.info("could not become the keyring prompter: %s", error)
-            prompter = None
+    if is_autologin() or keyring_path().exists():
+        prompter = _take_prompter()
+    locked = False
     try:
         # The session waits for this: a keyring daemon that does not answer
         # is "nothing to ask" after a few seconds, not a stalled login.
@@ -86,11 +88,20 @@ def decide(argv: list[str]):
             # This early the keyring daemon may not be on the bus yet: start it and give it a
             # moment, rather than read "no daemon" as "nothing to ask" and let the name go.
             _wait_for_keyring(keyring, DAEMON_WAIT_SECONDS)
+        reading = read(keyring)
+        locked = reading.state is State.LOCKED
+        if prompter is not None and locked and reading.answered:
+            # Before an app's question can stop it: a slip from an earlier session's lock screen.
+            prompter.forgotten = keyring.forget_mistyped()
+        if prompter is not None and is_automatic():
+            # Also when it is open by now: something may have asked just before.
+            notify_ready()  # the session does not wait for this
+            locked = not _opened_by_seal(keyring, prompter, look=Keyring(timeout_ms=LOOK_TIMEOUT_MS))
         ask = should_ask(keyring)
     except Exception as error:  # noqa: BLE001 - never hold the session up over this
         log.info("could not tell whether to ask: %s", error)
         ask = False
-    if not ask and prompter is not None:
+    if not ask and not locked and prompter is not None:
         log.info("nothing to ask; keyring prompts go to the Shell")
         prompter.release()
         prompter = None
@@ -101,6 +112,76 @@ def decide(argv: list[str]):
             prompter.release()
         return False, None
     return ask, prompter
+
+
+def _opened_by_seal(keyring, prompter, seconds: float = SEAL_WAIT_SECONDS, look=None) -> bool:
+    """Whether luma-keyring-autologin, running beside this, opened the keyring with the device
+    seal. What asked for it meanwhile is answered with the key at once: nobody is asked.
+
+    A question from the Secret portal stops the keyring daemon itself, that step included:
+    then the key is the answer to it, and opens the keyring for everything else.
+    """
+    import time
+
+    from gi.repository import GLib
+
+    from . import asked, repair
+    from .state import State, read
+
+    context = GLib.MainContext.default()
+
+    def turn() -> None:
+        while context.iteration(False):
+            pass
+        time.sleep(0.05)
+
+    tried = False
+
+    def open_now() -> bool:
+        nonlocal tried
+        reading = read(look or keyring)
+        if reading.state is not State.LOCKED:
+            return True
+        if reading.answered or tried:
+            return False
+        request = prompter.active
+        if request is not None and request.waiting and asked.for_login(request):
+            tried = True
+            for key in repair.sealed_keys():
+                if asked.offer(request, key, turn, lambda answer: answer()):
+                    break
+        return False
+
+    def until(done, limit: float) -> bool:
+        deadline = time.monotonic() + limit
+        while not done():
+            if time.monotonic() >= deadline:
+                return False
+            turn()
+        return True
+
+    if not until(open_now, seconds):
+        return False
+    key = repair.device_key(keyring) if prompter.pending() else None
+
+    def answered() -> bool:
+        for request in prompter.pending():
+            if key is not None and request.waiting and request.answers == 0 and asked.for_login(request):
+                request.answer(key)
+        return not prompter.pending()
+    until(answered, ANSWER_SECONDS)
+    return True
+
+
+def _take_prompter():
+    try:
+        from .prompter import LumaPrompter
+
+        prompter = LumaPrompter()
+        return prompter if prompter.take(replace=True) else None
+    except Exception as error:  # noqa: BLE001 - the sheet still asks, the Shell may too
+        log.info("could not become the keyring prompter: %s", error)
+        return None
 
 
 def _wait_for_keyring(keyring, seconds: float) -> bool:

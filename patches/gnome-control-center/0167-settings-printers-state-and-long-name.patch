@@ -1,0 +1,57 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Settings: Printers shows a stopped printer and a long name
+
+The dot is amber when the printer is stopped or doesn't accept jobs; it was
+green for every state. A long printer name wraps: on a phone it pushed the
+page past the edge of the screen. The text for a page without its adapter can
+be translated like the rest.
+
+diff --git a/shell/cc-luma-live-printers.h b/shell/cc-luma-live-printers.h
+--- a/shell/cc-luma-live-printers.h
++++ b/shell/cc-luma-live-printers.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ #include "cc-luma-fixture.h"
+ #include <gtk/gtk.h>
++#include <glib/gi18n.h>
+ 
+ G_BEGIN_DECLS
+ /* The Printers page's commands on a live model, through panels/printers'
+@@ -16,7 +17,7 @@ cc_luma_live_printer_command (CcLumaFixture *model, const char *command, GtkWidg
+ {
+   CcLumaLivePrinterCommand run = model ? (CcLumaLivePrinterCommand) g_object_get_data (G_OBJECT (model), CC_LUMA_LIVE_PRINTER_COMMAND) : NULL;
+   if (run) return run (model, command, parent, error);
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Printers aren’t connected");
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Printers aren’t connected"));
+   return FALSE;
+ }
+ G_END_DECLS
+diff --git a/shell/cc-luma-view-hardware.c b/shell/cc-luma-view-hardware.c
+--- a/shell/cc-luma-view-hardware.c
++++ b/shell/cc-luma-view-hardware.c
+@@ -139,9 +139,14 @@ static void printers (View *v)
+   gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
+   GtkWidget *title = cf_text (name, "cf-now-title");
+   luma_ui_apply_type (title, "hero-title");
++  gtk_label_set_wrap (GTK_LABEL (title), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (title), PANGO_WRAP_WORD_CHAR);
+   gtk_box_append (GTK_BOX (words), title);
+   gtk_widget_add_css_class (status, "cf-now-sub");
+   gtk_widget_add_css_class (dot, "cf-dot");
++  if (g_strcmp0 (json_object_get_string_member (p, "status"), "Stopped") == 0 || /* i18n: ignore */
++      g_strcmp0 (json_object_get_string_member (p, "status"), "Does not accept jobs") == 0) /* i18n: ignore */
++    gtk_widget_add_css_class (dot, "attention");
+   gtk_widget_set_valign (dot, GTK_ALIGN_CENTER);
+   gtk_box_append (GTK_BOX (status), dot);
+   GtkWidget *status_text = cf_text (state_label (p), NULL);
+diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
+--- a/shell/luma-settings-system.css
++++ b/shell/luma-settings-system.css
+@@ -18,6 +18,7 @@
+ .cf-about-line { line-height: 18px; font-size: 12.5px; color: @luma_muted; }
+ .cf-about-state { margin-top: 7px; line-height: 18px; font-size: 12.5px; color: @luma_ink_secondary; }
+ .cf-dot { min-width: 7px; min-height: 7px; border-radius: 999px; background: @luma_good; box-shadow: 0 0 8px @luma_good; }
++.cf-dot.attention { background: @luma_amber; box-shadow: 0 0 8px @luma_amber; }
+ 
+ /* .cffmt: how dates, numbers and money look. */
+ .cf-fmt { margin: 2px 4px; }

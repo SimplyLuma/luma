@@ -7,6 +7,12 @@
         "patches/libhandy/"
       ]
     },
+    "xwayland": {
+      "recipe": "scripts/packages/build-xwayland.sh",
+      "paths": [
+        "patches/xwayland/"
+      ]
+    },
     "ibus": {
       "recipe": "scripts/packages/build-ibus.sh",
       "paths": [
@@ -60,6 +66,34 @@
       "recipe": "scripts/packages/build-wpa-supplicant.sh",
       "paths": [
         "patches/wpa_supplicant/"
+      ]
+    },
+    "sqlite": {
+      "recipe": "scripts/packages/build-sqlite.sh",
+      "paths": [
+        "patches/sqlite/"
+      ]
+    },
+    "luma-wine": {
+      "recipe": "scripts/packages/build-luma-wine.sh",
+      "architectures": [
+        "aarch64"
+      ],
+      "paths": [
+        "patches/luma-wine/",
+        "src/luma-relay/windows/",
+        "packaging/rpm/luma-wine.spec",
+        "packaging/rpm/fex-emu-wine.spec"
+      ]
+    },
+    "wine-mono": {
+      "recipe": "scripts/packages/build-wine-mono.sh",
+      "architectures": [
+        "x86_64"
+      ],
+      "paths": [
+        "packaging/rpm/wine-mono.spec",
+        "packaging/wine-mono/"
       ]
     },
     "pygobject3": {
@@ -147,8 +181,8 @@
         "src/luma-hop-net/",
         "packaging/rpm/luma-hop.spec",
         "scripts/packages/build-luma-hop-source.sh"
-        ]
-      },
+      ]
+    },
     "hop-viewer": {
       "recipe": "scripts/packages/build-luma-hop-viewer.sh",
       "toolkit": true,
@@ -156,6 +190,35 @@
         "src/luma-hop-viewer/",
         "packaging/rpm/luma-hop-viewer.spec",
         "scripts/packages/build-luma-hop-viewer.sh"
+      ]
+    },
+    "device-files": {
+      "recipe": "scripts/packages/build-luma-device-files.sh",
+      "paths": [
+        "src/luma-device-files/",
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-device-files.spec",
+        "scripts/packages/build-luma-device-files.sh",
+        "scripts/packages/build-luma-device-files-source.sh"
+      ]
+    },
+    "borrow": {
+      "recipe": "scripts/packages/build-luma-borrow.sh",
+      "paths": [
+        "src/luma-borrow/",
+        "src/luma-hop-net/",
+        "docs/borrow/",
+        "packaging/rpm/luma-borrow.spec",
+        "scripts/packages/build-luma-borrow.sh",
+        "scripts/packages/build-luma-borrow-source.sh"
+      ]
+    },
+    "hold": {
+      "recipe": "scripts/packages/build-luma-hold.sh",
+      "paths": [
+        "src/luma-hold/",
+        "packaging/rpm/luma-hold.spec",
+        "scripts/packages/build-luma-hold.sh"
       ]
     },
     "esim-broker": {
@@ -186,6 +249,8 @@
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [
         "src/luma-nearby-hand/",
+        "src/luma-shell-presentation/nearbyModel.js",
+        "tests/gnome-shell/nearby-who-can-send.js",
         "packaging/rpm/luma-nearby-hand.spec"
       ]
     },
@@ -218,6 +283,16 @@
         "src/luma-glide/",
         "packaging/rpm/luma-glide.spec",
         "scripts/packages/build-luma-glide-source.sh"
+      ]
+    },
+    "guards": {
+      "recipe": "scripts/packages/build-luma-guards.sh",
+      "paths": [
+        "src/luma-guards/",
+        "packaging/rpm/luma-guards.spec",
+        "scripts/packages/build-luma-guards-source.sh",
+        "tests/luma-vitals/fake_power_bus.py",
+        "tests/luma-vitals/test_power_guard.py"
       ]
     },
     "beam": {

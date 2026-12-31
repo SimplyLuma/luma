@@ -23,6 +23,7 @@
     "--system-talk-name=net.catcrafts.IMS1",
     "--system-talk-name=org.projectluma.AudioRoute1",
     "--talk-name=org.mobian_project.CallAudio",
+    "--talk-name=org.gnome.SettingsDaemon.Rfkill",
     "--filesystem=xdg-data/prairie/phone:create",
     "--filesystem=xdg-data/luma/phone:create",
     "--talk-name=org.projectluma.Connect1",

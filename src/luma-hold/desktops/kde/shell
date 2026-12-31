@@ -1,0 +1,10 @@
+#!/bin/bash
+# the shell refuses to load without the activity manager and its panel waits for the daemons: they come first, in this desktop
+export DISPLAY=:0; /usr/libexec/kactivitymanagerd >/dev/null 2>&1 &
+# its services hear of this desktop first. Not told: given up meanwhile, by the controller too (40 s)
+for i in $(seq 4001); do [ -e $XDG_RUNTIME_DIR/luma-hold/kde.told ] && break; [ $i -gt 4000 ] && exit 1; sleep 0.01; done
+systemctl --user start --no-block plasma-workspace-wayland.target
+for i in $(seq 100); do busctl --user status org.kde.ActivityManager >/dev/null 2>&1 && break; sleep 0.01; done
+# after a fault of its own the panel comes back, three times
+export DISPLAY=:0; trap 'kill $p; exit' TERM
+for n in 1 2 3 4; do plasmashell --no-respawn & p=$!; wait $p; r=$?; [ $r = 0 ] || [ $r = 143 ] && break; sleep 0.5; done

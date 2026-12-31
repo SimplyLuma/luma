@@ -1,0 +1,947 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 18:30:00 -0600
+Subject: [PATCH] Settings: Sharing, Remote Desktop and Secure Shell say what is
+ open
+
+These pages are about who can get into this computer, so what they say has to
+follow what is open.
+
+- File sharing without a password lets everybody on the network read, change
+  and delete what is in Public. The row says so. With "Ask for a password" on
+  and none set nobody got in, and there was no place to set one: there is now.
+- On open Wi-Fi and over mobile data gsd-sharing shares nothing, though the
+  switches could be on. They are off there, and the page says why.
+- Desktop sharing and remote sign-in couldn't be turned off here. They can.
+  Turning them on still isn't offered.
+- The line under Remote Desktop names everything that is open: seeing the
+  screen, controlling it, signing in.
+- "Off" was wrong for a server started by hand: Secure Shell and desktop
+  sharing look at what runs, not only at what starts by itself. A server that
+  Hop runs for the person's own devices isn't desktop sharing.
+- The ssh command had the bare name of the computer, which other devices can't
+  find. It ends in .local now.
+- Closing the password question left Secure Shell as if the change had been
+  made, until it was read again some seconds later.
+- "is locked" sounded like "is blocked"; refusals say that the setting can't be
+  changed. Remote sign-in is for an account that isn't in use, not for a
+  computer that isn't.
+- A phone: a long command goes on two lines. It made the page wider than the
+  screen.
+---
+ panels/system/cc-systemd-service.c |  46 +++++++++
+ panels/system/cc-systemd-service.h |   3 +
+ shell/cc-luma-live-admin.c         |   3 +-
+ shell/cc-luma-live-sharing.c       | 194 +++++++++++++++++++++++++++++++++----
+ shell/cc-luma-live-system.c        |  61 +++++-------
+ shell/cc-luma-rows.c               |   8 +-
+ shell/cc-luma-view-system.c        |  63 ++++++++++--
+ shell/meson.build                  |   4 +-
+ shell/test-luma-live-you.c         |  84 ++++++++++++++--
+ shell/test-luma-view.c             |  42 ++++++++
+ 10 files changed, 430 insertions(+), 78 deletions(-)
+
+diff --git a/panels/system/cc-systemd-service.c b/panels/system/cc-systemd-service.c
+index 841f10f..2a8adad 100644
+--- a/panels/system/cc-systemd-service.c
++++ b/panels/system/cc-systemd-service.c
+@@ -22,6 +22,52 @@
+ 
+ #include "cc-systemd-service.h"
+ 
++/* Whether the unit runs now, started by hand or by itself. */
++gboolean
++cc_service_is_running (const char *service,
++                       GBusType    bus_type)
++{
++  g_autoptr(GDBusConnection) connection = g_bus_get_sync (bus_type, NULL, NULL);
++  g_autoptr(GVariant) unit = NULL;
++  g_autoptr(GVariant) reply = NULL;
++  g_autoptr(GVariant) state = NULL;
++  const char *path;
++
++  if (!connection)
++    return FALSE;
++
++  /* A unit that isn't loaded has no path, and doesn't run. */
++  unit = g_dbus_connection_call_sync (connection,
++                                      "org.freedesktop.systemd1",
++                                      "/org/freedesktop/systemd1",
++                                      "org.freedesktop.systemd1.Manager",
++                                      "GetUnit",
++                                      g_variant_new ("(s)", service),
++                                      G_VARIANT_TYPE ("(o)"),
++                                      G_DBUS_CALL_FLAGS_NONE,
++                                      -1, NULL, NULL);
++  if (!unit)
++    return FALSE;
++
++  g_variant_get (unit, "(&o)", &path);
++  reply = g_dbus_connection_call_sync (connection,
++                                       "org.freedesktop.systemd1",
++                                       path,
++                                       "org.freedesktop.DBus.Properties",
++                                       "Get",
++                                       g_variant_new ("(ss)", "org.freedesktop.systemd1.Unit", "ActiveState"),
++                                       G_VARIANT_TYPE ("(v)"),
++                                       G_DBUS_CALL_FLAGS_NONE,
++                                       -1, NULL, NULL);
++  if (!reply)
++    return FALSE;
++
++  g_variant_get (reply, "(v)", &state);
++  return g_variant_is_of_type (state, G_VARIANT_TYPE_STRING) &&
++         g_strv_contains ((const char * const []) { "active", "reloading", "activating", NULL },
++                          g_variant_get_string (state, NULL));
++}
++
+ CcServiceState
+ cc_get_service_state (const char *service,
+                       GBusType    bus_type)
+diff --git a/panels/system/cc-systemd-service.h b/panels/system/cc-systemd-service.h
+index 8274c6a..2e536f6 100644
+--- a/panels/system/cc-systemd-service.h
++++ b/panels/system/cc-systemd-service.h
+@@ -31,6 +31,9 @@ typedef enum {
+   CC_SERVICE_STATE_NOT_FOUND
+ } CcServiceState;
+ 
++gboolean       cc_service_is_running (const char  *service,
++                                      GBusType     bus_type);
++
+ CcServiceState cc_get_service_state (const char  *service,
+                                      GBusType     bus_type);
+ 
+diff --git a/shell/cc-luma-live-admin.c b/shell/cc-luma-live-admin.c
+index 8dbd624..4fc33a4 100644
+--- a/shell/cc-luma-live-admin.c
++++ b/shell/cc-luma-live-admin.c
+@@ -22,7 +22,8 @@ admin_free (Admin *a)
+ static void
+ finish (Admin *a, GPermission *permission, GError *error)
+ {
+-  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || (a->cancel && g_cancellable_is_cancelled (a->cancel)))
++  /* Closing the password question is G_IO_ERROR_CANCELLED as well: only our own cancellable means the page is gone. */
++  if (a->cancel && g_cancellable_is_cancelled (a->cancel))
+     ;
+   else if (permission && g_permission_get_allowed (permission))
+     a->run (a->data);
+diff --git a/shell/cc-luma-live-sharing.c b/shell/cc-luma-live-sharing.c
+index c6e3f7d..029e1df 100644
+--- a/shell/cc-luma-live-sharing.c
++++ b/shell/cc-luma-live-sharing.c
+@@ -10,25 +10,34 @@
+  *    org.gnome.RemoteDesktop.Configuration Rdp server's Enabled
+  *    (cc-remote-login-page.c).
+  * File and media sharing are switched through gsd-sharing, the password
+- * rule and remote control through their GSettings keys; desktop sharing
+- * (credentials, a certificate) and remote sign-in (an administrator) open
+- * the GNOME panels. */
++ * rule and remote control through their GSettings keys. Desktop sharing
++ * (credentials, a certificate) and remote sign-in can be turned off here,
++ * not on: what is open can always be closed. */
+ #include "cc-luma-live-gsettings.h"
++#include "cc-luma-live-admin.h"
+ #include "panels/system/cc-systemd-service.h"
+ #include <glib/gi18n.h>
++#include <glib/gstdio.h>
+ 
+ #define ADAPTER "sharing"
+ static const char * const pages[] = { "sharing", "remote", NULL };
+ #define FILES_SERVICE "gnome-user-share-webdav"
+ #define MEDIA_SERVICE "rygel"
+ #define RDP_SCHEMA "org.gnome.desktop.remote-desktop.rdp"
++#define LOGIN_PERMISSION "org.gnome.controlcenter.remote-session-helper"
++/* gnome-user-share's httpd asks for this user, and checks the password against a digest of these three
++ * (file-share-properties.c, dav_user_2.4.conf). */
++#define FILES_USER "guest"
++#define FILES_REALM "Please log in as the user guest" /* i18n: ignore */
++/* luma-hop's drop-in: while it is there the session's remote desktop server answers only Hop, on a socket of its own. */
++#define HOP_DROPIN "systemd/user/gnome-remote-desktop.service.d/50-luma-hop.conf"
+ 
+ typedef struct {
+   CcLumaFixture *model;
+   GCancellable *cancel;
+   GDBusProxy *sharing, *login;
+   GSettings *files, *rdp;
+-  guint poll;
++  guint poll, forget;
+   gboolean files_ok, media_ok;       /* the services exist */
+   gboolean files_read, media_read, rdp_read, login_read, ready;
+ } Share;
+@@ -50,6 +59,53 @@ check_ready (Share *s)
+ }
+ 
+ /* ── File and media sharing ─────────────────────────────────────────── */
++/* gsd-sharing-enums.h: without a network, over mobile data and on open Wi-Fi nothing is shared. */
++static guint
++sharing_status (Share *s)
++{
++  g_autoptr (GVariant) status = s->sharing ? g_dbus_proxy_get_cached_property (s->sharing, "SharingStatus") : NULL;
++  return status && g_variant_is_of_type (status, G_VARIANT_TYPE_UINT32) ? g_variant_get_uint32 (status) : 0;
++}
++
++static char *
++password_file (void)
++{
++  return g_build_filename (g_get_user_config_dir (), "user-share", "passwd", NULL);
++}
++
++static void
++publish_password (Share *s)
++{
++  g_autofree char *path = password_file ();
++  GStatBuf st;
++  /* The password itself can't be read back. */
++  cc_luma_fixture_publish_boolean (s->model, "share.passSet", g_stat (path, &st) == 0 && st.st_size > 0);
++  cc_luma_fixture_publish_string (s->model, "share.pass", "");
++}
++
++static gboolean
++forget_password (gpointer data)
++{
++  Share *s = data;
++  s->forget = 0;
++  publish_password (s);
++  return G_SOURCE_REMOVE;
++}
++
++static gboolean
++save_password (const char *password)
++{
++  g_autofree char *path = password_file (), *dir = g_path_get_dirname (path);
++  g_autofree char *plain = g_strconcat (FILES_USER ":" FILES_REALM ":", password, NULL);
++  g_autofree char *digest = g_compute_checksum_for_string (G_CHECKSUM_MD5, plain, -1);
++  g_autofree char *line = g_strconcat (FILES_USER ":" FILES_REALM ":", digest, "\n", NULL);
++  g_autoptr (GError) error = NULL;
++  g_mkdir_with_parents (dir, 0700);
++  if (g_file_set_contents_full (path, line, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error)) return TRUE;
++  g_message ("Settings: the file sharing password: %s", error->message);
++  return FALSE;
++}
++
+ typedef struct { Share *s; const char *key; } Listing;
+ 
+ static void
+@@ -73,7 +129,8 @@ networks_done (GObject *source, GAsyncResult *result, gpointer data)
+     }
+   else if (error)
+     g_message ("Settings: sharing networks: %s", error->message);
+-  cc_luma_fixture_publish_boolean (s->model, l->key, on);
++  /* Only what is shared here and now: on a network where nothing may be shared the service doesn't run. */
++  cc_luma_fixture_publish_boolean (s->model, l->key, on && sharing_status (s) == 3);
+   if (g_str_equal (l->key, "fileShare")) s->files_read = TRUE; else s->media_read = TRUE;
+   check_ready (s);
+   g_free (l);
+@@ -92,9 +149,7 @@ list_networks (Share *s, const char *service, const char *key)
+ static void
+ publish_sharing (Share *s)
+ {
+-  g_autoptr (GVariant) status = s->sharing ? g_dbus_proxy_get_cached_property (s->sharing, "SharingStatus") : NULL;
+-  /* Sharing needs a network it may use (GSD_SHARING_STATUS_AVAILABLE = 3). */
+-  cc_luma_fixture_publish_boolean (s->model, "share.network", status && g_variant_get_uint32 (status) == 3);
++  cc_luma_fixture_publish_int (s->model, "share.status", sharing_status (s));
+   cc_luma_fixture_publish_boolean (s->model, "share.files", s->files_ok);
+   cc_luma_fixture_publish_boolean (s->model, "share.media", s->media_ok);
+   if (s->files)
+@@ -102,6 +157,7 @@ publish_sharing (Share *s)
+       g_autofree char *rule = g_settings_get_string (s->files, "require-password");
+       /* cc-sharing-panel.c file_sharing_get_require_password: only "always". */
+       cc_luma_fixture_publish_boolean (s->model, "fsPass", g_strcmp0 (rule, "always") == 0);
++      publish_password (s);
+     }
+   if (s->files_ok) list_networks (s, FILES_SERVICE, "fileShare");
+   else { cc_luma_fixture_publish_boolean (s->model, "fileShare", FALSE); s->files_read = TRUE; }
+@@ -133,7 +189,12 @@ sharing_ready (GObject *source, GAsyncResult *result, gpointer data)
+ static void
+ rdp_state_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+ {
+-  g_task_return_int (task, cc_get_service_state (REMOTE_DESKTOP_SERVICE, G_BUS_TYPE_SESSION));
++  CcServiceState state = cc_get_service_state (REMOTE_DESKTOP_SERVICE, G_BUS_TYPE_SESSION);
++  /* A server started by hand (grdctl's way) shows the screen just as well: "Off" would be wrong. */
++  if (state != CC_SERVICE_STATE_NOT_FOUND && state != CC_SERVICE_STATE_ENABLED &&
++      cc_service_is_running (REMOTE_DESKTOP_SERVICE, G_BUS_TYPE_SESSION))
++    state = CC_SERVICE_STATE_ENABLED;
++  g_task_return_int (task, state);
+ }
+ 
+ static void
+@@ -143,7 +204,9 @@ rdp_state_done (GObject *source, GAsyncResult *result, gpointer data)
+   gssize state = g_task_propagate_int (G_TASK (result), &error);
+   if (error) return;
+   Share *s = data;
+-  gboolean enable = s->rdp && g_settings_get_boolean (s->rdp, "enable");
++  g_autofree char *hop = g_build_filename (g_get_user_runtime_dir (), HOP_DROPIN, NULL);
++  /* While Hop runs the server, nobody else reaches it. */
++  gboolean enable = s->rdp && g_settings_get_boolean (s->rdp, "enable") && !g_file_test (hop, G_FILE_TEST_EXISTS);
+   cc_luma_fixture_publish_boolean (s->model, "rdShare", enable && state == CC_SERVICE_STATE_ENABLED);
+   cc_luma_fixture_publish_boolean (s->model, "rdCtl", s->rdp && !g_settings_get_boolean (s->rdp, "view-only"));
+   cc_luma_fixture_publish_boolean (s->model, "rd.available", s->rdp && state != CC_SERVICE_STATE_NOT_FOUND);
+@@ -181,6 +244,57 @@ login_ready (GObject *source, GAsyncResult *result, gpointer data)
+   publish_login (s);
+ }
+ 
++static void
++rdp_off_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
++{
++  g_autoptr (GError) error = NULL;
++  if (!cc_disable_service (REMOTE_DESKTOP_SERVICE, G_BUS_TYPE_SESSION, &error))
++    g_message ("Settings: gnome-remote-desktop: %s", error->message);
++  g_task_return_boolean (task, TRUE);
++}
++
++static void
++rdp_off_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  if (g_task_propagate_boolean (G_TASK (result), &error)) publish_rdp (data);
++}
++
++static void
++login_still_on (Share *s)
++{
++  g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, _("Remote sign-in is still on"));
++  cc_luma_fixture_report_write_error (s->model, error);
++  publish_login (s);
++}
++
++static void
++login_off_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  if (error)
++    {
++      g_message ("Settings: remote sign-in: %s", error->message);
++      login_still_on (data);
++    }
++}
++
++static void
++login_off (gpointer data)
++{
++  Share *s = data;
++  g_dbus_proxy_call (s->login, "Disable", NULL, G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, -1,
++                     s->cancel, login_off_done, s);
++}
++
++static void
++login_denied (gpointer data)
++{
++  login_still_on (data);
++}
++
+ static gboolean
+ poll_units (gpointer data)
+ {
+@@ -194,7 +308,11 @@ service_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
+   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+-  if (error) cc_luma_fixture_report_write_error (((Share *) data)->model, error);
++  if (error)
++    {
++      g_dbus_error_strip_remote_error (error);
++      cc_luma_fixture_report_write_error (((Share *) data)->model, error);
++    }
+   publish_sharing (data);
+ }
+ 
+@@ -224,6 +342,12 @@ share_write (gpointer state, const char *key, JsonNode *value, GError **error)
+           g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("Sharing needs a network"));
+           return FALSE;
+         }
++      if (json_node_get_boolean (value) && sharing_status (s) != 3)
++        {
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                               sharing_status (s) == 1 ? _("Nothing is shared over mobile data") : _("Nothing is shared on open Wi‑Fi"));
++          return FALSE;
++        }
+       if (json_node_get_boolean (value))
+         g_dbus_proxy_call (s->sharing, "EnableService", g_variant_new ("(s)", service), G_DBUS_CALL_FLAGS_NONE, -1,
+                            s->cancel, service_done, s);
+@@ -236,19 +360,54 @@ share_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     {
+       if (type != G_TYPE_BOOLEAN || !s->files) goto invalid;
+       if (g_settings_set_string (s->files, "require-password", json_node_get_boolean (value) ? "always" : "never")) return TRUE;
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("The password rule is locked"));
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("The password setting can’t be changed"));
+       return FALSE;
+     }
++  if (g_str_equal (key, "share.pass"))
++    {
++      if (type != G_TYPE_STRING || !*json_node_get_string (value)) goto invalid;
++      if (!save_password (json_node_get_string (value)))
++        {
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("The password wasn’t saved"));
++          return FALSE;
++        }
++      /* The page keeps what was typed until the model says otherwise. */
++      if (!s->forget) s->forget = g_idle_add (forget_password, s);
++      return TRUE;
++    }
+   if (g_str_equal (key, "rdCtl"))
+     {
+       /* cc-desktop-sharing-page.c binds view-only inverted. */
+       if (type != G_TYPE_BOOLEAN || !s->rdp) goto invalid;
+       if (g_settings_set_boolean (s->rdp, "view-only", !json_node_get_boolean (value))) return TRUE;
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Remote control is locked"));
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("This setting can’t be changed"));
+       return FALSE;
+     }
+-  /* Desktop sharing needs credentials and a certificate, remote sign-in an
+-   * administrator: both change in GNOME's panel. */
++  if (g_str_equal (key, "rdShare") || g_str_equal (key, "rdLogin"))
++    {
++      gboolean share = g_str_equal (key, "rdShare");
++      if (type != G_TYPE_BOOLEAN || (share ? !s->rdp : !s->login)) goto invalid;
++      if (json_node_get_boolean (value))
++        {
++          /* Turning them on takes a user name, a password and a certificate this page doesn't ask for. */
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("This change is not supported yet."));
++          return FALSE;
++        }
++      if (!share)
++        {
++          cc_luma_live_as_admin (LOGIN_PERMISSION, s->cancel, login_off, login_denied, s, NULL);
++          return TRUE;
++        }
++      /* The server closes its port with the key; the unit goes with it, as on GNOME's page. */
++      if (!g_settings_set_boolean (s->rdp, "enable", FALSE))
++        {
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Desktop sharing is still on"));
++          return FALSE;
++        }
++      g_autoptr (GTask) task = g_task_new (NULL, s->cancel, rdp_off_done, s);
++      g_task_run_in_thread (task, rdp_off_thread);
++      return TRUE;
++    }
+   return FALSE;
+ invalid:
+   g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+@@ -266,10 +425,10 @@ share_start (CcLumaFixture *model)
+   s->rdp = settings_if_installed (RDP_SCHEMA, "enable");
+   s->files_ok = s->files != NULL;
+   s->media_ok = rygel != NULL;
+-  const char *owned[] = { "rdTab", "fileShare", "media2", "fsPass", "rdCtl" };
++  const char *owned[] = { "rdTab", "fileShare", "media2", "fsPass", "share.pass", "rdCtl", "rdShare", "rdLogin" };
+   for (guint i = 0; i < G_N_ELEMENTS (owned); i++) cc_luma_fixture_own_key (model, owned[i]);
+   /* These keys have native owners with value and permission checks. */
+-  for (const char * const *k = (const char * const[]) { "rdTab", "fileShare", "media2", "fsPass", "rdCtl", NULL }; *k; k++)
++  for (const char * const *k = (const char * const[]) { "rdTab", "fileShare", "media2", "fsPass", "share.pass", "rdCtl", "rdShare", "rdLogin", NULL }; *k; k++)
+     cc_luma_fixture_verify_key (model, *k);
+   cc_luma_fixture_publish_string (model, "rdTab", "share");
+   if (s->files) g_signal_connect_swapped (s->files, "changed", G_CALLBACK (publish_sharing), s);
+@@ -292,6 +451,7 @@ share_stop (gpointer state)
+   g_cancellable_cancel (s->cancel);
+   g_clear_object (&s->cancel);
+   g_clear_handle_id (&s->poll, g_source_remove);
++  g_clear_handle_id (&s->forget, g_source_remove);
+   GDBusProxy **proxies[] = { &s->sharing, &s->login };
+   for (guint i = 0; i < G_N_ELEMENTS (proxies); i++)
+     {
+diff --git a/shell/cc-luma-live-system.c b/shell/cc-luma-live-system.c
+index 90b766e..894a7dc 100644
+--- a/shell/cc-luma-live-system.c
++++ b/shell/cc-luma-live-system.c
+@@ -10,7 +10,6 @@
+ #include "cc-luma-live-admin.h"
+ #include "panels/common/cc-hostname.h"
+ #include "panels/system/cc-systemd-service.h"
+-#include <polkit/polkit.h>
+ #include <glib/gi18n.h>
+ 
+ /* The about page's readers (panels/system/about/cc-system-details-window.c). */
+@@ -234,7 +233,7 @@ static void
+ rename_denied (gpointer data)
+ {
+   NameJob *job = data;
+-  g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "The computer name was not changed because permission was not granted");
++  g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("No permission to change the name"));
+   cc_luma_fixture_report_write_error (job->a->model, error);
+   publish_host (job->a); /* show the name the system kept */
+ }
+@@ -307,6 +306,7 @@ const CcLumaAdapter cc_luma_adapter_about = { "about", about_pages, about_start,
+ 
+ /* ── Secure Shell: sshd.service ───────────────────────────────────────── */
+ #define SSHD_SERVICE "sshd.service"
++#define SSHD_SOCKET "sshd.socket" /* starts a server for each connection; off unless someone turned it on */
+ #define SSH_PERMISSION "org.gnome.controlcenter.remote-login-helper"
+ static const char * const ssh_pages[] = { "ssh", "sharing", NULL };
+ 
+@@ -320,7 +320,12 @@ typedef struct {
+ static void
+ state_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+ {
+-  g_task_return_int (task, cc_get_service_state (SSHD_SERVICE, G_BUS_TYPE_SYSTEM));
++  CcServiceState state = cc_get_service_state (SSHD_SERVICE, G_BUS_TYPE_SYSTEM);
++  /* A server started by hand lets people in just as well: "Off" would be wrong. */
++  if (state != CC_SERVICE_STATE_NOT_FOUND && state != CC_SERVICE_STATE_ENABLED &&
++      (cc_service_is_running (SSHD_SERVICE, G_BUS_TYPE_SYSTEM) || cc_service_is_running (SSHD_SOCKET, G_BUS_TYPE_SYSTEM)))
++    state = CC_SERVICE_STATE_ENABLED;
++  g_task_return_int (task, state);
+ }
+ 
+ static void
+@@ -357,10 +362,15 @@ apply_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+   g_autoptr (GError) error = NULL;
+   gboolean on = GPOINTER_TO_INT (data);
+   if (on ? cc_enable_service (SSHD_SERVICE, G_BUS_TYPE_SYSTEM, &error)
+-         : cc_disable_service (SSHD_SERVICE, G_BUS_TYPE_SYSTEM, &error))
++         : cc_disable_service (SSHD_SERVICE, G_BUS_TYPE_SYSTEM, &error) &&
++           (!cc_service_is_running (SSHD_SOCKET, G_BUS_TYPE_SYSTEM) || cc_disable_service (SSHD_SOCKET, G_BUS_TYPE_SYSTEM, &error)))
+     g_task_return_boolean (task, TRUE);
+   else
+-    g_task_return_error (task, g_steal_pointer (&error));
++    {
++      g_message ("Settings: sshd: %s", error->message);
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "%s",
++                               on ? _("Secure Shell couldn’t be turned on") : _("Secure Shell is still on"));
++    }
+ }
+ 
+ static void
+@@ -378,44 +388,21 @@ apply_done (GObject *source, GAsyncResult *result, gpointer data)
+ typedef struct { Ssh *s; gboolean on; } SshChange;
+ 
+ static void
+-ssh_acquired (GObject *source, GAsyncResult *result, gpointer data)
++run_ssh (gpointer data)
+ {
+   SshChange *c = data;
+-  g_autoptr (GError) error = NULL;
+-  gboolean ok = g_permission_acquire_finish (G_PERMISSION (source), result, &error) && g_permission_get_allowed (G_PERMISSION (source));
+-  if (ok)
+-    {
+-      g_autoptr (GTask) task = g_task_new (NULL, c->s->cancel, apply_done, c->s);
+-      g_task_set_task_data (task, GINT_TO_POINTER (c->on), NULL);
+-      g_task_run_in_thread (task, apply_thread);
+-    }
+-  else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-    {
+-      if (!error) g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Secure Shell permission was not granted"));
+-      cc_luma_fixture_report_write_error (c->s->model, error);
+-      ssh_read (c->s); /* not authorised: show the unit's state again */
+-    }
+-  g_object_unref (source);
+-  g_free (c);
++  g_autoptr (GTask) task = g_task_new (NULL, c->s->cancel, apply_done, c->s);
++  g_task_set_task_data (task, GINT_TO_POINTER (c->on), NULL);
++  g_task_run_in_thread (task, apply_thread);
+ }
+ 
+ static void
+-ssh_permission (GObject *source, GAsyncResult *result, gpointer data)
++ssh_denied (gpointer data)
+ {
+   SshChange *c = data;
+-  g_autoptr (GError) error = NULL;
+-  GPermission *permission = polkit_permission_new_finish (result, &error);
+-  if (!permission)
+-    {
+-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-        {
+-          cc_luma_fixture_report_write_error (c->s->model, error);
+-          ssh_read (c->s);
+-        }
+-      g_free (c);
+-      return;
+-    }
+-  g_permission_acquire_async (permission, c->s->cancel, ssh_acquired, c);
++  g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Secure Shell permission was not granted"));
++  cc_luma_fixture_report_write_error (c->s->model, error);
++  ssh_read (c->s); /* show the unit's state again */
+ }
+ 
+ static gboolean
+@@ -432,7 +419,7 @@ ssh_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   SshChange *c = g_new0 (SshChange, 1);
+   c->s = s;
+   c->on = json_node_get_boolean (value);
+-  polkit_permission_new (SSH_PERMISSION, NULL, s->cancel, ssh_permission, c);
++  cc_luma_live_as_admin (SSH_PERMISSION, s->cancel, run_ssh, ssh_denied, c, g_free);
+   return TRUE;
+ }
+ 
+diff --git a/shell/cc-luma-rows.c b/shell/cc-luma-rows.c
+index fe66aa9..334089e 100644
+--- a/shell/cc-luma-rows.c
++++ b/shell/cc-luma-rows.c
+@@ -381,6 +381,8 @@ static void line_parts (GtkWidget *line, Parts *p)
+ }
+ static int nat_w (GtkWidget *w) { int n = 0; if (w) gtk_widget_measure (w, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &n, NULL, NULL); return n; }
+ static int min_w (GtkWidget *w) { int m = 0; if (w) gtk_widget_measure (w, GTK_ORIENTATION_HORIZONTAL, -1, &m, NULL, NULL, NULL); return m; }
++/* A control on a line of its own: a value longer than the row gives way (cf_value ends in …, a command breaks). */
++static int own_w (GtkWidget *w, int width) { return MAX (min_w (w), MIN (nat_w (w), width)); }
+ static int nat_h (GtkWidget *w, int for_w) { int n = 0; if (w) gtk_widget_measure (w, GTK_ORIENTATION_VERTICAL, for_w, NULL, &n, NULL, NULL); return n; }
+ /* v71 phone (Settings audit, 1 Oct): a segmented choice (.cfrow.sg) drops under its label at the
+  * row's full width (row-gap 10) instead of squeezing the label into three lines. */
+@@ -410,13 +412,13 @@ static void line_measure (GtkWidget *line, GtkOrientation o, int for_size, int *
+   if (o == GTK_ORIENTATION_HORIZONTAL)
+     {
+       int ctl = p.control ? nat_w (p.control) : 0;
+-      *min = MAX (lead + min_w (p.text), ctl);
++      *min = MAX (lead + min_w (p.text), p.control ? min_w (p.control) : 0);
+       *nat = lead + nat_w (p.text) + (p.control ? CF_GAP + ctl : 0);
+       return;
+     }
+   int width = for_size < 0 ? lead + nat_w (p.text) + (p.control ? CF_GAP + nat_w (p.control) : 0) : for_size;
+   gboolean wrap = line_wraps (&p, width);
+-  int ctl = p.control ? nat_w (p.control) : 0;
++  int ctl = !p.control ? 0 : wrap ? own_w (p.control, width) : nat_w (p.control);
+   int text_w = MAX (0, width - lead - (wrap || !p.control ? 0 : CF_GAP + ctl));
+   int first = MAX (p.lead ? nat_h (p.lead, -1) : 0, p.text ? nat_h (p.text, MAX (text_w, min_w (p.text))) : 0);
+   int h = wrap && is_seg (p.control) ? first + CF_SG_GAP + nat_h (p.control, width) :
+@@ -432,7 +434,7 @@ static void line_allocate (GtkWidget *line, int width, int height, int baseline)
+ {
+   Parts p; line_parts (line, &p);
+   gboolean wrap = line_wraps (&p, width);
+-  int lead_w = p.lead ? nat_w (p.lead) : 0, ctl_w = p.control ? nat_w (p.control) : 0;
++  int lead_w = p.lead ? nat_w (p.lead) : 0, ctl_w = !p.control ? 0 : wrap ? own_w (p.control, width) : nat_w (p.control);
+   int x = 0, text_w;
+   text_w = MAX (0, width - (p.lead ? lead_w + CF_GAP : 0) - (wrap || !p.control ? 0 : CF_GAP + ctl_w));
+   if (p.text) text_w = MAX (text_w, min_w (p.text));
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index d4b0761..90a7173 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -823,10 +823,23 @@ static void live_ssh (View *v)
+   cf_header (v, _("Secure Shell"), on ? _("Signing in from a terminal is allowed") : C_("Secure Shell", "Off"), NULL);
+   GtkBox *g = cf_group (v, NULL, NULL);
+   cf_sw (v, g, "ssh", _("Secure Shell"), _("Sign in to this computer from a terminal elsewhere"), NULL);
+-  if (!on || !*cc_luma_view_text (v, "sys.host")) return;
+-  g_autofree char *command = g_strdup_printf ("ssh %s@%s", cc_luma_view_text (v, "sys.user"), cc_luma_view_text (v, "sys.host"));
++  const char *host = cc_luma_view_text (v, "sys.host");
++  if (!on || !*host) return;
++  /* Other devices find this one by its name on the network; the bare name works on this computer only. */
++  g_autofree char *command = g_strdup_printf ("ssh %s@%s%s", cc_luma_view_text (v, "sys.user"), host, strchr (host, '.') ? "" : ".local");
+   g = cf_group (v, _("Connect with"), NULL);
+-  cf_vl (v, g, _("Command"), command, NULL, TRUE, command, NULL);
++  GtkWidget *row = cf_vl (v, g, _("Command"), command, NULL, TRUE, command, NULL);
++  if (!v->phone) return;
++  /* All of it, on two lines if need be: it's there to be typed. */
++  GtkLabel *words = GTK_LABEL (gtk_widget_get_first_child (control_of (row)));
++  PangoAttrList *whole = pango_attr_list_new ();
++  pango_attr_list_insert (whole, pango_attr_insert_hyphens_new (FALSE));
++  gtk_label_set_attributes (words, whole);
++  pango_attr_list_unref (whole);
++  gtk_label_set_ellipsize (words, PANGO_ELLIPSIZE_NONE);
++  gtk_label_set_wrap (words, TRUE);
++  gtk_label_set_wrap_mode (words, PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_xalign (words, 0);
+ }
+ 
+ static void live_disks (GtkButton *b, View *v)
+@@ -910,6 +923,28 @@ static void live_about_system (View *v)
+     live_vl (v, g, live_facts[i].label, live_facts[i].key, TRUE);
+ }
+ 
++/* gsd-sharing-enums.h: 0 no network, 1 mobile data, 2 open Wi-Fi, 3 sharing works. */
++static const char *sharing_note (View *v)
++{
++  JsonNode *n = cc_luma_fixture_get (v->model, "share.status");
++  switch (n && JSON_NODE_HOLDS_VALUE (n) ? json_node_get_int (n) : 3)
++    {
++    case 0: return _("Sharing needs a network");
++    case 1: return _("Nothing is shared over mobile data");
++    case 2: return _("Nothing is shared on open Wi‑Fi");
++    default: return NULL;
++    }
++}
++
++/* The password of the Public folder. It can be set, not read back: dots stand for one that's there. */
++static void share_password (View *v, GtkBox *g)
++{
++  gboolean set = cc_luma_view_flag (v, "share.passSet");
++  GtkWidget *row = cf_tx (v, g, "share.pass", _("Password"),
++                          set ? _("Others sign in as “guest”") : _("Until you set one, nobody can open the folder"), FALSE);
++  gtk_entry_set_placeholder_text (GTK_ENTRY (control_of (row)), set ? "••••••••" : NULL);
++}
++
+ static void remote_tab_changed (LumaModeSwitch *seg, const char *id, GtkWidget *root);
+ static void live_sharing (View *v)
+ {
+@@ -920,14 +955,19 @@ static void live_sharing (View *v)
+   tx (v, g, "devName", _("Computer name"), _("How it appears to other devices"));
+   if (cc_luma_view_flag (v, "share.files") || cc_luma_view_flag (v, "share.media"))
+     {
+-      g = cf_group (v, _("On this network"), NULL);
++      g = cf_group (v, _("On this network"), sharing_note (v));
+       if (cc_luma_view_flag (v, "share.files"))
+         {
+-          cf_sw (v, g, "fileShare", _("File sharing"), _("Your Public folder"), NULL);
+-          if (cc_luma_view_flag (v, "fileShare")) cf_sw (v, g, "fsPass", _("Ask for a password"), NULL, NULL);
++          gboolean on = cc_luma_view_flag (v, "fileShare"), password = cc_luma_view_flag (v, "fsPass");
++          /* Without a password gnome-user-share lets everybody read, change and delete. */
++          cf_sw (v, g, "fileShare", _("File sharing"),
++                 !on ? _("Your Public folder") : password ? _("Your Public folder, for anyone with the password") :
++                 _("Anyone on this network can open and change your Public folder"), NULL);
++          if (on) cf_sw (v, g, "fsPass", _("Ask for a password"), NULL, NULL);
++          if (on && password) share_password (v, g);
+         }
+       if (cc_luma_view_flag (v, "share.media"))
+-        cf_sw (v, g, "media2", _("Media sharing"), _("Music, videos and photos, for TVs and speakers"), NULL);
++        cf_sw (v, g, "media2", _("Media sharing"), _("Your music, videos and photos, for any device on this network"), NULL);
+     }
+   g = cf_group (v, NULL, NULL);
+   if (cc_luma_view_flag (v, "rd.available") || cc_luma_view_flag (v, "rd.login"))
+@@ -951,7 +991,12 @@ static void live_remote (View *v)
+       gtk_widget_set_name (tabs, "cf-rdTab");
+       g_signal_connect_object (tabs, "changed", G_CALLBACK (remote_tab_changed), v->root, 0);
+     }
+-  cf_header (v, _("Remote Desktop"), share ? _("Others can see this screen") : login ? _("Others can sign in remotely") : C_("Remote desktop", "Off"), tabs);
++  /* Everything that is open, whichever half the page shows. */
++  gboolean control = cc_luma_view_flag (v, "rdCtl");
++  cf_header (v, _("Remote Desktop"),
++             share && login ? (control ? _("Others can control this screen and sign in") : _("Others can see this screen and sign in")) :
++             share ? (control ? _("Others can control this screen") : _("Others can see this screen")) :
++             login ? _("Others can sign in remotely") : C_("Remote desktop", "Off"), tabs);
+   GtkBox *g = cf_group (v, NULL, NULL);
+   /* How to connect (address, user, password) needs the credentials the
+    * GNOME panel reads behind its permission: not shown here. */
+@@ -961,7 +1006,7 @@ static void live_remote (View *v)
+       if (share) cf_sw (v, g, "rdCtl", _("Let them use the mouse and keyboard"), NULL, NULL);
+     }
+   else if (!share_tab && cc_luma_view_flag (v, "rd.login"))
+-    cf_sw (v, g, "rdLogin", _("Remote sign-in"), _("Sign in to this computer when nobody is using it"), NULL);
++    cf_sw (v, g, "rdLogin", _("Remote sign-in"), _("Sign in from another device to an account that isn’t in use here"), NULL);
+ }
+ 
+ /* ── Pages ──────────────────────────────────────────────────────────────── */
+diff --git a/shell/meson.build b/shell/meson.build
+index 1da5861..b5c94bf 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -360,9 +360,9 @@ subdir('test-fixture-schemas')
+ live_you_test = executable('test-luma-live-you',
+   ['test-luma-live-you.c', 'cc-luma-live-privacy.c', 'cc-luma-live-wellbeing.c', 'cc-luma-live-apps.c',
+    'cc-luma-live-gsettings.c', 'cc-luma-fixture.c', 'cc-luma-displays.c', 'cc-luma-device-options.c',
+-   'cc-luma-live-sharing.c', '../panels/system/cc-systemd-service.c'],
++   'cc-luma-live-sharing.c', 'cc-luma-live-admin.c', '../panels/system/cc-systemd-service.c'],
+   include_directories: [top_inc, include_directories('../panels/system')],
+-  dependencies: [json_glib_dep, gio_dep, dependency('gio-unix-2.0'), gtk_dep, m_dep])
++  dependencies: [json_glib_dep, gio_dep, dependency('gio-unix-2.0'), gtk_dep, m_dep, polkit_gobject_dep])
+ test('luma-settings-live-you', live_you_test,
+   env: ['GSETTINGS_BACKEND=memory', 'G_DEBUG=fatal-warnings', 'DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent',
+         'DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent',
+diff --git a/shell/test-luma-live-you.c b/shell/test-luma-live-you.c
+index e46158b..921af28 100644
+--- a/shell/test-luma-live-you.c
++++ b/shell/test-luma-live-you.c
+@@ -2,6 +2,7 @@
+ /* Privacy and Wellbeing adapters against memory settings (never dconf) and
+  * a private session bus with no permission-store service. */
+ #include "cc-luma-live-gsettings.h"
++#include <glib/gstdio.h>
+ 
+ extern const CcLumaAdapter cc_luma_adapter_privacy, cc_luma_adapter_wellbeing, cc_luma_adapter_sharing;
+ static const char *ready_adapter;
+@@ -159,20 +160,41 @@ static const char systemd_xml[] =
+   "<node><interface name='org.freedesktop.systemd1.Manager'>"
+   "<method name='GetUnitFileState'><arg name='file' direction='in' type='s'/>"
+   "<arg name='state' direction='out' type='s'/></method>"
+-  "</interface></node>";
++  "<method name='GetUnit'><arg name='unit' direction='in' type='s'/><arg name='path' direction='out' type='o'/></method>"
++  "<method name='StopUnit'><arg name='unit' direction='in' type='s'/><arg name='mode' direction='in' type='s'/>"
++  "<arg name='job' direction='out' type='o'/></method>"
++  "<method name='DisableUnitFiles'><arg name='files' direction='in' type='as'/><arg name='runtime' direction='in' type='b'/>"
++  "<arg name='changes' direction='out' type='a(sss)'/></method>"
++  "</interface><interface name='org.freedesktop.systemd1.Unit'>"
++  "<property name='ActiveState' type='s' access='read'/></interface></node>";
++static gboolean fake_running; /* the remote desktop server, started by hand: its unit file is "disabled" */
++static GVariant *
++fake_unit_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
++                    GError **error, gpointer data)
++{
++  return g_variant_new_string (fake_running ? "active" : "inactive");
++}
+ static void
+ fake_systemd (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
+               GVariant *params, GDBusMethodInvocation *invocation, gpointer data)
+ {
+-  const char *unit;
+-  g_variant_get (params, "(&s)", &unit);
+-  g_dbus_method_invocation_return_value (invocation,
+-    g_variant_new ("(s)", g_str_equal (unit, "gnome-remote-desktop.service") ? "enabled" : "disabled"));
++  if (g_str_equal (method, "GetUnit"))
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(o)", "/org/freedesktop/systemd1/unit/grd"));
++  else if (g_str_equal (method, "StopUnit"))
++    {
++      fake_running = FALSE;
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(o)", "/org/freedesktop/systemd1/job/1"));
++    }
++  else if (g_str_equal (method, "DisableUnitFiles"))
++    g_dbus_method_invocation_return_value (invocation, g_variant_new_parsed ("(@a(sss) [],)"));
++  else
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "disabled"));
+ }
+ 
+ /* service name → the network it is enabled on (one network: "net-1"). */
+ static GHashTable *fake_enabled;
+ static char *fake_last_disable_network;
++static guint fake_status = 3; /* AVAILABLE */
+ 
+ static void
+ fake_call (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
+@@ -208,7 +230,7 @@ static GVariant *
+ fake_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
+                GError **error, gpointer data)
+ {
+-  if (g_str_equal (name, "SharingStatus")) return g_variant_new_uint32 (3); /* AVAILABLE */
++  if (g_str_equal (name, "SharingStatus")) return g_variant_new_uint32 (fake_status);
+   if (g_str_equal (name, "CurrentNetwork")) return g_variant_new_string ("net-1");
+   if (g_str_equal (name, "CurrentNetworkName")) return g_variant_new_string ("Studio North");
+   return g_variant_new_string ("wifi");
+@@ -270,6 +292,11 @@ test_sharing (void)
+   guint manager = g_dbus_connection_register_object (service, "/org/freedesktop/systemd1", units->interfaces[0],
+                                                      &systemd_vtable, NULL, NULL, &error);
+   g_assert_no_error (error);
++  static const GDBusInterfaceVTable unit_vtable = { NULL, fake_unit_property, NULL, { 0 } };
++  guint unit = g_dbus_connection_register_object (service, "/org/freedesktop/systemd1/unit/grd", units->interfaces[1],
++                                                  &unit_vtable, NULL, NULL, &error);
++  g_assert_no_error (error);
++  fake_running = TRUE;
+   const char *names[] = { "org.gnome.SettingsDaemon.Sharing", "org.freedesktop.systemd1" };
+   for (guint i = 0; i < G_N_ELEMENTS (names); i++)
+     {
+@@ -303,11 +330,44 @@ test_sharing (void)
+       g_settings_set_string (files, "require-password", "on_write");
+       Want w = { model, "fsPass", FALSE };
+       g_assert_true (spin_until (model_is, &w));
++      /* A password for the folder: stored as gnome-user-share's httpd reads it, for this user alone, and never kept. */
++      g_autofree char *path = g_build_filename (g_get_user_config_dir (), "user-share", "passwd", NULL);
++      g_remove (path);
++      g_settings_set_string (files, "require-password", "always");
++      Want unset = { model, "share.passSet", FALSE };
++      g_assert_true (spin_until (model_is, &unset));
++      g_autoptr (JsonNode) word = json_node_init_string (json_node_alloc (), "tern ivy żółw");
++      g_autoptr (GError) password_error = NULL;
++      g_assert_true (cc_luma_fixture_set (model, "share.pass", word, &password_error));
++      g_assert_no_error (password_error);
++      unset.want = TRUE;
++      g_assert_true (spin_until (model_is, &unset));
++      g_assert_cmpstr (text (model, "share.pass"), ==, "");
++      g_autofree char *stored = NULL;
++      g_assert_true (g_file_get_contents (path, &stored, NULL, NULL));
++      g_autofree char *digest = g_compute_checksum_for_string (G_CHECKSUM_MD5, "guest:Please log in as the user guest:tern ivy żółw", -1);
++      g_autofree char *line = g_strdup_printf ("guest:Please log in as the user guest:%s\n", digest);
++      g_assert_cmpstr (stored, ==, line);
++      GStatBuf st;
++      g_assert_cmpint (g_stat (path, &st), ==, 0);
++      g_assert_cmpint (st.st_mode & 0777, ==, 0600);
++      /* On open Wi-Fi nothing is shared: no switch may say otherwise. */
++      Want file = { model, "fileShare", TRUE };
++      g_autoptr (JsonNode) yes = json_node_init_boolean (json_node_alloc (), TRUE);
++      g_assert_true (cc_luma_fixture_write (model, "fileShare", yes, NULL));
++      g_assert_true (spin_until (model_is, &file));
++      fake_status = 2;
++      g_dbus_connection_emit_signal (service, NULL, "/org/gnome/SettingsDaemon/Sharing", "org.freedesktop.DBus.Properties",
++        "PropertiesChanged", g_variant_new_parsed ("('org.gnome.SettingsDaemon.Sharing', {'SharingStatus': <uint32 2>}, @as [])"), NULL);
++      file.want = FALSE;
++      g_assert_true (spin_until (model_is, &file));
++      g_assert_cmpint (json_node_get_int (cc_luma_fixture_get (model, "share.status")), ==, 2);
++      g_assert_false (cc_luma_fixture_write (model, "fileShare", yes, NULL));
+     }
+   if (has_schema ("org.gnome.desktop.remote-desktop.rdp"))
+     {
+       g_autoptr (GSettings) rdp = g_settings_new ("org.gnome.desktop.remote-desktop.rdp");
+-      /* Desktop sharing reads as on when the key and the user unit both are. */
++      /* Desktop sharing reads as on when the key is and the user unit is or runs. */
+       g_settings_set_boolean (rdp, "enable", TRUE);
+       Want shared = { model, "rdShare", TRUE };
+       g_assert_true (spin_until (model_is, &shared));
+@@ -317,8 +377,13 @@ test_sharing (void)
+       g_autoptr (JsonNode) off = json_node_init_boolean (json_node_alloc (), FALSE);
+       g_assert_true (cc_luma_fixture_write (model, "rdCtl", off, NULL));
+       g_assert_true (g_settings_get_boolean (rdp, "view-only"));
++      /* What is open can be closed here. */
++      g_assert_true (cc_luma_fixture_write (model, "rdShare", off, NULL));
++      shared.want = FALSE;
++      g_assert_true (spin_until (model_is, &shared));
++      g_assert_false (g_settings_get_boolean (rdp, "enable"));
+     }
+-  /* Desktop sharing and remote sign-in are the GNOME panel's. */
++  /* Neither desktop sharing nor remote sign-in can be turned on here. */
+   g_autoptr (JsonNode) on = json_node_init_boolean (json_node_alloc (), TRUE);
+   g_autoptr (GError) refused = NULL;
+   g_assert_false (cc_luma_fixture_write (model, "rdShare", on, &refused));
+@@ -329,6 +394,7 @@ test_sharing (void)
+   while (ticks > 0) g_main_context_iteration (NULL, TRUE); /* let cancelled calls finish */
+   g_dbus_connection_unregister_object (service, object);
+   g_dbus_connection_unregister_object (service, manager);
++  g_dbus_connection_unregister_object (service, unit);
+   g_dbus_connection_close_sync (service, NULL, NULL);
+   g_clear_pointer (&fake_enabled, g_hash_table_unref);
+   g_clear_pointer (&fake_last_disable_network, g_free);
+@@ -337,7 +403,7 @@ test_sharing (void)
+ int
+ main (int argc, char **argv)
+ {
+-  g_test_init (&argc, &argv, NULL);
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
+   /* Set the session bus before privacy or wellbeing starts GLib workers.
+    * GTestDBus changes process environment and must precede those threads. */
+   g_autoptr (GTestDBus) dbus = g_test_dbus_new (G_TEST_DBUS_NONE);
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index cbb05c8..5dae813 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2873,6 +2873,47 @@ static void live_region_time (void)
+   g_assert_true (has_text (view, "Your change takes effect the next time you sign in."));
+   gtk_window_destroy (GTK_WINDOW (window)); drain ();
+ }
++/* Sharing, Remote Desktop and Secure Shell: every line about who can get into this computer follows what is open. */
++static void live_sharing (void)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++  const char *on[] = { "share.files", "share.media", "fileShare", "rd.available", "rd.login", "rdShare", "ssh" };
++  const char *off[] = { "media2", "fsPass", "share.passSet", "rdLogin", "rdCtl" };
++  for (guint i = 0; i < G_N_ELEMENTS (on); i++) cc_luma_fixture_publish_boolean (model, on[i], TRUE);
++  for (guint i = 0; i < G_N_ELEMENTS (off); i++) cc_luma_fixture_publish_boolean (model, off[i], FALSE);
++  cc_luma_fixture_publish_string (model, "devName", "Studio computer");
++  cc_luma_fixture_publish_string (model, "share.pass", "");
++  cc_luma_fixture_publish_string (model, "sys.user", "robin");
++  cc_luma_fixture_publish_string (model, "sys.host", "studio-computer");
++  GtkWidget *view, *window = system_window (model, "sharing", &view);
++  g_assert_true (has_text (view, "Anyone on this network can open and change your Public folder"));
++  g_assert_null (find_name (view, "cf-share.pass"));
++  cc_luma_fixture_publish_boolean (model, "fsPass", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "Your Public folder, for anyone with the password"));
++  g_assert_true (has_text (view, "Until you set one, nobody can open the folder"));
++  g_assert_nonnull (find_name (view, "cf-share.pass"));
++  cc_luma_fixture_publish_boolean (model, "share.passSet", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "Others sign in as “guest”"));
++  cc_luma_fixture_publish_int (model, "share.status", 2); wait_ms (100);
++  g_assert_true (has_text (view, "Nothing is shared on open Wi‑Fi"));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  window = system_window (model, "remote", &view);
++  g_assert_true (has_text (view, "Others can see this screen"));
++  cc_luma_fixture_publish_boolean (model, "rdCtl", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "Others can control this screen"));
++  cc_luma_fixture_publish_boolean (model, "rdLogin", TRUE); wait_ms (100);
++  g_assert_true (has_text (view, "Others can control this screen and sign in"));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  /* The address other devices know, unless the name is a full one already. */
++  window = system_window (model, "ssh", &view);
++  g_assert_true (has_text (view, "ssh robin@studio-computer.local"));
++  cc_luma_fixture_publish_string (model, "sys.host", "studio.example.org"); wait_ms (100);
++  g_assert_true (has_text (view, "ssh robin@studio.example.org"));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++}
+ static double right_edge (GtkWidget *widget, GtkWidget *window)
+ {
+   graphene_rect_t r;
+@@ -2956,6 +2997,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/live-reset-password", live_reset_password);
+   g_test_add_func ("/settings/view/live-wellbeing", live_wellbeing);
+   g_test_add_func ("/settings/view/live-region-time", live_region_time);
++  g_test_add_func ("/settings/view/live-sharing", live_sharing);
+   g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
+   g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);
+-- 
+2.52.0

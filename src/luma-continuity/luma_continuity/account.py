@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import json
 import math
+import random
 import ssl
 import time
 import threading
@@ -198,15 +199,21 @@ class AccountAPI:
     def close(self): self.client.close()
 
 
+DETAILS=(('profile','profile'),('sync','sync'),('usage','usage'),('sessions','sessions'),('security','security'))
+DETAILS_SECONDS=900
+
+
 class AccountModel:
     def __init__(self, api=None, tokens=None, *, handlers=None, pause_account=lambda: None, now=time.time, monotonic=time.monotonic,
-                 handoff=None):
+                 handoff=None, jitter=random.uniform):
         self.api, self.tokens = api, tokens
         self.handoff = handoff  # login.DeviceHandoff: the first-boot setup's sign-in
         self.handlers = dict(handlers or {})
         self.pause_account = pause_account
         self.now = now
         self.monotonic = monotonic
+        self.jitter = jitter
+        self.details = None  # (identity, wall, monotonic, interval) of the account views held
         self.state = {'version':1, 'generation':0, 'account_status':'signed_out',
             'service_status':'unconfigured' if api is None else 'ready', 'stale':False,
             'observed_at':None, 'profile':None, 'identity':None, 'sync':None,
@@ -235,10 +242,28 @@ class AccountModel:
 
     def _changed(self): self.state['generation'] += 1
 
-    def refresh(self):
+    def details_age(self):
+        """Seconds since the five account views were read; None when none are held."""
+        if self.details is None:return None
+        # Monotonic time stands still during sleep, wall time can be set back:
+        # the larger one is never too young.
+        _identity,wall,monotonic,_interval=self.details
+        return max(self.now()-wall,self.monotonic()-monotonic)
+
+    def _details_due(self, identity):
+        return (self.details is None or self.details[0]!=identity
+                or any(self.state.get(key) is None for key,_route in DETAILS)
+                or self.details_age()>=self.details[3])
+
+    def renew_lease(self):
+        """The timer's refresh: who this token belongs to, and the account views only when due."""
+        return self.refresh(details=False)
+
+    def refresh(self, *, details=True):
         if self.api is None or self.tokens is None: return self.snapshot()
         stage='credential_read'
         self.state['account_failure']=None
+        self.state['retry_after']=None
         try:
             token = self.tokens.get()
             if self.handoff is not None and self.handoff.pending():
@@ -294,19 +319,26 @@ class AccountModel:
                 raise AccountError('identity_mismatch',401)
             # A pending replacement remains inert until the same account/session
             # is verified. Keep it encrypted if any following request fails.
-            # Collect atomically so partial outages never look like zero usage or
-            # an empty account. Last good snapshot remains explicitly stale.
-            stage='account_snapshot'
-            values = {key:self.api.request('GET', '/v1/account/' + route, token['access_token'])
-                for key,route in (('profile','profile'),('sync','sync'),('usage','usage'),('sessions','sessions'),('security','security'))}
-            sync = values['sync']
-            if not isinstance(sync.get('items'), list): raise AccountError('invalid_sync_state')
-            for row in sync['items']:
-                if row.get('id') not in self.handlers:
-                    row['available'] = False; row['enabled'] = False
-                    row['reason'] = 'native_handler_unavailable'
-                if row.get('id') == 'clipboard': row['visible'] = False
-            self.state.update(values)
+            # The lease rests on /v1/me alone: the server introspects the token
+            # there, so an ended session is refused there. The account views
+            # below grant nothing; they are read when someone looks, after a
+            # change made here, for another identity, and otherwise rarely.
+            if details or self._details_due(identity):
+                # Collect atomically so partial outages never look like zero usage or
+                # an empty account. Last good snapshot remains explicitly stale.
+                stage='account_snapshot'
+                self.details=None
+                values = {key:self.api.request('GET', '/v1/account/' + route, token['access_token'])
+                    for key,route in DETAILS}
+                sync = values['sync']
+                if not isinstance(sync.get('items'), list): raise AccountError('invalid_sync_state')
+                for row in sync['items']:
+                    if row.get('id') not in self.handlers:
+                        row['available'] = False; row['enabled'] = False
+                        row['reason'] = 'native_handler_unavailable'
+                    if row.get('id') == 'clipboard': row['visible'] = False
+                self.state.update(values)
+                self.details=(dict(identity),self.now(),self.monotonic(),DETAILS_SECONDS*self.jitter(1,1.2))
             expiry=token.get('expires_at')
             # Preserve the existing 15-second remote authorization freshness.
             # A longer lease needs a reviewed server revocation event contract.
@@ -318,6 +350,7 @@ class AccountModel:
         except AccountError as error:
             code=error.code if error.code in {'sign_in_required','identity_mismatch','keyring_locked','signed_out','service_unavailable','rate_limited','identity_unavailable'} else 'account_unavailable'
             self.state['account_failure']={'stage':stage,'code':code}
+            self.state['retry_after']=error.retry_after
             if error.code == 'keyring_locked':
                 self.pause_account()
                 self.state.update(account_status='locked', credential_status='locked',
@@ -341,6 +374,7 @@ class AccountModel:
         return self.snapshot()
 
     def _signed_out(self):
+        self.details=None
         self.state.update(account_status='signed_out', stale=False, observed_at=None,
             credential_status='missing',
             service_status='unconfigured' if self.api is None else 'ready',

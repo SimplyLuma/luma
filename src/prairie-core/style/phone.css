@@ -27,6 +27,8 @@
 .pn-control.pn-control:hover .pn-control-face { background: @luma_media_soft_key_hover; }
 .pn-control.pn-control.on .pn-control-face { background: @luma_media_key; color: @luma_media_scrim; }
 .pn-end.pn-end { padding: 0; border: none; border-radius: var(--lumaui-radius-round); background: @luma_danger_fill; color: @luma_danger_fill_ink; }
+.pn-call-again.pn-call-again { padding: 10px 22px; border: none; border-radius: 999px; box-shadow: none;
+  background: alpha(@luma_on_media, .18); color: @luma_on_media; font-weight: 600; }
 .pn-hide.pn-hide { padding: 0; border: none; background: none; box-shadow: none; color: @luma_on_media; }
 .pn-call-controls.pn-call-controls.video { background: @luma_media_bar; border-radius: var(--lumaui-call-panel-radius); }
 .pn-call-head.pn-call-head { color: @luma_on_media; }

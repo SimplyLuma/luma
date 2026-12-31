@@ -32,6 +32,10 @@ install -D -m 0755 "$src/config/desktop/luma-selinux-homedirs" /usr/libexec/luma
 install -D -m 0644 "$src/config/desktop/luma-selinux-homedirs.service" \
   /usr/lib/systemd/system/luma-selinux-homedirs.service
 install -D -m 0644 "$src/config/desktop/luma-selinux-run.conf" /usr/lib/tmpfiles.d/luma-selinux-run.conf
+# An enrolled finger signs in: authselect's with-fingerprint, from the first finger on.
+install -D -m 0755 "$src/config/desktop/luma-fingerprint-sign-in" /usr/libexec/luma-fingerprint-sign-in
+install -D -m 0644 -t /usr/lib/systemd/system "$src/config/desktop/luma-fingerprint-sign-in.service" \
+  "$src/config/desktop/luma-fingerprint-sign-in.path"
 install -D -m 0644 "$src/config/desktop/gtk-3.0/settings.ini" /etc/gtk-3.0/settings.ini
 install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/settings.ini
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
@@ -53,14 +57,15 @@ dconf update
 # luma_tuned runs bootc from TuneD in bootc's own domain (install_t); luma_snapd
 # grants what snapd needs to install a snap. A fresh install logs no denial.
 # luma_wine labels Wine's WoW64 tree as Fedora labels Wine's own, so 32-bit
-# Windows programs can relocate their code on the /usr overlay.
+# Windows programs can relocate their code on the /usr overlay. luma_lastlog lets
+# SQLite sync the folder of the last sign-ins.
 # The rebuild regenerates the home-directory contexts from useradd's HOME; give
 # it /var/home so the image ships /var/home rules (luma-selinux-homedirs repairs
 # the same thing at boot for later local rebuilds).
 sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd
 semodule -i "$src/config/desktop/selinux/luma_esim.cil" "$src/config/desktop/selinux/luma_journal.cil" \
   "$src/config/desktop/selinux/luma_tuned.cil" "$src/config/desktop/selinux/luma_snapd.cil" \
-  "$src/config/desktop/selinux/luma_wine.cil"
+  "$src/config/desktop/selinux/luma_wine.cil" "$src/config/desktop/selinux/luma_lastlog.cil"
 install -D -m 0644 "$src/config/desktop/useradd" /etc/default/useradd
 grep -q '^/var/home' /etc/selinux/targeted/contexts/files/file_contexts.homedirs ||
   fail 'the policy rebuild lost the /var/home home-directory contexts'
@@ -129,6 +134,7 @@ systemctl enable luma-app-baseline.service
 usage=$(/usr/libexec/luma-app-baseline-bundles --help 2>&1 || true)
 grep -Fq 'prepare|fetch|cleanup' <<<"$usage" || fail "luma-app-baseline-bundles does not run: $usage"
 systemctl enable luma-selinux-homedirs.service
+systemctl enable luma-fingerprint-sign-in.service luma-fingerprint-sign-in.path
 
 # The Luma OS Release public key (the only key the luma remote trusts) and the
 # update-graph public key luma-update verifies the graph with.
@@ -189,6 +195,13 @@ systemctl is-enabled --quiet greenboot-healthcheck.service ||
 if systemctl is-enabled --quiet flatpak-add-fedora-repos.service; then
   fail 'the Fedora OCI Flatpak remote would still be added at boot'
 fi
+# Fedora's units for the manual page index and the software catalogue cache ran
+# at every start; their timers start them once per release, after the login.
+for name in fedora-atomic-desktop-mandb-update fedora-atomic-desktop-appstream-cache-refresh; do
+  [ -f "/usr/lib/systemd/system/$name.service" ] || fail "the base image has no $name.service any more: drop its timer"
+  systemctl disable "$name.service"
+  systemctl enable "$name.timer"
+done
 # Luma's checks enforce only on trial boots through luma-update's helper, and
 # luma-update ships the luma-updated check itself.
 [ -r /usr/lib/luma-update/luma-greenboot-common.sh ] ||
@@ -249,6 +262,15 @@ if rpm -q viola-browser-stable >/dev/null 2>&1; then
   dconf update
 fi
 
+# A first-party app that is not installed has no launcher: the one in /usr
+# exists only while the app's Flatpak does.
+first_party_desktops=$(python3 "$src/scripts/os/lib/first_party_launchers.py") ||
+  fail 'the launchers of the first-party apps could not be composed'
+[ -n "$first_party_desktops" ] || fail 'no launcher of a first-party app was found'
+while IFS= read -r desktop; do
+  desktop-file-validate "$desktop" || fail "the launcher does not validate: $desktop"
+done <<<"$first_party_desktops"
+
 # Fedora never replaces Luma. Every package installed from the Luma pin list
 # (config/desktop/packages.txt) is recorded in /usr/share/luma/luma-owned-packages.txt
 # and excluded (excludepkgs) from every repository the image defines, so a
@@ -308,5 +330,16 @@ if sections == 0:
 open(path, "w").write("\n".join(out) + "\n")
 PY
 done
+
+# The Windows environment for exactly the Wine in this image; to the one luma-wine
+# brings on ARM only its short inf is added. Without it the first Windows program
+# of every account waits up to a minute while its registry is computed or all of
+# Wine is read, so an image without it is not finished.
+if [ -x /usr/bin/wine ] && [ -x /usr/bin/luma-relay ]; then
+  timeout -k 10 600 luma-relay ready-made || timeout -k 10 600 luma-relay ready-made ||
+    fail 'the Windows environment could not be made'
+  [ -s /usr/share/luma-relay/windows-template/system.reg ] &&
+    [ -s /usr/share/luma-relay/windows-template/.luma-wine.inf ] || fail 'the Windows environment is missing'
+fi
 
 printf 'System policy step complete\n'

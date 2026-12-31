@@ -451,6 +451,24 @@
         ]
       },
       {
+      "source_path": "packaging/rpm/luma-borrow.spec",
+      "package_names": [
+        "luma-borrow"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)"
+      ]
+    },
+    {
+        "source_path": "packaging/rpm/luma-hold.spec",
+        "package_names": [
+          "luma-hold"
+        ],
+        "license_expressions": [
+          "Apache-2.0 AND MIT AND (MIT OR Apache-2.0)"
+        ]
+      },
+      {
       "source_path": "packaging/rpm/luma-hop-net.spec",
       "package_names": [
         "luma-hop-net"
@@ -804,6 +822,15 @@
       "license_expressions": [
         "Apache-2.0 AND MPL-2.0",
         "MPL-2.0"
+      ]
+    },
+    {
+      "source_path": "packaging/rpm/luma-device-files.spec",
+      "package_names": [
+        "luma-device-files"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)"
       ]
     },
     {

@@ -298,8 +298,8 @@ def compatibility_roles(arch: str, *, arm_windows: bool = False) -> list[tuple[s
         roles.append(("desktop", "required", "wine-luma-relay-explorer", None))
     if arm_windows:
         if arch != "aarch64":
-            raise SystemExit("error: the FEX preview requires an aarch64 guest")
-        roles.append(("shared", "required", "luma-relay-fex", None))
+            raise SystemExit("error: luma-wine requires an aarch64 guest")
+        roles += [("shared", "required", name, None) for name in ("luma-wine", "fex-emu-wine")]
     return roles
 
 

@@ -1,0 +1,450 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Filer: selecting a photo never opens the photo
+
+The chip in the action bar decoded the whole picture in the main thread each
+time a photo was selected, so Filer stood still for as long as that took:
+moments for a big photo, much longer on a slow drive or a network folder. It
+also threw away the thumbnail it had just asked for.
+
+The chip wears the thumbnail now. One that isn't there yet comes when it is
+ready (nautilus-file-face.c); the picture is read by the thumbnailer only.
+
+---
+diff --git a/src/meson.build b/src/meson.build
+index 19da9e9..4844676 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -103,6 +103,8 @@ libnautilus_sources = [
+   'nautilus-file-conflict-dialog.h',
+   'nautilus-file-operations-dbus-data.c',
+   'nautilus-file-operations-dbus-data.h',
++  'nautilus-file-face.c',
++  'nautilus-file-face.h',
+   'nautilus-file-operations.c',
+   'nautilus-file-operations.h',
+   'nautilus-file-private.h',
+diff --git a/src/nautilus-file-face.c b/src/nautilus-file-face.c
+new file mode 100644
+index 0000000..d1cbb40
+--- /dev/null
++++ b/src/nautilus-file-face.c
+@@ -0,0 +1,107 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-file-face.h"
++
++#include "nautilus-file.h"
++
++struct _NautilusFileFace
++{
++    GObject parent_instance;
++    NautilusFile *file;
++    GdkPaintable *shown;
++    int size;
++    int scale;
++};
++
++static void
++nautilus_file_face_snapshot (GdkPaintable *paintable,
++                             GdkSnapshot  *snapshot,
++                             double        width,
++                             double        height)
++{
++    NautilusFileFace *self = NAUTILUS_FILE_FACE (paintable);
++
++    if (self->shown != NULL)
++    {
++        gdk_paintable_snapshot (self->shown, snapshot, width, height);
++    }
++}
++
++static int
++nautilus_file_face_get_width (GdkPaintable *paintable)
++{
++    NautilusFileFace *self = NAUTILUS_FILE_FACE (paintable);
++
++    return self->shown != NULL ? gdk_paintable_get_intrinsic_width (self->shown) : self->size;
++}
++
++static int
++nautilus_file_face_get_height (GdkPaintable *paintable)
++{
++    NautilusFileFace *self = NAUTILUS_FILE_FACE (paintable);
++
++    return self->shown != NULL ? gdk_paintable_get_intrinsic_height (self->shown) : self->size;
++}
++
++static void
++nautilus_file_face_paintable_init (GdkPaintableInterface *iface)
++{
++    iface->snapshot = nautilus_file_face_snapshot;
++    iface->get_intrinsic_width = nautilus_file_face_get_width;
++    iface->get_intrinsic_height = nautilus_file_face_get_height;
++}
++
++G_DEFINE_FINAL_TYPE_WITH_CODE (NautilusFileFace, nautilus_file_face, G_TYPE_OBJECT,
++                               G_IMPLEMENT_INTERFACE (GDK_TYPE_PAINTABLE, nautilus_file_face_paintable_init))
++
++static void
++nautilus_file_face_update (NautilusFileFace *self)
++{
++    g_autoptr (GdkPaintable) face = nautilus_file_get_icon_paintable (self->file, self->size, self->scale,
++                                                                      NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
++
++    if (g_set_object (&self->shown, face))
++    {
++        gdk_paintable_invalidate_size (GDK_PAINTABLE (self));
++        gdk_paintable_invalidate_contents (GDK_PAINTABLE (self));
++    }
++}
++
++static void
++nautilus_file_face_finalize (GObject *object)
++{
++    NautilusFileFace *self = NAUTILUS_FILE_FACE (object);
++
++    nautilus_file_monitor_remove (self->file, self);
++    g_clear_object (&self->file);
++    g_clear_object (&self->shown);
++    G_OBJECT_CLASS (nautilus_file_face_parent_class)->finalize (object);
++}
++
++static void
++nautilus_file_face_class_init (NautilusFileFaceClass *klass)
++{
++    G_OBJECT_CLASS (klass)->finalize = nautilus_file_face_finalize;
++}
++
++static void
++nautilus_file_face_init (NautilusFileFace *self)
++{
++}
++
++GdkPaintable *
++nautilus_file_face_new (NautilusFile *file,
++                        int           size,
++                        int           scale)
++{
++    g_return_val_if_fail (NAUTILUS_IS_FILE (file), NULL);
++
++    NautilusFileFace *self = g_object_new (NAUTILUS_TYPE_FILE_FACE, NULL);
++
++    self->file = nautilus_file_ref (file);
++    self->size = size;
++    self->scale = scale;
++    g_signal_connect_object (file, "changed", G_CALLBACK (nautilus_file_face_update), self, G_CONNECT_SWAPPED);
++    nautilus_file_monitor_add (file, self, NAUTILUS_FILE_ATTRIBUTES_FOR_ICON);
++    nautilus_file_face_update (self);
++    return GDK_PAINTABLE (self);
++}
+diff --git a/src/nautilus-file-face.h b/src/nautilus-file-face.h
+new file mode 100644
+index 0000000..1e3948a
+--- /dev/null
++++ b/src/nautilus-file-face.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gdk/gdk.h>
++#include "nautilus-types.h"
++
++#define NAUTILUS_TYPE_FILE_FACE (nautilus_file_face_get_type ())
++G_DECLARE_FINAL_TYPE (NautilusFileFace, nautilus_file_face, NAUTILUS, FILE_FACE, GObject)
++
++/* The file's thumbnail or icon, @size pixels at its longer side, sharp at @scale. It changes by itself when the thumbnail comes, and
++ * never reads the file: that can take long and is the thumbnailer's work. */
++GdkPaintable *nautilus_file_face_new (NautilusFile *file,
++                                      int           size,
++                                      int           scale);
+diff --git a/src/nautilus-window.c b/src/nautilus-window.c
+index bb862a7..cfdfe86 100644
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -54,6 +54,7 @@
+ #include "nautilus-file.h"
+ #include "nautilus-file-operations.h"
+ #include "nautilus-file-undo-manager.h"
++#include "nautilus-file-face.h"
+ #include "nautilus-file-undo-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-filer-fixture.h"
+@@ -1714,23 +1715,10 @@ update_action_center (NautilusWindow *window)
+                                       size != NULL ? size : ""))
+                 : g_strdup_printf (ngettext ("%u item", "%u items", n), n);
+             LumaBarItem *chip = luma_bar_item_new_chip (description, filer_file_glyph (file), TRUE);
+-            /* The chip wears the file's own face (v71 .who .th). */
+-            g_autoptr (GdkPaintable) preview = nautilus_file_get_icon_paintable (
+-                file, 42, gtk_widget_get_scale_factor (GTK_WIDGET (window)),
+-                NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
+-            const char *mime = nautilus_file_get_mime_type (file);
+-            g_autoptr (GFile) image = nautilus_file_get_location (file);
+-            g_autofree char *path = image != NULL && mime != NULL && g_str_has_prefix (mime, "image/")
+-                                    ? g_file_get_path (image) : NULL;
+-            g_autoptr (GdkPixbuf) scaled = path != NULL
+-                                           ? gdk_pixbuf_new_from_file_at_scale (path, 42, 28, TRUE, NULL) : NULL;
+-            if (scaled != NULL)
+-            {
+-                g_clear_object (&preview);
+-                preview = GDK_PAINTABLE (gdk_texture_new_for_pixbuf (scaled));
+-            }
+-            if (preview != NULL)
+-                luma_bar_item_chip_set_paintable (chip, preview);
++            /* The chip wears the file's own face (v71 .who .th). The picture itself is never read here: it can be
++             * big, or on a slow drive. Its thumbnail comes by itself. */
++            g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42, gtk_widget_get_scale_factor (GTK_WIDGET (window)));
++            luma_bar_item_chip_set_paintable (chip, face);
+             g_signal_connect (chip, "dismissed", G_CALLBACK (on_bar_selection_dismissed), window);
+             LumaBarItem *open = nautilus_file_is_directory (file)
+                                 ? luma_bar_item_new_action ("folder-open", _("Open"), "view.open-with-default-application")
+@@ -3753,6 +3741,8 @@ nautilus_window_init (NautilusWindow *window)
+     gtk_widget_set_visible (GTK_WIDGET (window->title_island), FALSE);
+     g_signal_connect_object (luma_width_watch_get (GTK_WIDGET (window)), "tier-changed",
+                              G_CALLBACK (on_window_tier_changed), window, 0);
++    /* The selected file's picture is made for one scale. */
++    g_signal_connect (window, "notify::scale-factor", G_CALLBACK (update_action_center), NULL);
+     update_action_center (window);
+ 
+     /* Tasks' sidebar: one-line icon and label rows, always shown beside the content. */
+diff --git a/test/automated/display/meson.build b/test/automated/display/meson.build
+index af3f99e..bca5f66 100644
+--- a/test/automated/display/meson.build
++++ b/test/automated/display/meson.build
+@@ -10,6 +10,9 @@ tests = {
+   'test-filer-application-updates': {
+     'is_parallel': false,
+   },
++  'test-filer-selected-photo': {
++    'is_parallel': false,
++  },
+   'test-sidebar': {
+     'is_parallel' : false,
+   },
+diff --git a/test/automated/display/test-filer-selected-photo.c b/test/automated/display/test-filer-selected-photo.c
+new file mode 100644
+index 0000000..bab8254
+--- /dev/null
++++ b/test/automated/display/test-filer-selected-photo.c
+@@ -0,0 +1,223 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Selecting a photo never opens it in the main thread, and the bar gets its thumbnail when that is ready. */
++#undef _FORTIFY_SOURCE      /* these make open() something other than a function */
++#undef _FILE_OFFSET_BITS
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <sys/types.h>
++
++#include <nautilus-application.h>
++#include <nautilus-directory-notify.h>
++#include <nautilus-file.h>
++#include <nautilus-file-face.h>
++#include <nautilus-file-private.h>
++#include <nautilus-file-utilities.h>
++#include <nautilus-global-preferences.h>
++#include <nautilus-resources.h>
++#include <nautilus-tag-manager.h>
++#include <nautilus-window.h>
++#include <nautilus-window-slot.h>
++#include <test-utilities.h>
++#include <glib/gstdio.h>
++
++static GThread *main_thread;
++static const char *watched;     /* NULL: nothing is counted */
++static guint opened;
++
++static void
++look (const char *path)
++{
++    const char *photo = watched;
++
++    if (photo != NULL && path != NULL && g_thread_self () == main_thread && g_str_equal (path, photo))
++    {
++        opened++;
++    }
++}
++
++/* What every library here calls instead of libc's own. */
++#define OPENS(name) \
++        int \
++        name (const char *path, \
++              int         flags, \
++              ...) \
++        { \
++            static int (*real) (const char *, int, ...); \
++            va_list args; \
++            mode_t mode; \
++ \
++            va_start (args, flags); \
++            mode = (flags & O_CREAT) != 0 || (flags & O_TMPFILE) == O_TMPFILE ? va_arg (args, mode_t) : 0; \
++            va_end (args); \
++            look (path); \
++            if (real == NULL) \
++            { \
++                *(void **) &real = dlsym (RTLD_NEXT, #name); \
++            } \
++            return real (path, flags, mode); \
++        }
++#define FOPENS(name) \
++        FILE * \
++        name (const char *path, \
++              const char *mode) \
++        { \
++            static FILE *(*real) (const char *, const char *); \
++ \
++            look (path); \
++            if (real == NULL) \
++            { \
++                *(void **) &real = dlsym (RTLD_NEXT, #name); \
++            } \
++            return real (path, mode); \
++        }
++OPENS (open)
++OPENS (open64)
++FOPENS (fopen)
++FOPENS (fopen64)
++
++static void
++settle (guint milliseconds)
++{
++    gint64 end = g_get_monotonic_time () + milliseconds * G_TIME_SPAN_MILLISECOND;
++
++    while (g_get_monotonic_time () < end)
++    {
++        while (g_main_context_iteration (NULL, FALSE))
++        {
++        }
++        g_usleep (1000);
++    }
++}
++
++static GdkPixbuf *
++new_photo (int width,
++           int height)
++{
++    GdkPixbuf *photo = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
++
++    gdk_pixbuf_fill (photo, 0xc04020ff);
++    return photo;
++}
++
++static char *
++save_photo (const char *folder)
++{
++    g_autoptr (GdkPixbuf) photo = new_photo (1200, 400);
++    g_autoptr (GError) error = NULL;
++    char *path = g_build_filename (folder, "Lake.png", NULL);
++
++    gdk_pixbuf_save (photo, path, "png", &error, NULL);
++    g_assert_no_error (error);
++    return path;
++}
++
++static NautilusWindowSlot *
++find_slot (GtkWidget *widget)
++{
++    NautilusWindowSlot *slot = NAUTILUS_IS_WINDOW_SLOT (widget) ? NAUTILUS_WINDOW_SLOT (widget) : NULL;
++
++    for (GtkWidget *child = gtk_widget_get_first_child (widget);
++         child != NULL && slot == NULL;
++         child = gtk_widget_get_next_sibling (child))
++    {
++        slot = find_slot (child);
++    }
++    return slot;
++}
++
++static void
++test_the_picture_is_not_opened (void)
++{
++    g_autofree char *folder = g_dir_make_tmp ("filer-selected-photo-XXXXXX", NULL);
++    g_autofree char *path = save_photo (folder);
++    g_autoptr (GFile) location = g_file_new_for_path (folder);
++    g_autoptr (GFile) photo = g_file_new_for_path (path);
++    g_autoptr (NautilusFile) file = nautilus_file_get (photo);
++    g_autoptr (GdkPixbuf) probe = NULL;
++    GtkWindow *window = GTK_WINDOW (nautilus_window_new ());
++    NautilusWindowSlot *slot;
++
++    gtk_window_present (window);
++    nautilus_window_open_location_full (NAUTILUS_WINDOW (window), location, 0, NULL);
++    settle (1500);
++    slot = find_slot (GTK_WIDGET (window));
++    g_assert_nonnull (slot);
++
++    /* The count itself works. */
++    watched = path;
++    probe = gdk_pixbuf_new_from_file_at_scale (path, 42, 28, TRUE, NULL);
++    g_assert_nonnull (probe);
++    g_assert_cmpuint (opened, >, 0);
++    opened = 0;
++
++    GList selection = { file, NULL, NULL };
++    nautilus_window_slot_open_location_full (slot, location, &selection);
++    settle (1500);
++    g_assert_nonnull (nautilus_window_slot_get_selection (slot));
++    g_assert_true (NAUTILUS_FILE (nautilus_window_slot_get_selection (slot)->data) == file);
++    watched = NULL;
++    g_assert_cmpuint (opened, ==, 0);
++
++    gtk_window_destroy (window);
++    settle (200);
++    g_remove (path);
++    g_rmdir (folder);
++}
++
++static void
++on_new_face (gpointer data)
++{
++    (*(guint *) data)++;
++}
++
++static void
++test_the_thumbnail_arrives_later (void)
++{
++    g_autofree char *folder = g_dir_make_tmp ("filer-selected-photo-XXXXXX", NULL);
++    g_autofree char *path = save_photo (folder);
++    g_autoptr (GFile) photo = g_file_new_for_path (path);
++    g_autoptr (NautilusFile) file = nautilus_file_get (photo);
++    g_autoptr (GdkPaintable) face = nautilus_file_face_new (file, 42, 2);
++    g_autoptr (GdkPixbuf) thumbnail = new_photo (120, 40);
++    guint changes = 0;
++
++    g_assert_nonnull (face);
++    g_signal_connect_swapped (face, "invalidate-contents", G_CALLBACK (on_new_face), &changes);
++    settle (1000);
++    changes = 0;
++    nautilus_file_set_thumbnail (file, thumbnail);
++    nautilus_file_changed (file);
++    g_assert_cmpuint (changes, >, 0);
++    g_assert_cmpint (gdk_paintable_get_intrinsic_width (face), ==, 42);
++    g_assert_cmpint (gdk_paintable_get_intrinsic_height (face), ==, 14);
++
++    g_remove (path);
++    g_rmdir (folder);
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++    g_autoptr (NautilusTagManager) tag_manager = NULL;
++
++    main_thread = g_thread_self ();
++    g_setenv ("GIO_USE_VFS", "local", TRUE);
++    gtk_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++    nautilus_register_resource ();
++    nautilus_ensure_extension_points ();
++    nautilus_global_preferences_init ();
++    tag_manager = nautilus_tag_manager_new_dummy ();
++    test_init_config_dir ();
++
++    g_autoptr (GApplication) app = G_APPLICATION (nautilus_application_new ());
++    g_assert_true (g_application_register (app, NULL, NULL));
++    g_test_add_func ("/selected-photo/not-opened", test_the_picture_is_not_opened);
++    g_test_add_func ("/selected-photo/thumbnail-later", test_the_thumbnail_arrives_later);
++    return g_test_run ();
++}

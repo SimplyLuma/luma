@@ -25,6 +25,7 @@ from luma_appkit.lumaui import mobile_form_factor, oklch_rgba, tv_posture
 from luma_appkit.structure_adapt import WidthWatch
 from luma_appkit.widgets import add_style_builder
 
+from .package_signature import Origin, safe_text
 from .valet_access import Access, AccessSheet
 from .valet_phone import ValetPhone
 
@@ -37,6 +38,7 @@ _STYLE = """
 .valet-gone-art { filter: grayscale(1); }
 .valet-subtitle { color: @luma_ink_secondary; }
 .valet-verified, .valet-signed { color: @luma_good; }
+.valet-broken { color: @luma_danger_ink; }
 .valet-file { color: @luma_muted; }
 .valet-middle, .valet-stub-list { border-spacing: var(--lumaui-card-padding-top); }
 .valet-actions { border-spacing: 8px; }
@@ -128,7 +130,8 @@ class ValetTicket(Gtk.Overlay):
         self.phase = "ready"
         self.removing = False
         self.is_phone = False
-        self.subtitle: tuple[str, str, bool] = ("", "", False)
+        self.subtitle = ""
+        self.origin: Origin | None = None
         self._facts: list[tuple] = []
         self._choices: list[dict] = []
         self._phone_text: str | None = None
@@ -215,6 +218,7 @@ class ValetTicket(Gtk.Overlay):
         subtitle.append(self.sub)
         self.verified_icon = icons.image("shield-check", pixel_size=14)
         self.verified_icon.add_css_class("valet-verified")
+        self.verified_icon.set_visible(False)
         subtitle.append(self.verified_icon)
         self.publisher = _label("", "body")
         self.publisher.add_css_class("valet-subtitle")
@@ -502,7 +506,7 @@ class ValetTicket(Gtk.Overlay):
         """Everything the phone page shows, so it redraws only when that changes."""
         return (self.home.get_visible(), self.removing, self.phase, self._icon_source[:2], id(self._icon_source[2]),
                 self._gone, self.hero_glyph.get_visible() and self.hero_glyph.get_icon_name(),
-                self.name.get_label(), self.subtitle, self.phone_status(), tuple(map(tuple, self._facts)),
+                self.name.get_label(), self.subtitle, self.origin, self.phone_status(), tuple(map(tuple, self._facts)),
                 self.file_label.get_text(), self.phone_warning(), self.phone_stored_heading,
                 tuple((row["label"], row["icon"], row["detail"], row["state"],
                        row["allowed"]) for row in self._choices),
@@ -598,12 +602,17 @@ class ValetTicket(Gtk.Overlay):
     def set_lit_name(self, name: str) -> None:
         self.lit.set_source(name=name, hue=self._art_hue)
 
-    def set_subtitle(self, description: str, publisher: str = "", *, verified: bool = False) -> None:
-        self.subtitle = (description, publisher, verified)
+    def set_subtitle(self, description: str) -> None:
+        self.subtitle = description
         self._queue_phone()
-        self.sub.set_label(description + (' ·' if publisher else ''))
-        self.publisher.set_label(publisher)
-        self.verified_icon.set_visible(bool(publisher) and verified)
+        self._draw_subtitle()
+
+    def _draw_subtitle(self) -> None:
+        """The description; behind it, only for a checked signature, the shield and who signed."""
+        signer = self.origin.value if self.origin is not None and self.origin.signed else ""
+        self.sub.set_label(self.subtitle + (' ·' if signer else ''))
+        self.publisher.set_label(signer)
+        self.verified_icon.set_visible(bool(signer))
 
     def set_home(self, home: bool) -> None:
         self.home.set_visible(home)
@@ -627,7 +636,11 @@ class ValetTicket(Gtk.Overlay):
         self.advanced.set_visible(not home)
         self._update_layout()
 
-    def set_facts(self, facts: list[tuple[str, str]], *, columns: int = 2) -> None:
+    def set_facts(self, facts: list[tuple[str, str]], *, columns: int = 2, origin: Origin | None = None) -> None:
+        """The facts, and who made it (package_signature.origin_of) as its own row."""
+        self.origin = origin
+        self._draw_subtitle()
+        facts = [(key, safe_text(value, 300), *more) for key, value, *more in facts]
         while (child := self.stub_list.get_first_child()) is not None:
             self.stub_list.remove(child)
         self._fact_columns = columns
@@ -647,11 +660,7 @@ class ValetTicket(Gtk.Overlay):
                 item.add_css_class("valet-removed-value")
             item.set_selectable(True)
             item.set_ellipsize(Pango.EllipsizeMode.END)
-            item.set_max_width_chars(14 if columns > 1 and key != "Signed by" else 24)
-            if key == "Signed by" and value not in {"Not signed", "Not declared", ""}:
-                signed_icon = icons.image("shield-check", pixel_size=13)
-                signed_icon.add_css_class("valet-signed")
-                value_line.append(signed_icon)
+            item.set_max_width_chars(14 if columns > 1 else 24)
             value_line.append(item)
             if status and status[0] in {"kept", "removed"}:
                 status_label = _label(status[0], "caption", xalign=1, weight=600)
@@ -660,9 +669,30 @@ class ValetTicket(Gtk.Overlay):
                 status_label.set_hexpand(True)
                 value_line.append(status_label)
             row.append(value_line)
-            self.stub_list.attach(row, index % columns, index // columns,
-                                  columns if key == "Signed by" and columns > 1 else 1, 1)
+            self.stub_list.attach(row, index % columns, index // columns, 1, 1)
+        if origin is not None:
+            self.stub_list.attach(self._origin_row(origin), 0, -(-len(facts) // columns), columns, 1)
         self._update_layout()
+
+    @staticmethod
+    def _origin_row(origin: Origin) -> Gtk.Widget:
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.GROUP)
+        row.set_name("vl-origin")
+        row.update_property([Gtk.AccessibleProperty.LABEL], [origin.sentence])
+        row.set_tooltip_text(origin.text)
+        row.append(_label(origin.label, "caption", weight=400))
+        line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        if origin.signed or origin.broken:
+            mark = icons.image("shield-check" if origin.signed else "triangle-alert", pixel_size=13)
+            mark.add_css_class("valet-signed" if origin.signed else "valet-broken")
+            line.append(mark)
+        value = _label(origin.value, "body", weight=600)
+        value.set_ellipsize(Pango.EllipsizeMode.END)
+        value.set_max_width_chars(24)
+        value.set_selectable(True)
+        line.append(value)
+        row.append(line)
+        return row
 
     def set_total(self, label: str, value: str) -> None:
         self.stub_total_label.set_label(label)
@@ -771,26 +801,27 @@ class ValetTicket(Gtk.Overlay):
 
     def set_phase(self, phase: str, action: str, text: str = "", fraction: float | None = 0.0,
                   *, removing: bool = False, cancellable: bool = False, phone_text: str | None = None,
-                  phone_action: str | None = None, warning: bool = False) -> None:
+                  phone_action: str | None = None, warning: bool = False, links: bool = False) -> None:
         """`phone_text` and `phone_action`, when given, are what the phone page says instead of
-        `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor")."""
+        `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor").
+        `links`: `text` is markup with links in it."""
         self.phase = phase
         self.removing = removing
         self.access_clamp.set_sensitive(not self.access_locked())
         self._phone_text = phone_text
         self._phone_action = phone_action
-        self.primary_label.set_label(action)
-        self.primary.update_property([Gtk.AccessibleProperty.LABEL], [action])
+        self.set_primary(action)
         self.primary.set_sensitive(phase != "working")
         self.primary.set_visible(phase != "working")
         self.primary.remove_css_class("danger")
         if removing and phase == "ready":
             self.primary.add_css_class("danger")
+        self.phase_label.set_use_markup(links)
         self.phase_label.set_label(text)
         apply_type(self.phase_label, "title-2" if phase == "done" else "body",
                    weight=600 if phase == "done" else None)
         self.notice.set_visible(bool(text))
-        warning = warning or "won’t" in text
+        warning = warning or "won’t" in text or bool(text and self.origin is not None and self.origin.broken)
         glyph = "check" if phase == "done" else "triangle-alert" if warning else None
         if glyph == "check":
             self.notice_icon.add_css_class("valet-verified")
@@ -821,6 +852,10 @@ class ValetTicket(Gtk.Overlay):
         self.set_fraction(fraction)
         self._update_layout()
         self._queue_phone()
+
+    def set_primary(self, action: str) -> None:
+        self.primary_label.set_label(action)
+        self.primary.update_property([Gtk.AccessibleProperty.LABEL], [action])
 
     def set_fraction(self, fraction: float | None) -> None:
         self.progress.set_fraction(0 if fraction is None else fraction)

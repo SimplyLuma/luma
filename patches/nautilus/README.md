@@ -268,3 +268,63 @@ never starts it; without the service the tile says Nearby is off. The
 Flatpak needs `--talk-name=org.projectluma.Nearby1.Hand`.
 `test-filer-nearby` runs the client against a stand-in service on a
 private bus.
+
+`0164-filer-refresh-folder-count.patch` keeps the header count in sync
+when files appear or disappear in an open folder. Searches keep their live
+result count and the initial folder load still updates on completion.
+`0165-filer-folder-count-in-place.patch` collects the changes of 200 ms and
+sets only the number, which the view's model knows without a walk; hidden
+files count only while they are shown.
+
+`0166-filer-application-drops.patch` lets the sidebar's Applications row take
+application files as the open Applications page does, and both take several
+(up to 64) when every file is one the installer knows. The type list stands
+once, in `nautilus-dnd.c`; `tests/unit/test_application_file_types.py` holds it
+to Valet's. Several files go to `RequestInstallFiles` on
+`org.projectluma.ApplicationInstaller2`, or to `RequestInstall` one at a time
+on a system without it. The Shell is asked under
+`org.gnome.Mutter.ServiceChannel`, the name on its connection the Flatpak may
+talk to; as `org.gnome.Shell` a sandboxed Filer's drags never reached the dock.
+`test-filer-application-drop` runs against a stand-in installer.
+
+`0167-filer-application-updates.patch`: in Applications, an application with an
+update waiting carries a disc with an arrow, a ring while the update runs, and
+its menu gets Update; Uninstall moves to the end and stands only for what Valet
+removes. `org.projectluma.ApplicationUpdates1` is asked after the folder is
+shown; without it nothing is marked. The mark is one widget
+(`nautilus-update-mark.c`). A reload of Applications keeps the files that are
+still there. `test-filer-application-updates` runs against a stand-in service.
+
+`0168-filer-selected-photo.patch`: selecting a photo decoded all of it in the
+main thread, for the chip in the action bar. The chip wears the thumbnail, and
+gets it when it is ready (`nautilus-file-face.c`).
+`test-filer-selected-photo` counts what the main thread opens.
+
+`0170-filer-windows-programs.patch`: the execute bit made Filer run a Windows
+program in Terminal, where it only gave an error. Programs, installers and
+batch files for Windows are never launched; they open in the application that
+handles them, with or without the bit (`nautilus_file_is_windows_program`).
+`test-filer-windows-programs` checks every kind with both modes.
+`0169-filer-my-devices.patch`: the person's other devices, by
+`org.projectluma.Files1` (luma-device-files). The sidebar gets My devices, the
+drives here then stand under On this computer. A device's page has its drives
+above its folders; one that is asleep, off, can't be reached or still needs its
+password has a page that says so, and closes over what was shown. The password
+goes to the service through a pipe. Drives here get On My Other Devices in
+their menu. What goes wrong while saving is said above the action bar for 12
+seconds. Filer watches the name and never starts it: without the service
+nothing of this is there.
+Nothing about such a file is asked in the main thread (`filer_devices_far()`):
+the other device may take ten seconds to answer. The folder in front is told to
+the service (`Look`), which passes on what changes there; it arrives by
+inotify, as for any folder.
+
+`0171-filer-windows-icons.patch`: an .exe shows the icon it brings. A
+thumbnailer (`luma-windows-icon`, the same reader Luma Relay uses) takes it from
+the file without starting anything; no checkerboard is drawn behind it.
+
+`0172-filer-drag-source-timer.patch`: a quick double click on a folder could
+crash Filer some time later. GtkDragSource (up to GTK 4.22) forgets its 100 ms
+timer when a second press comes, and it fires after the item is gone.
+`test-filer-drag-source` presses twice. The patch goes when GTK removes the
+timer.

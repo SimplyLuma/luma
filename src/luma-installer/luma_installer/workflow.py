@@ -9,6 +9,7 @@ from . import backends, manager
 from .desktop import iter_records, write_record, safe_id
 from .errors import InstallerError
 from .model import PackageReport
+from .package_signature import safe_name
 from .progress import current, phase
 from .removal import display_name, is_essential, refuse_protected
 from .safety import fingerprint, transaction_lock
@@ -72,11 +73,12 @@ def install(report):
                 package = inspect_windows_package(report.path, config.max_package_bytes)
                 if package.sha256 != report.sha256: raise InstallerError("The package changed after review.")
                 phase("Install into Windows", 1/3)
-                manifest = WineEngine(config).install(package, launch_portable=False)
+                manifest = WineEngine(config).install(package, launch_portable=False, choose=report.choose)
                 phase("Register", 2/3)
                 name = str(manifest["name"])
                 record = {"application_id": safe_id("windows-" + manifest["app_id"]), "format": "windows",
-                          "relay_id": manifest["app_id"], "name": name, "sha256": report.sha256}
+                          "relay_id": manifest["app_id"], "name": name, "sha256": report.sha256,
+                          "icon": str(manifest.get("icon") or "application-x-executable")}
     record = {**record, "version": report.version, "publisher": report.publisher,
               "source": str(report.path), "source_bytes": report.byte_size,
               "icon": record.get("icon", report.icon), "reviewed_details": report.details,
@@ -156,7 +158,7 @@ def resolve_record(application_id):
                 raise ValueError('Not the system-owned launcher')
             package = layered_apps.identity(application_id)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            return _system_record(application_id, desktop, name)
+            return _system_record(application_id, desktop, name, unplaced=not layered_apps.from_image(filename))
         record = {'application_id': safe_id('layered-rpm-' + package), 'format': 'rpm',
                   'package_name': package, 'name': name, 'external_layered': True,
                   'sha256': layered_apps.receipt_id(application_id, package)}
@@ -168,10 +170,12 @@ def resolve_record(application_id):
     return record
 
 
-def _system_record(application_id, desktop, name):
-    """A display-only record for an app Luma itself provides. It is never written."""
+def _system_record(application_id, desktop, name, *, unplaced=False):
+    """A display-only record for an app Luma itself provides, or for a launcher nobody can place
+    (``unplaced``): somebody's own .desktop file, for one. It is never written."""
     record = {"application_id": application_id[:-len(".desktop")], "format": "system",
               "desktop_id": application_id, "name": name}
+    if unplaced: record["unplaced"] = True
     icon = desktop.get_icon()
     if icon: record["icon"] = icon.to_string()
     return record
@@ -237,10 +241,12 @@ def installed_report(application_id):
     record["removable"] = removable
     details = {"Metadata source": "Luma's installed application record",
                "Application ID": str(record["application_id"]),
-               "Owner": "Luma" if record.get("format") == "system" else str(record.get("format", "Unknown"))}
+               "Owner": "Not known" if record.get("unplaced") else
+                        "Luma" if record.get("format") == "system" else str(record.get("format", "Unknown"))}
     kind = str(record.get("format", ""))
     if not removable:
-        details["Removal"] = "Part of Luma; it can’t be uninstalled"
+        details["Removal"] = ("Not possible from here" if record.get("unplaced") else
+                              "Part of Luma; it can’t be uninstalled")
     elif kind == "flatpak":
         result = manager._run(["flatpak", "info", "--"+str(record.get("installation", "user")), "--show-metadata", str(record["flatpak_id"])])
         from .facts import flatpak_metadata
@@ -268,7 +274,8 @@ def installed_report(application_id):
         details['Data retention'] = 'Personal settings and files are retained'
     elif kind != "system":
         details["Application data"] = str(Path.home() / ".local/share/luma/installer/data" / str(record.get("sha256", "")))
-    return PackageReport(Path(str(record.get("source", ""))), kind, str(record.get("name", application_id)),
+    return PackageReport(Path(str(record.get("source", ""))), kind,
+                         safe_name(record.get("name"), 120) or application_id,
                          "Installed application", int(record.get("source_bytes", 0)), str(record.get("sha256", "")),
                          details=details, requires_restart=bool(record.get("restart_required")),
                          version=str(record.get("version", "")), publisher=str(record.get("publisher", "")),

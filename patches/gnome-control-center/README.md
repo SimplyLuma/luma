@@ -542,6 +542,12 @@ one row per device viewing now with its route and Stop. Without luma-hop-auth
 the switch shows off. Fixtures: `CFSYNC.hop {enabled, ask, paused, sessions:
 [{id, name, route}]}`.
 
+`0207-settings-say-no-to-windows-elsewhere.patch`: the Hop group says that
+windows can go to the account's other computers (docs/borrow/README.md) and
+takes a no. It reads `~/.config/luma-borrow/off`, so the page never starts
+`luma-borrowd`, and changes it with `org.projectluma.Borrow1.SetAllowed`. No row
+without the luma-borrow package; fixtures: `CFSYNC.hop.windows`.
+
 `0121-lumaui-displays-beam-page.patch`: Settings › Displays › Beam (ADR-060),
 the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
 (`cc-luma-live-beam.c`: keys `beamOwned`, `beamOn`, `beamReach`, `beamRoom`,
@@ -550,6 +556,10 @@ the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
 `org.projectluma.Beam1` and `Beam1.Receiver`. Displays shows a Beam row while
 Beam1 is on the bus and a Cast row (the 0016 page) otherwise; `display beam`
 and `display cast` follow the same rule. Conform: `settings-beam`.
+Since `0195` the open page looks for screens (key `beamLook`, StartDiscovery) and asks each what
+it can do (ProbeScreen); `beamLeft` and `beamSaved` come from `org.projectluma.Nearby1`, `beamHere` (who beams
+here, with a button that stops it) from the running sessions. Room mode
+doesn't admit anyone in luma-nearbyd, so its row is only on a TV, or where it's already on.
 
 `0122-lumaui-nearby-page.patch`: Settings › Nearby (ADR-059), pages `nearby`
 and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while
@@ -560,6 +570,12 @@ and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while
 and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
 `experimental-bridges` (b); their rows stay hidden until a package ships that
 schema. Conform: `settings-nearby`.
+Since `0192` the page is about `org.projectluma.Nearby1.Hand` (luma-nearby-hand, which
+receives the files, as Quick Options is); of luma-nearbyd it uses only what Beam needs.
+Since `0193` the choice is made at Nearby1.Hand alone, which passes it on to Beam and says
+whether Beam is still open to more (`BeamOpen`). `%check` runs the page against the real
+service with three made-up devices that try to send, and holds its words, and Quick
+Options', to `src/luma-nearby-hand/data/who-can-send.json` (`tests/who_can_send.py` there).
 
 `0123-lumaui-panel-deeper-stays.patch`: a page shown as its GNOME panel while
 its owners report still becomes the LumaUI page (`model_changed`), except when
@@ -695,7 +711,59 @@ plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
 `0143-settings-battery-level-unknown.patch`: UPower's 0% for a level the kernel
 can't read is shown as unknown, and left out of the sidebar.
 
-`0144-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
+`0196-settings-one-navigation-plain-toasts.patch`: a search draws every page
+into its results. "Folders to search" bound the live folder index to the
+window's one view as it was drawn, and the view then refused every other page
+until the window closed, in a toast for developers. The index now belongs to
+that page while it is shown, and `CcLumaShell` is the one owner of navigation:
+rows, the sidebar and the command line all ask it, the last request is what is
+shown, and it ends a search with its field. A page neither LumaUI nor a GNOME
+panel can show says so itself, with Try again. An error becomes a toast only
+through `cc-luma-said.c`: Settings' own sentences listed there, else the
+page's; everything else goes to the journal, as do errors found while drawing
+and answers for a page the person has left.
+
+`0197-settings-search-leaves-the-apps-list-whole.patch`: from 40 apps on, Apps
+recycles its rows, and a search moved rows it found out of that list, which
+kept using them after they were freed (a crash, or gaps in Apps). In a search
+the page has plain rows for the apps that match, so apps the list had no row
+for yet are found too.
+
+`0199-settings-new-recovery-key-counts-once-saved.patch`: Replace… and removing
+a device that knew the recovery key show new words first; Done makes them the
+key (`AcknowledgeRecoveryKey`), Later leaves the old one. Goes with the
+luma-connect-sync that keeps the recovery key until then.
+
+`0201-settings-sync-switches-for-networks-and-passwords.patch`: switches for
+Wi-Fi networks and app passwords on the Sync page (`SetCategory`), and a row to
+the Dash page, which has the Dash's own switch and its question.
+
+`0200-settings-sync-says-what-luma-can-read.patch`: the Sync page's "only your
+devices can read" speaks of Connect Sync; a second line names what Luma's apps
+send to the Hub without end-to-end encryption. Drop a kind from that line in
+the change that encrypts it.
+
+`0202-settings-joining-is-in-only-once-it-is.patch`: a device approved on
+another one is not "Up to date" before the code was compared here (GetState's
+`member` false, `join` "compare"); turning Sync on brings the same code back. A
+request nobody answered says so. The signed-out page has Sign In…. The join
+sheet was read after closing had freed it.
+
+`0205-settings-remove-a-lost-device.patch`: Remove… on the Sync page has "It's
+lost or stolen": the old recovery words end at once (`RemoveDevice`'s second
+argument), the new ones are shown and count already.
+
+`0206-settings-view-tests-run-to-their-end.patch`: test-luma-view ended at its
+Bluetooth page, so nothing after it was tested. The test waits for the page's
+100 ms, for the lock screen's record to reach the disk, and knows Dark before
+Light. In the sample data a device being paired says so again.
+
+`0208-settings-my-devices.patch`: Sync › My devices, for luma-device-files
+(`org.projectluma.Files1`): the switch, one for every drive, the devices that
+were let in with Remove Access and Take Back All, and how much room earlier
+versions take with Clear. Without the service there is no row and no page.
+
+`0209-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
 eSIM (`org.projectluma.ESim1`, src/luma-esim-broker), one row each: carrier,
 name and last digits, with a switch. ⋯ on a row grows the action bar into the
 plan's name and Delete, which always asks with the plan's name; Add plan, the

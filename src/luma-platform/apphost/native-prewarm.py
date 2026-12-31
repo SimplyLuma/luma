@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -91,6 +92,9 @@ def tv_launcher(app_id, dirs=None, deploys=None):
         if not path.is_file():
             continue
         keys = desktop_keys(path)
+        # The image's launcher of an app that is not installed does not count.
+        if keys.get('TryExec') and not shutil.which(keys['TryExec']):
+            continue
         if 'X-Luma-TV' not in keys and keys.get('X-Flatpak') == app_id:
             deployed = next((d for d in (deploys or flatpak_deploys)(app_id) if d.is_file()), None)
             if deployed is not None:

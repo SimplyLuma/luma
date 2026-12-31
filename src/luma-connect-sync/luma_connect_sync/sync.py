@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, borrow, camera, clipboard, device_data, files, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .crypto import CryptoError
@@ -115,6 +115,7 @@ def recovery_notice(replaced: dict) -> dict:
         "Your recovery key was replaced when the device that kept it was removed. "
     return {"reason": "new_recovery_key", "at": replaced.get("at"), "why": why,
             "detail": detail + "Write down the new one; the old words no longer work."}
+
 
 # How old the Hub's device list may be when something asks for it (Sync.devices).
 DEVICES_MAX_AGE = 300.0
@@ -241,6 +242,8 @@ class Sync:
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.hop = hop.Hop(self.engine, self.account, registration.device, self.devices)
         self.nearby = nearby.Nearby(self.engine, self.account, registration.device, self.devices)
+        self.borrow = borrow.Borrow(self.engine, self.account, registration.device, self.devices)
+        self.files = files.Files(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
         self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
@@ -460,7 +463,7 @@ class Sync:
             if self.account.activated():
                 self._count_held()
             return self.last
-        if not self.account.activated():
+        if not self.account.activated() and not (only_app is None and self._come_back()):
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
@@ -600,7 +603,7 @@ class Sync:
             told = told if told is not None else (self._listing or {})
             now = dict(told)
             for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
-                                 (nearby.ZONE, "NearbyPeersChanged")):
+                                 (nearby.ZONE, "NearbyPeersChanged"), (borrow.ZONE, "BorrowPeersChanged"), (files.ZONE, "FilesPeersChanged")):
                 zone_id = self.engine.zone_id(zone)
                 seq, was = listing.get(zone_id), told.get(zone_id)
                 if isinstance(seq, int) and isinstance(was, int) and seq < was:
@@ -621,7 +624,7 @@ class Sync:
             self._peers_changed()
             return
         listed = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
-        offers = {self.engine.zone_id(label) for label in (glide.ZONE, hop.ZONE, nearby.ZONE)}
+        offers = {self.engine.zone_id(label) for label in (glide.ZONE, hop.ZONE, nearby.ZONE, borrow.ZONE, files.ZONE)}
         known = dict(self.engine._zones)
         for zone_id in offers & set(listed):
             seq, was = listed[zone_id].get("seq"), (known.get(zone_id) or {}).get("seq")
@@ -634,7 +637,7 @@ class Sync:
         """A device joined or left: this device's Glide, Hop and Nearby offers are sealed again for the members now,
         so a device that just joined can reach this one at once, not when luma-glide, luma-hop or luma-nearbyd next
         renews (up to five minutes)."""
-        for offers in (self.glide, self.hop, self.nearby):
+        for offers in (self.glide, self.hop, self.nearby, self.borrow, self.files):
             try:
                 offers.reseal()
             except (Offline, HubError) as error:
@@ -645,7 +648,7 @@ class Sync:
         so the other devices can list it within seconds instead of after the cycle or the clients' next renewal.
         What became of each ("published", "unchanged", "offline", ...); "offline" or "paused" asks for another try."""
         out = {}
-        for offers in (self.glide, self.hop, self.nearby):
+        for offers in (self.glide, self.hop, self.nearby, self.borrow, self.files):
             try:
                 result = offers.republish()
             except Offline:
@@ -659,7 +662,7 @@ class Sync:
         return out
 
     def _only_light_zones_changed(self) -> bool:
-        """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
+        """Every zone with something new since this device last read it is the Continue, Glide, Hop, Nearby or Borrow zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
         if self.idle_local_changed():
             return False
@@ -667,7 +670,7 @@ class Sync:
             return False                    # a claim, or a sign-in whose account isn't known yet: every type is looked at
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
-        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE), self.engine.zone_id(borrow.ZONE), self.engine.zone_id(files.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
                                                        for k in ("shared", *settings_sync.CLASSES, *settings_sync.DOCK_GROUPS)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())
@@ -704,6 +707,21 @@ class Sync:
     @staticmethod
     def _refused(last: dict) -> str:
         return str(last.get("refused") or (last.get("code") if last.get("code") in ("not_enabled", "not_enrolled") else ""))
+
+    def _come_back(self) -> bool:
+        """Sync goes on by itself for an account that had it on this computer before it signed out (account.come_back)."""
+        def before(device: str) -> dict | None:
+            path = state_directory(device) / "state.sqlite"
+            if not path.is_file():
+                return None
+            local = LocalState(path)
+            return {key: value for key in ("last", "settings", "earlier_here") if (value := local.get(key)) is not None}
+        try:
+            with self.exclusive():
+                return self.account.come_back(before)
+        except (HubError, KeystoreError) as error:
+            log.info("Sync will look again whether it was on here before: %s", error)
+            return False
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
@@ -1358,7 +1376,7 @@ class Sync:
         usage = hub.get("usage") or {}
         state = last.get("state", "syncing")
         attention = None
-        replaced = self.local.get("recovery_replaced")
+        replaced, due = self.local.get("recovery_replaced"), self.account.recovery_due()
         if state == "revoked":
             attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
@@ -1382,13 +1400,20 @@ class Sync:
         if attention and shown == "up_to_date":
             shown = "attention"
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        # The Hub counts a device as a member once another one approved it; it is one when it has the account key, which it
+        # takes only after the person compared the code here.
+        asked = self.account.waiting_join()
+        if asked in {"denied", "expired", "tampered"} and shown == "joining":
+            shown = "off"                       # nobody waits for an answer any more: turning Sync on asks again
         # Why Sync is waiting, for a line in the Shell: the Hub paused this device ("Sync paused until 14:29."), or offline.
         reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else None
         return {"state": shown, "detail": last.get("detail", ""), "reason": reason, "attention": attention, "last_sync": last.get("last_sync"),
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
-                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
+                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked" and not asked,
+                "join": asked or None,
                 "device_name": self.hub.registration.name,
-                "recovery": {"saved_at": self.local.get("recovery_saved_at")},
+                # due: a device that is gone knew the recovery key ("removed" here by the person, or "left"). It still works.
+                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
                 **_whose(getattr(self, "owners", None)),

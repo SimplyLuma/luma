@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.34%{?dist}
+Release:        1.luma.38%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -215,6 +215,17 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.37
+- A desktop chosen in Mods is signed in to with luma-hold where it is installed:
+  from then on desktops change under open apps.
+
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.36
+- Signing in without a Mod no longer starts the recovery of Mods.
+
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.35
+- The system caches are no longer rebuilt at every start: a desktop Mod the OS
+  only offers made the image's own Mod set look changed.
+
 * Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.34
 - ModTransactions1.UseDesktop: the person's next session is a turned-on desktop
   Mod or Prairie, and the current one ends. ListDesktops says "use": true.

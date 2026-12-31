@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <devnull@projectluma.local>
+Date: Fri, 25 Dec 2026 13:20:00 -0600
+Subject: [PATCH] gesture: keep Wayland touch drags stable while content scrolls
+
+The Wayland backend dispatches every pending event in one go and translates
+each touch to its event window at that time. The first one scrolls and moves
+that window; the ones queued behind it are then in the old window's
+coordinates, and the scrolled window reads the distance just scrolled as a
+finger that moved back.
+
+Take the position from the root coordinates and the event window's current
+origin when a scrolled window's gestures handle a touch, for both axes. The
+root coordinates keep the touch's fraction.
+
+Based on a patch by Murat ANGIN.
+---
+diff --git a/gdk/wayland/gdkdevice-wayland.c b/gdk/wayland/gdkdevice-wayland.c
+index f093e99..945e20a 100644
+--- a/gdk/wayland/gdkdevice-wayland.c
++++ b/gdk/wayland/gdkdevice-wayland.c
+@@ -2558,14 +2558,13 @@ _create_touch_event (GdkWaylandSeat       *seat,
+       event->touch.emulating_pointer = TRUE;
+     }
+ 
+-  gdk_window_get_root_coords (touch->window,
+-                              touch->x, touch->y,
+-                              &x_root, &y_root);
++  /* Keep the fraction, as x and y do */
++  gdk_window_get_root_coords (touch->window, 0, 0, &x_root, &y_root);
+ 
+   event->touch.x = touch->x;
+   event->touch.y = touch->y;
+-  event->touch.x_root = x_root;
+-  event->touch.y_root = y_root;
++  event->touch.x_root = x_root + touch->x;
++  event->touch.y_root = y_root + touch->y;
+ 
+   return event;
+ }
+diff --git a/gtk/gtkgesture.c b/gtk/gtkgesture.c
+index bfc8ce0..112579e 100644
+--- a/gtk/gtkgesture.c
++++ b/gtk/gtkgesture.c
+@@ -125,6 +125,10 @@
+ #include "gtkmain.h"
+ #include "gtkintl.h"
+ #include "gtkmarshalers.h"
++#include "gtkscrolledwindow.h"
++#ifdef GDK_WINDOWING_WAYLAND
++#include "wayland/gdkwayland.h"
++#endif
+ #include <math.h>
+ 
+ typedef struct _GtkGesturePrivate GtkGesturePrivate;
+@@ -485,6 +489,28 @@ _update_widget_coordinates (GtkGesture *gesture,
+   _get_event_coordinates (data, &event_x, &event_y);
+   window = data->event->any.window;
+ 
++#ifdef GDK_WINDOWING_WAYLAND
++  /* GDK reads all pending Wayland events at once and translates each touch
++   * to its event window right away. Scrolling for the first of them moves
++   * that window, so the others are off by the distance just scrolled, and
++   * the content jumps back and forth. The root coordinates don't change:
++   * take the position in the window from them and from where the window is
++   * now. X11 translates one event at a time and doesn't need this. */
++  if ((data->event->type == GDK_TOUCH_BEGIN ||
++       data->event->type == GDK_TOUCH_UPDATE ||
++       data->event->type == GDK_TOUCH_END) &&
++      !data->event->touch.send_event &&
++      GTK_IS_SCROLLED_WINDOW (widget) &&
++      GDK_IS_WAYLAND_DISPLAY (gdk_window_get_display (window)))
++    {
++      gint origin_x, origin_y;
++
++      gdk_window_get_origin (window, &origin_x, &origin_y);
++      event_x = data->event->touch.x_root - origin_x;
++      event_y = data->event->touch.y_root - origin_y;
++    }
++#endif
++
+   while (window && window != event_widget_window)
+     {
+       gint wx, wy;

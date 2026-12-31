@@ -1,0 +1,4 @@
+#!/bin/bash
+# good unless the person has turned off that a sleep locks the screen, or it can't be locked at all
+g() { timeout 1 gsettings get org.gnome.desktop.$1 $2; }
+[ "$(g screensaver lock-enabled)" != false ] && [ "$(g lockdown disable-lock-screen)" != true ]

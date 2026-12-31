@@ -1,0 +1,272 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Settings: a VPN that is connecting has the row to itself
+
+0162 waits for "activated". Until then the row showed the VPN used last, and
+its name changed once the other one was up. A connecting VPN now comes right
+after a connected one, and the row's name, state and switch all go by the
+same connection.
+
+The test covers OpenVPN and WireGuard side by side: connecting, failed,
+connected, both on, and switching off. It waits longer on a busy machine.
+
+diff --git a/shell/cc-luma-live-network.c b/shell/cc-luma-live-network.c
+--- a/shell/cc-luma-live-network.c
++++ b/shell/cc-luma-live-network.c
+@@ -460,40 +460,47 @@ network_entry (const char *name, NMAccessPoint *ap, gboolean known)
+   json_object_set_string_member (o, "band", band_text (nm_access_point_get_frequency (ap)));
+   return o;
+ }
++/* The one VPN the page has room for, with its connection when it's on or about to be: a connected one
++ * first, then one that is connecting (or the row would change its name half way),
++ * then the one used last. */
+ static NMConnection *
+-first_vpn (Net *n)
++first_vpn (Net *n, NMActiveConnection **vpn_active)
+ {
+   const GPtrArray *active = nm_client_get_active_connections (n->client);
+-  NMConnection *connected = NULL;
++  NMConnection *best = NULL;
++  gboolean best_connected = FALSE;
+ 
+-  /* The page has one row. A VPN can finish connecting without a change
+-   * to the active connection list, so follow each candidate's state. */
++  *vpn_active = NULL;
+   for (guint i = 0; active && i < active->len; i++)
+     {
+       NMActiveConnection *ac = g_ptr_array_index (active, i);
+       NMRemoteConnection *remote = nm_active_connection_get_connection (ac);
++      NMActiveConnectionState state = nm_active_connection_get_state (ac);
++      gboolean connected = state == NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
+       if (!remote || !is_vpn (NM_CONNECTION (remote))) continue;
++      /* A VPN can finish connecting without a change to the list. */
+       watch (n, ac);
+-      if (nm_active_connection_get_state (ac) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED &&
+-          (!connected || timestamp (NM_CONNECTION (remote)) > timestamp (connected)))
+-        connected = NM_CONNECTION (remote);
++      if (!connected && state != NM_ACTIVE_CONNECTION_STATE_ACTIVATING) continue;
++      if (best && (connected != best_connected ? best_connected : timestamp (NM_CONNECTION (remote)) <= timestamp (best))) continue;
++      best = NM_CONNECTION (remote); best_connected = connected; *vpn_active = ac;
+     }
+-  if (connected) return connected;
++  if (best) return best;
+ 
+   const GPtrArray *all = nm_client_get_connections (n->client);
+-  g_autoptr (GPtrArray) list = g_ptr_array_new ();
+   for (guint i = 0; all && i < all->len; i++)
+-    if (is_vpn (g_ptr_array_index (all, i))) g_ptr_array_add (list, g_ptr_array_index (all, i));
+-  if (!list->len) return NULL;
+-  g_ptr_array_sort (list, newest_first);
+-  return g_ptr_array_index (list, 0);
++    {
++      NMConnection *c = g_ptr_array_index (all, i);
++      if (is_vpn (c) && (!best || timestamp (c) > timestamp (best))) best = c;
++    }
++  *vpn_active = active_for (n, best);
++  return best;
+ }
+ static void
+ publish_wired_and_vpn (Net *n, JsonObject *extra)
+ {
+   NMDevice *eth = ethernet_device (n);
+-  NMConnection *vpn = first_vpn (n);
+-  NMActiveConnection *vpn_active = active_for (n, vpn);
++  NMActiveConnection *vpn_active;
++  NMConnection *vpn = first_vpn (n, &vpn_active);
+   JsonObject *wired = json_object_new ();
+   NMDeviceState state = eth ? nm_device_get_state (eth) : NM_DEVICE_STATE_UNKNOWN;
+   gboolean carrier = eth && nm_device_ethernet_get_carrier (NM_DEVICE_ETHERNET (eth));
+@@ -1126,8 +1133,8 @@ write_wired (Net *n, gboolean on, GError **error)
+ static gboolean
+ write_vpn (Net *n, gboolean on, GError **error)
+ {
+-  NMConnection *c = first_vpn (n);
+-  NMActiveConnection *active = active_for (n, c);
++  NMActiveConnection *active;
++  NMConnection *c = first_vpn (n, &active);
+   if (!c) return fail (error, _("Add a VPN first"));
+   if (on && !active) nm_client_activate_connection_async (n->client, c, NULL, NULL, n->cancel, activated, net_ref (n));
+   else if (!on && active) nm_client_deactivate_connection_async (n->client, active, n->cancel, deactivated, net_ref (n));
+diff --git a/shell/meson.build b/shell/meson.build
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -476,7 +476,7 @@ if host_is_linux
+   live_network_test = executable('test-luma-live-network', ['test-luma-live-network.c', 'cc-luma-live-network.c', '../panels/network/qrcodegen.c'] + fixture_view_sources + generated_sources,
+     include_directories: top_inc, dependencies: fixture_view_deps + [network_manager_deps[0]],
+     c_args: ['-DTEST_NM_SERVICE="' + meson.project_source_root() / 'tests/network/nm-utils/test-networkmanager-service.py' + '"'])
+-  test('luma-settings-live-network', live_network_test, timeout: 45,
++  test('luma-settings-live-network', live_network_test, timeout: 180,
+     env: ['GTK_A11Y=none', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+       'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ endif
+diff --git a/shell/test-luma-live-network.c b/shell/test-luma-live-network.c
+--- a/shell/test-luma-live-network.c
++++ b/shell/test-luma-live-network.c
+@@ -64,20 +64,28 @@ static void command(CcLumaFixture *m,const char *key,const char *value) {
+   g_assert_true(cc_luma_fixture_write(m,key,node,&error));g_assert_no_error(error);
+ }
+ static char *
+-add_vpn (GDBusConnection *bus, const char *name, guint64 timestamp)
++add_vpn (GDBusConnection *bus, const char *name, const char *type, guint64 timestamp)
+ {
+   g_autoptr (NMConnection) connection = nm_simple_connection_new ();
+   g_autofree char *uuid = nm_utils_uuid_generate ();
+   NMSetting *profile = nm_setting_connection_new ();
+-  NMSetting *vpn = nm_setting_vpn_new ();
+ 
+-  g_object_set (profile, NM_SETTING_CONNECTION_TYPE, NM_SETTING_VPN_SETTING_NAME,
++  g_object_set (profile, NM_SETTING_CONNECTION_TYPE, type,
+                 NM_SETTING_CONNECTION_ID, name, NM_SETTING_CONNECTION_UUID, uuid,
+                 NM_SETTING_CONNECTION_AUTOCONNECT, FALSE,
+                 NM_SETTING_CONNECTION_TIMESTAMP, timestamp, NULL);
+-  g_object_set (vpn, NM_SETTING_VPN_SERVICE_TYPE, "org.freedesktop.NetworkManager.openvpn", NULL);
+   nm_connection_add_setting (connection, profile);
+-  nm_connection_add_setting (connection, vpn);
++  if (g_str_equal (type, NM_SETTING_VPN_SETTING_NAME))
++    {
++      NMSetting *vpn = nm_setting_vpn_new ();
++      g_object_set (vpn, NM_SETTING_VPN_SERVICE_TYPE, "org.freedesktop.NetworkManager.openvpn", NULL);
++      nm_connection_add_setting (connection, vpn);
++    }
++  else
++    {
++      g_object_set (profile, NM_SETTING_CONNECTION_INTERFACE_NAME, "wg-test", NULL);
++      nm_connection_add_setting (connection, nm_setting_wireguard_new ());
++    }
+   g_autoptr (GVariant) result = call (bus, NM_DBUS_PATH_SETTINGS, NM_DBUS_INTERFACE_SETTINGS,
+                                     "AddConnection", g_variant_new ("(@a{sa{sv}})",
+                                     nm_connection_to_dbus (connection, NM_CONNECTION_SERIALIZE_ALL)));
+@@ -108,12 +116,83 @@ set_vpn_state (GDBusConnection *bus, const char *path, NMActiveConnectionState s
+                                      "SetActiveConnectionState", g_variant_new ("(ou)", path, state));
+ }
+ 
++static char *
++connect_vpn (GDBusConnection *bus, const char *connection, NMActiveConnectionState state)
++{
++  g_autoptr (GVariant) device = call (bus, NM_DBUS_PATH, NM_DBUS_INTERFACE,
++                                     "GetDeviceByIpIface", g_variant_new ("(s)", "audit-wifi"));
++  const char *path;
++  g_variant_get (device, "(&o)", &path);
++  g_autoptr (GVariant) activated = call (bus, NM_DBUS_PATH, NM_DBUS_INTERFACE,
++                                        "ActivateConnection", g_variant_new ("(ooo)", connection, path, "/"));
++  char *active;
++  g_variant_get (activated, "(o)", &active);
++  set_vpn_state (bus, active, state);
++  return active;
++}
++
++static void
++switch_vpn (CcLumaFixture *model, gboolean on)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) value = json_node_init_boolean (json_node_alloc (), on);
++  cc_luma_fixture_write (model, "vpn", value, &error);
++  g_assert_no_error (error);
++}
++
++static void
++expect_vpn (CcLumaFixture *model, const char *name, const char *type, gboolean on)
++{
++  for (guint i = 0; i < 500 && (g_strcmp0 (vpn_name (model), name) || vpn_on (model) != on); i++) spin (20);
++  spin (250);
++  g_assert_cmpstr (vpn_name (model), ==, name);
++  g_assert_cmpint (vpn_on (model), ==, on);
++  JsonObject *wifi = json_object_get_object_member (cc_luma_fixture_get_data (model), "CFWIFI");
++  g_assert_cmpstr (json_object_get_string_member (json_object_get_object_member (wifi, "vpn"), "type"), ==, type);
++}
++
++/* Several VPNs of both kinds: connected before connecting before used last. */
++static void
++check_vpn_order (GDBusConnection *bus, CcLumaFixture *model, const char *older)
++{
++  g_autofree char *tunnel = add_vpn (bus, "Home tunnel", NM_SETTING_WIREGUARD_SETTING_NAME, 300);
++  cc_luma_fixture_verify_key (model, "vpn"); /* as cc-luma-live.c does */
++  expect_vpn (model, "Home tunnel", "WireGuard", FALSE);
++
++  /* Connecting: the row is its own already, and off stops this one. */
++  g_autofree char *first = connect_vpn (bus, older, NM_ACTIVE_CONNECTION_STATE_ACTIVATING);
++  expect_vpn (model, "Office VPN", "OpenVPN", FALSE);
++  switch_vpn (model, FALSE);
++  expect_vpn (model, "Home tunnel", "WireGuard", FALSE);
++
++  /* A failed attempt gives the row back. */
++  g_autofree char *second = connect_vpn (bus, older, NM_ACTIVE_CONNECTION_STATE_ACTIVATING);
++  expect_vpn (model, "Office VPN", "OpenVPN", FALSE);
++  set_vpn_state (bus, second, NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
++  expect_vpn (model, "Home tunnel", "WireGuard", FALSE);
++
++  /* Connected stays in front of a newer one that is still connecting; with both on, the newer one. */
++  g_autofree char *third = connect_vpn (bus, older, NM_ACTIVE_CONNECTION_STATE_ACTIVATED);
++  expect_vpn (model, "Office VPN", "OpenVPN", TRUE);
++  g_autofree char *wg = connect_vpn (bus, tunnel, NM_ACTIVE_CONNECTION_STATE_ACTIVATING);
++  expect_vpn (model, "Office VPN", "OpenVPN", TRUE);
++  set_vpn_state (bus, wg, NM_ACTIVE_CONNECTION_STATE_ACTIVATED);
++  expect_vpn (model, "Home tunnel", "WireGuard", TRUE);
++
++  /* Off ends the one in the row; the other one is still on and says so. */
++  switch_vpn (model, FALSE);
++  expect_vpn (model, "Office VPN", "OpenVPN", TRUE);
++  switch_vpn (model, FALSE);
++  expect_vpn (model, "Home tunnel", "WireGuard", FALSE);
++  g_print ("PASS several VPNs: connected, connecting, failed, both kinds, off\n");
++}
++
+ static void
+ check_vpn (GDBusConnection *bus, CcLumaFixture *model, GtkApplication *application)
+ {
+-  g_autofree char *older = add_vpn (bus, "Office VPN", 100);
+-  g_autofree char *newer = add_vpn (bus, "Travel VPN", 200);
+-  for (guint i = 0; i < 100 && g_strcmp0 (vpn_name (model), "Travel VPN"); i++) spin (20);
++  g_autofree char *older = add_vpn (bus, "Office VPN", NM_SETTING_VPN_SETTING_NAME, 100);
++  g_autofree char *newer = add_vpn (bus, "Travel VPN", NM_SETTING_VPN_SETTING_NAME, 200);
++  for (guint i = 0; i < 500 && g_strcmp0 (vpn_name (model), "Travel VPN"); i++) spin (20);
+   g_assert_cmpstr (vpn_name (model), ==, "Travel VPN");
+   g_assert_false (vpn_on (model));
+ 
+@@ -129,7 +208,7 @@ check_vpn (GDBusConnection *bus, CcLumaFixture *model, GtkApplication *applicati
+   spin (350);
+   g_assert_false (vpn_on (model));
+   set_vpn_state (bus, active_path, NM_ACTIVE_CONNECTION_STATE_ACTIVATED);
+-  for (guint i = 0; i < 100 && !vpn_on (model); i++) spin (20);
++  for (guint i = 0; i < 500 && !vpn_on (model); i++) spin (20);
+ 
+   g_autoptr (GError) error = NULL;
+   GtkWidget *view = cc_luma_view_new (model, "network", &error);
+@@ -155,12 +234,13 @@ check_vpn (GDBusConnection *bus, CcLumaFixture *model, GtkApplication *applicati
+   capture (window, "vpn-active-desktop");
+ 
+   set_vpn_state (bus, active_path, NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
+-  for (guint i = 0; i < 100 && vpn_on (model); i++) spin (20);
++  for (guint i = 0; i < 500 && vpn_on (model); i++) spin (20);
+   g_assert_false (vpn_on (model));
+   g_assert_cmpstr (vpn_name (model), ==, "Travel VPN");
+   g_print ("PASS VPN follows the connected profile and falls back after disconnection\n");
+   gtk_window_destroy (GTK_WINDOW (window));
+   spin (100);
++  check_vpn_order (bus, model, older);
+ }
+ 
+ static void child_setup(gpointer unused) { prctl(PR_SET_PDEATHSIG,SIGTERM); }
+diff --git a/tests/network/nm-utils/test-networkmanager-service.py b/tests/network/nm-utils/test-networkmanager-service.py
+--- a/tests/network/nm-utils/test-networkmanager-service.py
++++ b/tests/network/nm-utils/test-networkmanager-service.py
+@@ -872,7 +872,10 @@ class NetworkManager(ExportedObj):
+ 
+     @dbus.service.method(dbus_interface=IFACE_NM, in_signature='o', out_signature='')
+     def DeactivateConnection(self, active_connection):
+-        pass
++        for ac in self.active_connections:
++            if ac.path == active_connection and ac.conn.GetSettings()['connection']['type'] in ('vpn', 'wireguard'):
++                ac.state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATED
++                ac._dbus_property_notify(IFACE_ACTIVE_CONNECTION, PAC_STATE)
+ 
+     @dbus.service.method(dbus_interface=IFACE_NM, in_signature='b', out_signature='')
+     def Sleep(self, do_sleep):
+@@ -1135,7 +1138,7 @@ class Connection(ExportedObj):
+         if not verify_strict:
+             return;
+         t = s_con['type']
+-        if t not in ['802-3-ethernet', '802-11-wireless', 'vlan', 'wimax', 'vpn']:
++        if t not in ['802-3-ethernet', '802-11-wireless', 'vlan', 'wimax', 'vpn', 'wireguard']:
+             raise InvalidPropertyException('connection.type: unsupported connection type "%s"' % (t))
+ 
+     def update_connection(self, settings, verify_connection):

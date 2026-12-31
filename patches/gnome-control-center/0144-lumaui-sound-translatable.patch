@@ -1,0 +1,498 @@
+From fae55fa5260d6b197afbd5468f8adbf14bde982e Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:18:30 +0100
+Subject: [PATCH] Settings: mark the text of Sound for translation
+
+---
+ shell/cc-luma-live-sound.c | 43 +++++++++++++-------------
+ shell/cc-luma-sound.c      |  7 +++--
+ shell/cc-luma-view-mixer.c | 36 ++++++++++++----------
+ shell/cc-luma-view-sound.c | 63 +++++++++++++++++++++-----------------
+ 4 files changed, 80 insertions(+), 69 deletions(-)
+
+diff --git a/shell/cc-luma-live-sound.c b/shell/cc-luma-live-sound.c
+index 4f00c7e..820589d 100644
+--- a/shell/cc-luma-live-sound.c
++++ b/shell/cc-luma-live-sound.c
+@@ -16,6 +16,7 @@
+ #include <gvc-channel-map-private.h>
+ #include <math.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define SOUND_SCHEMA "org.gnome.desktop.sound"
+ #define CUSTOM_THEME_NAME "__custom"
+@@ -83,8 +84,8 @@ profile_configuration (const char *profile)
+ {
+   if (!profile) return NULL;
+   if (strstr (profile, "surround")) return NULL;
+-  if (strstr (profile, "output:") && strstr (profile, "mono")) return "Mono";
+-  if (strstr (profile, "stereo")) return "Stereo";
++  if (strstr (profile, "output:") && strstr (profile, "mono")) return "Mono"; /* i18n: ignore */
++  if (strstr (profile, "stereo")) return "Stereo"; /* i18n: ignore */
+   return NULL;
+ }
+ 
+@@ -115,13 +116,13 @@ level_stream (GvcMixerStream *stream)
+ static char *
+ alert_name (Sound *self)
+ {
+-  if (!g_settings_get_boolean (self->sound, "event-sounds")) return g_strdup ("None");
++  if (!g_settings_get_boolean (self->sound, "event-sounds")) return g_strdup ("None"); /* i18n: ignore */
+   g_autofree char *theme = g_settings_get_string (self->sound, "theme-name");
+-  if (g_strcmp0 (theme, CUSTOM_THEME_NAME) != 0) return g_strdup ("Default");
++  if (g_strcmp0 (theme, CUSTOM_THEME_NAME) != 0) return g_strdup ("Default"); /* i18n: ignore */
+   g_autofree char *link = g_build_filename (g_get_user_data_dir (), "sounds", CUSTOM_THEME_NAME, "bell-terminal.ogg", NULL);
+   g_autofree char *target = g_file_read_link (link, NULL);
+   g_autofree char *base = target ? g_path_get_basename (target) : NULL;
+-  const char *names[] = { "click", "Click", "hum", "Hum", "string", "String", "swing", "Swing" };
++  const char *names[] = { "click", "Click", "hum", "Hum", "string", "String", "swing", "Swing" }; /* i18n: ignore */
+   for (guint i = 0; base && i < G_N_ELEMENTS (names); i += 2)
+     {
+       g_autofree char *file = g_strconcat (names[i], ".ogg", NULL);
+@@ -299,7 +300,7 @@ sound_start (CcLumaFixture *model)
+   /* The output's mute: VM 20 Nov (run settings-app-mixer), muted and unmuted and read back from
+    * PipeWire (pactl get-sink-mute). */
+   cc_luma_fixture_verify_key (model, "mute");
+-  self->control = gvc_mixer_control_new ("Luma Settings");
++  self->control = gvc_mixer_control_new ("Luma Settings"); /* i18n: ignore */
+   g_signal_connect (self->control, "state-changed", G_CALLBACK (state_changed), self);
+   g_signal_connect (self->control, "output-added", G_CALLBACK (output_added), self);
+   g_signal_connect (self->control, "output-removed", G_CALLBACK (output_removed), self);
+@@ -325,9 +326,9 @@ refuse (GError **error, const char *message)
+ static gboolean
+ set_level (Sound *self, GvcMixerStream *stream, JsonNode *value, double high, GError **error)
+ {
+-  if (!stream || !value || !JSON_NODE_HOLDS_VALUE (value)) return refuse (error, "That sound isn’t playing now");
++  if (!stream || !value || !JSON_NODE_HOLDS_VALUE (value)) return refuse (error, _("That sound isn’t playing now"));
+   double level = json_node_get_double (value);
+-  if (!isfinite (level) || level < 0 || level > high) return refuse (error, "Volume out of range");
++  if (!isfinite (level) || level < 0 || level > high) return refuse (error, _("Volume out of range"));
+   if (gvc_mixer_stream_get_is_muted (stream) && level > 0) gvc_mixer_stream_change_is_muted (stream, FALSE);
+   if (gvc_mixer_stream_set_volume (stream, (pa_volume_t) round (level / 100 * gvc_mixer_control_get_vol_max_norm (self->control))))
+     gvc_mixer_stream_push_volume (stream);
+@@ -369,11 +370,11 @@ set_alert (Sound *self, const char *alert, GError **error)
+       g_settings_reset (self->sound, "theme-name");
+       return g_settings_set_boolean (self->sound, "event-sounds", TRUE);
+     }
+-  const char *names[] = { "Click", "Hum", "String", "Swing" };
++  const char *names[] = { "Click", "Hum", "String", "Swing" }; /* i18n: ignore */
+   g_autofree char *name = NULL;
+   for (guint i = 0; i < G_N_ELEMENTS (names); i++)
+     if (g_strcmp0 (alert, names[i]) == 0) name = g_ascii_strdown (names[i], -1);
+-  if (!name) return refuse (error, "Unknown alert sound");
++  if (!name) return refuse (error, _("Unknown alert sound"));
+   g_autofree char *dir = g_build_filename (g_get_user_data_dir (), "sounds", CUSTOM_THEME_NAME, NULL);
+   g_autofree char *index = g_build_filename (dir, "index.theme", NULL);
+   g_autofree char *sounds = g_build_filename (g_get_user_data_dir (), "sounds", NULL);
+@@ -381,7 +382,7 @@ set_alert (Sound *self, const char *alert, GError **error)
+   g_autoptr (GVariant) inherits = g_settings_get_default_value (self->sound, "theme-name");
+   g_mkdir_with_parents (dir, USER_DIR_MODE);
+   g_key_file_load_from_file (theme, index, G_KEY_FILE_KEEP_COMMENTS, NULL);
+-  g_key_file_set_string (theme, "Sound Theme", "Name", "Custom");
++  g_key_file_set_string (theme, "Sound Theme", "Name", "Custom"); /* i18n: ignore */
+   if (inherits) g_key_file_set_string (theme, "Sound Theme", "Inherits", g_variant_get_string (inherits, NULL));
+   g_key_file_set_string (theme, "Sound Theme", "Directories", ".");
+   if (!g_key_file_save_to_file (theme, index, error)) return FALSE;
+@@ -400,7 +401,7 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (gvc_mixer_control_get_state (self->control) != GVC_STATE_READY &&
+       (g_str_equal (key, "out") || g_str_equal (key, "vol") || g_str_equal (key, "mute") || g_str_equal (key, "bal") || g_str_equal (key, "cfg") ||
+        g_str_equal (key, "inDev") || g_str_equal (key, "inVol") || g_str_has_prefix (key, "lv.")))
+-    return refuse (error, "The sound service isn’t connected");
++    return refuse (error, _("The sound service isn’t connected"));
+   const char *text = value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING ? json_node_get_string (value) : NULL;
+   GvcMixerStream *sink = gvc_mixer_control_get_default_sink (self->control);
+   if (g_str_equal (key, "out"))
+@@ -409,7 +410,7 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       guint64 id = text ? g_ascii_strtoull (text, &end, 10) : 0;
+       GvcMixerUIDevice *device = text && !*end && g_hash_table_contains (self->outputs, GUINT_TO_POINTER ((guint) id)) ?
+         gvc_mixer_control_lookup_output_id (self->control, (guint) id) : NULL;
+-      if (!device) return refuse (error, "That output isn’t connected");
++      if (!device) return refuse (error, _("That output isn’t connected"));
+       gvc_mixer_control_change_output (self->control, device);
+       return TRUE;
+     }
+@@ -420,9 +421,9 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (g_str_equal (key, "mute"))
+     {
+       /* cc-volume-slider.c's mute button */
+-      if (!sink) return refuse (error, "No output is connected");
++      if (!sink) return refuse (error, _("No output is connected"));
+       if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+-        return refuse (error, "Mute is on or off");
++        return refuse (error, _("Mute is on or off"));
+       gvc_mixer_stream_change_is_muted (sink, json_node_get_boolean (value));
+       return TRUE;
+     }
+@@ -430,8 +431,8 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     {
+       GvcChannelMap *map = sink ? (GvcChannelMap *) gvc_mixer_stream_get_channel_map (sink) : NULL;
+       double balance = value && JSON_NODE_HOLDS_VALUE (value) ? json_node_get_double (value) / 100 : NAN;
+-      if (!map || !gvc_channel_map_can_balance (map)) return refuse (error, "This output has no balance");
+-      if (!isfinite (balance) || balance < -1 || balance > 1) return refuse (error, "Balance out of range");
++      if (!map || !gvc_channel_map_can_balance (map)) return refuse (error, _("This output has no balance"));
++      if (!isfinite (balance) || balance < -1 || balance > 1) return refuse (error, _("Balance out of range"));
+       /* cc-balance-slider.c */
+       pa_cvolume volume = *gvc_channel_map_get_cvolume (map);
+       pa_cvolume_set_balance (&volume, gvc_channel_map_get_pa_channel_map (map), balance);
+@@ -447,10 +448,10 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+           if (g_strcmp0 (profile_configuration (profile->profile), text) != 0) continue;
+           /* cc-profile-combo-row.c */
+           if (!gvc_mixer_control_change_profile_on_selected_device (self->control, device, profile->profile))
+-            return refuse (error, "The output refused that configuration");
++            return refuse (error, _("The output refused that configuration"));
+           return TRUE;
+         }
+-      return refuse (error, "This output has no such configuration");
++      return refuse (error, _("This output has no such configuration"));
+     }
+   if (g_str_equal (key, "inDev"))
+     {
+@@ -458,7 +459,7 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       guint64 id = text ? g_ascii_strtoull (text, &end, 10) : 0;
+       GvcMixerUIDevice *device = text && !*end && g_hash_table_contains (self->inputs, GUINT_TO_POINTER ((guint) id)) ?
+         gvc_mixer_control_lookup_input_id (self->control, (guint) id) : NULL;
+-      if (!device) return refuse (error, "That microphone isn’t connected");
++      if (!device) return refuse (error, _("That microphone isn’t connected"));
+       gvc_mixer_control_change_input (self->control, device);
+       return TRUE;
+     }
+@@ -473,7 +474,7 @@ sound_write (gpointer state, const char *key, JsonNode *value, GError **error)
+           g_autofree char *id = level_stream (l->data) ? stream_app (self, l->data) : NULL;
+           if (g_strcmp0 (id, app) == 0) return set_level (self, l->data, value, 100, error);
+         }
+-      return refuse (error, "That app isn’t playing now");
++      return refuse (error, _("That app isn’t playing now"));
+     }
+   if (g_str_equal (key, "alert"))
+     return set_alert (self, text, error);
+diff --git a/shell/cc-luma-sound.c b/shell/cc-luma-sound.c
+index fda09ff..89f9088 100644
+--- a/shell/cc-luma-sound.c
++++ b/shell/cc-luma-sound.c
+@@ -2,11 +2,12 @@
+ #include "cc-luma-sound.h"
+ #include "cc-luma-discovery.h"
+ #include <gio/gio.h>
++#include <glib/gi18n.h>
+ #include <string.h>
+ 
+ static gboolean invalid (GError **error)
+ {
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid sound setting"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Invalid sound setting")); return FALSE;
+ }
+ static gboolean string_choice (JsonNode *node, const char * const *choices)
+ {
+@@ -18,9 +19,9 @@ static gboolean level (JsonNode *node, gint64 low, gint64 high)
+ {
+   return node && json_node_get_value_type (node) == G_TYPE_INT64 && json_node_get_int (node) >= low && json_node_get_int (node) <= high;
+ }
+-static const char * const configurations[] = { "Stereo", "Mono", NULL };
++static const char * const configurations[] = { "Stereo", "Mono", NULL }; /* i18n: ignore */
+ static const char * const inputs[] = { "int", "hp", NULL };
+-static const char * const alerts[] = { "Default", "Click", "Hum", "String", "Swing", "None", NULL };
++static const char * const alerts[] = { "Default", "Click", "Hum", "String", "Swing", "None", NULL }; /* i18n: ignore */
+ static JsonArray *outputs (CcLumaFixture *model)
+ {
+   JsonNode *node = json_object_get_member (cc_luma_fixture_get_data (model), "CFOUT");
+diff --git a/shell/cc-luma-view-mixer.c b/shell/cc-luma-view-mixer.c
+index 48fdb44..36707e5 100644
+--- a/shell/cc-luma-view-mixer.c
++++ b/shell/cc-luma-view-mixer.c
+@@ -19,6 +19,7 @@
+ #include "cc-luma-view-devices.h"
+ #include "cc-luma-sound.h"
+ #include <gio/gdesktopappinfo.h>
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ #define DEVICES_NAME "org.projectluma.AudioDevices"
+@@ -258,8 +259,8 @@ sync_meta (Mixer *m)
+   guint playing = 0;
+   for (guint i = 0; i < m->blocks->len; i++)
+     if (((Channel *) g_ptr_array_index (m->blocks, i))->playing) playing++;
+-  g_autofree char *count = playing == 0 ? g_strdup ("Nothing playing") :
+-                           playing == 1 ? g_strdup ("1 app playing") : g_strdup_printf ("%u apps playing", playing);
++  g_autofree char *count = playing == 0 ? g_strdup (_("Nothing playing")) :
++                           g_strdup_printf (ngettext ("%u app playing", "%u apps playing", playing), playing);
+   g_autoptr (GVariantDict) dict = NULL;
+   Output out;
+   JsonNode *vol = cc_luma_fixture_get (m->v->model, "vol");
+@@ -267,7 +268,8 @@ sync_meta (Mixer *m)
+   if (!m->have_apps)
+     meta = g_strdup ("");
+   else if (find_output (m, NULL, &dict, &out) && cc_luma_dev_owned (m->v, "vol") && vol && JSON_NODE_HOLDS_VALUE (vol))
+-    meta = g_strdup_printf ("%s · %s at %" G_GINT64_FORMAT "%%", count, out.label, json_node_get_int (vol));
++    /* Translators: "2 apps playing · Speakers at 40%". */
++    meta = g_strdup_printf (_("%s · %s at %d%%"), count, out.label, (int) json_node_get_int (vol));
+   else
+     meta = g_steal_pointer (&count);
+   if (m->meta) set_label (GTK_WIDGET (m->meta), meta);
+@@ -388,14 +390,14 @@ chip_popup (GtkMenuButton *button, gpointer data)
+ {
+   Channel *c = data;
+   Mixer *m = c->m;
+-  g_autofree char *label = g_strdup_printf ("Output for %s", c->name);
++  g_autofree char *label = g_strdup_printf (_("Output for %s"), c->name);
+   GtkWidget *menu = luma_floating_menu_new (label);
+   luma_floating_menu_set_picker (LUMA_FLOATING_MENU (menu), TRUE);
+   g_autoptr (GVariantDict) main_dict = NULL, own_dict = NULL;
+   Output main_output = { 0 }, own = { 0 };
+   gboolean moved = routed (c, &own_dict, &own);
+   g_autofree char *main_label = find_output (m, NULL, &main_dict, &main_output) ?
+-    g_strdup_printf ("Main output (%s)", main_output.label) : g_strdup ("Main output");
++    g_strdup_printf (_("Main output (%s)"), main_output.label) : g_strdup (_("Main output"));
+   g_autofree char *follow = g_action_print_detailed_name ("mixer.output", g_variant_new ("(ss)", c->id, ""));
+   luma_floating_menu_add_item (LUMA_FLOATING_MENU (menu), main_label, NULL, NULL, NULL, follow, !moved);
+   GVariantDict *dict;
+@@ -555,10 +557,10 @@ block_apply (Channel *c, const App *app)
+   else if (app->position >= 0)
+     {
+       g_autofree char *at = position_text (app->position);
+-      line = g_strdup_printf ("%s · Paused at %s", app->name, at);
++      line = g_strdup_printf (_("%s · Paused at %s"), app->name, at);
+     }
+   else
+-    line = g_strdup_printf ("%s · Paused", app->name);
++    line = g_strdup_printf (_("%s · Paused"), app->name);
+   luma_media_row_set_line (row, line);
+   luma_media_row_set_transport (row, (app->can_play || app->can_pause ? LUMA_MEDIA_ROW_PLAY_PAUSE : 0) |
+                                      (app->can_previous ? LUMA_MEDIA_ROW_PREVIOUS : 0) |
+@@ -599,9 +601,9 @@ row_moved (GtkRange *range, Channel *c)
+ static const char *
+ other_words (const char *id)
+ {
+-  if (g_str_equal (id, SYSTEM_ID)) return "Alerts, clicks and the screenshot sound";
+-  if (g_str_equal (id, "org.projectluma.Messages")) return "New message sounds";
+-  if (g_str_equal (id, "org.projectluma.Phone")) return "Ringtone and calls";
++  if (g_str_equal (id, SYSTEM_ID)) return _("Alerts, clicks and the screenshot sound");
++  if (g_str_equal (id, "org.projectluma.Messages")) return _("New message sounds");
++  if (g_str_equal (id, "org.projectluma.Phone")) return _("Ringtone and calls");
+   return NULL;
+ }
+ 
+@@ -667,7 +669,7 @@ row_new (Mixer *m, const App *app)
+   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+   c->scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, maximum (m), 1);
+   c->readout = cf_text ("", "cf-out");
+-  c->name = g_strdup (system ? "System sounds" : app->name);
++  c->name = g_strdup (system ? _("System sounds") : app->name);
+   gtk_widget_add_css_class (box, "cf-rg");
+   if (m->phone)
+     {
+@@ -675,7 +677,7 @@ row_new (Mixer *m, const App *app)
+       gtk_widget_add_css_class (c->scale, "cf-phone");
+     }
+   gtk_scale_set_draw_value (GTK_SCALE (c->scale), FALSE);
+-  g_autofree char *volume = g_strdup_printf ("%s volume", c->name);
++  g_autofree char *volume = g_strdup_printf (_("%s volume"), c->name);
+   gtk_accessible_update_property (GTK_ACCESSIBLE (c->scale), GTK_ACCESSIBLE_PROPERTY_LABEL, volume, -1);
+   gtk_label_set_xalign (GTK_LABEL (c->readout), 1);
+   gtk_box_append (GTK_BOX (box), c->scale);
+@@ -1141,10 +1143,10 @@ cc_luma_view_sound_mixer_render (View *v)
+   m->blocks = g_ptr_array_new_with_free_func ((GDestroyNotify) channel_free);
+   m->rows = g_ptr_array_new_with_free_func ((GDestroyNotify) channel_free);
+   m->cancel = g_cancellable_new ();
+-  m->meta = cf_header (v, "Volume mixer", "", NULL);
++  m->meta = cf_header (v, _("Volume mixer"), "", NULL);
+   v->subtitle = m->meta;
+ 
+-  m->unavailable = cf_off_hero (v, "volume-x", "The volume mixer isn’t available", "Each app’s volume needs the Luma sound service", NULL, NULL);
++  m->unavailable = cf_off_hero (v, "volume-x", _("The volume mixer isn’t available"), _("Each app’s volume needs the Luma sound service"), NULL, NULL);
+   gtk_box_append (v->body, m->unavailable);
+ 
+   /* The Sound page's hero (cc-luma-view-sound.c): the output tiles, four to a line, the volume and its level. */
+@@ -1162,7 +1164,7 @@ cc_luma_view_sound_mixer_render (View *v)
+   gtk_scale_set_draw_value (GTK_SCALE (m->range), FALSE);
+   gtk_widget_set_hexpand (m->range, TRUE);
+   gtk_widget_set_name (m->range, "cf-vol");
+-  gtk_accessible_update_property (GTK_ACCESSIBLE (m->range), GTK_ACCESSIBLE_PROPERTY_LABEL, "Volume", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (m->range), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Volume"), -1);
+   gtk_label_set_xalign (GTK_LABEL (m->readout), 1);
+   m->range_moved = g_signal_connect (m->range, "value-changed", G_CALLBACK (range_moved), m);
+   add_stop (m, m->range);
+@@ -1182,7 +1184,7 @@ cc_luma_view_sound_mixer_render (View *v)
+   m->hero = cf_hero (v, hero, "cf-sound");
+   sync_master (m);
+ 
+-  m->now_card = cf_group (v, "Playing now", NULL);
++  m->now_card = cf_group (v, _("Playing now"), NULL);
+   m->now = gtk_widget_get_parent (GTK_WIDGET (m->now_card));
+   gtk_widget_add_css_class (GTK_WIDGET (m->now_card), "cf-mix-now");
+   g_autoptr (GSimpleActionGroup) actions = g_simple_action_group_new ();
+@@ -1192,7 +1194,7 @@ cc_luma_view_sound_mixer_render (View *v)
+   g_object_unref (output);
+   gtk_widget_insert_action_group (GTK_WIDGET (m->now_card), "mixer", G_ACTION_GROUP (actions));
+ 
+-  m->others_card = cf_group (v, "Other sounds", NULL);
++  m->others_card = cf_group (v, _("Other sounds"), NULL);
+   m->others = gtk_widget_get_parent (GTK_WIDGET (m->others_card));
+ 
+   /* Nothing shows until the service answers. */
+diff --git a/shell/cc-luma-view-sound.c b/shell/cc-luma-view-sound.c
+index 1b0e676..ecd50b5 100644
+--- a/shell/cc-luma-view-sound.c
++++ b/shell/cc-luma-view-sound.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-view-devices.h"
+ #include "cc-luma-sound.h"
+ #include "cc-luma-discovery.h"
++#include <glib/gi18n.h>
+ 
+ static void update_meta (View *v)
+ {
+@@ -16,11 +17,11 @@ static void update_meta (View *v)
+   if (!cc_luma_dev_owned (v, "vol") || !name)
+     {
+       /* Live with no output device. */
+-      if (v->subtitle) gtk_label_set_text (v->subtitle, "No output");
++      if (v->subtitle) gtk_label_set_text (v->subtitle, _("No output"));
+       return;
+     }
+-  g_autofree char *meta = g_strdup_printf ("Playing through %s · %" G_GINT64_FORMAT "%%", name ? name : "",
+-                                           json_node_get_int (cc_luma_fixture_get (v->model, "vol")));
++  g_autofree char *meta = g_strdup_printf (_("Playing through %s · %d%%"), name,
++                                           (int) json_node_get_int (cc_luma_fixture_get (v->model, "vol")));
+   if (v->subtitle) gtk_label_set_text (v->subtitle, meta);
+ }
+ 
+@@ -38,7 +39,7 @@ static char *percent (double value) { return g_strdup_printf ("%d%%", (int) valu
+ 
+ void cc_luma_view_sound_levels_render (View *v)
+ {
+-  cf_header (v, "Volume by app", "Apps playing sound now, and system sounds", NULL);
++  cf_header (v, _("Volume by app"), _("Apps playing sound now, and system sounds"), NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   JsonObject *levels = json_node_get_object (cc_luma_fixture_get (v->model, "lv"));
+   g_autoptr (GList) ids = json_object_get_members (levels);
+@@ -47,19 +48,25 @@ void cc_luma_view_sound_levels_render (View *v)
+       const char *id = i->data;
+       gboolean system = g_str_equal (id, "system");
+       g_autofree char *key = g_strconcat ("lv.", id, NULL);
+-      GtkWidget *row = cc_luma_dev_rg (v, card, key, system ? "System sounds" : cc_luma_app_name (v->model, id), NULL,
++      GtkWidget *row = cc_luma_dev_rg (v, card, key, system ? _("System sounds") : cc_luma_app_name (v->model, id), NULL,
+                                        0, 100, 1, NULL, NULL, percent, sound_set);
+       gtk_box_prepend (GTK_BOX (row), system ? cf_lead_icon ("volume-2") : cf_lead_image (v, id));
+     }
+ }
+ 
++static const char *alert_name (View *v)
++{
++  const char *alert = cc_luma_view_text (v, "alert");
++  return *alert ? _(alert) : "";
++}
++
+ void cc_luma_view_sound_alert_render (View *v)
+ {
+-  const char *alerts[] = { "Default", "Click", "Hum", "String", "Swing", "None" };
+-  cf_header (v, "Alert sound", cc_luma_view_text (v, "alert"), NULL);
++  const char *alerts[] = { N_("Default"), N_("Click"), N_("Hum"), N_("String"), N_("Swing"), N_("None") };
++  cf_header (v, _("Alert sound"), alert_name (v), NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (alerts); i++)
+-    cc_luma_dev_rd (v, card, "alert", alerts[i], alerts[i], NULL, sound_set);
++    cc_luma_dev_rd (v, card, "alert", alerts[i], _(alerts[i]), NULL, sound_set);
+ }
+ 
+ static void output_clicked (GtkButton *button, GtkWidget *root)
+@@ -122,7 +129,7 @@ void cc_luma_view_sound_render (View *v)
+ {
+   JsonArray *outputs = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFOUT");
+   const char *selected = cc_luma_view_text (v, "out");
+-  cf_header (v, "Sound", "", NULL);
++  cf_header (v, _("Sound"), "", NULL);
+   update_meta (v);
+ 
+   gboolean live = cc_luma_fixture_is_live (v->model);
+@@ -136,10 +143,10 @@ void cc_luma_view_sound_render (View *v)
+         if (g_str_equal (json_object_get_string_member (json_array_get_object_element (outputs, i), "id"), selected))
+           current = json_array_get_object_element (outputs, i);
+       if (!cc_luma_dev_owned (v, "vol") || !current)
+-        cf_hero (v, cc_luma_view_tv_hero_line ("volume-x", "No output", "Connect speakers or a TV over HDMI"), "cf-sound");
++        cf_hero (v, cc_luma_view_tv_hero_line ("volume-x", _("No output"), _("Connect speakers or a TV over HDMI")), "cf-sound");
+       else
+         {
+-          g_autofree char *level = g_strdup_printf ("Volume %" G_GINT64_FORMAT "%%", json_node_get_int (cc_luma_fixture_get (v->model, "vol")));
++          g_autofree char *level = g_strdup_printf (_("Volume %d%%"), (int) json_node_get_int (cc_luma_fixture_get (v->model, "vol")));
+           cf_hero (v, cc_luma_view_tv_hero_line (json_object_get_string_member (current, "i"), json_object_get_string_member (current, "n"), level), "cf-sound");
+           card = cf_group (v, NULL, NULL);
+           for (guint i = 0; json_array_get_length (outputs) > 1 && i < json_array_get_length (outputs); i++)
+@@ -148,7 +155,7 @@ void cc_luma_view_sound_render (View *v)
+               cc_luma_dev_rd (v, card, "out", json_object_get_string_member (item, "id"), json_object_get_string_member (item, "n"),
+                               json_object_get_string_member (item, "s"), sound_set);
+             }
+-          cc_luma_dev_rg (v, card, "vol", "Volume", NULL, 0, cc_luma_view_flag (v, "overamp") ? 150 : 100, 1, NULL, NULL, percent, sound_set);
++          cc_luma_dev_rg (v, card, "vol", _("Volume"), NULL, 0, cc_luma_view_flag (v, "overamp") ? 150 : 100, 1, NULL, NULL, percent, sound_set);
+         }
+       goto rows;
+     }
+@@ -182,7 +189,7 @@ void cc_luma_view_sound_render (View *v)
+   gtk_range_set_value (GTK_RANGE (range), json_node_get_int (cc_luma_fixture_get (v->model, "vol")));
+   gtk_widget_set_hexpand (range, TRUE);
+   gtk_widget_set_name (range, "cf-vol");
+-  gtk_accessible_update_property (GTK_ACCESSIBLE (range), GTK_ACCESSIBLE_PROPERTY_LABEL, "Volume", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (range), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Volume"), -1);
+   gtk_label_set_xalign (GTK_LABEL (readout), 1);
+   g_object_set_data (G_OBJECT (range), "cf-readout", readout);
+   g_signal_connect_object (range, "value-changed", G_CALLBACK (volume_moved), v->root, 0);
+@@ -197,21 +204,21 @@ rows:
+   if (cc_luma_dev_owned (v, "vol"))
+   {
+ 
+-  card = cf_group (v, "Output", NULL);
+-  const char * const configs[] = { "Stereo", "Stereo", "Mono", "Mono", NULL };
+-  cc_luma_dev_pk (v, card, "cfg", "Configuration", NULL, configs);
+-  cc_luma_dev_rg (v, card, "bal", "Balance", NULL, -100, 100, 1, "Left", "Right", NULL, sound_set);
++  card = cf_group (v, _("Output"), NULL);
++  const char * const configs[] = { "Stereo", _("Stereo"), "Mono", _("Mono"), NULL }; /* i18n: ignore */
++  cc_luma_dev_pk (v, card, "cfg", _("Configuration"), NULL, configs);
++  cc_luma_dev_rg (v, card, "bal", _("Balance"), NULL, -100, 100, 1, _("Left"), _("Right"), NULL, sound_set);
+   if (!live)
+     {
+       /* Live: the speaker test has no owner here yet; left out. */
+-      GtkWidget *test = cf_bt (v, card, "Test", "Plays a sound from each speaker in turn", v->sound_test_timer ? "Playing…" : "Test", FALSE, G_CALLBACK (test_clicked));
++      GtkWidget *test = cf_bt (v, card, _("Test"), _("Plays a sound from each speaker in turn"), v->sound_test_timer ? _("Playing…") : _("Test"), FALSE, G_CALLBACK (test_clicked));
+       gtk_widget_set_name (gtk_widget_get_last_child (gtk_widget_get_last_child (test)), "cf-test-sound");
+     }
+-  cc_luma_dev_sw (v, card, "overamp", "Over-amplification", "Lets the volume go past 100%. Sound may distort.", NULL, sound_set);
++  cc_luma_dev_sw (v, card, "overamp", _("Over-amplification"), _("Lets the volume go past 100%. Sound may distort."), NULL, sound_set);
+ 
+   }
+-  card = cf_group (v, "Input", NULL);
+-  const char * const inputs[] = { "int", "Built-in microphone", "hp", "WH-1000XM5", NULL };
++  card = cf_group (v, _("Input"), NULL);
++  const char * const inputs[] = { "int", "Built-in microphone", "hp", "WH-1000XM5", NULL }; /* i18n: ignore */
+   /* Live: the microphones the mixer reports (CFIN). */
+   JsonNode *found = json_object_get_member (cc_luma_fixture_get_data (v->model), "CFIN");
+   JsonArray *mics = live && found && JSON_NODE_HOLDS_ARRAY (found) ? json_node_get_array (found) : NULL;
+@@ -222,19 +229,19 @@ rows:
+       real[i * 2] = g_strdup (json_object_get_string_member (mic, "id"));
+       real[i * 2 + 1] = g_strdup (json_object_get_string_member (mic, "n"));
+     }
+-  cc_luma_dev_pk (v, card, "inDev", "Microphone", NULL, live ? (const char * const *) real : inputs);
+-  cc_luma_dev_rg (v, card, "inVol", "Input volume", NULL, 0, 100, 1, NULL, NULL, percent, sound_set);
++  cc_luma_dev_pk (v, card, "inDev", _("Microphone"), NULL, live ? (const char * const *) real : inputs);
++  cc_luma_dev_rg (v, card, "inVol", _("Input volume"), NULL, 0, 100, 1, NULL, NULL, percent, sound_set);
+   if (cc_luma_dev_owned (v, "inDev"))
+     {
+-      GtkWidget *level_row = cf_row (card, NULL, "Level", "Speak to test it", meter (24, TRUE), FALSE);
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (level_row), GTK_ACCESSIBLE_PROPERTY_LABEL, "Microphone level", -1);
++      GtkWidget *level_row = cf_row (card, NULL, _("Level"), _("Speak to test it"), meter (24, TRUE), FALSE);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (level_row), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Microphone level"), -1);
+     }
+ 
+   cc_luma_view_vibration_group (v);
+ 
+-  card = cf_group (v, "More", NULL);
++  card = cf_group (v, _("More"), NULL);
+   /* The Volume mixer (cc-luma-view-mixer.c): what is playing, on Luma's sound service. */
+-  cf_nv (v, card, "sound-mixer", "Volume mixer", "Each app’s volume, level and output", NULL, NULL);
+-  cf_nv (v, card, "sound-alert", "Alert sound", "The sound when something needs you", cc_luma_view_text (v, "alert"), NULL);
++  cf_nv (v, card, "sound-mixer", _("Volume mixer"), _("Each app’s volume, level and output"), NULL, NULL);
++  cf_nv (v, card, "sound-alert", _("Alert sound"), _("The sound when something needs you"), alert_name (v), NULL);
+   cc_luma_dev_prune (v);
+ }
+-- 
+2.56.1
+

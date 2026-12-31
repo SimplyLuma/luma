@@ -16,14 +16,19 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="luma-relay")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="inspect the installed Relay backends")
+    commands.add_parser("prepare", help="get this account ready for its first Windows program")
+    commands.add_parser("ready-made", help="make the environment that comes with the system (while an image is built)")
     commands.add_parser("list", help="list installed compatibility applications")
     inspect = commands.add_parser("inspect", help="inspect a Windows package without running it")
     inspect.add_argument("file", type=Path)
     install = commands.add_parser("install", help="install a confirmed Windows package")
     install.add_argument("file", type=Path)
     install.add_argument("--yes", action="store_true", help="confirm the non-interactive transaction")
+    script = commands.add_parser("commands", help="ask about a .bat or .cmd file, then show or run it")
+    script.add_argument("file")
     launch = commands.add_parser("launch", help="launch one installed application")
     launch.add_argument("app_id")
+    launch.add_argument("address", nargs="?", default="", help="one of the program's own addresses, for it")
     network = commands.add_parser("network", help="change an application's network access")
     network.add_argument("app_id")
     network.add_argument("state", choices=("on", "off"))
@@ -50,11 +55,20 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(argv)
+    if arguments.command == "commands":
+        from .commands import main as ask
+        return ask([arguments.file])
+    if arguments.command == "ready-made":
+        from .ready_made import make
+        print("made" if make() else "nothing to make here")
+        return 0
     config = load_config()
     engine = WineEngine(config)
     try:
         if arguments.command == "doctor":
             print(json.dumps(engine.doctor(), indent=2, sort_keys=True))
+        elif arguments.command == "prepare":
+            engine.prepare_all()
         elif arguments.command == "list":
             print(json.dumps(list_manifests(), indent=2, sort_keys=True))
         elif arguments.command == "inspect":
@@ -68,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             package = inspect_windows_package(arguments.file, config.max_package_bytes)
             print(json.dumps(engine.install(package), indent=2, sort_keys=True))
         elif arguments.command == "launch":
-            engine.launch(arguments.app_id)
+            engine.launch(arguments.app_id, arguments.address)
         elif arguments.command == "network":
             engine.set_network(arguments.app_id, arguments.state == "on")
         elif arguments.command == "notifications":

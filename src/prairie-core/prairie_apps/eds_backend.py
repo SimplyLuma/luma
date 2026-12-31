@@ -103,8 +103,24 @@ def inspect_eds_inventory() -> EdsInventory:
 
 
 def load_contacts(search: str = "") -> tuple[ContactRecord, ...]:
+    """Safe in a worker thread. A SourceRegistry keeps the main context of the thread that made it and
+    runs what is pending there when it goes: with the default one that is the window's own work, in the
+    wrong thread, whenever the main loop does not own it (before it runs, after it ends, in a test)."""
     if os.environ.get("PRAIRIE_EDS_MODE") == "disabled":
         return ()
+    try:
+        from gi.repository import GLib
+    except ImportError:
+        return ()
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    try:
+        return _read_contacts(search)
+    finally:
+        context.pop_thread_default()
+
+
+def _read_contacts(search: str) -> tuple[ContactRecord, ...]:
     try:
         data_server, book, contacts = _modules()
         registry = data_server.SourceRegistry.new_sync(None)

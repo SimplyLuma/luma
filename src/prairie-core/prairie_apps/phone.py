@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote
 import sys
 import time
@@ -36,7 +37,9 @@ from luma_appkit import (AZIndex, ActionCenter, AppWindow, BarAction, BarModes, 
 from luma_appkit.action_bubble import MenuItem
 from luma_appkit.action_center import BarChip, SEPARATOR, make_control
 from luma_appkit.structure_adapt import window_tier
+from .main_thread_gc import install as collect_on_main_thread
 from .phone_backend import CallPhase, CallSession, PhoneCapability
+from .phone_emergency import is_emergency, text as emergency_text
 from .phone_fixture import FixtureSource, PhonePerson, dial_display, digits, matching_person, search_people, source_from_environment, visible_people
 
 
@@ -157,6 +160,13 @@ class CallPhoto(Gtk.Widget):
 
 
 @dataclass
+class DialPad:
+    phone: bool
+    surface: Gtk.Widget
+    refresh: Callable[[], None]
+
+
+@dataclass
 class CallView:
     kind: str
     people: tuple[str, ...]
@@ -195,6 +205,9 @@ class PhoneWindow(AppWindow):
         self.pending_search = os.environ.get("LUMA_PHONE_FIXTURE_SEARCH", "") if self.fixture else ""
         self.capability_ready = bool(self.fixture)
         self.requested_address = ""
+        self.call_opened = self.call_closed = -10.0  # when the call screen came and went
+        self.failed_emergency = ("", "")  # the number and what to do now; stays on the pad with it
+        self.dial_pad = None  # the pad that was built last
         self.capability = PhoneCapability(bool(self.fixture), "Connecting to phone…")
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-read")
         super().__init__(application=application, app_id=APP_ID, title="Phone", icon_name="org.projectluma.Phone",
@@ -292,7 +305,7 @@ class PhoneWindow(AppWindow):
             GLib.idle_add(self._start_live)
 
     def _start_live(self):
-        if self.closed:
+        if self.closed or self.voice is not None:
             return False
         from .phone_control import VoiceController
         from .phone_data import BlockList
@@ -362,8 +375,7 @@ class PhoneWindow(AppWindow):
         self.capability_ready = True
         requested, self.requested_address = self.requested_address, ""
         if requested:
-            self.set_dial_address(requested)
-            self._start_call("voice")
+            self.start_dial_address(requested)
         if self.tab == "pad" and not self.call:
             self._pad()
 
@@ -549,7 +561,7 @@ class PhoneWindow(AppWindow):
                                      mark and self.person == person.uid,
                                      lambda uid=person.uid: self._select_person(uid), "pn-person-" + person.uid)
                 row.pn_letter = letter
-            count = named(label(f"{len(people)} contacts", "caption", muted=True), "pn-count")
+            count = named(label("1 contact" if len(people) == 1 else f"{len(people)} contacts", "caption", muted=True), "pn-count")
             self.sidebar.list.append(Gtk.ListBoxRow(child=count, selectable=False, activatable=False))
             if self.is_phone:
                 # v71 lAZ: A to Z down the right edge, the list in its own lane beside it.
@@ -689,7 +701,24 @@ class PhoneWindow(AppWindow):
             return
         self._fill_results(text)
         if self.center.grown != "search":  # growing the same key again would fold it
+            entry = self.bar_search.entry
+            editing = entry is not None and entry.has_focus()
+            # A panel focuses its first action when it has one that can take it. While the search is
+            # typed in, none can: even a moment without focus drops the word an input method is composing.
+            self.results.set_sensitive(not editing)
             self.center.grow("search", self.results)
+            self.results.set_sensitive(True)
+            if editing:
+                # The panel focuses its first action on idle. Keep typing in
+                # the search field without selecting the query on focus-in.
+                def restore_search():
+                    focus = self.get_focus()
+                    if (self.center.grown == "search" and entry is self.bar_search.entry
+                            and focus is not None and focus.is_ancestor(self.results)):
+                        entry.grab_focus_without_selecting()
+                    return GLib.SOURCE_REMOVE
+
+                GLib.idle_add(restore_search)
 
     def _fill_results(self, text):
         """The grown search panel: a typed number to call, then up to five people, each with Message, Video and Call."""
@@ -843,65 +872,135 @@ class PhoneWindow(AppWindow):
         return grid
 
     def _pad(self):
-        """Keypad, centred in the space above the bar (v71 .pnpad)."""
+        """Keypad, centred in the space above the bar (v71 .pnpad).
+
+        A pad that is already on screen is brought up to date in place: a finger or the focus that
+        is on a key keeps its key, whatever arrives meanwhile (a digit, the line's state, contacts).
+        """
+        shown = self.dial_pad
+        if shown and shown.phone == self.is_phone and self.content_stack.get_visible_child() is shown.surface:
+            shown.refresh()
+            return
+        phone = self.is_phone
         page = named(box(vertical=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
                          vexpand=True), "pn-pad", "pn-pad")
-        page.set_margin_top(20 if self.is_phone else 24)
-        page.set_margin_bottom(120 if self.is_phone else 24)
+        page.set_margin_top(20 if phone else 24)
+        page.set_margin_bottom(120 if phone else 24)
         page.set_margin_start(20)
         page.set_margin_end(20)
-        display = named(label(dial_display(self.number) if self.number else "Type a number",
-                              "dial" if self.number else "dial-prompt",
-                              muted=not self.number, valign=Gtk.Align.CENTER), "pn-number", "pn-number")
-        display.set_size_request(-1, 60 if self.is_phone else 52)
+        # A number longer than the screen shows its end, where the next digit comes.
+        display = named(label("", valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.START), "pn-number", "pn-number")
+        display.set_size_request(-1, 60 if phone else 52)
         page.append(display)
         match = named(box(spacing=8, halign=Gtk.Align.CENTER), "pn-match")
         match.set_size_request(-1, 26)
-        person = matching_person(self.source.people, self.number) if self.source else None
-        if person:
-            match.append(self._avatar(person.uid, 22))
-            match.append(label(person.name))
         page.append(match)
+        body = named(box(vertical=True, halign=Gtk.Align.CENTER), "pn-pad-body")
+        body.set_margin_top(18)
+        page.append(body)
         keys = self._keys()
-        keys.set_margin_top(18)
-        page.append(keys)
+        body.append(keys)
         # Video, then the call key (green on every phone), then delete once there is a number.
-        actions = named(Gtk.Grid(column_spacing=26 if self.is_phone else 24, column_homogeneous=True,
+        actions = named(Gtk.Grid(column_spacing=26 if phone else 24, column_homogeneous=True,
                                  halign=Gtk.Align.CENTER), "pn-pad-actions")
         actions.set_margin_top(22)
+        controls = {}
         for column, (kind, icon, title) in enumerate((("video", "video", "Video call"), ("voice", "phone", "Call"))):
-            available = bool(self.number) and (bool(self.fixture) or (self.capability.available and kind == "voice"))
             control = named(DialKey(icon=icon, label=title,
-                                    variant="call" if kind == "voice" else "action", phone=self.is_phone,
-                                    on_activate=lambda kind=kind: self._start_call(kind)), "pn-call-" + kind)
-            control.set_sensitive(available)
-            control.set_tooltip_text(title)
-            if not self.fixture:
-                control.set_tooltip_text(title if self.capability.available else self.capability.reason)
+                                    variant="call" if kind == "voice" else "action", phone=phone,
+                                    on_activate=lambda kind=kind: self._tap_call(kind)), "pn-call-" + kind)
+            controls[kind] = (title, control)
             actions.attach(control, column, 0, 1, 1)
         delete = button("delete", "Delete", self._delete_digit, "pn-delete", css="pn-plain",
                         sensitive=bool(self.number), size=22)
         delete.set_size_request(48, 48)
         delete.set_halign(Gtk.Align.CENTER)
         delete.set_valign(Gtk.Align.CENTER)
-        delete.set_opacity(1 if self.number else 0)
         slot = Gtk.CenterBox()
         slot.set_size_request(76, 76)
         slot.set_center_widget(delete)
         actions.attach(slot, 2, 0, 1, 1)
-        page.append(actions)
-        if not self.fixture and not self.capability.available and self.capability.no_modem:
-            readiness = named(label("", "caption", muted=True, wrap=True, justify=Gtk.Justification.CENTER),
-                              "pn-call-readiness")
-            readiness.set_markup('To make calls, <a href="luma-connect:">pair your phone in Connect</a>.')
-            readiness.set_margin_top(14)
-            def open_connect(_label, uri):
-                if uri == "luma-connect:":
-                    self._open_connect()
-                return True
-            readiness.connect("activate-link", open_connect)
-            page.append(readiness)
-        self._put(ScrollView(page))
+        body.append(actions)
+        readiness = named(label("", "caption", muted=True, wrap=True, justify=Gtk.Justification.CENTER),
+                          "pn-call-readiness")
+        readiness.set_markup('To make calls, <a href="luma-connect:">pair your phone in Connect</a>.')
+        readiness.set_margin_top(14)
+        def open_connect(_label, uri):
+            if uri == "luma-connect:":
+                self._open_connect()
+            return True
+        readiness.connect("activate-link", open_connect)
+        failure = named(label("", "body", weight=600, wrap=True, margin_top=14,
+                              justify=Gtk.Justification.CENTER), "pn-emergency-failed")
+        page.append(failure)
+        scroll = ScrollView(page)
+        # What to do after a failed emergency call is never left below the fold.
+        place = scroll.get_vadjustment()
+        def to_the_end():
+            if failure.get_visible():
+                place.set_value(place.get_upper())
+            return False
+        place.connect("changed", lambda _place: GLib.idle_add(to_the_end))  # after the layout that changed it
+
+        def refresh():
+            display.set_label(dial_display(self.number) if self.number else "Type a number")
+            apply_type(display, "dial" if self.number else "dial-prompt", muted=not self.number)
+            while child := match.get_first_child():
+                match.remove(child)
+            person = matching_person(self.source.people, self.number) if self.source else None
+            if person:
+                match.append(self._avatar(person.uid, 22))
+                match.append(label(person.name, ellipsize=Pango.EllipsizeMode.END))
+            delete.set_sensitive(bool(self.number))
+            delete.set_opacity(1 if self.number else 0)
+            for kind, (title, control) in controls.items():
+                available = bool(self.number) and (bool(self.fixture) or (self._may_call(self.number) and kind == "voice"))
+                control.set_sensitive(available)
+                control.set_tooltip_text(title if self.fixture or self.capability.available or available
+                                         else self.capability.reason)
+            failed = bool(self.number) and self.number == self.failed_emergency[0]
+            if failed:
+                failure.set_label(self.failed_emergency[1])
+            failure.set_visible(failed)
+            # On the page only while it's needed, above the failure's place.
+            unpaired = (not failed and not self.fixture and not self.capability.available
+                        and self.capability.no_modem)
+            if unpaired and readiness.get_parent() is None:
+                page.insert_child_after(readiness, failure.get_prev_sibling())
+            elif not unpaired and readiness.get_parent() is not None:
+                page.remove(readiness)
+
+        # A screen too low for five rows (the Titan, a phone on its side): the actions stand beside the
+        # keys, delete next to 3 and the call key next to #, so that all of it fits above the bar with
+        # keys of a full finger's size. Never right under the 0: a low tap there would place a call.
+        surface = Adw.BreakpointBin(child=scroll, width_request=1, height_request=1)
+        short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-height: {739 if phone else 673}px"))
+        size, gap = 56, 6
+        short.add_setter(page, "margin-top", max(self.status_inset, 12) if phone else 12)
+        short.add_setter(page, "margin-bottom", 98 if phone else 88)
+        short.add_setter(display, "height-request", 46)
+        short.add_setter(match, "height-request", 22)
+        short.add_setter(body, "margin-top", 0)
+        short.add_setter(body, "orientation", Gtk.Orientation.HORIZONTAL)
+        short.add_setter(body, "spacing", 32)
+        short.add_setter(keys, "row-spacing", gap)
+        short.add_setter(readiness, "margin-top", 4)
+        short.add_setter(failure, "margin-top", 6)
+        short.add_setter(actions, "margin-top", 0)
+        short.add_setter(actions, "row-spacing", gap)
+        for key in (*keys, controls["video"][1], controls["voice"][1], slot):
+            short.add_setter(key, "width-request", size)
+            short.add_setter(key, "height-request", size)
+        for row, control in enumerate((slot, controls["video"][1], controls["voice"][1])):
+            cell = actions.get_layout_manager().get_layout_child(control)
+            short.add_setter(cell, "column", 0)
+            short.add_setter(cell, "row", row)
+        short.add_setter(controls["voice"][1], "margin-top", size + gap)  # the row of the #
+        surface.add_breakpoint(short)
+
+        self.dial_pad = DialPad(phone, surface, refresh)
+        refresh()
+        self._put(surface)
 
     def _open_connect(self):
         Gio.AppInfo.launch_default_for_uri("luma-connect:", None)
@@ -959,7 +1058,7 @@ class PhoneWindow(AppWindow):
                     actions.buttons["video"].set_sensitive(False)
             else:
                 actions.buttons["video"].set_sensitive(False)
-                actions.buttons["call"].set_sensitive(bool(person.phone) and self.capability.available)
+                actions.buttons["call"].set_sensitive(bool(person.phone) and self._may_call(person.phone))
                 actions.buttons["message"].set_sensitive(bool(person.phone or (person.luma_account and person.handle)))
         else:
             if group:
@@ -1132,6 +1231,19 @@ class PhoneWindow(AppWindow):
         self.number = self.number[:-1]
         self._pad()
 
+    def _may_call(self, address):
+        return self.capability.available or is_emergency(address)
+
+    # Call and End take each other's place on the screen. The second tap of a double tap is not meant
+    # for the other: it must neither drop an emergency call nor place one.
+    def _tap_call(self, kind):
+        if time.monotonic() - self.call_closed >= .8 or not is_emergency(self.number):
+            self._start_call(kind)
+
+    def _tap_end(self):
+        if time.monotonic() - self.call_opened >= .4 or not (self.voice and is_emergency(self.voice.session.address)):
+            self._end_call()
+
     def _start_call(self, kind):
         if self.tab == "pad":
             person = matching_person(self.source.people, self.number) if self.source else None
@@ -1142,12 +1254,15 @@ class PhoneWindow(AppWindow):
             person = self._person(people[0])
             address = person.phone if person else recent.number if recent else ""
         if not self.fixture:
-            if kind != "voice" or not self.capability.available:
+            if kind != "voice" or not self._may_call(address):
                 self._toast("Video calls unavailable" if kind != "voice" else self.capability.reason, error=True)
                 return
             if not address:
                 self._toast("This contact has no telephone number", error=True)
                 return
+            self.failed_emergency = ("", "")
+            self.requested_address = ""  # the person's own call goes first
+            self._start_live()  # the key can be pressed before the window came to it
             self.voice.dial(address)
             return
         self.self_preview.set_halign(Gtk.Align.END)
@@ -1162,7 +1277,12 @@ class PhoneWindow(AppWindow):
 
     def _native_state(self, session):
         if session.phase in {CallPhase.ENDED, CallPhase.FAILED}:
-            self._end_view("Call failed" if session.phase is CallPhase.FAILED else "Call ended")
+            advice = session.phase is CallPhase.FAILED and is_emergency(session.address)
+            if advice:
+                self.failed_emergency = (session.address, session.reason)
+                self.number, self.tab, self.drill = session.address, "pad", False
+                self.places.set_current("pad")
+            self._end_view("" if advice else "Call failed" if session.phase is CallPhase.FAILED else "Call ended")
             self._reload()
             return
         if session.phase is CallPhase.IDLE:
@@ -1171,6 +1291,8 @@ class PhoneWindow(AppWindow):
         if not person:
             self.number = session.address
         if self.call is None or self.call.call_id != session.call_id:
+            if self.call is None:
+                self.call_opened = time.monotonic()
             self.call = CallView("voice", (person.uid,) if person else ("dial",), call_id=session.call_id)
         elif person:
             self.call.people = (person.uid,)
@@ -1192,6 +1314,18 @@ class PhoneWindow(AppWindow):
             return "Launch crew"
         person = self._person(self.call.people[0])
         return person.name if person else dial_display(self.number)
+
+    def _progress(self, connected=None):
+        """What the call is doing: an emergency call says so in words, any other shows its time."""
+        elapsed = int(time.monotonic() - self.call.started) if self.fixture else self.voice.session.elapsed()
+        if self.voice and self.voice.status:
+            return self.voice.status
+        if not self.call.connected and not self.fixture:
+            return "Calling…"
+        return connected or f"{elapsed // 60}:{elapsed % 60:02d}"
+
+    def _call_again(self):
+        self.voice.dial(self.voice.session.address)
 
     def _call_view(self):
         c = self.call
@@ -1218,7 +1352,8 @@ class PhoneWindow(AppWindow):
                 title = label(self._call_name(), "call-heading")
                 title.set_margin_top(20)
                 page.append(title)
-                page.append(label("Connected" if c.connected else "Incoming call" if self._incoming() else "Calling…", "body"))
+                page.append(label("Incoming call" if self._incoming() and not c.connected else
+                                  "Calling…" if self.fixture and not c.connected else self._progress("Connected"), "body"))
                 if c.keypad:
                     grid = self._keys(in_call=True)
                     grid.set_margin_top(18)
@@ -1285,10 +1420,9 @@ class PhoneWindow(AppWindow):
 
     def _elapsed_text(self):
         c = self.call
-        elapsed = int(time.monotonic() - c.started) if self.fixture else self.voice.session.elapsed()
         if self._incoming():
             return "Incoming call"
-        return f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else "Calling…"
+        return self._progress()
 
     def _timer_line(self):
         """The lock (end-to-end encrypted) and the running time (v71 phone calls)."""
@@ -1377,12 +1511,16 @@ class PhoneWindow(AppWindow):
         for index, (name, icon, text, on, activate, sensitive) in enumerate(controls):
             grid.attach(self._round_control(name, icon, text, on, activate, sensitive), index % 3, index // 3, 1, 1)
         panel.append(grid)
+        if self.voice and self.voice.unsure:
+            again = named(Gtk.Button(label=emergency_text("again"), halign=Gtk.Align.CENTER), "pn-call-again", "pn-call-again")
+            again.connect("clicked", lambda _b: self._call_again())
+            panel.append(again)
         end_row = Gtk.CenterBox()
         if c.keypad and not video:
             hide = named(Gtk.Button(label="Hide"), "pn-hide", "pn-hide")
             hide.connect("clicked", lambda _b: self._toggle("keypad"))
             end_row.set_start_widget(hide)
-        end_row.set_center_widget(self._end_button("phone-off", "End call", self._end_call, "pn-end"))
+        end_row.set_center_widget(self._end_button("phone-off", "End call", self._tap_end, "pn-end"))
         panel.append(end_row)
         if video:
             # The glass panel's own inset (v71 .pnctrl2.v: 18 12 14).
@@ -1520,14 +1658,16 @@ class PhoneWindow(AppWindow):
             names += ["pn-call-keypad", "pn-upgrade"]
         actions += [BarAction("headphones", tooltip="Audio", on_activate=self._audio_menu),
                     BarAction("user-plus", tooltip="Add person", sensitive=bool(self.fixture), on_activate=lambda: self._toast("Add someone to the call")),
-                    BarAction("phone-off", "End", tooltip="End call", danger=True, on_activate=self._end_call)]
+                    BarAction("phone-off", "End", tooltip="End call", danger=True, on_activate=self._tap_end)]
         names += ["pn-audio", "pn-add-person", "pn-end"]
+        if self.voice and self.voice.unsure:
+            actions.insert(-1, BarAction("phone", emergency_text("again"), on_activate=self._call_again))
+            names.insert(-1, "pn-call-again")
         if self.voice and self.voice.session.phase is CallPhase.INCOMING:
             actions = [BarAction("phone", "Answer", on_activate=lambda: self.voice.control("accept")),
                        BarAction("phone-off", "Decline", danger=True, on_activate=lambda: self.voice.control("decline"))]
             names = ["pn-answer", "pn-decline"]
-        elapsed = int(time.monotonic() - c.started) if self.fixture else self.voice.session.elapsed()
-        duration = f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else "Calling…"
+        duration = self._progress()
         items = []
         item_names = []
         incoming = bool(self.voice and self.voice.session.phase is CallPhase.INCOMING)
@@ -1565,11 +1705,11 @@ class PhoneWindow(AppWindow):
                         else:
                             tile.remove_css_class("speaking")
         if self.call_timer_label is not None and not self.call.sharing:
-            self.call_timer_label.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else "Calling…")
+            self.call_timer_label.set_label(self._progress())
         child = self.call_duration.get_first_child() if self.call_duration is not None and not self.is_phone else None
         while child:
             if not self.call.sharing and isinstance(child, Gtk.Label) and child.has_css_class("lumaui-bar-subject-meta"):
-                child.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else "Calling…")
+                child.set_label(self._progress())
                 break
             child = child.get_next_sibling()
         return True
@@ -1666,6 +1806,8 @@ class PhoneWindow(AppWindow):
             self.voice.control("hangup")
 
     def _end_view(self, message):
+        if self.call:
+            self.call_closed = time.monotonic()
         if self.audio_menu is not None and hasattr(self.audio_menu, "close"):
             self.audio_menu.close()
             self.audio_menu = None
@@ -1686,7 +1828,8 @@ class PhoneWindow(AppWindow):
         self.call_timer_label = None
         self.call_center.hide_bar()
         self._all()
-        self._toast(message)
+        if message:
+            self._toast(message)
 
     def _toast(self, message, *, error=False, undo=None):
         if not self.closed:
@@ -1699,7 +1842,11 @@ class PhoneWindow(AppWindow):
         self._all()
 
     def start_dial_address(self, value):
+        """A call another app asks for. An emergency number only fills the pad: calling it takes a
+        press of the call key here, whatever a link, a contact or a program asks."""
         self.set_dial_address(value)
+        if is_emergency(self.number):
+            return
         if not self.capability_ready:
             self.requested_address = self.number
         else:
@@ -1778,6 +1925,7 @@ class PhoneApplication(Adw.Application):
         Adw.Application.do_startup(self)
         install_lumaui()
         install_phone_theme()
+        collect_on_main_thread()
 
     def do_activate(self):
         window = self.props.active_window or PhoneWindow(self)

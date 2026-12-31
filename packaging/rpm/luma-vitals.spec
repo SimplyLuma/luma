@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.24%{?dist}
+Release:        1.luma.26%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -133,6 +133,8 @@ suspend off where they are known to break the radio.
 %package power-guard
 Summary:        Step Performance down to Balanced while running on battery
 License:        MPL-2.0
+# The power guard's program; the lid guard is Python.
+Requires:       luma-guards
 Requires:       python3 >= 3.11
 Requires:       python3-gobject-base
 Requires:       upower
@@ -229,10 +231,8 @@ ln -s ../luma-vitals-power-guard.service %{buildroot}%{_unitdir}/graphical.targe
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v >unit.log 2>&1 || { cat unit.log; exit 1; }
 cat unit.log
-# A runner that reaches no tests exits 0 too: the power guard's twelve, run
-# against a fake UPower and profiles service, must each have passed.
-guard_ok=$(grep -c '(test_power_guard\.PowerGuardTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
-[ "$guard_ok" -eq 13 ] || { echo "power guard: 13 tests must pass, $guard_ok did" >&2; exit 1; }
+# A runner that reaches no tests exits 0 too: each group must have passed. (The
+# power guard's thirteen run where its program is built, in luma-guards.)
 lid_ok=$(grep -c '(test_lid_guard\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
 [ "$lid_ok" -eq 26 ] || { echo "lid guard: 26 tests must pass, $lid_ok did" >&2; exit 1; }
 wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
@@ -280,8 +280,6 @@ grep -q 'if not discharging(packs):' %{buildroot}%{_libexecdir}/luma-vitals-ener
 grep -qx 'CapabilityBoundingSet=' %{buildroot}%{_unitdir}/luma-vitals-energy.service
 grep -qx 'RuntimeDirectory=luma-vitals' %{buildroot}%{_unitdir}/luma-vitals-energy.service
 %{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/luma-vitals-energy
-%{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/luma-vitals-power-guard
-test -x %{buildroot}%{_libexecdir}/luma-vitals-power-guard
 grep -qx 'ExecStart=/usr/libexec/luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
 grep -qx 'StateDirectory=luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
 grep -qx 'WantedBy=graphical.target' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
@@ -294,7 +292,6 @@ grep -q '^-- 9806f2d68f0547588ac0f27ff6a1a62e$' %{buildroot}%{_prefix}/lib/syste
 # Clean only: never a forced power-off.
 if grep -nE -- "--force|'-f'|\"-f\"|poweroff -f|reboot -f" %{buildroot}%{_libexecdir}/luma-vitals-lid-guard; then exit 1; fi
 # It switches through the profiles API; it must never drive tuned itself.
-if grep -nE 'tuned-adm|com\.redhat\.tuned|/sys/firmware/acpi/platform_profile|energy_performance_preference' %{buildroot}%{_libexecdir}/luma-vitals-power-guard; then exit 1; fi
 for helper in luma-vitals-wifi-power; do
   %{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/$helper
 done
@@ -374,7 +371,6 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 
 %files power-guard
 %license LICENSE.md
-%{_libexecdir}/luma-vitals-power-guard
 %{_unitdir}/luma-vitals-power-guard.service
 %{_unitdir}/graphical.target.wants/luma-vitals-power-guard.service
 %{_libexecdir}/luma-vitals-lid-guard
@@ -422,6 +418,10 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Mon Dec 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
+- power-guard: the program is native and comes with luma-guards; the unit and
+  the remembered choice stay as they are.
+
 * Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
 - power-guard: luma-vitals-power-guard is wanted by graphical.target.
   power-profiles-daemon is ordered after multi-user.target, so the guard
