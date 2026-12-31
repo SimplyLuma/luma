@@ -13,7 +13,9 @@ ConditionEnvironment=XDG_SESSION_CLASS=user
 [Service]
 Type=dbus
 BusName=org.projectluma.Android1
-# ReadWritePaths only grants a directory that already exists.
+# ReadWritePaths only grants a directory that already exists. A new account
+# has no launchers yet; Waydroid writes the first ones while this runs.
+ExecStartPre=+/usr/bin/mkdir -p %h/.local/share/applications
 ExecStartPre=+/usr/bin/mkdir -p %h/.local/share/luma/icons
 # GSettings (host appearance sync) opens dconf's per-user change-notification
 # file under %t/dconf. ProtectSystem=strict otherwise leaves it read-only, so

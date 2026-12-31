@@ -4,7 +4,7 @@
 
 Name:           luma-borrow
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Windows of one computer on another
 # luma-borrow, luma-hop-net: Apache-2.0. Crates linked into the binaries (Cargo.lock) as in luma-hop.spec, without
 # attohttpc's TLS; png, fdeflate, miniz_oxide and flate2 are MIT OR Apache-2.0 (OR Zlib).

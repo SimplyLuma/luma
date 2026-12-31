@@ -32,7 +32,7 @@ source_dir="$work_dir/luma-relay"
 chmod 0755 "$work_dir"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir/config"
 cp -R "$repo_root/src/luma-relay/luma_relay" "$repo_root/src/luma-relay/tests" "$source_dir/"
-cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" \
+cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/links" "$repo_root/src/luma-relay/data" \
   "$repo_root/src/luma-relay/systemd" "$repo_root/src/luma-relay/fonts" \
   "$repo_root/src/luma-relay/windows" "$repo_root/src/luma-relay/windows-x86" "$repo_root/src/luma-relay/known" "$source_dir/"
 cp "$repo_root/scripts/packages/build-relay-known.py" "$source_dir/known/"

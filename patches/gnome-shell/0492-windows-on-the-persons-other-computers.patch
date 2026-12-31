@@ -33,10 +33,10 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/components/keyring.js          |   5 +-
  js/ui/components/polkitAgent.js      |   1 +
  js/ui/dash.js                        |   4 +-
- js/ui/lumaBorrow.js                  | 935 +++++++++++++++++++++++++++++++++
- js/ui/lumaBorrowDoor.js              |  93 ++++
+ js/ui/lumaBorrow.js                  | 950 +++++++++++++++++++++++++++++++++
+ js/ui/lumaBorrowDoor.js              |  99 ++++
  js/ui/lumaBorrowEdge.js              | 743 ++++++++++++++++++++++++++
- js/ui/lumaBorrowStrings.js           |  67 +++
+ js/ui/lumaBorrowStrings.js           |  68 +++
  js/ui/lumaGrid.js                    |   9 +
  js/ui/lumaShare.js                   |   1 +
  js/ui/lumaWindowCorners.js           |  27 +-
@@ -44,7 +44,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/main.js                        |  12 +
  js/ui/status/location.js             |   1 +
  js/ui/windowMenu.js                  |   2 +
- 19 files changed, 2143 insertions(+), 5 deletions(-)
+ 19 files changed, 2165 insertions(+), 5 deletions(-)
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
 index be3a069a61..248e152cd5 100644
@@ -148,7 +148,7 @@ index 0000000000..412e553642
 +.luma-borrow-card-edge { border: 3px solid #ff8f31; border-radius: 12px; box-shadow: 0 0 14px rgba(255, 143, 49, 0.5); }
 +.luma-borrow-card-edge-light { border-color: #f16a00; box-shadow: 0 0 14px rgba(241, 106, 0, 0.5); }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index deb04f1a88..df4c607de4 100644
+index efa3b99656..f304e3c265 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
 @@ -93,6 +93,7 @@
@@ -159,7 +159,7 @@ index deb04f1a88..df4c607de4 100644
      <file>ui/lumaWindowWatch.js</file>
      <file>ui/lumaSession.js</file>
      <file>ui/lumaContinue.js</file>
-@@ -138,6 +139,10 @@
+@@ -139,6 +140,10 @@
      <file>ui/lumaSealGlyph.js</file>
      <file>ui/lumaShare.js</file>
      <file>ui/lumaShield.js</file>
@@ -264,10 +264,10 @@ index 355502de1d..f4f5b3f39a 100644
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000000..ca1f28be81
+index 0000000000..efaa686cd7
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,950 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -296,6 +296,7 @@ index 0000000000..ca1f28be81
 +
 +import * as Signals from '../misc/signals.js';
 +import {DBusSenderChecker} from '../misc/util.js';
++import {switchedOff} from './lumaBorrowDoor.js';
 +import * as Layout from './layout.js';
 +import * as Main from './main.js';
 +import * as ModalDialog from './modalDialog.js';
@@ -758,6 +759,9 @@ index 0000000000..ca1f28be81
 +    }
 +
 +    _say(reason, device, lend) {
++        // It can be switched off between the menu and the click.
++        if (reason === 'off' && lend && switchedOff())
++            reason = 'off-here';
 +        const text = Strings.failed[reason] ?? Strings.failed.failed;
 +        Main.notifyError(lend ? Strings.failedTitleLend(device.name) : Strings.failedTitle(device.name), text());
 +    }
@@ -772,6 +776,8 @@ index 0000000000..ca1f28be81
 +            menu.addAction(Strings.giveBackTo(session.name), () => this.giveBack(session.session));
 +            return;
 +        }
++        if (switchedOff())
++            return;
 +        const devices = this.available ? this.devices : computers ?? [];
 +        if (!devices.length || window.get_transient_for() || window.is_skip_taskbar())
 +            return;
@@ -977,6 +983,11 @@ index 0000000000..ca1f28be81
 +            this._list.addMenuItem(item);
 +        }
 +        this.connect('notify::active', () => this._syncHover());
++        // What it is told of: another item of the first menu, or null.
++        menu.connectObject('active-changed', (_m, item) => {
++            this._other = item && item !== this ? item : null;
++            this._syncHover();
++        }, this);
 +        this.connect('notify::allocation', () => this.active && this._open());
 +        this._panel.connect('notify::hover', () => this._syncHover());
 +        this._panel.connect('key-press-event', (_a, event) => {
@@ -1003,7 +1014,9 @@ index 0000000000..ca1f28be81
 +        return this._panel.hover || this._list._getMenuItems().some(i => i.active);
 +    }
 +
-+    // Moving across the gap, or along a corner, does not lose it.
++    // Moving across the gap, or along a corner, does not lose it. Nor does a
++    // pointer that has left both menus: only another item takes its place.
++    // While somebody views this screen in Hop, theirs moves it as well.
 +    _syncHover() {
 +        if (this.active || this._inside) {
 +            if (this._closeId)
@@ -1014,9 +1027,11 @@ index 0000000000..ca1f28be81
 +            this.checked = true;
 +            return;
 +        }
++        if (!this._panel.visible)
++            return;
 +        this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
 +            this._closeId = 0;
-+            if (!this.active && !this._inside)
++            if (this._other && !this.active && !this._inside)
 +                this._shut();
 +            return GLib.SOURCE_REMOVE;
 +        });
@@ -1205,10 +1220,10 @@ index 0000000000..ca1f28be81
 +});
 diff --git a/js/ui/lumaBorrowDoor.js b/js/ui/lumaBorrowDoor.js
 new file mode 100644
-index 0000000000..62c7f23b47
+index 0000000000..53232e4a96
 --- /dev/null
 +++ b/js/ui/lumaBorrowDoor.js
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,99 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// All of Luma Borrow (docs/borrow) that runs for everybody: one name watch,
 +// and the names the rest of the Shell calls. lumaBorrow.js and what it needs
@@ -1224,6 +1239,12 @@ index 0000000000..62c7f23b47
 +const SYNC_NAME = 'org.projectluma.ConnectSync1';
 +const SYNC_PATH = '/org/projectluma/ConnectSync1';
 +const COMPUTERS_AGE_S = 60;
++const OFF_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'luma-borrow', 'off']);
++
++/** The person's no in Settings, where luma-borrowd keeps it: windows of this computer stay here, so none is offered. */
++export function switchedOff() {
++    return GLib.file_test(OFF_FILE, GLib.FileTest.EXISTS);
++}
 +
 +export class BorrowDoor {
 +    constructor() {
@@ -1272,7 +1293,7 @@ index 0000000000..62c7f23b47
 +            this._borrow.extendWindowMenu(menu, window);
 +            return;
 +        }
-+        if (!this._installed || window.get_client_type() !== Meta.WindowClientType.WAYLAND ||
++        if (!this._installed || switchedOff() || window.get_client_type() !== Meta.WindowClientType.WAYLAND ||
 +            window.get_transient_for() || window.is_skip_taskbar())
 +            return;
 +        // The item belongs here, also when the answer comes after the rest.
@@ -2053,10 +2074,10 @@ index 0000000000..09af80e1e1
 +});
 diff --git a/js/ui/lumaBorrowStrings.js b/js/ui/lumaBorrowStrings.js
 new file mode 100644
-index 0000000000..85c27d6129
+index 0000000000..a10a135b68
 --- /dev/null
 +++ b/js/ui/lumaBorrowStrings.js
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Every word the Shell shows for a window from another of the person's
 +// computers. The feature's internal name is "borrow"; its public name is not
@@ -2122,6 +2143,7 @@ index 0000000000..85c27d6129
 +        'busy': () => _('The window is already shown on another device.'),
 +        'too-many': () => _('Too many windows are shown there already.'),
 +        'failed': () => _('Something went wrong. Try again.'),
++        'off-here': () => _('Showing windows on other devices is switched off here.'),
 +    },
 +};
 diff --git a/js/ui/lumaGrid.js b/js/ui/lumaGrid.js
@@ -2392,10 +2414,10 @@ index 0000000000..f1516de115
 +    }
 +});
 diff --git a/js/ui/main.js b/js/ui/main.js
-index bd156e4512..a9b3c3a301 100644
+index 6ae02c02bd..64ff01acc8 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -47,6 +47,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
+@@ -48,6 +48,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
  import * as LumaLayerShell from './lumaLayerShell.js';
  import {CalendarIcon} from './lumaCalendarIcon.js';
  import * as LumaConnectSync from './lumaConnectSync.js';
@@ -2403,7 +2425,7 @@ index bd156e4512..a9b3c3a301 100644
  import * as LumaGlide from './lumaGlide.js';
  import * as LumaBeam from './lumaBeamApproval.js';
  import * as NotificationDaemon from './notificationDaemon.js';
-@@ -90,6 +91,7 @@ export let lumaSession = null;
+@@ -92,6 +93,7 @@ export let lumaSession = null;
  export let lumaNearby = null;
  export let lumaShare = null;
  export let lumaConnectSync = null;
@@ -2411,7 +2433,7 @@ index bd156e4512..a9b3c3a301 100644
  export let lumaGlide = null;
  export let lumaBeam = null;
  export let runDialog = null;
-@@ -424,6 +426,16 @@ async function _initializeUI() {
+@@ -426,6 +428,16 @@ async function _initializeUI() {
          }
      }
  

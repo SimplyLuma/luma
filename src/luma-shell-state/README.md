@@ -9,7 +9,8 @@ Schema version 2 adds the renderer-independent **Shelf** contract. It records
 edge, anchoring, island relationship, visibility, work-area, overflow,
 monitor, and material policy without exposing GNOME Shell actor names. Dark is
 the default material; Light, Glass, and Frost remain selectable treatments.
-Automatic hiding is intentionally rejected in v1. This boundary lets a future
+The snapshot carries the mode, so a stored preference never makes it fail:
+the setters check what they are given, the snapshot describes what is there. This boundary lets a future
 trusted Mod replace the Shelf capability through declared ownership rather
 than runtime monkey-patching, extensions, polling, or startup scripts.
 

@@ -26,8 +26,11 @@ reference that only works through that fallback is the bug this check stops.
 
 Exactly matched hidden Wine policy stubs are never drawn when the installed
 ARM preview declares Windows apps unavailable, their source/installed entries
-match, and their executable backends are absent. Other profiles and references
-retain the normal provider checks.
+match, and their executable backends are absent. The same holds where Windows
+apps run through luma-wine and the package inventory has it and none of
+Fedora's Wine: luma-wine brings wine, wineboot and wineserver, none of the
+programs the stubs name. Other profiles and references retain the normal
+provider checks.
 
 --overlay adds the payload of candidate packages (an extracted RPM tree) to
 what the image provides, to prove a fix before it is pinned.
@@ -509,7 +512,8 @@ PREVIEW_WINE_STUBS = {
 }
 
 
-def unavailable_preview_wine_stubs(root: Path, sources: list[Path]) -> list[tuple[str, str]]:
+def unavailable_preview_wine_stubs(root: Path, sources: list[Path],
+                                   installed_packages: set[str] | None = None) -> list[tuple[str, str]]:
     """Prove exact never-drawn references; otherwise require their icons normally.
 
     Installed capabilities, unavailable executables and byte-identical hidden
@@ -519,6 +523,9 @@ def unavailable_preview_wine_stubs(root: Path, sources: list[Path]) -> list[tupl
     def contained_file(base: Path, path: Path) -> bool:
         return not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(base.resolve())
 
+    packages = installed_packages or set()
+    own_wine = "luma-wine" in packages and not any(
+        name in ("wine", "winetricks") or name.startswith("wine-") for name in packages)
     capability_path = root / "usr/share/luma/desktop-capabilities.json"
     try:
         if not contained_file(root, capability_path):
@@ -527,7 +534,7 @@ def unavailable_preview_wine_stubs(root: Path, sources: list[Path]) -> list[tupl
         if (caps.get("schema") != "org.projectluma.desktop-capabilities/v1"
                 or caps.get("architecture") != "aarch64" or caps.get("profile") != "arm-preview"
                 or not isinstance(caps.get("capabilities"), dict)
-                or caps["capabilities"].get("windows_apps") is not False
+                or caps["capabilities"].get("windows_apps") is not own_wine
                 or caps["capabilities"].get("desktop") is not True
                 or not isinstance(caps.get("excluded_packages"), list)
                 or not all(isinstance(v, str) for v in caps["excluded_packages"])
@@ -538,6 +545,8 @@ def unavailable_preview_wine_stubs(root: Path, sources: list[Path]) -> list[tupl
             return []
         backends = {command.split()[0] for _, command in PREVIEW_WINE_STUBS.values()}
         backends.update(("wine64", "wineserver", "wineboot"))
+        if own_wine:
+            backends -= {"wine", "wineserver", "wineboot"}
         for directory in ("usr/bin", "usr/sbin", "usr/local/bin", "usr/local/sbin", "bin", "sbin"):
             base = root / directory
             if os.path.lexists(base) and not base.resolve().is_relative_to(root.resolve()):
@@ -645,10 +654,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.installed:
         references.extend(scan_installed(args.root))
     entries = load_allowlist(args.allowlist)
-    profile_entries = unavailable_preview_wine_stubs(args.root, args.source)
+    profile_entries = unavailable_preview_wine_stubs(args.root, args.source, installed_packages)
     entries.extend(profile_entries)
     if profile_entries:
-        print("note: exact hidden Wine policy stubs have no MIME/actions or backend in this ARM preview; their icons are never drawn")
+        print("note: exact hidden Wine policy stubs have no MIME/actions in this ARM preview; their icons are never drawn")
     missing = [r for r in references if r.name not in providers.names and not allowed(r, entries)]
     by_name: dict[str, list[Reference]] = {}
     for reference in missing:

@@ -1603,6 +1603,20 @@ the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
 (sizes per style, SVG, broken and transparent files, a 4K monitor that comes
 and goes with a colour check all the while, a file that changes).
 
+`0496-a-drag-ends-when-the-screen-locks.patch`: an icon held with the mouse hung on
+the pointer after the unlock, because the lock took the release. Drags of
+`dnd.js` and of the Dock's folders end with the lock.
+Test: `tests/gnome-shell/drag-at-lock/`.
+
+`0498-power-off-asks-during-a-call.patch`: Power Off and Restart say "You're on a
+call. Power off anyway?" and wait for the answer; a yes has the call guard's lock
+let go (`org.projectluma.CallGuard1`, luma-guards). Nothing changes without that
+service. Test: `tests/gnome-shell/power-off-in-a-call/`, with the real guard.
+
+`0500-sleep-asks-during-a-call.patch`: Sleep in the power menu asks the same
+question. It asked for an administrator's password during a call, because the
+session manager passes the guard's lock over. Same test.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for

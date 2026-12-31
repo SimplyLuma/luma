@@ -100,12 +100,20 @@ jobs:
           python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
       # The OS gate reads every unit that did not come up, in every boot.
       - name: Check the gate's failed-units reader
-        run: python3 -B -m unittest discover -s tests/os -p test_failed_units.py
+        run: |
+          python3 -B -m unittest discover -s tests/os -p test_failed_units.py
+          python3 -B -m unittest discover -s tests/os -p test_gate_rows.py
       - name: A start rebuilds no cache the image already carries
         run: python3 -B -m unittest discover -s tests/os -p test_image_caches.py
       # The interim forge's branch lock ends with its job, whatever the job leaves running.
       - name: Check the interim merge lock
         run: python3 -B -m unittest discover -s tests/interim -p "test_*.py"
+      # Settings' pages are patches, and its catalog lies beside them: a text without
+      # a translation, or one nobody marked, shows only here.
+      - name: Check Settings' texts and pages
+        run: python3 -B -m unittest discover -s tests/unit -p "test_settings_*.py"
+      - name: Whoever asks the call guard can write what it learned
+        run: python3 -B -m unittest discover -s tests/unit -p test_call_guard_askers.py
       # Images ship the offline app baseline pinned in config/os/app-baseline-lock.json;
       # an app whose source changed needs a rebuilt bundle in a resealed baseline.
       - name: Check first-party apps against their baseline bundles

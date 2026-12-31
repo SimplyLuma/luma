@@ -275,6 +275,7 @@
         "src/luma-guards/",
         "packaging/rpm/luma-guards.spec",
         "scripts/packages/build-luma-guards-source.sh",
+        "tests/luma-guards/",
         "tests/luma-vitals/fake_power_bus.py",
         "tests/luma-vitals/test_power_guard.py"
       ]

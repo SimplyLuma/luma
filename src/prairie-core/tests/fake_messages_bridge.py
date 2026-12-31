@@ -111,6 +111,9 @@ def handle(command, args):
     if command == "login.submit":
         if args.get("field") == "cookies":
             cookies = json.loads(args.get("value") or "{}")
+            if cookies.get("SID", "").startswith("refused"):
+                event("login.error", {"code": cookies["SID"], "message": "Google didn't let Luma link this account: it wants a check that only its own page can do. Trying again now won't help. You can still use your texts on Google's own page, messages.google.com."})
+                return {}
             if cookies.get("SID") != "cookie-value":
                 raise ValueError("bad cookies")
             event("login.code", {"code": "🦊", "kind": "emoji"})

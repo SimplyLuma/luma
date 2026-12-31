@@ -9,6 +9,7 @@ mod host;
 mod idle;
 mod keymap;
 mod line;
+mod offering;
 mod serve;
 mod shell;
 mod view;
@@ -88,7 +89,13 @@ fn main() {
 struct Main {
     grants: Arc<Grants>,
     around: Arc<view::Around>,
+    /// Where each one was last. One that took its offer back is not in it; one whose offer ran out is: without the Hub it
+    /// still answers there.
     offers: HashMap<String, account::Offer>,
+    /// Whose offer is good now.
+    there: HashSet<String>,
+    /// The account has said who that is.
+    heard: bool,
     /// Name and class of each of the account's devices, also of one that isn't there.
     members: HashMap<String, (String, String)>,
     remotes: HashMap<String, (watch::Sender<view::Where>, mpsc::Sender<view::Do>)>,
@@ -144,14 +151,17 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
 
     // Everything slow or outside goes on beside the loop and arrives as news.
     let (news_tx, mut news) = mpsc::channel(4);
-    tokio::spawn(watch_account(session.clone(), node.clone(), port, news_tx, woke));
+    let (offer, wanted) = watch::channel(true);
+    let (withdrew, mut withdrawn) = watch::channel(false);
+    tokio::spawn(watch_account(session.clone(), node.clone(), port, news_tx, woke, wanted, withdrew));
     tokio::spawn(watch_environment(session.clone(), system, env_tx));
 
-    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), members: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
+    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), there: HashSet::new(), heard: false, members: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
     grants.set_on(m.allowed);
     let mut changed = grants.changed();
     let mut awake: Option<u32> = None;
     let mut idle = idle::Idle::new(paths.state.join("used"));
+    let mut end = idle::End::default();
     let mut tick = tokio::time::interval(Duration::from_secs(30));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
     // The name comes last. Who waits for it asks for everything the moment it is there, and a change in that same moment
@@ -162,6 +172,8 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     loop {
         tokio::select! {
             _ = tick.tick() => {}
+            _ = tokio::time::sleep(Duration::from_secs(1)), if end.near() => {}
+            Ok(()) = withdrawn.changed() => {}
             Some(n) = news.recv() => m.news(n, &me_tx),
             Some(a) = ask.recv() => { if a.person() { idle.asked(); } m.ask(a, &session).await }
             Some(i) = invites.recv() => {
@@ -184,11 +196,13 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
         let out = m.lent.borrow_and_update().iter().any(|s| s.state == State::Shown);
         if out && awake.is_none() { awake = account::inhibit(&session).await; } else if !out { if let Some(c) = awake.take() { account::uninhibit(&session, c).await; } }
         if let Err(e) = bus::update(&session, m.shown()).await { log::warn!("D-Bus: {e}"); }
-        idle.look(!m.borrowed.is_empty() || !m.lent.borrow().is_empty(), !m.offers.is_empty());
-        if idle.over() {
-            log::info!("nobody needs it: it ends");
-            account::withdraw(&session).await;
-            return Ok(());
+        if m.heard { idle.begin(!m.there.is_empty()); }
+        idle.look(!m.borrowed.is_empty() || !m.lent.borrow().is_empty(), !m.there.is_empty());
+        let near = end.near();
+        if end.now(idle.over(), *withdrawn.borrow(), !m.there.is_empty()) { return Ok(()); }
+        if end.near() != near {
+            log::info!("{}", if near { "somebody needs it again" } else { "nobody needs it: it ends" });
+            let _ = offer.send(!end.near());
         }
     }
 }
@@ -259,19 +273,29 @@ async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost
 
 /// Reads the account every two minutes, when Connect Sync says something changed and after a sleep (who is in it counts for
 /// an hour), and offers this device.
-async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::Sender<account::News>, mut woke: watch::Receiver<u32>) {
+async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::Sender<account::News>, mut woke: watch::Receiver<u32>, mut wanted: watch::Receiver<bool>, withdrew: watch::Sender<bool>) {
     use futures_util::StreamExt;
     let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1").unwrap().build();
     let mut signals = zbus::MessageStream::for_match_rule(rule, &bus, None).await.ok();
     let quick = dev("LUMA_BORROW_ANY_SYNC").is_some();
-    let mut offered: Option<(Instant, Vec<luma_hop_net::Candidate>)> = None;
+    let mut offering = offering::Offering::default();
     loop {
         let at = node.local().candidates;
-        if offered.as_ref().map_or(true, |(t, a)| t.elapsed() > Duration::from_secs(290) || *a != at) { account::publish(&bus, port, &node.key()).await; offered = Some((Instant::now(), at)); }
+        if !*wanted.borrow_and_update() {
+            if !*withdrew.borrow() { account::withdraw(&bus).await; withdrew.send_replace(true); }
+            offering = Default::default();
+        } else if offering.due(&at) {
+            withdrew.send_replace(false);
+            let went = account::publish(&bus, port, &node.key()).await;
+            offering.went(went, at.clone());
+        }
         if tx.send(account::read(&bus).await).await.is_err() { return; }
-        let wait = tokio::time::sleep(Duration::from_secs(if quick { 1 } else { 120 }));
+        let wait = tokio::time::sleep(offering.wait().min(Duration::from_secs(if quick { 1 } else { 120 })));
         let signal = async { match &mut signals { Some(s) => { s.next().await; tokio::time::sleep(Duration::from_millis(200)).await } None => std::future::pending().await } };
-        tokio::select! { _ = wait => {} _ = signal => {} Ok(()) = woke.changed() => offered = None }
+        // Another network, or one again (the node looks every second): only while the address didn't go out.
+        let failed = offering.failed();
+        let network = async { while !failed || node.local().candidates == at { tokio::time::sleep(Duration::from_secs(if failed { 1 } else { 3600 })).await; } };
+        tokio::select! { _ = wait => {} _ = signal => {} _ = network => {} Ok(()) = woke.changed() => offering = Default::default(), Ok(()) = wanted.changed() => {} }
     }
 }
 
@@ -299,12 +323,17 @@ impl Main {
 
     fn offers(&mut self, v: Vec<account::Offer>) {
         self.grants.set_keys(&v.iter().map(|o| (o.device.clone(), o.key.0)).collect::<Vec<_>>());
+        self.heard = true;
+        self.there = v.iter().map(|o| o.device.clone()).collect();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.offers.retain(|d, o| self.there.contains(d) || o.ran_out(now));
         for o in v {
             if let Some((w, _)) = self.remotes.get(&o.device) { w.send_if_modified(|w| (w.key, &w.addrs) != (o.key, &o.addrs) && { *w = place(&o); true }); }
             self.offers.insert(o.device.clone(), o);
         }
         let members: HashSet<String> = self.grants.devices().into_iter().map(|d| d.0).collect();
         self.offers.retain(|d, _| members.contains(d));
+        self.there.retain(|d| members.contains(d));
         // Removed: what came from there goes with it.
         self.remotes.retain(|d, _| members.contains(d));
         self.borrowed.retain(|d, _| members.contains(d));
@@ -318,8 +347,8 @@ impl Main {
 
     /// To the task that has the connection to this device, or makes one.
     fn to(&mut self, device: &str, what: view::Do) -> Result<(), Problem> {
-        let o = self.offers.get(device).ok_or(Problem::NotFound)?;
         if self.remotes.get(device).map_or(true, |r| r.1.is_closed()) {
+            let o = self.offers.get(device).ok_or(Problem::NotFound)?;
             let ((w, wr), (tx, rx)) = (watch::channel(place(o)), mpsc::channel(32));
             tokio::spawn(view::device(self.around.clone(), wr, rx));
             self.remotes.insert(device.to_owned(), (w, tx));
@@ -362,7 +391,7 @@ impl Main {
     async fn ask(&mut self, a: bus::Ask, bus: &zbus::Connection) {
         use bus::Ask;
         match a {
-            Ask::Borrow { request, device, session, window, force, size } => if let Err(p) = self.borrow(request, &device, view::Do::Borrow { request, session, window, force, size }) { emit(bus, request, bus::reason(p)).await },
+            Ask::Borrow { request, device, session, window, force, size } => if let Err(p) = self.borrow(request, &device, view::Do::Borrow { request, session, window, force, size }) { emit(bus, request, if p == Problem::NotFound { "unreachable" } else { bus::reason(p) }).await },
             Ask::ShowOn { request, device, window } => {
                 let Some(o) = self.offers.get(&device).filter(|_| self.mutter) else { return emit(bus, request, "unreachable").await };
                 if !self.allowed { return emit(bus, request, "off").await; }

@@ -9,6 +9,7 @@ sysconfdir = get_option('sysconfdir')
 
 python.install_sources(
   'luma_keyring/__init__.py',
+  'luma_keyring/asked.py',
   'luma_keyring/autounlock.py',
   'luma_keyring/cli.py',
   'luma_keyring/first_unlock.py',

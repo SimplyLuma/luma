@@ -21,4 +21,7 @@ is "$(s)" ok                       # works
 printf '#!/bin/sh\necho "error someone is signed in"\n' > "$L/swapd"; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; [ "$(wc -l < "$HOME/.local/state/luma-hold-failed")" = 0 ]; [ ! -e "$HOME/.local/state/luma-hold-failed.other" ] # beside another person: no fault, not counted
 printf '#!/bin/sh\necho "$2" >> "%s"\n[ "$2" = prairie ] && echo ok || echo error\n' "$T/tried" > "$L/swapd"; echo kde > "$T/var/lib/luma-hold/$(id -u).desktop"
 is "$(s | tail -1)" ok; is "$(tr '\n' ' ' < "$T/tried")" "kde prairie "       # the one used last, then Prairie, both on the hold
+# Hyprland starts its services itself: not before the controller has told them their display. What a program begun in Hyprland starts never waits
+mkdir -p "$T/rt/luma-hold"; sed 's#exec /usr/bin/systemctl#exec echo#' sys/shim/systemctl > "$T/shim"; w() { XDG_RUNTIME_DIR=$T/rt LUMA_DESK=$1 timeout 0.5 bash "$T/shim" --user start "$2" || true; }
+t=hyprland-session.target; is "$(w hyprland $t)" ""; is "$(w hyprland x)" "--user start x"; is "$(w cosmic $t)" "--user start $t"; : > "$T/rt/luma-hold/hyprland.told"; is "$(w hyprland $t)" "--user start $t"
 echo "switch: good"

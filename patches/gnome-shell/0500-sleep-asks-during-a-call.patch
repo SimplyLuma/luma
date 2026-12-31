@@ -1,0 +1,101 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: Sleep asks during a call
+
+Sleep, chosen in the power menu during a call, asked for an administrator's
+password: the session manager passes the call guard's lock over, and logind
+wants one for that. Sleep asks what Power Off asks now (0498), a yes has the
+lock let go, and no password is wanted. If nobody can be asked, the call goes
+on.
+---
+ js/misc/systemActions.js  |  8 +++++++-
+ js/ui/endSessionDialog.js | 48 +++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+
+diff --git a/js/misc/systemActions.js b/js/misc/systemActions.js
+index acfa2a1..7f94a73 100644
+--- a/js/misc/systemActions.js
++++ b/js/misc/systemActions.js
+@@ -8,6 +8,7 @@ import GObject from 'gi://GObject';
+ import {logErrorUnlessCancelled} from './errorUtils.js';
+ import * as GnomeSession from './gnomeSession.js';
+ import * as LoginManager from './loginManager.js';
++import {confirmSleep} from '../ui/endSessionDialog.js';
+ import * as Main from '../ui/main.js';
+ import * as Screenshot from '../ui/screenshot.js';
+ 
+@@ -517,7 +518,12 @@ const SystemActions = GObject.registerClass({
+         if (!this._actions.get(SUSPEND_ACTION_ID).available)
+             throw new Error('The suspend action is not available!');
+ 
+-        this._session.SuspendAsync().catch(this._refused(_('Couldn’t sleep')));
++        this._suspend().catch(this._refused(_('Couldn’t sleep')));
++    }
++
++    async _suspend() {
++        if (await confirmSleep())
++            await this._session.SuspendAsync();
+     }
+ 
+     activateScreenshotUI() {
+diff --git a/js/ui/endSessionDialog.js b/js/ui/endSessionDialog.js
+index 6bff958..c154d37 100644
+--- a/js/ui/endSessionDialog.js
++++ b/js/ui/endSessionDialog.js
+@@ -188,6 +188,54 @@ function callDescription(reason, type) {
+         : _('You’re on a call. Restart anyway?');
+ }
+ 
++/**
++ * Sleep ends a call as Power Off does, so it asks as well. Without that the
++ * session manager runs into the guard's lock, and a person is asked for an
++ * administrator's password.
++ *
++ * @returns {Promise<boolean>} whether to go to sleep
++ */
++export async function confirmSleep() {
++    const reason = await callReason();
++    if (reason && !await askAboutSleep(reason))
++        return false;
++    // Also without a reason: right after a call the lock is still on.
++    await callGuard('LetGo');
++    return true;
++}
++
++function askAboutSleep(reason) {
++    return new Promise(resolve => {
++        const dialog = new ModalDialog.ModalDialog({
++            styleClass: 'end-session-dialog', destroyOnClose: true,
++        });
++        dialog.contentLayout.add_child(new Dialog.MessageDialogContent({
++            title: C_('title', 'Sleep'),
++            description: reason === 'callback'
++                ? _('You just made a call, and they may call back. Sleep anyway?')
++                : _('You’re on a call. Sleep anyway?'),
++        }));
++        let sleep = false;
++        dialog.setButtons([{
++            label: _('Cancel'),
++            action: () => dialog.close(),
++            key: Clutter.KEY_Escape,
++        }, {
++            label: C_('button', 'Sleep'),
++            action: () => {
++                sleep = true;
++                dialog.close();
++            },
++        }]);
++        dialog.connect('closed', () => resolve(sleep));
++        if (!dialog.open()) {
++            // Nobody can be asked now: the call goes on.
++            dialog.destroy();
++            resolve(false);
++        }
++    });
++}
++
+ function findAppFromInhibitor(inhibitor) {
+     let desktopFile;
+     try {
+-- 
+2.53.0

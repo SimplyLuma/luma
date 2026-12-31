@@ -9,7 +9,8 @@ LUMA_KEYRING_REAL_SEAL is set. Checks that the service tells systemd it is
 ready as soon as the sheet is up, holds the prompter while it is, and on
 Unlock enrols, gives the prompter back and exits. LUMA_KEYRING_BY_HAND=1
 instead opens the keyring page by hand on an unlocked, unenrolled account:
-the same sheet comes up, and its password enrols it.
+the same sheet comes up, and its password enrols it. LUMA_KEYRING_PORTAL=1:
+the apps ask through the Secret portal, which stops gnome-keyring itself.
 """
 
 from __future__ import annotations
@@ -40,6 +41,24 @@ login = [c for c in service.get_collections() if c.get_object_path().endswith('/
 count, _ = service.unlock_sync([login], None)
 print('unlocked' if count and not login.get_locked() else 'dismissed', flush=True)
 """
+# A Flatpak's way: gnome-keyring's side of the Secret portal, which stops the daemon until it is answered.
+PORTAL_CLIENT = """
+import os
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+reads, writes = os.pipe()
+fds = Gio.UnixFDList.new()
+handle = fds.append(writes)
+try:
+    bus.call_with_unix_fd_list_sync(
+        'org.freedesktop.secrets', '/org/freedesktop/portal/desktop', 'org.freedesktop.impl.portal.Secret',
+        'RetrieveSecret', GLib.Variant('(osha{sv})', (f'/org/freedesktop/portal/desktop/request/t/{os.getpid()}',
+                                                     'org.example.App', handle, {})),
+        None, Gio.DBusCallFlags.NONE, 60000, fds, None)
+    print('unlocked' if len(os.read(reads, 4096)) == 64 else 'nothing', flush=True)
+except GLib.Error as error:
+    print('dismissed', error.message, flush=True)
+"""
 failures: list[str] = []
 
 
@@ -58,6 +77,7 @@ def main() -> int:
     keyring.create_login(PASSWORD)
     by_hand = bool(os.environ.get("LUMA_KEYRING_BY_HAND"))
     another = bool(os.environ.get("LUMA_KEYRING_ANOTHER"))
+    client = PORTAL_CLIENT if os.environ.get("LUMA_KEYRING_PORTAL") else CLIENT
     if another:
         # Another keyring, on another password: its prompt is not opened by the sheet's
         # password and must get the same sheet with gnome-keyring's words afterwards.
@@ -88,7 +108,7 @@ def main() -> int:
     ask, prompter = ready.decide(argv)
     # An app asks the instant the session starts, before the sheet is up; another
     # while it is up. Both must be answered by the sheet, never by another prompter.
-    early = subprocess.Popen([sys.executable, "-c", CLIENT], stdout=subprocess.PIPE, text=True)
+    early = subprocess.Popen([sys.executable, "-c", client], stdout=subprocess.PIPE, text=True)
     work_client = subprocess.Popen([sys.executable, "-c", CLIENT.replace("'/login'", "'/Work'")],
                                    stdout=subprocess.PIPE, text=True) if another else None
     check("the service never asks at the start, and holds the prompter only while the keyring is locked, "
@@ -110,7 +130,8 @@ def main() -> int:
             return ""
 
     def drive() -> bool:
-        windows = [w for w in service.get_windows() if w.get_mapped()]
+        windows = [w for w in service.get_windows() if w.get_mapped()
+                   and getattr(getattr(w, "_use", None), "value", "") == "first"]
         if not windows:
             return GLib.SOURCE_CONTINUE
         sheet = windows[0]
@@ -121,7 +142,7 @@ def main() -> int:
             seen["ready"] = b""
         seen["gate_ours"] = owner() == bus.get_unique_name()
         seen["title"] = sheet.get_title()
-        seen["late"] = subprocess.Popen([sys.executable, "-c", CLIENT], stdout=subprocess.PIPE, text=True)
+        seen["late"] = subprocess.Popen([sys.executable, "-c", client], stdout=subprocess.PIPE, text=True)
         time.sleep(1.0)
         seen["owner_during"] = owner()
         sheet.password = PASSWORD

@@ -2,7 +2,7 @@
 
 Name:           luma-hop-auth
 Version:        0.1.0
-Release:        1.luma.5%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Password check, unlock and sign-in for Luma Hop
 License:        Apache-2.0
 URL:            https://projectluma.org/hop

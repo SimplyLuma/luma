@@ -28,4 +28,6 @@ MemoryHigh=48M
 MemoryMax=96M
 
 [Install]
-WantedBy=graphical-session-pre.target
+# Not graphical-session-pre.target: that one waits for what it wants, and the
+# desktop with it.
+WantedBy=graphical-session.target

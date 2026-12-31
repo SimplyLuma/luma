@@ -182,6 +182,38 @@ class Transactions(unittest.TestCase):
         self.assertEqual(journal.record["result"], "done")
 
 
+class InterruptedDrill(unittest.TestCase):
+    """The computer went off in the middle of the undo drill: its link is there, no journal says so."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.manifest = make_manifest(root, "luma-mod-drill")
+        path = root / "drill.json"
+        path.write_text(json.dumps(self.manifest))
+        for name, value in (("DRILL_MANIFEST", path), ("JOURNAL", root / "transaction.json"),
+                            ("DRILL_RECORD", root / "record.json")):
+            patch = mock.patch.object(engine, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        engine.set_link(self.manifest, True)
+
+    def test_the_next_start_takes_it_out(self):
+        self.assertEqual(engine.recover_early(), "none")
+        self.assertFalse(engine.enabled(self.manifest))
+
+    def test_the_next_drill_takes_it_out(self):
+        seen = []
+        with mock.patch.object(engine, "refresh", lambda: seen.append(engine.enabled(self.manifest))), \
+                mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                mock.patch.object(engine, "execute", lambda journal: journal.record.update(
+                    result="rolled-back", error="forced failure at checking")):
+            record = engine.drill("commit")
+        self.assertEqual(seen, [False])
+        self.assertFalse(record["before"]["enabled"])
+
+
 class Homes(unittest.TestCase):
     def test_root_home_is_resolved_and_included(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -385,9 +417,9 @@ class Caches(unittest.TestCase):
 
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
-    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=()):
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=(), runtime=()):
         self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
-        self.stoppable, self.jobs = stoppable, set(jobs)
+        self.stoppable, self.jobs, self.runtime = stoppable, set(jobs), set(runtime)
 
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
@@ -410,6 +442,9 @@ class Commands:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        elif words[1:4] == ["show", "-P", "FragmentPath"]:
+            out = "\n".join(f"/run/user/1000/systemd/user/{unit}" if unit in self.runtime
+                            else f"/usr/lib/systemd/user/{unit}" for unit in words[4:])
         elif words[1:2] == ["list-jobs"]:
             out = "\n".join(f"{number} {unit} start waiting" for number, unit in enumerate(sorted(self.jobs)))
         elif words[1:2] == ["stop"] and self.stoppable:
@@ -418,6 +453,70 @@ class Commands:
 
     def starts(self):
         return [args for args in self.calls if "start" in args]
+
+
+class Merging(unittest.TestCase):
+    """systemd-sysext merges nothing when one image does not open."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        (self.folder / "android.raw").write_text("good")
+        (self.folder / "broken.raw").write_text("bad")
+        self.merged = []
+        patches = [mock.patch.object(engine, "EXTENSION_DIRS", (self.folder, self.folder / "missing")),
+                   mock.patch.object(engine, "run", self.run_)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_(self, *args, check=True, timeout=600):
+        images = sorted(self.folder.glob("*.raw"))
+        if args[0] == "systemd-dissect":
+            failed = Path(args[-1]).read_text() == "bad"
+        else:
+            failed = any(image.read_text() == "bad" for image in images)
+            if not failed:
+                self.merged = [image.stem for image in images]
+        if failed and check:
+            raise engine.EngineError("does not open")
+        return mock.Mock(returncode=int(failed), stdout="[]")
+
+    def names(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def test_a_bad_image_is_left_out_and_stays_enabled(self):
+        engine._merge()
+        self.assertEqual(self.merged, ["android"])
+        self.assertEqual(self.names(), ["android.raw", "broken.raw"])
+
+    def test_a_failure_that_is_no_image_s_fault_is_raised(self):
+        (self.folder / "broken.raw").unlink()
+        with mock.patch.object(engine, "run", lambda *args, check=True, timeout=600: mock.Mock(returncode=0)
+                               if args[0] == "systemd-dissect" else self.fail_merge(check)), \
+                self.assertRaises(engine.EngineError):
+            engine._merge()
+        self.assertEqual(self.names(), ["android.raw"])
+
+    @staticmethod
+    def fail_merge(check):
+        if check:
+            raise engine.EngineError("merge failed")
+        return mock.Mock(returncode=1)
+
+    def test_a_merge_cut_off_puts_the_image_back(self):
+        os.rename(self.folder / "android.raw", self.folder / f"android.raw{engine.ASIDE}")
+        engine._put_back()
+        self.assertEqual(self.names(), ["android.raw", "broken.raw"])
+
+    def test_boot_merges_again_only_when_nothing_was(self):
+        with mock.patch.object(engine, "merged_extensions", lambda: set()):
+            self.assertTrue(engine.nothing_merged())
+        with mock.patch.object(engine, "merged_extensions", lambda: {"android"}):
+            self.assertFalse(engine.nothing_merged())
+
+    def test_images_are_never_read_past_the_page_cache(self):
+        self.assertEqual(engine.ENV["SYSTEMD_LOOP_DIRECT_IO"], "0")
 
 
 class Units(unittest.TestCase):
@@ -613,6 +712,50 @@ class Units(unittest.TestCase):
                                  [f"units still loaded: luma-mod-gnome-shell@wayland.service{suffix}"])
                 self.assertEqual(self.removal(units, loaded={"zz-after.service"}),
                                  [f"units still loaded: zz-after.service{suffix}"])
+
+    def test_removal_leaves_luma_holds_own_unit_of_the_same_name(self):
+        units = ["/usr/lib/systemd/user/hyprland-session.target", "/usr/lib/systemd/user/mako.service"]
+        both = {"hyprland-session.target", "mako.service"}
+        self.assertEqual(self.removal(units, loaded=both, runtime={"hyprland-session.target"}),
+                         ["units still loaded: mako.service (luma)"])
+        self.assertEqual(self.removal(units, loaded={"hyprland-session.target"}),
+                         ["units still loaded: hyprland-session.target (luma)"])
+
+    def silent_manager(self, there_for: int, answers_after: int = 99):
+        """removal_health with luma's manager silent: listed THERE_FOR times, answering after ANSWERS_AFTER asks."""
+        asked, listed = [], []
+
+        def users():
+            listed.append(1)
+            return ["luma"] if len(listed) <= there_for else []
+
+        real = Commands()
+
+        def run(*command, **options):
+            if "--user" in command and "LoadState" in command:
+                asked.append(1)
+                if len(asked) <= answers_after:
+                    return subprocess.CompletedProcess(command, 1, "", "Unknown user")
+            return real(*command, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = ["/usr/lib/systemd/user/mako.service"]
+            with mock.patch.object(engine, "run", run), \
+                    mock.patch.object(engine, "user_managers", users), \
+                    mock.patch.object(engine.time, "sleep", lambda seconds: None), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                return engine.removal_health(manifest, "android")
+
+    def test_removal_expects_no_answer_from_a_login_screen_that_just_left(self):
+        self.assertEqual(self.silent_manager(there_for=1), [])
+        self.assertEqual(self.silent_manager(there_for=3), [])
+        self.assertEqual(self.silent_manager(there_for=99, answers_after=2), [])
+        self.assertEqual(self.silent_manager(there_for=99),
+                         ["units still loaded: the service manager of luma did not answer"])
 
     def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
         units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]
