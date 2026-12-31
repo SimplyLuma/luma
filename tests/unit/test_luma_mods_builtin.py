@@ -455,6 +455,70 @@ class Commands:
         return [args for args in self.calls if "start" in args]
 
 
+class Merging(unittest.TestCase):
+    """systemd-sysext merges nothing when one image does not open."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        (self.folder / "android.raw").write_text("good")
+        (self.folder / "broken.raw").write_text("bad")
+        self.merged = []
+        patches = [mock.patch.object(engine, "EXTENSION_DIRS", (self.folder, self.folder / "missing")),
+                   mock.patch.object(engine, "run", self.run_)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_(self, *args, check=True, timeout=600):
+        images = sorted(self.folder.glob("*.raw"))
+        if args[0] == "systemd-dissect":
+            failed = Path(args[-1]).read_text() == "bad"
+        else:
+            failed = any(image.read_text() == "bad" for image in images)
+            if not failed:
+                self.merged = [image.stem for image in images]
+        if failed and check:
+            raise engine.EngineError("does not open")
+        return mock.Mock(returncode=int(failed), stdout="[]")
+
+    def names(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def test_a_bad_image_is_left_out_and_stays_enabled(self):
+        engine._merge()
+        self.assertEqual(self.merged, ["android"])
+        self.assertEqual(self.names(), ["android.raw", "broken.raw"])
+
+    def test_a_failure_that_is_no_image_s_fault_is_raised(self):
+        (self.folder / "broken.raw").unlink()
+        with mock.patch.object(engine, "run", lambda *args, check=True, timeout=600: mock.Mock(returncode=0)
+                               if args[0] == "systemd-dissect" else self.fail_merge(check)), \
+                self.assertRaises(engine.EngineError):
+            engine._merge()
+        self.assertEqual(self.names(), ["android.raw"])
+
+    @staticmethod
+    def fail_merge(check):
+        if check:
+            raise engine.EngineError("merge failed")
+        return mock.Mock(returncode=1)
+
+    def test_a_merge_cut_off_puts_the_image_back(self):
+        os.rename(self.folder / "android.raw", self.folder / f"android.raw{engine.ASIDE}")
+        engine._put_back()
+        self.assertEqual(self.names(), ["android.raw", "broken.raw"])
+
+    def test_boot_merges_again_only_when_nothing_was(self):
+        with mock.patch.object(engine, "merged_extensions", lambda: set()):
+            self.assertTrue(engine.nothing_merged())
+        with mock.patch.object(engine, "merged_extensions", lambda: {"android"}):
+            self.assertFalse(engine.nothing_merged())
+
+    def test_images_are_never_read_past_the_page_cache(self):
+        self.assertEqual(engine.ENV["SYSTEMD_LOOP_DIRECT_IO"], "0")
+
+
 class Units(unittest.TestCase):
     def test_wanted_units_come_from_the_layer_wants(self):
         self.assertEqual(engine.wanted_units({"units": UNITS}),
