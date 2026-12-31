@@ -111,17 +111,29 @@ class ReplySender:
             except Exception:
                 # Send may have reached the modem. Retain queued content for
                 # existing reconciliation; no fabricated delivery failure.
-                store.update_state(uid, "queued")
-                store.mark_send_uncertain(uid)
-                with store.writing():
-                    store._connection.execute("UPDATE notification_reply_attempts SET outcome='unknown' WHERE uid=?", (uid,))
-                return uid, "unknown"
-            store.update_state(uid, "sent", f"mm-outgoing:v1:{uid}")
-            with store.writing():
-                store._connection.execute("UPDATE notification_reply_attempts SET outcome='sent' WHERE uid=?", (uid,))
-            return uid, "sent"
+                try:
+                    store.update_state(uid, "queued")
+                    store.mark_send_uncertain(uid)
+                except sqlite3.Error:
+                    pass
+                return uid, self._outcome(store, uid, "unknown")
+            return uid, self._sent(store, uid, uid)
         finally:
             store.close()
+
+    @staticmethod
+    def _outcome(store, attempt, outcome):
+        """Keep how an attempt ended. The text is out: a busy store mustn't make the person send it again."""
+        try:
+            with store.writing():
+                store._connection.execute("UPDATE notification_reply_attempts SET outcome=? WHERE uid=?", (outcome, attempt))
+        except sqlite3.Error as error:
+            LOG.warning("How a reply ended wasn't kept: %s", getattr(error, "sqlite_errorname", "") or type(error).__name__)
+        return outcome
+
+    def _sent(self, store, uid, attempt):
+        state = store.handed_over(uid, f"mm-outgoing:v1:{uid}")
+        return self._outcome(store, attempt, "sent" if state == "sent" else "unknown")
 
     def _retry(self, address, token, request_id, text, authorized, retry_of):
         origin = "inline:" + hashlib.sha256((token + ":" + retry_of).encode()).hexdigest()
@@ -173,7 +185,6 @@ class ReplySender:
                 store._connection.execute("INSERT INTO notification_reply_attempts VALUES (?,?,'pending')",
                                           (attempt, origin))
             # Journal is durable before even constructing the transport.
-            outcome = "unknown"
             try:
                 transport = self.transport_factory()
                 if not transport.inspect().available:
@@ -182,14 +193,12 @@ class ReplySender:
                     raise ReplyError("Unauthorized")
                 transport.send(address, text)
             except Exception:
-                store.mark_send_uncertain(origin)
-            else:
-                store.update_state(origin, "sent", f"mm-outgoing:v1:{origin}")
-                outcome = "sent"
-            with store.writing():
-                store._connection.execute("UPDATE notification_reply_attempts SET outcome=? WHERE uid=?",
-                                          (outcome, attempt))
-            return origin, outcome
+                try:
+                    store.mark_send_uncertain(origin)
+                except sqlite3.Error:
+                    pass
+                return origin, self._outcome(store, attempt, "unknown")
+            return origin, self._sent(store, origin, attempt)
         finally:
             store.close()
 

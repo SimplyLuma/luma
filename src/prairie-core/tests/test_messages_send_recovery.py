@@ -4,6 +4,7 @@ import unittest
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from prairie_apps.messages_backend import MessageStore
 from prairie_apps.messages_reply import ReplySender, ReplyError
 
@@ -51,6 +52,43 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(store.message(uid).send_status, "")
         self.assertEqual(store._connection.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
         store.close()
+
+    def busy_after_sending(self):
+        """From the moment the carrier has the text, the store takes no change."""
+        class Store(MessageStore):
+            def writing(self):
+                if outer.gone: raise sqlite3.OperationalError("database is locked")
+                return super().writing()
+        outer, factory = self, self.sender.transport_factory
+        self.gone = False
+        class Transport(factory):
+            def send(self, address, text):
+                try: super().send(address, text)
+                finally: outer.gone = True
+        self.sender.transport_factory = Transport
+        return patch("prairie_apps.messages_reply.MessageStore", Store)
+
+    def test_a_reply_that_went_out_is_never_answered_as_not_sent(self):
+        """The Shell would offer to send it again, as a new request."""
+        self.fail = False
+        with self.busy_after_sending(), self.assertLogs(level="WARNING") as log:
+            uid, state = self.sender.send(*self.args)
+            self.assertEqual((state, self.calls), ("unknown", 1))
+            self.gone = False
+            self.assertEqual(self.sender.send(*self.args), (uid, "unknown"), "the same request is not sent again")
+        self.assertEqual(self.calls, 1)
+        self.assertNotIn("5550123", "".join(log.output))
+        store = MessageStore(self.path); self.addCleanup(store.close)
+        self.assertEqual(store.message(uid).state, "sending")
+
+    def test_a_retry_that_went_out_is_never_answered_as_not_sent(self):
+        uid, _state = self.sender.send(*self.args)
+        self.fail = False
+        with self.busy_after_sending(), self.assertLogs(level="WARNING"):
+            self.assertEqual(self.retry(), (uid, "unknown"))
+            self.gone = False
+            self.assertEqual(self.retry(), (uid, "unknown"))
+        self.assertEqual(self.calls, 2)
 
     def test_failed_attempt_never_replays(self):
         self.sender.send(*self.args)

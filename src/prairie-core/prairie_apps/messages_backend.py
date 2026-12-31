@@ -616,6 +616,26 @@ class MessageStore(Changes):
             self._connection.execute(
                 "INSERT OR REPLACE INTO message_send_status VALUES (?, 'uncertain')", (uid,))
 
+    def handed_over(self, uid: str, transport_id: str | None, state: str = "sent") -> str:
+        """The carrier or the network has this message; keep that. Returns what is known of it now.
+
+        Never "failed": the person would send it again. Where the store takes neither try,
+        the message stays "sending", for the person to review.
+        """
+        for _try in range(2):
+            try:
+                self.update_state(uid, state, transport_id)
+                return state
+            except KeyError:
+                return state  # deleted meanwhile, and on its way all the same
+            except sqlite3.Error as error:
+                log.warning("That a message is on its way wasn't kept: %s", getattr(error, "sqlite_errorname", "") or type(error).__name__)
+        try:
+            self.mark_send_uncertain(uid)
+        except (KeyError, sqlite3.Error):
+            pass
+        return "uncertain"
+
     def recover_interrupted(self) -> int:
         """Preserve indeterminate sends until modem truth can reconcile them.
 

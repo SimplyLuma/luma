@@ -2110,7 +2110,7 @@ class AccountProvider:
             try:
                 store.update_state(uid, "sending")
                 store.mark_send_uncertain(uid)
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, sqlite3.Error):
                 pass
             return {"state": "uncertain"}
         message_id = result.get("message")
@@ -2119,9 +2119,9 @@ class AccountProvider:
             current = store.message(uid).state
         except KeyError:
             return {"state": "sent"}
-        if current != "sent":
-            store.update_state(uid, "sent" if transport else "sending", transport)
-        return {"state": "sent" if transport or current == "sent" else "sending"}
+        if current == "sent":
+            return {"state": "sent"}
+        return {"state": store.handed_over(uid, transport, "sent" if transport else "sending")}
 
     def _outbound_tripped(self, reason: str) -> None:
         callback = self.on_outbound_disabled
