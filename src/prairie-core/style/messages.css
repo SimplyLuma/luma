@@ -140,7 +140,8 @@ grid.messages-emoji-grid button.messages-emoji-choice:hover { background: @luma_
 /* On a desktop the emoji are a small menu by their button, and what one can do with a message a pill beside it. */
 popover.messages-emoji-pop > contents { padding: 6px; min-width: 0; min-height: 0; }
 popover.messages-emoji-pop button.lumaui-mark-cell { min-width: 34px; min-height: 34px; padding: 0; margin: 0; }
-popover.messages-quick > contents { padding: 3px; min-width: 0; min-height: 0; border-radius: 999px; box-shadow: none; }
+/* Half its height, not 999px: GTK gives a popover room for its corners, and one as large as the screen is turned away: it never shows. */
+popover.messages-quick > contents { padding: 3px; min-width: 0; min-height: 0; border-radius: 18px; box-shadow: none; }
 popover.messages-quick button { min-width: 30px; min-height: 30px; padding: 0; margin: 0; border-radius: 999px; box-shadow: none; }
 
 /* v71 phone: the grown title island's encryption facts, inset (.mislkv). */

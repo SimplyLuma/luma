@@ -225,6 +225,8 @@ def menus(view):
     show, view._show_quick = view._show_quick, lambda *_: None  # the display's own pointer may rest on a message
     row, other = (view._message_rows[view._messages()[i]['id']] for i in (-1, -2))
     show(row, item, False); shown = view._quick_pop; settle(.1)
+    settle(.4); size = shown.get_width(), shown.get_height()
+    assert shown.get_mapped() and 0 < size[0] < 250 and 0 < size[1] < 80, ('it is on the screen, and small', shown.get_mapped(), size)
     view._hide_quick_soon(); settle(.25); assert view._quick_pop is shown, 'time to get there'
     show(row, item, False); assert view._quick_pop is shown, 'the same one'
     settle(.6); assert view._quick_pop is shown, 'and it stays'
