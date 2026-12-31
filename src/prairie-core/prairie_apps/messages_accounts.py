@@ -252,7 +252,6 @@ class AccountStore(MessageStore):
                 updated INTEGER NOT NULL,
                 PRIMARY KEY(message_uid, part));
         """)
-        self._connection.commit()
         self._add_media_wait_column()
         self._add_luma_column()
         self._adopt_legacy_media_text()
@@ -270,7 +269,6 @@ class AccountStore(MessageStore):
                 columns = {row[1] for row in self._connection.execute("PRAGMA table_info(conversations)")}
                 if "luma" not in columns:
                     raise
-            self._connection.commit()
 
     def luma_flags(self, conversation: str) -> dict:
         row = self._connection.execute("SELECT luma FROM conversations WHERE id=?", (conversation,)).fetchone()
@@ -317,14 +315,14 @@ class AccountStore(MessageStore):
         kind = "group" if conversation.get("kind") == "group" else "direct"
         luma = conversation.get("luma")
         flags = {key: luma[key] for key in LUMA_FLAGS if key in luma} if isinstance(luma, dict) else {}
-        self._connection.execute(
-            """INSERT INTO conversations(id, kind, participants, archived, luma) VALUES(?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, participants=excluded.participants, archived=excluded.archived,
-               luma=excluded.luma""",
-            (self.canonical_address(conversation["id"]), kind, json.dumps(participants), int(bool(conversation.get("archived"))),
-             json.dumps(flags, sort_keys=True) if flags else ""),
-        )
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                """INSERT INTO conversations(id, kind, participants, archived, luma) VALUES(?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, participants=excluded.participants, archived=excluded.archived,
+                   luma=excluded.luma""",
+                (self.canonical_address(conversation["id"]), kind, json.dumps(participants), int(bool(conversation.get("archived"))),
+                 json.dumps(flags, sort_keys=True) if flags else ""),
+            )
 
     def conversation_kind(self, conversation: str) -> str:
         row = self._connection.execute("SELECT kind FROM conversations WHERE id=?", (conversation,)).fetchone()
@@ -350,7 +348,7 @@ class AccountStore(MessageStore):
         was already claimed gets a new token only when the person confirms a
         retry of a send that was not confirmed.
         """
-        with self._connection:
+        with self.writing():
             if kind == "send":
                 row = self._connection.execute(
                     "SELECT token FROM send_tokens WHERE message_uid=? AND kind='send' AND state='authorized'", (uid,)).fetchone()
@@ -372,7 +370,7 @@ class AccountStore(MessageStore):
 
     def claim_send(self, uid: str, value: str, *, kind: str = "send") -> "outbound.SendClaim | None":
         """Claim a person's request exactly once, before anything is asked of the helper."""
-        with self._connection:
+        with self.writing():
             cursor = self._connection.execute(
                 "UPDATE send_tokens SET state='claimed', claimed=? WHERE token=? AND message_uid=? AND kind=? AND state='authorized'",
                 (int(time.time()), value, uid, kind))
@@ -380,7 +378,7 @@ class AccountStore(MessageStore):
 
     def release_send(self, claim: "outbound.SendClaim") -> None:
         """The helper proved nothing was delivered: the request may be claimed again later."""
-        with self._connection:
+        with self.writing():
             self._connection.execute("UPDATE send_tokens SET state='authorized', claimed=NULL WHERE token=? AND state='claimed'",
                                      (claim.token,))
 
@@ -413,7 +411,7 @@ class AccountStore(MessageStore):
         old, new = self.canonical_address(old), self.canonical_address(new)
         if old == new:
             return
-        with self._connection:
+        with self.writing():
             self._connection.execute("INSERT INTO conversation_aliases(alias,canonical) VALUES(?,?) "
                 "ON CONFLICT(alias) DO UPDATE SET canonical=excluded.canonical", (old, new))
             for table, column in (("messages", "address"), ("drafts", "address"), ("contacts", "address"),
@@ -436,7 +434,7 @@ class AccountStore(MessageStore):
             alias = self._connection.execute("SELECT canonical FROM conversation_aliases WHERE alias=?", (original,)).fetchone()
             if alias is None or alias[0] != target:
                 raise ValueError("This message does not belong to the original conversation")
-            with self._connection:
+            with self.writing():
                 old = self._connection.execute("SELECT body,updated FROM drafts WHERE address=?", (original,)).fetchone()
                 new = self._connection.execute("SELECT body,updated FROM drafts WHERE address=?", (target,)).fetchone()
                 old_wins = old is not None and (new is None or old["updated"] >= new["updated"])
@@ -457,8 +455,8 @@ class AccountStore(MessageStore):
     def set_attachment_type(self, uid: str, content_type: str) -> None:
         content_type = content_type.split(";", 1)[0].strip().lower()
         if re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,100}", content_type):
-            self._connection.execute("UPDATE message_attachments SET content_type=? WHERE uid=?", (content_type, uid))
-            self._connection.commit()
+            with self.writing():
+                self._connection.execute("UPDATE message_attachments SET content_type=? WHERE uid=?", (content_type, uid))
 
     def repair_attachment_types(self) -> int:
         """Attachments saved before helpers named files by type are recognised by their first bytes."""
@@ -484,7 +482,7 @@ class AccountStore(MessageStore):
             "SELECT uid, body FROM messages WHERE transport_id LIKE 'gmessages:%' AND body LIKE '%on your phone.%'").fetchall()
         adopted = 0
         now = int(time.time())
-        with self._connection:
+        with self.writing():
             for uid, body in rows:
                 found = list(LEGACY_MEDIA_TEXT.finditer(body))
                 if not found:
@@ -509,7 +507,7 @@ class AccountStore(MessageStore):
             return self.add(address, text, direction=direction, state=state, timestamp=timestamp,
                             transport_id=transport_id).uid
         uid = uuid.uuid4().hex
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 "INSERT INTO messages(uid,address,body,timestamp,direction,state,transport_id) VALUES(?,?,?,?,?,?,?)",
                 (uid, self.canonical_address(address), "", timestamp, direction, state, transport_id))
@@ -521,7 +519,7 @@ class AccountStore(MessageStore):
         if "waiting_since" in columns:
             return
         try:
-            with self._connection:
+            with self.writing():
                 self._connection.execute("ALTER TABLE account_media ADD COLUMN waiting_since INTEGER NOT NULL DEFAULT 0")
                 self._connection.execute(
                     f"UPDATE account_media SET waiting_since=updated WHERE state!='done' AND error IN ({','.join('?' * len(MEDIA_WAITING_ERRORS))})",
@@ -560,7 +558,7 @@ class AccountStore(MessageStore):
         """Parts past the bound with no word from the helper become a plain, retryable failure."""
         now = int(time.time() if now is None else now)
         waiting = ",".join("?" * len(MEDIA_WAITING_ERRORS))
-        with self._connection:
+        with self.writing():
             return self._connection.execute(
                 f"""UPDATE account_media SET state='failed', error='no_full_size', retryable=1, attempts=attempts+1,
                       next_attempt=?, updated=?
@@ -572,7 +570,7 @@ class AccountStore(MessageStore):
         """A person's tap: a short fresh wait, bounded like the first one."""
         now = int(time.time() if now is None else now)
         waiting = ",".join("?" * len(MEDIA_WAITING_ERRORS))
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 f"""UPDATE account_media SET waiting_since=?, state='pending', updated=?
                     WHERE message_uid=? AND part=? AND state!='done' AND error IN ({waiting})""",
@@ -604,7 +602,7 @@ class AccountStore(MessageStore):
         mime = mime if re.fullmatch(r"[A-Za-z0-9.+*-]{1,64}/[A-Za-z0-9.+*-]{1,100}", mime or "") else (current.mime if current else "application/octet-stream")
         name = Path(str(name or (current.name if current else ""))).name[:255]
         size = int(size or (current.size if current else 0))
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 """INSERT INTO account_media(message_uid, part, mime, name, size, state, error, retryable, attempts, next_attempt,
                                              updated, waiting_since)
@@ -671,7 +669,7 @@ class AccountStore(MessageStore):
                                         (uid, key)).fetchone()
         record = self._attachment(same) if same else AttachmentRecord(
             replaced.uid if replaced else uuid.uuid4().hex, filename, content_type, size, key)
-        with self._connection:
+        with self.writing():
             if replaced is not None and not same:
                 self._connection.execute(
                     "UPDATE message_attachments SET name=?, content_type=?, size=?, storage_key=? WHERE uid=?",
@@ -704,7 +702,7 @@ class AccountStore(MessageStore):
                 WHERE a.state='done' AND f.content_type LIKE 'image/%' AND f.size < 16384 AND m.transport_id LIKE '%:%'
                   AND NOT EXISTS (SELECT 1 FROM media_upgrade_asked u WHERE u.message_uid=a.message_uid AND u.part=a.part)
                 ORDER BY m.timestamp DESC LIMIT ?""", (limit,)).fetchall()
-        with self._connection:
+        with self.writing():
             self._connection.executemany("INSERT OR IGNORE INTO media_upgrade_asked VALUES(?,?)",
                                          [(uid, part) for uid, _address, _transport, part in rows])
         return [(uid, address, transport.split(":", 1)[1], part) for uid, address, transport, part in rows]
@@ -714,13 +712,13 @@ class AccountStore(MessageStore):
         if current is None or current.preview is not None:
             return False
         key, _size = self._import_blob(Path(source), "previews", 4 * 1024 * 1024)
-        with self._connection:
+        with self.writing():
             self._connection.execute("UPDATE account_media SET preview_key=? WHERE message_uid=? AND part=?", (key, uid, part))
         return True
 
     def drop_media_placeholders(self, uid: str) -> None:
         """A message's real parts replace the stand-ins for it (an MMS the phone was fetching, or legacy text)."""
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 "DELETE FROM account_media WHERE message_uid=? AND (part='mms' OR part LIKE 'legacy-%') AND state!='done'", (uid,))
 
@@ -793,7 +791,7 @@ class AccountStore(MessageStore):
         return int(row[0]) if row and row[0] is not None else None
 
     def mark_media_requested(self, uid: str, part: str) -> None:
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 "UPDATE account_media SET state='downloading', updated=? WHERE message_uid=? AND part=? AND state!='done'",
                 (int(time.time()), uid, part))
@@ -836,27 +834,27 @@ class AccountStore(MessageStore):
         Helpers before luma-messages-bridges 0.7 reported messages sent from the
         phone as incoming, so they counted as unread. Seeing one again fixes it.
         """
-        cursor = self._connection.execute(
-            "UPDATE messages SET direction='outgoing', state=? WHERE uid=? AND direction='incoming'",
-            ("failed" if state == "failed" else "sent", uid))
-        if cursor.rowcount:
-            self._connection.execute("DELETE FROM message_senders WHERE message_uid=?", (uid,))
-        self._connection.commit()
+        with self.writing():
+            cursor = self._connection.execute(
+                "UPDATE messages SET direction='outgoing', state=? WHERE uid=? AND direction='incoming'",
+                ("failed" if state == "failed" else "sent", uid))
+            if cursor.rowcount:
+                self._connection.execute("DELETE FROM message_senders WHERE message_uid=?", (uid,))
         return bool(cursor.rowcount)
 
     def mark_message_read(self, uid: str) -> bool:
         """An incoming message read somewhere else, on the phone or another client."""
-        cursor = self._connection.execute(
-            "UPDATE messages SET state='read' WHERE uid=? AND direction='incoming' AND state='received'", (uid,))
-        self._connection.commit()
+        with self.writing():
+            cursor = self._connection.execute(
+                "UPDATE messages SET state='read' WHERE uid=? AND direction='incoming' AND state='received'", (uid,))
         return bool(cursor.rowcount)
 
     def mark_read_through(self, address: str, timestamp: int) -> int:
         """The network says a conversation has nothing unread as of its latest message."""
-        cursor = self._connection.execute(
-            """UPDATE messages SET state='read' WHERE address=? AND direction='incoming' AND state='received'
-               AND timestamp<=?""", (self.canonical_address(address), int(timestamp)))
-        self._connection.commit()
+        with self.writing():
+            cursor = self._connection.execute(
+                """UPDATE messages SET state='read' WHERE address=? AND direction='incoming' AND state='received'
+                   AND timestamp<=?""", (self.canonical_address(address), int(timestamp)))
         return cursor.rowcount
 
     def set_receipt(self, uid: str, receipt: str) -> None:
@@ -866,9 +864,9 @@ class AccountStore(MessageStore):
         current = self.receipt(uid)
         if current == receipt or current == "read":
             return
-        self._connection.execute("INSERT OR REPLACE INTO message_receipts(message_uid, receipt) VALUES(?,?)",
-                                 (uid, receipt))
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute("INSERT OR REPLACE INTO message_receipts(message_uid, receipt) VALUES(?,?)",
+                                     (uid, receipt))
 
     def receipt(self, uid: str) -> str:
         row = self._connection.execute("SELECT receipt FROM message_receipts WHERE message_uid=?", (uid,)).fetchone()
@@ -894,7 +892,7 @@ class AccountStore(MessageStore):
             (uid,)).fetchall()}
         if current == wanted:
             return False
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 "DELETE FROM message_reactions WHERE message_uid=? AND state IN ('sent','received')", (uid,))
             self._connection.executemany("INSERT OR REPLACE INTO message_reactions VALUES(?,?,?,?)",
@@ -905,7 +903,7 @@ class AccountStore(MessageStore):
         """This account's one reaction to a message, or none; queued until the network confirms it."""
         if state not in {"queued", "sent", "failed"} or (emoji is not None and not is_reaction(emoji)):
             raise ValueError("That isn't a reaction.")
-        with self._connection:
+        with self.writing():
             self._connection.execute("DELETE FROM message_reactions WHERE message_uid=? AND sender='self'", (uid,))
             if emoji:
                 self._connection.execute("INSERT INTO message_reactions VALUES(?,?,?,?)", (uid, "self", emoji, state))
@@ -916,10 +914,10 @@ class AccountStore(MessageStore):
         return row[0] if row else ""
 
     def set_sender(self, uid: str, sender_id: str, name: str) -> None:
-        self._connection.execute(
-            "INSERT OR REPLACE INTO message_senders(message_uid, sender_id, name) VALUES(?,?,?)",
-            (uid, sender_id[:256], name[:256]))
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                "INSERT OR REPLACE INTO message_senders(message_uid, sender_id, name) VALUES(?,?,?)",
+                (uid, sender_id[:256], name[:256]))
 
 
 @dataclass

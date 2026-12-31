@@ -57,7 +57,6 @@ class ReplySender:
                 (uid TEXT PRIMARY KEY, address TEXT NOT NULL, body_hash TEXT NOT NULL)""")
             store._connection.execute("""CREATE TABLE IF NOT EXISTS notification_reply_attempts
                 (uid TEXT PRIMARY KEY, origin TEXT NOT NULL, outcome TEXT NOT NULL)""")
-            store._connection.commit()
             address = store.canonical_address(address)
 
             def previous():
@@ -86,13 +85,11 @@ class ReplySender:
             if not authorized():
                 raise ReplyError("Unauthorized")
             try:
-                # MessageStore.add commits both inserts as one transaction.
+                # The request and its message are kept together or not at all.
                 # The request record survives message deletion to prevent replay.
-                store._connection.execute("BEGIN IMMEDIATE")
-                if result := previous():
-                    store._connection.rollback()
-                    return result
-                with store._connection:
+                with store.writing():
+                    if result := previous():
+                        return result
                     store._connection.execute("INSERT INTO notification_reply_requests VALUES(?,?,?)",
                                               (uid, address, body_hash))
                     store._connection.execute("INSERT INTO notification_reply_attempts VALUES(?,?,'pending')",
@@ -106,8 +103,8 @@ class ReplySender:
             store.update_state(uid, "sending")
             if not authorized():
                 store.update_state(uid, "failed")
-                store._connection.execute("UPDATE notification_reply_attempts SET outcome='cancelled' WHERE uid=?", (uid,))
-                store._connection.commit()
+                with store.writing():
+                    store._connection.execute("UPDATE notification_reply_attempts SET outcome='cancelled' WHERE uid=?", (uid,))
                 raise ReplyError("Unauthorized")
             try:
                 transport.send(address, text)
@@ -116,12 +113,12 @@ class ReplySender:
                 # existing reconciliation; no fabricated delivery failure.
                 store.update_state(uid, "queued")
                 store.mark_send_uncertain(uid)
-                store._connection.execute("UPDATE notification_reply_attempts SET outcome='unknown' WHERE uid=?", (uid,))
-                store._connection.commit()
+                with store.writing():
+                    store._connection.execute("UPDATE notification_reply_attempts SET outcome='unknown' WHERE uid=?", (uid,))
                 return uid, "unknown"
             store.update_state(uid, "sent", f"mm-outgoing:v1:{uid}")
-            store._connection.execute("UPDATE notification_reply_attempts SET outcome='sent' WHERE uid=?", (uid,))
-            store._connection.commit()
+            with store.writing():
+                store._connection.execute("UPDATE notification_reply_attempts SET outcome='sent' WHERE uid=?", (uid,))
             return uid, "sent"
         finally:
             store.close()
@@ -139,9 +136,7 @@ class ReplySender:
                 (uid TEXT PRIMARY KEY, origin TEXT NOT NULL, outcome TEXT NOT NULL)""")
             store._connection.execute("""CREATE TABLE IF NOT EXISTS notification_reply_requests
                 (uid TEXT PRIMARY KEY, address TEXT NOT NULL, body_hash TEXT NOT NULL)""")
-            store._connection.commit()
-            store._connection.execute("BEGIN IMMEDIATE")
-            try:
+            with store.writing():
                 original = store._connection.execute(
                     "SELECT address,body_hash FROM notification_reply_requests WHERE uid=?", (origin,)
                 ).fetchone()
@@ -161,7 +156,6 @@ class ReplySender:
                 if old and old[0] != origin:
                     raise ReplyError("RequestConflict")
                 if record.state == "sent" or old:
-                    store._connection.rollback()
                     return origin, "sent" if record.state == "sent" else "unknown"
                 # Never turn a previously used original request into a retry.
                 if store._connection.execute(
@@ -178,10 +172,6 @@ class ReplySender:
                     raise ReplyError("Unauthorized")
                 store._connection.execute("INSERT INTO notification_reply_attempts VALUES (?,?,'pending')",
                                           (attempt, origin))
-                store._connection.commit()
-            except Exception:
-                store._connection.rollback()
-                raise
             # Journal is durable before even constructing the transport.
             outcome = "unknown"
             try:
@@ -196,9 +186,9 @@ class ReplySender:
             else:
                 store.update_state(origin, "sent", f"mm-outgoing:v1:{origin}")
                 outcome = "sent"
-            store._connection.execute("UPDATE notification_reply_attempts SET outcome=? WHERE uid=?",
-                                      (outcome, attempt))
-            store._connection.commit()
+            with store.writing():
+                store._connection.execute("UPDATE notification_reply_attempts SET outcome=? WHERE uid=?",
+                                          (outcome, attempt))
             return origin, outcome
         finally:
             store.close()

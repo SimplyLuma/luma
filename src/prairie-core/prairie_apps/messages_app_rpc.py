@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, is_dataclass
 import inspect
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ from .messages_backend import MessageStore, MAX_ATTACHMENT_BYTES, ModemMessaging
 from .messages_native_mailbox import NativeMailbox, import_mms
 from .messages_mms import MmsMessagingTransport
 
+LOG = logging.getLogger('luma.messages.mailbox')
 MAX_INPUT = 131072
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_BATCH = 1024 * 1024  # what a batch goes on reading up to; the window asks for the rest
@@ -94,6 +96,24 @@ def _when_free(ask):
             if not busy(error): raise
         time.sleep(pause)
     return ask()
+
+
+def described(method, values):
+    """A request's name for the journal: which operation, never whose or with what."""
+    if method != 'ApplicationStore': return method
+    names = [values[1]]
+    if values[1] == 'batch':
+        try: names += [name for name, _text in arguments(values[2])[0][0]]
+        except Exception: pass
+    return ' '.join(name if name in READS | WRITES | {'batch', 'authorize_send'} else '?' for name in map(str, names))
+
+
+def reason(error):
+    """The kind of an error and the line it came from. Its text can hold a message, so it stays out."""
+    kind = getattr(error, 'sqlite_errorname', None) or type(error).__name__
+    trace = error.__traceback__
+    while trace is not None and trace.tb_next is not None: trace = trace.tb_next
+    return f'{kind} at {Path(trace.tb_frame.f_code.co_filename).name}:{trace.tb_lineno}' if trace else kind
 
 
 def pack(value):
@@ -588,7 +608,8 @@ class ApplicationMailbox:
                     result = cloud_messages()
                 encoded = payload(result)
                 error = ''
-            except Exception:
+            except Exception as failure:
+                LOG.warning('A mailbox request failed: %s: %s', described(method, values), reason(failure))
                 error = 'The mailbox operation failed'; encoded = ''
             finally:
                 if incoming_fd is not None: os.close(incoming_fd)

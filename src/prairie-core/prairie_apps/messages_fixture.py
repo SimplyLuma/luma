@@ -77,32 +77,32 @@ class FixtureMessageStore(MessageStore):
             self.by_id[conversation["id"]] = conversation
             name = conversation.get("name") or self.people[conversation["person"]]["name"]
             self.set_display_name(address, name)
-            day = "Today"
-            for item in conversation["messages"]:
-                day = item.get("day", day)
-                uid = f"v70-{item['id']:03d}"
-                state = ("sent" if item.get("status") != "sending" else "sending") if item["from"] == "me" else (
-                    "received" if conversation.get("unread") else "read")
-                self._connection.execute(
-                    "INSERT INTO messages(uid,address,body,timestamp,direction,state) VALUES(?,?,?,?,?,?)",
-                    (uid, address, item.get("text", ""), _timestamp(day, item["at"]),
-                     "outgoing" if item["from"] == "me" else "incoming", state),
-                )
-                self.meta[uid] = item
-                for emoji, senders in item.get("reactions", {}).items():
-                    for sender in senders:
-                        self._connection.execute(
-                            "INSERT INTO message_reactions(message_uid,sender,emoji,state) VALUES(?,?,?,?)",
-                            (uid, sender, emoji, "sent" if sender == "me" else "received"),
-                        )
-                if item.get("reply"):
-                    quoted = self.meta[f"v70-{item['reply']:03d}"]
-                    author = "You" if quoted["from"] == "me" else self.people[quoted["from"]]["name"].split(" ")[0]
+            with self.writing():
+                day = "Today"
+                for item in conversation["messages"]:
+                    day = item.get("day", day)
+                    uid = f"v70-{item['id']:03d}"
+                    state = ("sent" if item.get("status") != "sending" else "sending") if item["from"] == "me" else (
+                        "received" if conversation.get("unread") else "read")
                     self._connection.execute(
-                        "INSERT INTO message_quotes(message_uid,target_uid,author,body) VALUES(?,?,?,?)",
-                        (uid, f"v70-{item['reply']:03d}", author, preview(quoted, self.people)),
+                        "INSERT INTO messages(uid,address,body,timestamp,direction,state) VALUES(?,?,?,?,?,?)",
+                        (uid, address, item.get("text", ""), _timestamp(day, item["at"]),
+                         "outgoing" if item["from"] == "me" else "incoming", state),
                     )
-        self._connection.commit()
+                    self.meta[uid] = item
+                    for emoji, senders in item.get("reactions", {}).items():
+                        for sender in senders:
+                            self._connection.execute(
+                                "INSERT INTO message_reactions(message_uid,sender,emoji,state) VALUES(?,?,?,?)",
+                                (uid, sender, emoji, "sent" if sender == "me" else "received"),
+                            )
+                    if item.get("reply"):
+                        quoted = self.meta[f"v70-{item['reply']:03d}"]
+                        author = "You" if quoted["from"] == "me" else self.people[quoted["from"]]["name"].split(" ")[0]
+                        self._connection.execute(
+                            "INSERT INTO message_quotes(message_uid,target_uid,author,body) VALUES(?,?,?,?)",
+                            (uid, f"v70-{item['reply']:03d}", author, preview(quoted, self.people)),
+                        )
 
     def asset(self, name: str) -> Path:
         """An asset adjacent to the JSON; paths outside its fixture directory are rejected."""

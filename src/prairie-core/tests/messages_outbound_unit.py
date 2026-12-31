@@ -42,7 +42,8 @@ class StructureTest(unittest.TestCase):
     }
     # authorize_send named in a request instead of called: who may write it there.
     NAMED = {("messages_app_client.py", "add_and_authorize"), ("messages_app_client.py", "__getattr__"),
-             ("messages_app_rpc.py", "execute"), ("messages_app_rpc.py", "batch")}
+             ("messages_app_rpc.py", "execute"), ("messages_app_rpc.py", "batch"),
+             ("messages_app_rpc.py", "described")}  # its name for the journal
 
     def test_only_the_person_facing_paths_reach_delivery(self):
         problems = []
