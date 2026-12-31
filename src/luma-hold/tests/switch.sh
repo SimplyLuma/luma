@@ -27,6 +27,8 @@ printf '#!/bin/sh\necho "\x27de_DE.UTF-8\x27"\n' > "$T/fake/gsettings"; printf '
 is "$(SHELL=$(command -v bash) PATH=$T/fake:$PATH XDG_SEAT=seat0 GDMSESSION=x LUMA_SYSTEMCTL=$T/fake/systemctl bash pkg/luma-hold-session 2>/dev/null | tail -1)" ok
 grep -qx "MINE=two words" "$T/told" # although the manager refuses one of the others
 grep -q "^PATH=$HOME/.local/bin:" "$T/told"; grep -qx "LC_TIME=de_DE.UTF-8" "$T/told"; if grep -E '^(XDG_SEAT|GDMSESSION|SHLVL|LUMA_[A-Z_]*)=' "$T/told"; then exit 1; fi
+# services that don't answer at all are asked once, not for every name
+printf '#!/bin/sh\necho x >> "%s"\nexec sleep 9\n' "$T/asked" > "$T/fake/systemctl"; is "$(SHELL=$(command -v bash) PATH=$T/fake:$PATH LUMA_SYSTEMCTL=$T/fake/systemctl bash pkg/luma-hold-session 2>/dev/null | tail -1)" ok; is "$(wc -l < "$T/asked" | tr -d ' ')" 1
 # a GNOME Shell and the apps it opens have the menus and the input method that the controller is told, the person's own choice first; and a gnome-shell in their folder isn't the desktop
 mkdir -p "$T/rt/luma-hold" "$T/own"; cp sys/shell-env "$L/"; printf '#!/bin/sh\nenv > "%s"\n' "$T/had" > "$T/shell"; printf '#!/bin/sh\nexit 1\n' > "$T/own/gnome-shell"; chmod +x "$T/shell" "$T/own/gnome-shell"
 for d in prairie gnome; do
@@ -34,6 +36,10 @@ for d in prairie gnome; do
   o() { env -u QT_IM_MODULE -u QT_IM_MODULES -u XMODIFIERS PATH="$T/own:$PATH" LUMA_FIRST=1 XDG_RUNTIME_DIR="$T/rt" LUMA_DESK=$d "$@" bash "$T/start"; for f in "$T/had" "$T/rt/luma-hold/$d.env"; do for v in XDG_MENU_PREFIX=gnome- "${w[@]}"; do grep -qxF "$v" "$f" || { echo "$d: $f lacks $v"; exit 1; }; done; done; }
   w=("QT_IM_MODULES=wayland;ibus" QT_IM_MODULE=ibus XMODIFIERS=@im=ibus); o; w=(QT_IM_MODULES=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx); o "${w[@]}"
 done
+# the agent for SSH keys: started and told, unless it is switched off
+printf '#!/bin/sh\ncase "$*" in *is-enabled*) [ ! -e "%s/off" ] ;; *start*) : > "%s/agent" ;; *show*) [ ! -e "%s/agent" ] || echo SSH_AUTH_SOCK=/x/ssh ;; esac\n' "$T" "$T" "$T" > "$T/fake/systemctl"
+g() { env -u SSH_AUTH_SOCK LUMA_SYSTEMCTL="$T/fake/systemctl" bash -c '. sys/shell-env "$1"; echo "$SSH_AUTH_SOCK"' - "$T/x.env"; }
+: > "$T/off"; is "$(g)" ""; [ ! -e "$T/agent" ]; rm "$T/off"; is "$(g)" /x/ssh
 # Hyprland starts its services itself: not before the controller has told them their display. What a program begun in Hyprland starts never waits
 mkdir -p "$T/rt/luma-hold"; sed 's#exec /usr/bin/systemctl#exec echo#' sys/shim/systemctl > "$T/shim"; w() { XDG_RUNTIME_DIR=$T/rt LUMA_DESK=$1 timeout 0.5 bash "$T/shim" --user start "$2" || true; }
 t=hyprland-session.target; is "$(w hyprland $t)" ""; is "$(w hyprland x)" "--user start x"; is "$(w cosmic $t)" "--user start $t"; : > "$T/rt/luma-hold/hyprland.told"; is "$(w hyprland $t)" "--user start $t"

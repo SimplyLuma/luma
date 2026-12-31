@@ -18,7 +18,8 @@ r=$(timeout 2 gsettings get org.gnome.system.locale region 2>/dev/null | tr -d "
 # not what belongs to this program, this shell or one desktop
 mapfile -t v < <(compgen -e | grep -vE '^(_|PWD|OLDPWD|SHLVL|TERM|COLUMNS|LINES|DISPLAY|XAUTHORITY|DESKTOP_SESSION|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|SYSTEMD_.*|GDM.*|WAYLAND_.*|LUMA_.*|BASH_.*|XDG_(SEAT|VTNR|SESSION_.*|CURRENT_DESKTOP|MENU_PREFIX))$')
 i() { timeout 4 "${LUMA_SYSTEMCTL:-systemctl}" --user import-environment "$@" 2>/dev/null; }
-i "${v[@]}" || for x in "${v[@]}"; do i "$x" || echo "luma-hold: $x has a value that services can't be told" >&2; done # one that isn't text would cost all the others
+i "${v[@]}"; a=$? # one that isn't text would cost all the others: then one after the other, but not when nobody answered (124), which would be waited for with each
+if [ $a = 124 ]; then echo "luma-hold: the services did not answer" >&2; elif [ $a != 0 ]; then for x in "${v[@]}"; do i "$x" || echo "luma-hold: $x has a value that services can't be told" >&2; done; fi
 try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; *"someone is signed in") : > "$f.other" ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
 n=$(cat "$k" 2>/dev/null); here "$n" || n=prairie
 mkdir -p "$(dirname "$f")"; date >> "$f" # before it is tried: a sign-in that hangs is counted too
