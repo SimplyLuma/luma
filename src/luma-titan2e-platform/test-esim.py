@@ -1424,6 +1424,23 @@ class ModemPrimeTests(unittest.TestCase):
         prime.main(self.reboot)
         prime.main(self.reboot)                                               # marker present now
         self.assertEqual(self.reboots, [1])
+    def test_a_refused_restart_is_asked_for_again(self):
+        open(self.seeded, 'w').close()
+        answers = [1, 1, 0]                                                   # logind: a call began this second
+        def reboot():
+            self.reboot()
+            return types.SimpleNamespace(returncode=answers.pop(0))
+        prime.main(reboot)
+        self.assertEqual((len(self.reboots), answers), (3, []))
+    def test_the_shared_guard_holds_the_restart_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            guard = pathlib.Path(d, 'guard')
+            guard.write_text('#!/bin/sh\necho >> "$0.asked"; [ "$(wc -l < "$0.asked")" -lt 3 ]\n')
+            guard.chmod(0o755)
+            slept = []
+            with patch.object(prime, 'CALL_GUARD', str(guard)), patch.object(prime, 'active_calls', lambda: 0):
+                self.assertTrue(self.no_call(sleep=slept.append))
+            self.assertEqual(len(slept), 2)
     def test_no_seed_this_boot_no_restart(self):
         prime.main(self.reboot)
         self.assertEqual(self.reboots, [])
