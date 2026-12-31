@@ -618,6 +618,8 @@ def main():
     errors = []
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-services')
     input_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-input-writes')
+    # Links from other apps, in their order; a slow one holds up nothing else.
+    link_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-links')
     starting = None
     def error(message):
         errors.append(str(message))
@@ -779,7 +781,7 @@ def main():
         if initial_url is not None:
             services.navigate(initial_url)
         for url in args.urls:
-            if not engine.open_external(url, startup=True):
+            if not engine.open_external(url):
                 if not args.interactive:
                     error('Chromium did not accept the requested startup URL')
                 # A link that did not open is no reason to open nothing.
@@ -855,7 +857,7 @@ def main():
                 submit(lambda uri=file.get_uri(): engine.open_external(uri))
         elif active:
             for file in files:
-                active.submit(lambda uri=file.get_uri(): engine.open_external(uri))
+                link_pool.submit(engine.open_external, file.get_uri())
             active.present()
     application.connect('activate', activate_app)
     application.connect('open', open_urls)

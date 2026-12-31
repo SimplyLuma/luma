@@ -13,7 +13,6 @@ import subprocess
 import threading
 import time
 from concurrent.futures import Future
-from functools import partial
 
 
 NATIVE_ENGINE_PROFILE = Path(__file__).parent.parent / 'native-engine-profile.json'
@@ -147,7 +146,8 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmab
 
 
 def run_patiently(engine, command, *, timeout, **options):
-    """subprocess.run whose deadline starts once the engine has started."""
+    """subprocess.run whose deadline starts once the engine has started, and
+    which ends with the engine."""
     process = subprocess.Popen(command, **options)
     began = time.monotonic()
     while True:
@@ -155,9 +155,10 @@ def run_patiently(engine, command, *, timeout, **options):
             process.wait(min(1, timeout))
             return process
         except subprocess.TimeoutExpired:
-            if engine.patient and engine.process.poll() is None:
+            alive = engine.process.poll() is None
+            if alive and getattr(engine, 'patient', False):
                 began = time.monotonic()
-            elif time.monotonic() - began >= timeout:
+            elif not alive or time.monotonic() - began >= timeout:
                 process.kill()
                 process.wait()
                 raise
@@ -257,7 +258,7 @@ class EnginePipe:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
-    def open_external(self, uri, *, startup=False):
+    def open_external(self, uri):
         from urllib.parse import urlsplit
         if urlsplit(uri).scheme not in ('http', 'https', 'file'):
             return False
@@ -265,14 +266,13 @@ class EnginePipe:
             return False
         # Reuse Chromium's singleton dispatch: it owns Mini routing, profile
         # cookies, redirects and callbacks. This process only forwards the URL.
-        # Initial dispatch shares Chromium cold-start work; interactive opens
-        # retain their shorter deadline once that startup has completed.
-        run = partial(run_patiently, self) if getattr(self, 'patient', False) else subprocess.run
+        # A computer that is slow or busy can need long to start the helper:
+        # ended too early, the link would be lost without a word.
         try:
-            result = run([str(self.executable),
+            result = run_patiently(self, [str(self.executable),
             '--user-data-dir=' + str(self.profile), '--no-first-run', '--', uri],
             env=self.display.environment() if self.display else os.environ.copy(),
-                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, timeout=60 if startup else 12)
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             return False
         return result.returncode == 0

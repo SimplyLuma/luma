@@ -3,12 +3,13 @@
 from pathlib import Path
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from engine_pipe import EnginePipe
 
 class StartupUriTest(unittest.TestCase):
-    def test_initial_uri_survives_a_helper_slower_than_interactive_deadline(self):
+    def test_a_link_survives_a_slow_helper(self):
         # The released helper was killed at12s, dropping its initial URI. Run a
         # real delayed child; successful forwarding must preserve the exact URI.
         with tempfile.TemporaryDirectory(prefix='viola-startup-uri-') as folder:
@@ -25,13 +26,26 @@ class StartupUriTest(unittest.TestCase):
             engine.display = None
             url = 'http://127.0.0.1:43210/initial-page?unique=slow-helper'
             with (root / 'helper.log').open('wb') as engine.log:
-                self.assertTrue(engine.open_external(url, startup=True))
+                self.assertTrue(engine.open_external(url))
             self.assertEqual(child.with_suffix('.forwarded').read_text(), url)
 
-    def test_invalid_uri_never_starts_helper_even_during_startup(self):
+    def test_invalid_uri_never_starts_helper(self):
         engine = EnginePipe.__new__(EnginePipe)
         # No process or executable exists: validation must precede dispatch.
-        self.assertFalse(engine.open_external('javascript:alert(1)', startup=True))
+        self.assertFalse(engine.open_external('javascript:alert(1)'))
+
+    def test_a_waiting_helper_ends_with_the_engine(self):
+        with tempfile.TemporaryDirectory(prefix='viola-startup-uri-') as folder:
+            child = Path(folder) / 'singleton'
+            child.write_text('#!/bin/sh\nexec sleep 60\n')
+            child.chmod(0o700)
+            engine = EnginePipe.__new__(EnginePipe)
+            engine.executable, engine.profile, engine.display, engine.log = child, Path(folder), None, None
+            answers = iter([None])
+            engine.process = SimpleNamespace(poll=lambda: next(answers, 1))
+            began = time.monotonic()
+            self.assertFalse(engine.open_external('https://example.test/'))
+            self.assertLess(time.monotonic() - began, 5)
 
 if __name__ == '__main__':
     unittest.main()
