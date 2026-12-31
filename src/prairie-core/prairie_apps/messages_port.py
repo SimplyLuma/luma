@@ -121,6 +121,20 @@ def _first_name(name: str) -> str:
     return words[0]
 
 
+def _ago(at: float, now: float | None = None) -> str:
+    """When a conversation was last written in: the time within a day, then how long ago, then the date."""
+    if not at:
+        return ""
+    when, days = datetime.fromtimestamp(at), int(((time.time() if now is None else now) - at) // 86400)
+    if days < 1:
+        return when.strftime("%-I:%M %p")
+    if days < 7:
+        return "1 day ago" if days == 1 else f"{days} days ago"
+    if days < 28:
+        return "1 week ago" if days < 14 else f"{days // 7} weeks ago"
+    return when.strftime("%b %-d" if days < 300 else "%b %Y")
+
+
 def _plain(text: object) -> str:
     """For comparing: no accents, no case."""
     return "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c)).casefold()
@@ -501,7 +515,7 @@ class MessagesSurface:
                                "sms": service.native, "unread": record.unread, "pinned": pref.get("pinned", False),
                                "muted": pref.get("muted", False), "preview": " ".join(record.preview.split()),
                                "request": bool(flags.get("request")),
-                               "when": datetime.fromtimestamp(record.updated).strftime("%-I:%M %p") if record.updated else "",
+                               "when": _ago(record.updated),
                                "hue": person_data.get("hue"), "meta": flags})
         if self.pending:
             if any(entry["id"] == self.pending["id"] for entry in result):

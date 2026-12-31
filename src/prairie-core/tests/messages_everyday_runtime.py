@@ -185,7 +185,19 @@ def search(view):
     assert view._rows == every, 'the rows were kept'
 
 
-CASES = (replies, reactions, names, files, places, search)
+def times(view):
+    """The list says how long ago somebody last wrote."""
+    from prairie_apps.messages_port import _ago
+    now, day = 1_798_900_000, 86400
+    said = [_ago(now - days * day, now) for days in (1, 2, 6.9, 7, 13, 14, 27)]
+    assert said == ['1 day ago', '2 days ago', '6 days ago', '1 week ago', '1 week ago', '2 weeks ago', '3 weeks ago'], said
+    assert _ago(now - 3600, now).endswith((' AM', ' PM')) and _ago(0) == ''
+    assert [part.isdigit() for part in (_ago(now - 40 * day, now) + ' ' + _ago(now - 400 * day, now)).split()] == [False, True, False, True]
+    entry = view._entry_by_id[key(view, 'chat.sam')]
+    assert entry['when'] == _ago(entry['record'].updated)
+
+
+CASES = (replies, reactions, names, files, places, search, times)
 
 
 def main(wanted):
