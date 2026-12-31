@@ -28,7 +28,7 @@ install -m 0644 "$repo_root/packaging/rpm/luma-messages-bridges.spec" "$rpmbuild
   source-repo/scripts/packages/build-luma-messages-bridges-source.sh "$PWD/SOURCES/luma-messages-bridges.tar.gz"
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-messages-bridges.spec
 '
-expected="luma-messages-bridges-0.1.0-0.11.experiment.fc44"
+expected="luma-messages-bridges-0.1.0-0.12.experiment.fc44"
 rpm="$rpmbuild_dir/RPMS/$architecture/$expected.$architecture.rpm"
 srpm="$rpmbuild_dir/SRPMS/$expected.src.rpm"
 test -f "$rpm" && test -f "$srpm"

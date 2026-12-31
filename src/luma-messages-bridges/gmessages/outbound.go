@@ -58,7 +58,7 @@ var userTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 type deliveryClient interface {
 	SendMessage(ctx context.Context, req *gmproto.SendMessageRequest) (*gmproto.SendMessageResponse, error)
 	SendReaction(ctx context.Context, req *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error)
-	UploadMedia(data []byte, fileName, mime string) (*gmproto.MediaContent, error)
+	UploadMedia(ctx context.Context, data []byte, fileName, mime string) (*gmproto.MediaContent, error)
 }
 
 // userAction is a person's request to deliver something, identified by the
@@ -231,11 +231,11 @@ func (o *outbound) check(action userAction) error {
 
 // upload sends an attachment's bytes ahead of its message. Uploading alone
 // delivers nothing, but it is only done for a person's claimed request.
-func (o *outbound) upload(client deliveryClient, action userAction, data []byte, name, mime string) (*gmproto.MediaContent, error) {
+func (o *outbound) upload(ctx context.Context, client deliveryClient, action userAction, data []byte, name, mime string) (*gmproto.MediaContent, error) {
 	if err := o.check(action); err != nil {
 		return nil, err
 	}
-	return client.UploadMedia(data, name, mime)
+	return client.UploadMedia(ctx, data, name, mime)
 }
 
 // sendMessage delivers one message for one claimed person's request.
