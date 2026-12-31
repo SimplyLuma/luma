@@ -6,11 +6,12 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
 const PLAN = GLib.getenv('POC_PLAN'), OUT = GLib.getenv('POC_OUT');
 const DIALOG = 'org.gnome.SessionManager.EndSessionDialog', PATH = '/org/gnome/SessionManager/EndSessionDialog';
 const [SHUTDOWN, RESTART] = [1, 2];
-const CALL = [4, 2, '5550100'], EMERGENCY = [4, 2, '112'];
+const CALL = [4, 2, '5550100'], EMERGENCY = [4, 2, '112'], VOICEMAIL = [4, 2, '123'];
 
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     resolve();
@@ -75,7 +76,32 @@ async function shot(name) {
 // A container without user namespaces can't save one; the checks don't need it.
 const noPicture = error => console.log(`[power-off] no picture: ${error.message.split('\n')[0]}`);
 
+// Sleep from the power menu. gnome-session hands it to logind, which wants an
+// administrator while a lock is held; here logind's made-up twin refuses then.
+const slept = [];
+const sleepDialog = () => Main.layoutManager.modalDialogGroup.get_children()
+    .find(d => d.visible && d !== dialog() && d.contentLayout);
+async function sleepFromTheMenu() {
+    slept.length = 0;
+    SystemActions.getDefault().activateSuspend();
+    await until(() => slept.length > 0 || sleepDialog(), 4000);
+    await sleep(400);
+    const asks = sleepDialog();
+    return {
+        text: asks ? asks.contentLayout.get_first_child().description : '',
+        async press(n) {
+            asks.buttonLayout.get_children().at(n).emit('clicked', Clutter.BUTTON_PRIMARY);
+            await until(() => !sleepDialog());
+            await until(() => slept.length > 0, 1500);
+        },
+    };
+}
+
 async function work() {
+    const actions = SystemActions.getDefault();
+    actions._actions.get('suspend').available = true;
+    actions._session = {SuspendAsync: async () => slept.push(await turnOff())};
+
     for (const name of ['ConfirmedShutdown', 'ConfirmedReboot', 'Canceled'])
         Gio.DBus.session.signal_subscribe(null, DIALOG, name, PATH, null, Gio.DBusSignalFlags.NONE, () => signals.push(name));
 
@@ -84,9 +110,17 @@ async function work() {
     check('without a call it counts down as ever', !said().includes('on a call') && dialog()._timerId > 0, said());
     click(0);
     await until(() => dialog().state === 3 || !dialog().visible);
+    let asked = await sleepFromTheMenu();
+    check('without a call Sleep just sleeps', !asked.text && slept.join() === 'off', `${asked.text} ${slept}`);
 
     plan({calls: [CALL]});
     await until(() => log().at(-1)?.startsWith('lock'));
+    asked = await sleepFromTheMenu();
+    check('during a call Sleep asks', asked.text === 'You’re on a call. Sleep anyway?' && !slept.length, `${asked.text} ${slept}`);
+    await shot('sleep').catch(noPicture);
+    if (asked.text)
+        await asked.press(0);
+    check('Cancel leaves the call alone', !slept.length && !log().includes('unlock'), `${slept} ${log()}`);
     await open(SHUTDOWN, 2);
     await sleep(400);
     check('during a call it asks', said() === 'You’re on a call. Power off anyway?', said());
@@ -116,7 +150,7 @@ async function work() {
     await until(() => log().at(-1) === 'unlock' && log().at(-2)?.includes('emergency'), 14000);
     await open(SHUTDOWN, 2);
     await sleep(400);
-    check('after an emergency call it says why', said().startsWith('You just made an emergency call'), said());
+    check('after an emergency call it says they may call back', said().startsWith('You just made a call, and they may call back.'), said());
     await shot('callback').catch(noPicture);
     click(-1);
     await until(() => signals.includes('ConfirmedShutdown'));
@@ -124,10 +158,31 @@ async function work() {
     check('and the phone turns off at once', await turnOff() === 'off', log().join());
 }
 
+// The lock is let go for a minute after a yes, so this part has a guard of its own.
+async function voicemail() {
+    const actions = SystemActions.getDefault();
+    actions._actions.get('suspend').available = true;
+    actions._session = {SuspendAsync: async () => slept.push(await turnOff())};
+    plan({calls: [VOICEMAIL]});
+    await until(() => log().at(-1)?.startsWith('lock'));
+    plan({calls: []});
+    await until(() => log().at(-1) === 'unlock', 14000);
+    await open(SHUTDOWN, 2);
+    await sleep(400);
+    check('after a voicemail call nothing says emergency', said().startsWith('You just made a call') && !/emergency/i.test(said()), said());
+    click(0);
+    await until(() => !dialog().visible);
+    const asked = await sleepFromTheMenu();
+    check('Sleep asks then as well', asked.text === 'You just made a call, and they may call back. Sleep anyway?', asked.text);
+    if (asked.text)
+        await asked.press(-1);
+    check('a yes sleeps at once, nothing refuses', slept.join() === 'off', slept.join());
+}
+
 /** What --automation-script calls; the Shell ends when it is over. */
 export async function run() {
     await sleep(3000);
-    await work().catch(error => check('ran to the end', false, `${error}\n${error.stack}`));
+    await (GLib.getenv('POC_PART') === 'voicemail' ? voicemail() : work()).catch(error => check('ran to the end', false, `${error}\n${error.stack}`));
     console.log(`[power-off] ${failed ? `${failed} FAILED` : 'ALL PASS'}`);
     global.context.terminate();
 }

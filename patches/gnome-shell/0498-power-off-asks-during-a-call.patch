@@ -3,8 +3,9 @@ Date: Thu, 31 Dec 2026 03:00:00 -0600
 Subject: [PATCH] luma: Power Off and Restart ask during a call
 
 luma-call-guard (luma-guards) holds a logind lock while a call runs, and for
-15 minutes after an emergency call. A person's Power Off and Restart ran into
-it as well: the dialog counted down and nothing happened.
+15 minutes after a call to an emergency or other short number. A person's
+Power Off and Restart ran into it as well: the dialog counted down and nothing
+happened.
 
 The end-session dialog asks the guard why (org.projectluma.CallGuard1). With
 a reason it says so and asks, without a countdown: a call never ends because
@@ -42,8 +43,8 @@ index 2897068..fb438db 100644
 +    });
 +}
 +
-+// Why the phone should stay on: 'call', 'callback' (an emergency call just
-+// ended) or ''.
++// Why the phone should stay on: 'call', 'callback' (a call to an emergency or
++// other short number just ended: which of the two it was can't be told) or ''.
 +async function callReason() {
 +    const [reason] = await callGuard('Reason', new GLib.VariantType('(s)'));
 +    return reason ?? '';
@@ -53,8 +54,8 @@ index 2897068..fb438db 100644
 +    const off = type === DialogType.SHUTDOWN;
 +    if (reason === 'callback') {
 +        return off
-+            ? _('You just made an emergency call, and they may call back. Power off anyway?')
-+            : _('You just made an emergency call, and they may call back. Restart anyway?');
++            ? _('You just made a call, and they may call back. Power off anyway?')
++            : _('You just made a call, and they may call back. Restart anyway?');
 +    }
 +    return off
 +        ? _('You’re on a call. Power off anyway?')

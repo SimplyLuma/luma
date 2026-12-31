@@ -1613,6 +1613,10 @@ call. Power off anyway?" and wait for the answer; a yes has the call guard's loc
 let go (`org.projectluma.CallGuard1`, luma-guards). Nothing changes without that
 service. Test: `tests/gnome-shell/power-off-in-a-call/`, with the real guard.
 
+`0500-sleep-asks-during-a-call.patch`: Sleep in the power menu asks the same
+question. It asked for an administrator's password during a call, because the
+session manager passes the guard's lock over. Same test.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for
