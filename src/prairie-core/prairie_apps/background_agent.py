@@ -34,10 +34,12 @@ without it the same contract is implemented here.
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import os
 import re
 import signal
+import stat
 import sys
 import time
 import uuid
@@ -324,7 +326,7 @@ def load_kit():
     return module
 
 
-def launch_app(app_id: str, argv: list[str]) -> bool:
+def launch_app(app_id: str, argv: list[str], *, token: str = "") -> bool:
     """Open an app's window from an agent, in the app's own scope.
 
     A process spawned directly would stay in the agent's cgroup: the window
@@ -332,7 +334,8 @@ def launch_app(app_id: str, argv: list[str]) -> bool:
     would stop with the agent. On systemd it runs in a new
     ``app-luma-<app id>-<number>.scope`` under app.slice, named the way the
     shell names launched apps, so luma-background and the Semantic Broker
-    identify the window as the app.
+    identify the window as the app. ``token`` is the desktop's activation
+    token of the click that asked for it, if there was one.
     """
     import shutil
     command = list(argv)
@@ -341,7 +344,10 @@ def launch_app(app_id: str, argv: list[str]) -> bool:
         command = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice",
                    f"--unit=app-luma-{app_id}-{number}.scope", "--", *argv]
     try:
-        Gio.Subprocess.new(command, Gio.SubprocessFlags.NONE)
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+        for name in ("XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID") if token else ():
+            launcher.setenv(name, token, True)
+        launcher.spawnv(command)
         return True
     except GLib.Error as error:
         LOG.warning("%s could not be opened: %s", app_id, error.message)
@@ -426,6 +432,7 @@ class _Posted:
     redacted: bool
     public: tuple[str, str]
     hints: dict = field(default_factory=dict)
+    note: str = ""
 
 
 class Notifier:
@@ -436,6 +443,11 @@ class Notifier:
     locked and the person's settings keep details off the lock screen
     (``show-in-lock-screen`` or the app's ``details-in-lock-screen``), only the
     public text is sent; unlocking replaces it with the real one, silently.
+
+    A server keeps showing a notification when the agent that sent it stops, and
+    a click then names only a number the next agent doesn't know. With ``keep``,
+    a file name, the numbers are kept in the session's runtime folder until each
+    is closed: ``left`` holds what is still shown, ``adopt`` answers for it again.
     """
 
     BUS = "org.freedesktop.Notifications"
@@ -444,7 +456,7 @@ class Notifier:
 
     def __init__(self, connection: Gio.DBusConnection, app_id: str, app_name: str, *, icon: str | None = None,
                  lock_state: Callable[[], bool] | None = None,
-                 details_on_lock_screen: Callable[[], bool] | None = None) -> None:
+                 details_on_lock_screen: Callable[[], bool] | None = None, keep: str = "") -> None:
         self.connection = connection
         self.app_id, self.app_name = app_id, app_name
         self.icon = icon or app_id
@@ -460,7 +472,14 @@ class Notifier:
             connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                                         "/org/freedesktop/DBus", self.BUS, Gio.DBusSignalFlags.NONE,
                                         self._server_changed),
+            connection.signal_subscribe(self.BUS, self.INTERFACE, "ActivationToken", self.PATH, None,
+                                        Gio.DBusSignalFlags.NONE, self._activation_token),
         ]
+        self._token = ""
+        folder = os.environ.get("XDG_RUNTIME_DIR", "")
+        self._keep = Path(folder) / keep if keep and folder else None
+        self._server = self._server_owner() if self._keep else ""
+        self.left: dict[int, tuple[str, str]] = self._read_kept()
         self.on_unlock: list[Callable[[], None]] = []
         # Unlock: org.gnome.ScreenSaver (GNOME Shell) or logind's LockedHint (any desktop), once per unlock.
         self._unlock_edges = UnlockEdges(self._unlocked)
@@ -509,18 +528,69 @@ class Notifier:
         for callback in list(self.on_unlock):
             callback()
 
+    # -- what is still shown from before -------------------------------------
+    def _server_owner(self) -> str:
+        try:
+            return self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                             "GetNameOwner", GLib.Variant("(s)", (self.BUS,)), GLib.VariantType("(s)"),
+                                             Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except GLib.Error:
+            return ""
+
+    def _read_kept(self) -> dict[int, tuple[str, str]]:
+        if self._keep is None or not self._server:
+            return {}
+        try:
+            with open(self._keep, encoding="utf-8") as file:
+                if stat.S_IMODE(os.fstat(file.fileno()).st_mode) & 0o077:
+                    return {}
+                kept = json.load(file)
+            if kept["server"] != self._server:
+                return {}  # another server: it shows none of them
+            return {int(number): (str(key), str(note)) for number, (key, note) in kept["shown"].items()}
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return {}
+
+    def _write_kept(self) -> None:
+        if self._keep is None or not self._server:
+            return
+        shown = {number: (key, self._posted[key].note) for number, key in self._by_id.items() if key in self._posted}
+        try:
+            new = self._keep.with_suffix(".new")
+            with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as file:
+                json.dump({"server": self._server, "shown": shown}, file)
+            os.replace(new, self._keep)
+        except OSError as error:
+            LOG.warning("Notifications can't be kept for a restart: %s", type(error).__name__)
+
+    def adopt(self, number: int, on_action: Callable[[str], None]) -> None:
+        """Answer for one of ``left`` as if this agent had shown it."""
+        key, note = self.left.pop(number)
+        if key not in self._posted:
+            self._posted[key] = _Posted(key, number, "", "", [], {}, on_action, False, (self.app_name, ""), {}, note)
+            self._by_id[number] = key
+
+    def _activation_token(self, _connection, _sender, _path, _interface, _signal, parameters, *_user) -> None:
+        self._token = str(parameters.unpack()[1])
+
+    def take_activation_token(self) -> str:
+        """What the server gave with the click being answered: whoever opens a window for it hands it on, so
+        that the desktop gives that window the focus."""
+        token, self._token = self._token, ""
+        return token
+
     # -- posting -----------------------------------------------------------
     def notify(self, key: str, summary: str, body: str = "", *, actions: list[tuple[str, str]] = (),
                on_action: Callable[[str], None] | None = None, category: str = "", urgency: int = 1,
                public_summary: str | None = None, public_body: str = "", resident: bool = False,
                transient: bool = False, sound: str | None = None, hints: dict | None = None,
-               timeout: int = -1) -> int:
-        """Show (or replace) the notification ``key``; returns its server id, 0 if none."""
+               timeout: int = -1, note: str = "") -> int:
+        """Show (or replace) the notification ``key``; returns its server id, 0 if none. ``note`` is kept with it."""
         previous = self._posted.get(key)
         posted = _Posted(key, previous.id if previous else 0, summary, body, list(actions),
                          dict(category=category, urgency=urgency, resident=resident, transient=transient,
                               sound=sound, timeout=timeout),
-                         on_action, False, (public_summary or self.app_name, public_body), dict(hints or {}))
+                         on_action, False, (public_summary or self.app_name, public_body), dict(hints or {}), note)
         return self._send(posted, redact=self.private(), silent=False)
 
     def _send(self, posted: _Posted, *, redact: bool, silent: bool) -> int:
@@ -562,6 +632,7 @@ class Notifier:
         posted.id, posted.redacted = identifier, redact
         self._posted[posted.key] = posted
         self._by_id[identifier] = posted.key
+        self._write_kept()
         return identifier
 
     def withdraw(self, key: str) -> None:
@@ -569,6 +640,7 @@ class Notifier:
         if posted is None:
             return
         self._by_id.pop(posted.id, None)
+        self._write_kept()
         self.connection.call(self.BUS, self.PATH, self.INTERFACE, "CloseNotification",
                              GLib.Variant("(u)", (posted.id,)), None, Gio.DBusCallFlags.NONE, 2000, None, None)
 
@@ -599,11 +671,17 @@ class Notifier:
         key = self._by_id.pop(int(notification_id), None)
         if key is not None and (posted := self._posted.get(key)) is not None and posted.id == int(notification_id):
             self._posted.pop(key, None)
+        if key is not None:
+            self._write_kept()
 
     def _server_changed(self, *_args) -> None:
         # A restarted shell forgets every notification it had.
         self._posted.clear()
         self._by_id.clear()
+        self.left.clear()
+        if self._keep is not None:
+            self._server = self._server_owner()
+            self._write_kept()
 
     def close(self) -> None:
         for subscription in self._subscriptions + [self._screensaver]:

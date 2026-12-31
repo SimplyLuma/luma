@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import gi
@@ -33,7 +34,7 @@ os.environ.update(HOME=str(ROOT), XDG_DATA_HOME=str(ROOT / 'data'), XDG_CONFIG_H
 from prairie_apps.messages_accounts import Account, AccountStore  # noqa: E402
 from prairie_apps.messages_backend import MessagingCapability  # noqa: E402
 from prairie_apps.messages_mms import MmsCapability  # noqa: E402
-from prairie_apps.messages_app_rpc import arguments, payload  # noqa: E402
+from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload  # noqa: E402
 from prairie_apps.messages_agent import AgentClient  # noqa: E402
 from prairie_apps.messages import MessagesApplication, MessagesWindow  # noqa: E402
 
@@ -65,6 +66,10 @@ def answer(method, values):
     if method == 'ApplicationStore':
         account, operation, text = values
         args, kwargs = arguments(text)
+        if operation == 'batch':  # its requests through this same answer
+            single = SimpleNamespace(execute=lambda account, operation, text: getattr(STORES[account], operation)(
+                *arguments(text)[0], **arguments(text)[1]))
+            return payload(ApplicationMailbox.batch(single, account, *args))
         return payload(getattr(STORES[account], operation)(*args, **kwargs))
     if method == 'ApplicationNative':
         return payload(MmsCapability() if values[0] == 'mms_inspect' else
@@ -82,6 +87,7 @@ class SlowAgent(AgentClient):
         self.connection = None
         self._listeners = {}
         self._reads, self._reads_lock, self._reads_generation, self._mailbox_generations = {}, threading.Lock(), 0, {}
+        self._start_batches()
         self.on_vanished = lambda: None
         self.on_store_changed = lambda: None
         self.on_mailbox_error = lambda _message: None

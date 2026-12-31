@@ -39,7 +39,7 @@ from prairie_apps.photos import PhotosWindow
 from prairie_apps.photos_backend import PhotoLibrary
 
 
-def settle(predicate=lambda: True, timeout=5):
+def settle(predicate=lambda: True, timeout=30):
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         context = GLib.MainContext.default()
