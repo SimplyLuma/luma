@@ -149,8 +149,8 @@ class SetupApplication(Adw.Application):
         elif not os.environ.get("LUMAUI_CONFORM_DUMP"):
             self.window.fullscreen()
         self.window.present()
-        # The screen stays on for as long as the setup runs: a phone's goes off after a minute,
-        # and reading a page or finding a Wi-Fi password can take longer.
+        # The screen stays on while the setup is used: a phone's goes off after a minute, and
+        # reading a page or finding a Wi-Fi password can take longer.
         system.keep_screen_on(APP_ID, i18n._("Set up this Luma"))
 
     def _cover(self) -> None:
