@@ -1,0 +1,166 @@
+From 8f3a2b1c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a Mon Sep 17 00:00:00 2001
+from: Luma OS reatoll editors <noreply@luma.os>
+Date: Sat, 26 Dec 2026 18:00:00 +0000
+Subject: [PATCH] idempotent same-sender reclaim and disconnect release
+
+Luma reatoll1.6 (R3-Fix-3): fix the same-sender re-Claim path that
+still called fp_device_open() and failed with "device already opened",
+wiping the existing session via dev_open_cb's error path.
+
+Three surgical changes for the
+"enroll-disconnected -> re-Claim -> AlreadyInUse" self-lock that wedged
+the fingerprint device after a driver guard refusal:
+
+1. _fprint_device_check_claimed(): when the device is already claimed by
+   the EXACT same D-Bus sender and no action is currently running
+   (ACTION_NONE, no pending invocation), treat Claim as an idempotent
+   success instead of returning FPRINT_ERROR_ALREADY_IN_USE. Any
+   DIFFERENT sender is still strictly rejected — the exclusive security
+   boundary is preserved 100%.
+
+2. fprint_device_claim() (NEW in reatoll1.6): after authorization and
+   _fprint_device_check_claimed() succeed, short-circuit BEFORE
+   fp_device_open(). If a session already exists from the exact same
+   sender AND same user, no action is running (ACTION_NONE), and the
+   device is already open (fp_device_is_open), complete the D-Bus Claim
+   invocation immediately via fprint_dbus_device_complete_claim() without
+   calling fp_device_open() again. This prevents the "device already
+   opened" failure that previously wiped the existing session through
+   dev_open_cb's error path (session_data_set_new(priv, NULL, NULL)).
+   Any other case (different user, action running, device not open)
+   fails cleanly with ALREADY_IN_USE without touching the existing
+   session.
+
+3. enroll_cb()/verify_cb()/identify_cb(): when an action completes with
+   a disconnect-class error (FP_DEVICE_ERROR_PROTO, which fprintd maps
+   to "*-disconnected"), auto-release the stale claim session so the
+   device is not wedged in a claimed state and the next Claim succeeds.
+
+---
+ src/device.c | 85 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 85 insertions(+), 0 deletions(-)
+
+diff --git a/src/device.c b/src/device.c
+index b9de3ee..64040a7 100644
+--- a/src/device.c
++++ b/src/device.c
+@@ -769,6 +769,23 @@ _fprint_device_check_claimed (FprintDevice          *rdev,
+       if (!session)
+         return TRUE;
+ 
++      /* Luma reatoll1.6 (R3-Fix-3): idempotent same-sender re-Claim.
++       * If the EXACT same D-Bus sender already holds the claim and no
++       * action is currently running, treat Claim as an idempotent success
++       * instead of failing with ALREADY_IN_USE. This fixes the
++       * "enroll-disconnected -> re-Claim -> AlreadyInUse" self-lock that
++       * wedged the device after a guard refusal. Any DIFFERENT sender is
++       * still strictly rejected — the exclusive security boundary is
++       * preserved 100%. */
++      sender = g_dbus_method_invocation_get_sender (invocation);
++      if (g_strcmp0 (sender, session->sender) == 0 &&
++          session->invocation == NULL &&
++          priv->current_action == ACTION_NONE)
++        {
++          g_debug ("idempotent re-Claim from same sender '%s'", sender);
++          return TRUE;
++        }
++
+       g_set_error (error, FPRINT_ERROR, FPRINT_ERROR_ALREADY_IN_USE,
+                    "Device was already claimed");
+       return FALSE;
+@@ -1096,6 +1113,45 @@ fprint_device_claim (FprintDBusDevice      *dbus_dev,
+   g_assert (user);
+   g_assert (g_str_equal (username, "") || g_str_equal (user, username));
+ 
++  /* Luma reatoll1.6 (R3-Fix-3): short-circuit idempotent same-sender
++   * re-Claim BEFORE fp_device_open(). When _fprint_device_check_claimed()
++   * passed and a session already exists, the existing claim holder is the
++   * exact same D-Bus sender (any different sender was already rejected
++   * above with ALREADY_IN_USE — the exclusive boundary is preserved). If
++   * the same user holds an idle claim on an already-open device, complete
++   * this Claim immediately. Calling fp_device_open() again would fail with
++   * "device already opened", and dev_open_cb's error path would then call
++   * session_data_set_new(priv, NULL, NULL), wiping the existing session
++   * and wedging the device. Any other case (different user, action
++   * running, device not open) fails cleanly WITHOUT touching the existing
++   * session. */
++  {
++    g_autoptr(SessionData) cur = session_data_get (priv);
++
++    if (cur != NULL)
++      {
++        const char *cur_sender = g_dbus_method_invocation_get_sender (invocation);
++
++        if (g_strcmp0 (cur->sender, cur_sender) == 0 &&
++            g_strcmp0 (cur->username, user) == 0 &&
++            cur->invocation == NULL &&
++            priv->current_action == ACTION_NONE &&
++            fp_device_is_open (priv->dev))
++          {
++            g_debug ("idempotent re-Claim from same sender '%s' — already claimed, completing immediately", cur_sender);
++            fprint_dbus_device_complete_claim (FPRINT_DBUS_DEVICE (rdev),
++                                               invocation);
++            return TRUE;
++          }
++
++        g_dbus_method_invocation_return_error (invocation,
++                                               FPRINT_ERROR,
++                                               FPRINT_ERROR_ALREADY_IN_USE,
++                                               "Device was already claimed");
++        return TRUE;
++      }
++  }
++
+   sender = g_strdup (g_dbus_method_invocation_get_sender (invocation));
+   _fprint_device_add_client (rdev, sender);
+ 
+@@ -1581,6 +1637,15 @@ verify_cb (FpDevice *dev, GAsyncResult *res, void *user_data)
+       check_local_storage (rdev, match, error);
+ 
+       stoppable_action_completed (rdev);
++
++      /* Luma reatoll1.6 (R3-Fix-3): auto-release on disconnect-class
++       * verify endings (see enroll_cb for rationale). */
++      if (error && g_error_matches (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO))
++        {
++          g_warning ("verify ended disconnected — auto-releasing stale "
++                     "claim session");
++          session_data_set_new (priv, NULL, NULL);
++        }
+     }
+ }
+ 
+@@ -1626,6 +1691,15 @@ identify_cb (FpDevice *dev, GAsyncResult *res, void *user_data)
+       check_local_storage (rdev, match != NULL, error);
+ 
+       stoppable_action_completed (rdev);
++
++      /* Luma reatoll1.6 (R3-Fix-3): auto-release on disconnect-class
++       * identify endings (see enroll_cb for rationale). */
++      if (error && g_error_matches (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO))
++        {
++          g_warning ("identify ended disconnected — auto-releasing stale "
++                     "claim session");
++          session_data_set_new (priv, NULL, NULL);
++        }
+     }
+ }
+ 
+@@ -2040,6 +2114,17 @@ enroll_cb (FpDevice *dev, GAsyncResult *res, void *user_data)
+     g_warning ("Device reported an error during enroll: %s", error->message);
+ 
+   stoppable_action_completed (rdev);
++
++  /* Luma reatoll1.6 (R3-Fix-3): auto-release the stale session when an
++   * enroll completes with a disconnect-class error (FP_DEVICE_ERROR_PROTO
++   * -> "enroll-disconnected"). Without this, the device stays wedged in a
++   * claimed state and every subsequent Claim fails with AlreadyInUse. */
++  if (error && g_error_matches (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO))
++    {
++      g_warning ("enroll ended disconnected — auto-releasing stale claim "
++                 "session so the device is not wedged");
++      session_data_set_new (priv, NULL, NULL);
++    }
+ }
+ 
+ static void

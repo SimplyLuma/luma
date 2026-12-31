@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma reatoll stale /etc cleanup (first-boot oneshot)
+Documentation=file:/usr/share/doc/luma-reatoll-platform/FIXES.md
+# Run after local filesystems and /var are mounted and writable.
+After=local-fs.target systemd-tmpfiles-setup.service
+# Run BEFORE any service whose /etc drop-ins or unit files we clean, so the
+# first service start already sees the packaged /usr/lib configuration.
+# None of these targets has After=multi-user.target except luma-boot-logger,
+# and WantedBy= (unlike Requires=) is not an ordering edge, so no cycle.
+Before=fprintd.service rmtfs.service gdm.service display-manager.service
+Before=luma-boot-logger.service luma-cal-stage.service
+# Only run on the reatoll device (verified present on the live phone).
+ConditionPathExists=/usr/share/device-realme-reatoll/socinfo/hw_platform
+# Don't run in the initramfs.
+ConditionPathExists=/run/ostree-booted
+# Idempotency: skip if the state stamp exists (cleanup already done).
+ConditionPathExists=!/var/lib/luma-reatoll-etc-cleanup/.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+# Create /var/lib/luma-reatoll-etc-cleanup (0700 root-owned) before any
+# ExecStart runs, so the .done stamp can be written unconditionally.
+StateDirectory=luma-reatoll-etc-cleanup
+StateDirectoryMode=0700
+# Platform stale paths (fprintd drop-ins, luma-boot-logger, luma-cal-stage,
+# fprintd-heal, luma-wifi-mac, calboot script). This is the sanctioned
+# first-boot path: /var is fully writable at boot, unlike the rpm-ostree
+# scriptlet sandbox where the %post migration aborted with Errno 30.
+ExecStart=/usr/sbin/luma-reatoll-migrate-stale --root /
+# rmtfs stale paths (rmtfs.service.d drop-ins). The '-' prefix tolerates
+# rmtfs-reatoll not being installed (the binary lives in that package).
+ExecStart=-/usr/sbin/luma-rmtfs-migrate-stale --root /
+# Extended allow-list for orphaned /etc units NOT covered by the packaged
+# migration scripts (audit section 1.4.2 rows 5, 11-18, 20): gdm and
+# display-manager masks, luma-gdm-autostart, luma-touch-bringup,
+# luma-serial-console, nosuspend, luma-grow-root, and stale drop-ins.
+ExecStart=/usr/sbin/luma-reatoll-etc-cleanup-extended --root /
+# Create the state stamp only if every ExecStart above succeeded (a oneshot
+# runs ExecStartPost only when all ExecStart lines exit 0).
+ExecStartPost=/usr/bin/touch /var/lib/luma-reatoll-etc-cleanup/.done
+# Reload systemd so subsequent units see the cleaned configuration.
+ExecStartPost=/usr/bin/systemctl daemon-reload
+
+[Install]
+WantedBy=multi-user.target

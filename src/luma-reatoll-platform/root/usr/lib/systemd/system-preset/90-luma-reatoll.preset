@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# First-boot stale /etc cleanup oneshot: enable so the static
+# multi-user.target.wants symlink and this preset agree. The oneshot is
+# idempotent (state stamp in /var/lib/luma-reatoll-etc-cleanup/.done) and
+# runs exactly once per deployment.
+enable luma-reatoll-etc-cleanup.service

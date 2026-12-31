@@ -1,0 +1,40 @@
+diff --git a/configs/init.luma.reatoll.firmware.rc b/configs/init.luma.reatoll.firmware.rc
+new file mode 100644
+index 0000000..a66b7d6
+--- /dev/null
++++ b/configs/init.luma.reatoll.firmware.rc
+@@ -0,0 +1,20 @@
++# Reatoll (SM7125) firmware bind mounts for the Android vendor image.
++#
++# The host stores the device firmware under /usr/lib/firmware (owned by
++# luma-reatoll-firmware, 188 files per firmware.manifest). The Android vendor
++# image expects Qualcomm firmware under vendor/firmware. Bind-mount the host
++# store read-only so the container's WLAN/Modem/Adreno-618 userspace finds the
++# same blobs the host uses. No proprietary blob is shipped in the image; the
++# mount source is the host's packaged firmware store.
++on early-boot
++    # Qualcomm SM7125 firmware tree -> vendor/firmware (read-only).
++    mkdir /vendor/firmware
++    mount none /usr/lib/firmware /vendor/firmware bind ro
++    # Adreno 618 GMU / zap shader firmware path used by the kgsl userspace.
++    mkdir /vendor/firmware/qcom
++    mount none /usr/lib/firmware/qcom /vendor/firmware/qcom bind ro
++
++on boot
++    mkdir /vendor/firmware
++    mount none /usr/lib/firmware /vendor/firmware bind ro
+diff --git a/device.mk b/device.mk
+index b22df12..c33ea23 100644
+--- a/device.mk
++++ b/device.mk
+@@ -69,6 +69,10 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/init.luma.reatoll.binder.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-binder.rc \
+     $(LOCAL_PATH)/configs/ueventd.luma.reatoll.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.d/luma-reatoll.rc
+ 
++# Reatoll firmware bind mounts (host firmware store -> vendor/firmware).
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/init.luma.reatoll.firmware.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-firmware.rc
++
+ # Display
+ PRODUCT_PACKAGES += \
+     android.hardware.graphics.allocator@2.0-impl \

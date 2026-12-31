@@ -1,0 +1,148 @@
+From a5f90ae78e47f9279754e27f6c8a2acd4c1bcdc7 Mon Sep 17 00:00:00 2001
+From: Davide Ariel Rossolato <arielrossolato@gmail.com>
+Date: Thu, 17 Dec 2026 15:00:23 +0100
+Subject: [PATCH 1/2] storage: serve the Oppo/Realme OEM NV partitions from a
+ RAM shadow
+
+---
+ storage.c | 67 ++++++++++++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 51 insertions(+), 16 deletions(-)
+
+diff --git a/storage.c b/storage.c
+index ee9d526..7fdaef0 100644
+--- a/storage.c
++++ b/storage.c
+@@ -19,6 +19,8 @@ struct partition {
+ 	const char *path;
+ 	const char *actual;
+ 	const char *partlabel;
++	int shadow;	/* serve from RAM shadow; never write the partition */
++	int oem_syn;	/* synthesize Oppo oem_partion iovec response */
+ };
+ 
+ struct rmtfd {
+@@ -35,20 +37,29 @@ struct rmtfd {
+ static const char *storage_dir = "/boot";
+ static int storage_read_only;
+ static int storage_use_partitions;
++static int oem_writable;
+ 
+ static const struct partition partition_table[] = {
+-	{ "/boot/modem_fs1", "modem_fs1", "modemst1" },
+-	{ "/boot/modem_fs2", "modem_fs2", "modemst2" },
+-	{ "/boot/modem_fsc", "modem_fsc", "fsc" },
+-	{ "/boot/modem_fsg", "modem_fsg", "fsg" },
+-	{ "/boot/modem_study", "modem_study", "study" },
+-	{ "/boot/modem_tunning", "modem_tunning", "tunning" },
+-	{ "/boot/modem_tng", "modem_tng", "tunning" },
+-	/* OnePlus/Oppo OEM NV backup partitions */
+-	{ "/oem/nvbk/static", "oem_stanvbk", "oem_stanvbk" },
+-	{ "/oem/nvbk/dynamic", "oem_dycnvbk", "oem_dycnvbk" },
+-	/* Some OxygenOS firmware versions request this alternative path */
+-	{ "/oppo/oem_partion", "oem_stanvbk", "oem_stanvbk" },
++	{ "/boot/modem_fs1", "modem_fs1", "modemst1" , 0 },
++	{ "/boot/modem_fs2", "modem_fs2", "modemst2" , 0 },
++	{ "/boot/modem_fsc", "modem_fsc", "fsc" , 0 },
++	{ "/boot/modem_fsg", "modem_fsg", "fsg" , 0 },
++	{ "/boot/modem_study", "modem_study", "study" , 0 },
++	{ "/boot/modem_tunning", "modem_tunning", "tunning" , 0 },
++	{ "/boot/modem_tng", "modem_tng", "tunning" , 0 },
++	/*
++	 * Oppo/Realme OEM NV backup partitions (Realme 6 Pro, SM7125).
++	 * This device names them oppostanvbk/oppodycnvbk. The stock Android
++	 * rmt_storage serves the "/oppo/oem_partion" request from the
++	 * dynamic NV block (its client thread uses the oppodycnvbk fd; the
++	 * static fd only feeds the host-side oppo_nv_client thread), so map
++	 * that request to oppodycnvbk as well. These partitions carry
++	 * device identity (NV/IMEI backups): serve them from a RAM shadow
++	 * so the modem can read but never rewrite them.
++	 */
++	{ "/oem/nvbk/static", "oppostanvbk", "oppostanvbk", 1 },
++	{ "/oem/nvbk/dynamic", "oppodycnvbk", "oppodycnvbk", 1 },
++	{ "/oppo/oem_partion", "oppodycnvbk", "oppodycnvbk", 1, 1 },
+ 	{}
+ };
+ 
+@@ -71,6 +82,13 @@ int storage_init(const char *storage_root, bool read_only, bool use_partitions)
+ 
+ 	storage_read_only = read_only;
+ 
++	{
++		const char *env = getenv("RMTFS_OEM_WRITABLE");
++		oem_writable = (env && env[0] == '1');
++		fprintf(stderr, "[storage] oem shadow %s (RMTFS_OEM_WRITABLE)\n",
++			oem_writable ? "DISABLED: oem partitions WRITABLE" : "enabled");
++	}
++
+ 	for (i = 0; i < MAX_CALLERS; i++) {
+ 		rmtfds[i].id = i;
+ 		rmtfds[i].fd = -1;
+@@ -86,7 +104,7 @@ static int fd_open(struct rmtfd *rmtfd, const char *fspath, const struct partiti
+ 	int ret;
+ 	int fd;
+ 
+-	if (!storage_read_only) {
++	if (!storage_read_only && (!part->shadow || oem_writable)) {
+ 		fd = open(fspath, O_RDWR);
+ 		if (fd < 0) {
+ 			saved_errno = errno;
+@@ -128,6 +146,8 @@ struct rmtfd *storage_open(unsigned node, const char *path, const char *slot_suf
+ 	return NULL;
+ 
+ found:
++	fprintf(stderr, "[storage] open request: node=%d path=%s slot=%s -> partlabel=%s shadow=%d\n",
++		(int)node, path, slot_suffix ? slot_suffix : "(null)", part->partlabel, part->shadow);
+ 	/* Check if this node already has the requested path open */
+ 	for (i = 0; i < MAX_CALLERS; i++) {
+ 		if ((rmtfds[i].fd != -1 || rmtfds[i].shadow_buf) &&
+@@ -223,7 +243,7 @@ ssize_t storage_pread(const struct rmtfd *rmtfd, void *buf, size_t nbyte, off_t
+ {
+ 	ssize_t n;
+ 
+-	if (!storage_read_only) {
++	if (rmtfd->fd >= 0) {
+ 		n = pread(rmtfd->fd, buf, nbyte, offset);
+ 	} else {
+ 		n = MIN((ssize_t)nbyte, (ssize_t)rmtfd->shadow_len - offset);
+@@ -242,9 +262,15 @@ ssize_t storage_pread(const struct rmtfd *rmtfd, void *buf, size_t nbyte, off_t
+ ssize_t storage_pwrite(struct rmtfd *rmtfd, const void *buf, size_t nbyte, off_t offset)
+ {
+ 	size_t new_len = offset + nbyte;
++
++	if (rmtfd->partition && rmtfd->partition->shadow)
++		fprintf(stderr, "[shadow] write %s (actual %s) @0x%llx len %zu -> %s\n",
++			rmtfd->partition->path, rmtfd->partition->actual,
++			(unsigned long long)offset, nbyte,
++			rmtfd->fd >= 0 ? "REAL (unshadowed)" : "DISCARDED (shadow)");
+ 	void *new_buf;
+ 
+-	if (!storage_read_only)
++	if (rmtfd->fd >= 0)
+ 		return pwrite(rmtfd->fd, buf, nbyte, offset);
+ 
+ 	if (new_len >= STORAGE_MAX_SIZE) {
+@@ -271,7 +297,11 @@ ssize_t storage_pwrite(struct rmtfd *rmtfd, const void *buf, size_t nbyte, off_t
+ 
+ int storage_sync(struct rmtfd *rmtfd)
+ {
+-	if (storage_read_only)
++	if (rmtfd->partition && rmtfd->partition->shadow)
++		fprintf(stderr, "[shadow] sync %s -> %s\n",
++			rmtfd->partition->path,
++			rmtfd->fd >= 0 ? "REAL" : "no-op (shadow)");
++	if (rmtfd->fd < 0)
+ 		return 0;
+ 	
+ 	return fdatasync(rmtfd->fd);
+@@ -319,3 +349,8 @@ err_close_fd:
+ 
+ 	return ret;
+ }
++
++int storage_is_oem_syn(const struct rmtfd *rmtfd)
++{
++	return rmtfd && rmtfd->partition && rmtfd->partition->oem_syn;
++}
+-- 
+2.56.1
+

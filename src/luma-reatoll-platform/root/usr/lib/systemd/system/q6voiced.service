@@ -1,0 +1,11 @@
+[Unit]
+Description=q6voice call audio (ModemManager) with reatoll routing
+After=dbus.service
+
+[Service]
+EnvironmentFile=/etc/q6voiced.conf
+ExecStart=/usr/sbin/q6voiced hw:${q6voice_card},${q6voice_device}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

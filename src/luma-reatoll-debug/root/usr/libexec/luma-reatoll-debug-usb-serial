@@ -1,0 +1,132 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# DBG-USB-SERIAL-01: add CDC ACM ttyGS0 to the existing reatoll NCM gadget.
+# Legacy g_serial is deliberately not loaded: it would claim the only UDC and
+# exclude NCM. The boot builder carries the hash-pinned module payload required
+# by the Beta register, but this helper uses the existing configfs gadget only.
+# The configfs instance name does not select the tty number: port_num must be 0.
+set -eu
+
+id=DBG-USB-SERIAL-01
+configfs=/sys/kernel/config
+gadget=$configfs/usb_gadget/g1
+function_name=acm.GS0
+configuration=$gadget/configs/c.1
+udc=
+network_function=
+port_num=
+needs_restore=0
+committed=0
+created_function=0
+created_link=0
+
+log() {
+  printf '%s: %s\n' "$id" "$*" >&2
+}
+
+fail() {
+  log "ERROR: $*"
+  exit 1
+}
+
+restore_network() {
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ] && [ "$needs_restore" -eq 1 ] && [ "$committed" -eq 0 ] && [ -n "$udc" ]; then
+    log "rolling back to the original USB network configuration"
+    current_udc=$(cat "$gadget/UDC" 2>/dev/null || :)
+    if [ -n "$current_udc" ]; then
+      printf '\n' > "$gadget/UDC" || log "CRITICAL: could not unbind $current_udc before rollback"
+    fi
+    current_udc=$(cat "$gadget/UDC" 2>/dev/null || :)
+    if [ -n "$current_udc" ]; then
+      log "CRITICAL: UDC is still bound; leaving the current configuration untouched"
+      exit "$rc"
+    fi
+    if [ "$created_link" -eq 1 ] && [ -L "$configuration/$function_name" ]; then
+      rm -f "$configuration/$function_name" || log "WARNING: could not remove the ACM link created by this helper"
+    fi
+    if [ "$created_function" -eq 1 ] && [ -d "$gadget/functions/$function_name" ]; then
+      rmdir "$gadget/functions/$function_name" || log "WARNING: could not remove the ACM function created by this helper"
+    fi
+    if printf '%s\n' "$udc" > "$gadget/UDC"; then
+      restored_udc=$(cat "$gadget/UDC" 2>/dev/null || :)
+      [ "$restored_udc" = "$udc" ] || log "CRITICAL: UDC rollback readback differs: $restored_udc"
+      [ -L "$configuration/$network_function" ] || log "CRITICAL: $network_function is missing after rollback"
+    else
+      log "CRITICAL: could not restore UDC $udc"
+    fi
+  fi
+  exit "$rc"
+}
+trap restore_network EXIT
+trap 'exit 1' HUP INT TERM
+
+if [ ! -d "$configfs/usb_gadget" ] && [ -d "$configfs" ]; then
+  if ! mount -t configfs configfs "$configfs"; then
+    [ -d "$configfs/usb_gadget" ] || fail "configfs is unavailable; refusing to load a competing legacy gadget"
+  fi
+fi
+[ -d "$gadget" ] || fail "existing g1 gadget is missing; refusing to create a competing gadget"
+[ -d "$configuration" ] || fail "g1 configuration c.1 is missing"
+if [ -L "$configuration/ncm.usb0" ]; then
+  network_function=ncm.usb0
+elif [ -L "$configuration/rndis.usb0" ]; then
+  network_function=rndis.usb0
+else
+  fail "no NCM/RNDIS network function is linked; refusing to reconfigure"
+fi
+udc=$(cat "$gadget/UDC")
+[ -n "$udc" ] || fail "g1 has no active UDC; refusing to guess one"
+[ -d "/sys/class/udc/$udc" ] || fail "active UDC $udc is not present"
+
+if [ -d "$gadget/functions/$function_name" ]; then
+  port_num=$(cat "$gadget/functions/$function_name/port_num")
+  [ "$port_num" = 0 ] || fail "$function_name allocates ttyGS$port_num, not ttyGS0"
+elif [ -e /sys/class/tty/ttyGS0 ] || [ -c /dev/ttyGS0 ]; then
+  fail "ttyGS0 is already allocated by another function; refusing to create a second serial port"
+fi
+if [ -L "$configuration/$function_name" ] && [ -c /dev/ttyGS0 ]; then
+  [ "$port_num" = 0 ] || fail "ACM is linked without a verified port_num of 0"
+  [ "$(cat "$gadget/UDC")" = "$udc" ] || fail "ACM is linked but the UDC changed"
+  log "already active: /dev/ttyGS0 with $network_function on $udc"
+  committed=1
+  trap - EXIT HUP INT TERM
+  exit 0
+fi
+
+log "temporarily unbinding $udc to add $function_name alongside $network_function"
+needs_restore=1
+printf '\n' > "$gadget/UDC"
+if [ ! -d "$gadget/functions/$function_name" ]; then
+  mkdir "$gadget/functions/$function_name"
+  created_function=1
+fi
+port_num=$(cat "$gadget/functions/$function_name/port_num")
+[ "$port_num" = 0 ] || fail "$function_name allocated ttyGS$port_num instead of ttyGS0"
+if [ ! -L "$configuration/$function_name" ]; then
+  ln -s "$gadget/functions/$function_name" "$configuration/$function_name"
+  created_link=1
+fi
+printf '%s\n' "$udc" > "$gadget/UDC"
+
+[ "$(cat "$gadget/UDC")" = "$udc" ] || fail "UDC readback differs after rebind"
+[ -L "$configuration/$network_function" ] || fail "$network_function disappeared during rebind"
+[ -L "$configuration/$function_name" ] || fail "$function_name is not linked after rebind"
+
+i=0
+while [ "$i" -lt 10 ]; do
+  if [ -e /sys/class/tty/ttyGS0 ] && [ -c /dev/ttyGS0 ]; then
+    break
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+[ -e /sys/class/tty/ttyGS0 ] || fail "ttyGS0 did not appear in sysfs"
+[ -c /dev/ttyGS0 ] || fail "/dev/ttyGS0 did not appear as a character device"
+[ "$(cat "$gadget/functions/$function_name/port_num")" = 0 ] || fail "ACM port_num changed after rebind"
+log "ready: /dev/ttyGS0 with $network_function on $udc"
+committed=1
+needs_restore=0
+trap - EXIT HUP INT TERM
+exit 0

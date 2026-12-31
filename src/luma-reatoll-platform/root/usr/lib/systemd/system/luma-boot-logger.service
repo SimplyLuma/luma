@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma Boot Logger - dumps diagnostics to /var
+After=multi-user.target
+
+[Service]
+Type=oneshot
+# Security (Dec 2026): logs may contain sensitive boot diagnostics;
+# create them 0600 (root-only) instead of the default 0644.
+UMask=0077
+ExecStart=/bin/sh -c 'dmesg > /var/boot-dmesg-$(date +%%s).log 2>&1; journalctl --no-pager -b > /var/boot-journal-$(date +%%s).log 2>&1; systemctl list-units --failed --no-pager > /var/boot-failed-$(date +%%s).log 2>&1'
+# Rotation: delete boot logs older than 7 days (unbounded growth fix).
+ExecStartPost=/usr/bin/find /var -maxdepth 1 -name "boot-*.log" -mtime +7 -delete
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma reatoll: NXP TFA9874 speaker amplifier module
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe snd_soc_tfa9874
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

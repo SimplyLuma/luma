@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Boot policy for the Realme 6 Pro. Format, page size, slots and offsets
+# come from socs/qcom/sm7125/soc.toml. The board has a single boot and dtbo
+# pair; stock dtbo (md5 2f329d4db1202b78162f5e6de70fa3a1), bootbak and
+# dtbobak stay untouched.
+#
+# Boot image assembly (scripts/mobile/build-reatoll-boot-image.sh):
+#   The boot image combines a pinned pmOS donor boot image's ramdisk and
+#   header with the Luma SM7125 kernel and DTB. The donor (kernel 7.3.3,
+#   cam8 lineage, SHA-256 57fce6b35be033c619b3eb101c3ae1eba2c416fb1d0ac02555c85a03f6cffd5a)
+#   supplies only the initramfs ramdisk and the boot image header fields
+#   (page size, offsets, OS version); the kernel, DTB, command line and
+#   ramdisk overlay are all Luma-built. An additional cpio archive is
+#   appended after the donor ramdisk carrying the OSTree boot resolver,
+#   init_functions.sh replacement, ostree-prepare-root wrapper, and the
+#   /etc/luma-fp6-ostree marker. See docs/devices/reatoll/BUILD.md for the
+#   full build procedure.
+schema = 1
+partition = "boot"
+partition_size = 67108864
+os_version = "99.87.36"
+os_patch_level = "2099-12-31"
+
+[cmdline]
+# Fixed arguments, in order.
+args = [
+  "quiet",
+  "splash",
+  "console=tty0",
+  "pmos_rootfsopts=defaults",
+  "rootwait",
+  "ro",
+  "init=/init",
+  "enforcing=1",
+  # LumaBoot passes the image's command line through unchanged and the
+  # initramfs boot flow requires exactly one slot suffix; with a single
+  # boot partition, slot a is the only slot link.
+  "androidboot.slot_suffix=_a",
+]
+# Filled in per image and per deployment by the image builder and libostree.
+generated = ["pmos_root_uuid", "pmos_boot_uuid", "ostree"]
+# Release images keep SELinux enforcing; these may never appear.
+forbidden = ["selinux=0", "enforcing=0", "lsm="]
+
+[avb]
+# An unsigned AVB hash footer (algorithm NONE): an integrity envelope for an
+# unlocked bootloader, not verified boot. Realme's vbmeta is never changed.
+footer = "hash"
+algorithm = "NONE"
+hash_algorithm = "sha256"
+vbmeta = "untouched"
+
+[dtbo]
+# The authoritative phone procedure requires the stock DTBO partition to
+# remain untouched: Luma never flashes or blanks it. The complete Luma device
+# tree is in the boot image, and the stock dtbobak rollback is never written.
+policy = "stock"
+size = 25165824
+partitions = ["dtbo"]

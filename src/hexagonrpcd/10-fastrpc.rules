@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Provenance: postmarketOS hexagonrpcd package (10-fastrpc.rules), MIT
+# licensed. Imported verbatim from the luma-kitbuild SOURCES directory
+# for the reatoll device repository.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", OWNER="fastrpc", GROUP="fastrpc", MODE="600"

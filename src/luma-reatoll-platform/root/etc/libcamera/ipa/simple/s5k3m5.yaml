@@ -1,0 +1,15 @@
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel: { blackLevel: 4096 }
+  - Awb: { rGainBias: 1.06, bGainBias: 1.04 }
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1.46, -0.36, -0.10,
+                 -0.16, 1.30, -0.14,
+                 -0.06, -0.40, 1.46 ]
+  - Adjust: { gamma: 2.42, contrast: 1.06, saturation: 1.05 }
+  - Agc: { exposureTarget: 2.60, proportionalGain: 0.16, maxStep: 0.30, maxDigitalGain: 5.0, minGainStep: 1.05 }
+...

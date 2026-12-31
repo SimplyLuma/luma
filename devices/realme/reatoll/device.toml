@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "realme"
+codename = "reatoll"
+name = "Realme 6 Pro"
+marketing_name = "Realme 6 Pro"
+form_factor = "phone"
+year = 2020
+soc = "qcom/sm7125"
+tier = "experimental"
+maintainers = ["@arielrossolato"]
+fastboot_product = "RMX2061"
+
+[kernel]
+# BLOCKED on upstream kernel release/PR adoption: no real
+# luma-kernel-7.2.15* release tag exists. The schema-valid tag below is only
+# the intended upstream pin, not a claim of existence or reproducibility.
+# Four distinct kernel heads are tracked; none is interchangeable:
+#   - Current module-recipe pin 5d960993b57a13756c7f9dbdaf7fcf2f4ed6ef6c
+#     (manifest 1.22, FULL_KERNEL_RECOMPILE=false) in
+#     scripts/packages/build-kernel-modules-luma-reatoll.sh;
+#   - Historical Beta 1/earlier recipe pin
+#     925382a3f081ebb04c33f85c766df577346c8b6f (superseded);
+#   - Deployed historical 1.20 build head
+#     7312d6fb603e6e0b9e4fde83a72f9923182cf26f;
+#   - Live PR #12 head observed 2026-12-24
+#     de8a43a0f14dd841f3d0190df5801f67817e1e0a (moving, not adopted).
+# docs/devices/reatoll/BUILD.md records the full distinction and the dated
+# live-head observation.
+# Do not add a schema-rejected commit field or repin independently. Family
+# branch adoption, PR merge, a real tag, then an atomic repin are required.
+tag = "luma-kernel-7.2.15-luma1"
+release = "7.2.15-luma1"
+config = "luma/config/sm7125.fragment"
+dtb = "qcom/sm7125-realme-reatoll.dtb"
+# The device repository layers these verified modules beside the matching
+# Beta boot image; kernel and modules must come from the same frozen build.
+package = "kernel-modules-luma-reatoll"
+
+[boot]
+config = "boot.toml"
+
+[firmware]
+manifest = "firmware.manifest"
+# Collected read-only from this phone's firmware store (usb0 survey,
+# 2026-12-04): every file, directory and symlink the store holds, with
+# real SHA-256 digests. Modes follow the store contract (644 files, 755
+# directories); the phone's one root-owned 600 file is recorded at 644.
+manifest_sha256 = "b5e5812fe1f106eb715eac855471a70472754d7f70a3adff96fd7788f70d7f20"
+files = 188
+store = "/usr/lib/firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "fastboot"
+# Identity, calibration, stock DTBO and rollback partitions, never written
+# by Luma: modemst1/modemst2 hold the modem settings including the IMEI,
+# fsg/fsc/persist hold carrier and sensor data, the oppo* partitions hold
+# Oplus calibration and reserves, dtbo stays stock (md5
+# 2f329d4db1202b78162f5e6de70fa3a1), and bootbak/dtbobak are the rollback pair.
+preserve = [
+  "modemst1", "modemst2", "fsg", "fsc", "persist",
+  "oppodycnvbk", "oppostanvbk", "opporeserve1", "opporeserve2", "opporeserve3",
+  "spunvm", "ssd", "keystore", "frp", "toolsfv", "limits",
+  "metadata", "devinfo", "dtbo", "bootbak", "dtbobak",
+]
+
+[updates]
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+# Signed rpm-md repository with the Realme 6 Pro platform: kernel modules,
+# the Adreno firmware, the remoteproc services, the postmarketOS
+# msm-firmware-loader that reads the stock vendor partition, and the
+# SSC/fingerprint/sensor stack.
+# Pre-adoption the repository is development-signed; the first boot applies
+# it only with the separate root-owned experimental opt-in and dev public
+# keys documented in docs/devices/reatoll/DEV-KEY-OPT-IN.md. Never add a dev
+# key to /etc/pki/ostree/luma-release.gpg: that keyring also verifies OS
+# commits and summaries, not just this device kit.
+# luma-reatoll-debug (DBG-USB-SERIAL-01) is intentionally not in this
+# default install list. It is installed explicitly only for the
+# development Beta and must never become a default or final-image
+# package.
+# Notes on the package sets:
+# - no pd-mapper: the reatoll kernel carries CONFIG_QCOM_PD_MAPPER=y, the
+#   userspace daemon is redundant and the base qrtr already provides its name;
+# - no protobuf-c and no libssc: the base nightly already ships protobuf-c
+#   1.5.2 and owns libssc (0.4.4-1.luma.1 since nightly 20261214), so
+#   iio-sensor-proxy links the base libssc instead of a duplicate kit copy;
+# - the base iio-sensor-proxy already enables Qualcomm SSC through the
+#   generic recipe; libfprint and fprintd replace the base versions for
+#   GF3626 support;
+# - libfprint, fprintd and fprintd-pam use their exact base RPM names.
+#   The old libfprint-reatoll/fprintd-reatoll names are migration aliases,
+#   and pam_fprintd.so ships in a real fprintd-pam subpackage, not a stub;
+# - tqftpserv is an explicit %package -n subpackage of luma-qcom-userspace.
+# Source specs now cover every exact replace/install name. The signed external
+# repository and an actual rpm-ostree override replace deployment remain
+# external release gates; see docs/devices/reatoll/MAINTAINER-ACTIONS.md.
+id = "luma-realme-reatoll"
+url = "https://dl.simplyluma.com/os/devices/aarch64/realme-reatoll/"
+replace = ["libfprint", "fprintd", "fprintd-pam"]
+install = [
+  "kernel-modules-luma-reatoll",
+  "luma-reatoll-firmware",
+  "luma-reatoll-platform",
+  "rmtfs-reatoll",
+  "diag",
+  "qcom-efsd",
+  "make-dynpart-mappings",
+  "hexagonrpcd",
+  "tqftpserv",
+]
+
+[kit]
+compatible = ["realme,reatoll"]
+# No A/B slots: userdata and boot are written in place. The stock dtbo,
+# bootbak and dtbobak partitions stay untouched. After flashing boot, start
+# the written image with "fastboot reboot"; never use "fastboot boot" or
+# "fastboot continue" on this device. Every flash requires the exact
+# "fastboot -S 8M flash" form. The schema and generator accept only that
+# optional prefix; the validator and generator require userdata before kit,
+# kit before boot, and reboot as the single final step. This array keeps the
+# validated userdata->kit->boot->reboot order, also pinned by a device test.
+flash = [
+  "-S 8M flash userdata {userdata}",
+  "-S 8M flash userdata {kit}",
+  "-S 8M flash boot {boot}",
+  "reboot",
+]

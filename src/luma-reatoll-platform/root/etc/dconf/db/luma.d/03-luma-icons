@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Prairie is Luma's icon theme: the shell, Settings and the desktop draw the
+# lumaui-* symbolic set, which Adwaita does not carry. Without this default a
+# Luma symbolic icon resolves to image-missing (the Torch quick toggle showed a
+# white square instead of the flashlight glyph).
+[org/gnome/desktop/interface]
+icon-theme='Prairie'

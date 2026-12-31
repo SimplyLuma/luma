@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=DBG-USB-SERIAL-01 ACM function alongside reatoll USB networking
+Wants=sys-kernel-config.mount
+After=local-fs.target sys-kernel-config.mount systemd-udev-settle.service
+Before=getty.target serial-getty@ttyGS0.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-reatoll-debug-usb-serial
+RemainAfterExit=yes
+
+[Install]
+WantedBy=getty.target

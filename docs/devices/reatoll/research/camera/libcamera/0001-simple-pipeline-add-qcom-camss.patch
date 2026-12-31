@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# Add Qualcomm CAMSS support to libcamera's simple pipeline handler.
+#
+# The qcom-camss kernel driver (drivers/media/platform/qcom/camss/) exposes
+# a media controller graph with the topology:
+#
+#   sensor → csiphy → csid → vfe (rdi/pix) → video node
+#
+# This matches the simple pipeline handler's requirements:
+#   - V4L2 subdev API with media bus format enumeration
+#   - Media Controller API for graph traversal
+#   - Linear paths from sensor to capture video node
+#   - No device-specific userspace API
+#
+# The only change needed is adding "qcom-camss" to the supportedDevices
+# array. The simple pipeline handler's breadth-first search will find
+# sensor → CSIPHY → CSID → VFE → video node paths automatically.
+#
+# This is the same approach taken upstream:
+#   https://patchwork.libcamera.org/patch/10045/
+#   "[libcamera-devel] libcamera: pipeline: simple: enable qcom-camss"
+#
+# For raw Bayer capture, the VFE RDI (Raw Dump Interface) path is used,
+# which writes unprocessed sensor data directly to memory. A software ISP
+# (debayer + 3A) is then required in userspace to produce usable images.
+# See ../pipeline/qcom-camss/ for the software ISP integration.
+#
+# Apply against libcamera v0.7.x / v0.8.x:
+#   cd libcamera
+#   patch -p1 < 0001-simple-pipeline-add-qcom-camss.patch
+#
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -260,12 +260,13 @@
+ 
+ static const SimplePipelineInfo supportedDevices[] = {
+ 	{ "dcmipp", {}, false },
+ 	{ "imx7-csi", { { "pxp", 1 } }, true },
+ 	{ "intel-ipu6", {}, true },
+ 	{ "intel-ipu7", {}, true },
+ 	{ "j721e-csi2rx", {}, true },
+ 	{ "mtk-seninf", { { "mtk-mdp", 3 } }, false },
+ 	{ "mxc-isi", {}, false },
++	{ "qcom-camss", {}, true },
+ 	{ "sun6i-csi", {}, false },
+ };
+ 
