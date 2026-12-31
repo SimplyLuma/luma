@@ -9966,8 +9966,8 @@
   },
   {
     "path": "patches/ModemManager/owned-fd/luma-src-luma-owned-apdu-wire.h",
-    "sha256": "fd28913b4a5a716b8791c44cb0641d92e5b1517b8a313a3121c2c10dc77226f5",
-    "bytes": 1077
+    "sha256": "b5ae773b1006a78fd8d2cd4bfd76225cee2f7e0c5ccc909bb57fd249228165be",
+    "bytes": 1151
   },
   {
     "path": "patches/ModemManager/owned-fd/luma-src-luma-profile-terminal-registry-DRAFT.h",
@@ -10521,12 +10521,12 @@
   },
   {
     "path": "patches/lpac/luma-owned-apdu-wire.h",
-    "sha256": "fd28913b4a5a716b8791c44cb0641d92e5b1517b8a313a3121c2c10dc77226f5",
-    "bytes": 1077
+    "sha256": "b5ae773b1006a78fd8d2cd4bfd76225cee2f7e0c5ccc909bb57fd249228165be",
+    "bytes": 1151
   },
   {
     "path": "patches/lpac/luma_mm_fd.c",
-    "sha256": "55ccd38f7624ca20896ec61ea0b19235188ab4b10ad136b629a4bb3ee7450273",
+    "sha256": "8fbabf8aaaf648ea21c7d2ced55de82cb7c014af2f0441aa50621ae03ed6af19",
     "bytes": 6490
   },
   {
@@ -10741,8 +10741,8 @@
   },
   {
     "path": "src/luma-esim-broker/luma-owned-apdu-wire.h",
-    "sha256": "fd28913b4a5a716b8791c44cb0641d92e5b1517b8a313a3121c2c10dc77226f5",
-    "bytes": 1077
+    "sha256": "b5ae773b1006a78fd8d2cd4bfd76225cee2f7e0c5ccc909bb57fd249228165be",
+    "bytes": 1151
   },
   {
     "path": "src/luma-esim-broker/luma-profile-terminal-registry-DRAFT.h",
@@ -10796,8 +10796,8 @@
   },
   {
     "path": "src/luma-esim-broker/service.c",
-    "sha256": "868f2290e08b913571afd00275ac97c62804bada9415f9a2695626d3452d8a96",
-    "bytes": 35774
+    "sha256": "b37dfc6ae1b9a1846532bb0bca27c26b5ed77d56b0a3590050578417a721f306",
+    "bytes": 36146
   },
   {
     "path": "src/luma-esim-broker/test-bound-enable.c",
@@ -10956,8 +10956,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-modemd",
-    "sha256": "00f8564c2296b8188b6017729c27b8fa7d6d551f2e213bbd0f7c7ed6dba716fa",
-    "bytes": 83734
+    "sha256": "0f6870cb7e73b439a8922f5dba721555663c8967760386e08b33db905e35af10",
+    "bytes": 84155
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-audio-up",
@@ -11011,8 +11011,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-esim",
-    "sha256": "5c83d8717c42789c73f1879c079a35d21dc3c66a89c67be4cabbde96c573b917",
-    "bytes": 39155
+    "sha256": "45f12cf84afd1115af6551cce65eb1c7eb297ebe132d3116394304973f47b55f",
+    "bytes": 39373
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-gpu-up",
@@ -11111,8 +11111,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",
-    "sha256": "d34215ad00125d4aed035156a359f348da7e418ca9ec279f9f4e3e6e8b316582",
-    "bytes": 74387
+    "sha256": "5d951c0334a1983b65b924d4929ac9563fc9b9cce1fcbf3bba318ea08f4fab8e",
+    "bytes": 75302
   },
   {
     "path": "src/luma-titan2e-platform/test-key-light.py",
