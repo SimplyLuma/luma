@@ -8,6 +8,7 @@ from typing import Any
 
 from .errors import RelayError
 from . import base, fex, fonts, inside
+from .links import HELPERS
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -47,6 +48,7 @@ def sandbox_command(
     notifications_enabled: bool = True,
     ours: Path | None = None,
     held: list[int] | None = None,
+    links: Path | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """bwrap and what goes before a program.
 
@@ -54,6 +56,7 @@ def sandbox_command(
     put a link in their place. ``ours``: a folder of ours for it to read, at
     /relay-run. ``held``: gets the descriptors of the shared folders, for
     ``pass_fds``; to be closed by the caller. Without it nothing is shared.
+    ``links``: the socket of the door for links; without it they lead nowhere.
     """
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -119,6 +122,8 @@ def sandbox_command(
                 "--ro-bind", str(notification_socket_host.parent), "/relay-notify",
             )
         )
+    if links is not None:
+        arguments.extend(("--ro-bind", str(links.parent), "/relay-links"))
     if Path("/dev/dri").exists():
         arguments.extend(("--dir", "/dev/dri", "--dev-bind", "/dev/dri", "/dev/dri"))
     if Path("/dev/ntsync").exists():
@@ -164,7 +169,8 @@ def sandbox_command(
         "HOME": "/home/luma",
         "USER": os.environ.get("USER", "luma"),
         "LOGNAME": os.environ.get("LOGNAME", os.environ.get("USER", "luma")),
-        "PATH": "/usr/bin:/bin",
+        # Wine looks for xdg-open here: the browser itself can't run in a sandbox.
+        "PATH": f"{HELPERS}:/usr/bin:/bin",
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "XDG_RUNTIME_DIR": str(runtime),
         "XDG_CACHE_HOME": "/relay/cache",
@@ -182,6 +188,8 @@ def sandbox_command(
         environment["FEX_MAXINST"] = "300"
     if notification_socket:
         environment["LUMA_RELAY_NOTIFY_SOCKET"] = notification_socket
+    if links is not None:
+        environment["LUMA_RELAY_LINKS"] = f"/relay-links/{links.name}"
     if xauthority is not None:
         environment["XAUTHORITY"] = str(xauthority)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER"):

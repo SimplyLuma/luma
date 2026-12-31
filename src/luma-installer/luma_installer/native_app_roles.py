@@ -209,8 +209,17 @@ def describe(error):
     return 'unknown', f'{type(error).__name__}: {error}'
 
 
+def may_say_so(running=Path('/run/systemd/system')):
+    """Whether this is the computer itself. In another program's sandbox no
+    application can be checked, which says nothing about the application."""
+    return running.is_dir()
+
+
 def show_repair(app_id, code):
     """The repair window: what is wrong, and the one action that fixes it."""
+    if not may_say_so():
+        print(f'{app_id}: it cannot be opened from here', file=sys.stderr)
+        return
     title, sentence, label, view = repair_text(app_id, code)
     def repair(app):
         if view is None:

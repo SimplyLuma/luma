@@ -345,7 +345,7 @@ class Files(Home):
         def prepared(*_arguments, **_more):  # something in the environment runs now
             self.plant(f"payload/{found.filename}", self.home)
 
-        def run(_self, _app_id, _command, source, _network):
+        def run(_self, _app_id, _command, source, _network, _links=None):
             given.append((source.is_symlink(), source.read_bytes() == program()))
             return 1
         names = [name for name in ("prepare", "_initialize") if hasattr(engine.WineEngine, name)]
