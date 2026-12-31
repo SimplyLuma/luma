@@ -7,11 +7,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prairie_apps.messages_accounts import (  # noqa: E402
-    AccountLogin, AccountProvider, Accounts, AccountStore, KeyringLocked, available_networks, capture_browser_cookies,
-    remove_account, _read_firefox_cookies)
+    AccountLogin, AccountProvider, Accounts, AccountStore, CaptureError, KeyringLocked, available_networks,
+    capture_browser_cookies, remove_account, _read_firefox_cookies)
 
 FAKE = Path(__file__).resolve().parent / "fake_messages_bridge.py"
 
@@ -972,6 +973,22 @@ class CookieTest(unittest.TestCase):
             found = _read_firefox_cookies(profile, {"SID", "OSID", "HSID"}, ["google.com", "messages.google.com"])
             self.assertEqual(found, {"SID": "a", "OSID": "b"})
 
+    def test_a_cookie_of_another_page_on_the_way_is_not_the_one(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp)
+            db = sqlite3.connect(profile / "cookies.sqlite")
+            db.execute("CREATE TABLE moz_cookies(host TEXT, name TEXT, value TEXT)")
+            db.executemany("INSERT INTO moz_cookies VALUES(?,?,?)", [(".google.com", "SID", "a"), ("myaccount.google.com", "OSID", "other")])
+            db.commit()
+            read = lambda: _read_firefox_cookies(profile, {"SID", "OSID"}, ["google.com", "messages.google.com"])
+            self.assertEqual(read(), {"SID": "a"}, "not there yet: the browser stays open")
+            db.execute("INSERT INTO moz_cookies VALUES('messages.google.com', 'OSID', 'right')")
+            db.execute("INSERT INTO moz_cookies VALUES('notgoogle.com', 'SID', 'wrong')")
+            db.execute("INSERT INTO moz_cookies VALUES('play.google.com', 'OSID', 'later')")
+            db.commit(); db.close()
+            self.assertEqual(read(), {"SID": "a", "OSID": "right"})
+
     def test_capture_closes_firefox_and_deletes_the_profile(self):
         with tempfile.TemporaryDirectory() as temp:
             firefox = Path(temp) / "firefox"
@@ -994,6 +1011,24 @@ time.sleep(60)
             self.assertEqual(found, {"SID": "cookie-value"})
             profile = Path((Path(temp) / "profile-path").read_text())
             self.assertFalse(profile.exists())
+
+    def test_capture_runs_the_browser_outside_the_agents_unit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            firefox, systemd_run = Path(temp) / "firefox", Path(temp) / "systemd-run"
+            firefox.write_text("#!/bin/sh\nexit 0\n")
+            # As the real one with --scope: it becomes the program, so closing it closes the browser.
+            systemd_run.write_text(f'#!/bin/sh\necho "$*" > {temp}/asked\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"\n')
+            (Path(temp) / "systemd").mkdir()
+            (Path(temp) / "systemd/private").touch()  # the person's own systemd listens here
+            for program in (firefox, systemd_run):
+                program.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{temp}:{os.environ['PATH']}", "XDG_RUNTIME_DIR": temp}), \
+                 self.assertRaisesRegex(CaptureError, "closed before"):
+                capture_browser_cookies("https://fake.example/", ["SID"], ["fake.example"], firefox=str(firefox), poll=0.1, timeout=20)
+            asked = (Path(temp) / "asked").read_text()
+            self.assertIn("--user --scope", asked)
+            self.assertIn("--slice=app.slice", asked)
+            self.assertLess(asked.index(" -- "), asked.index(str(firefox)))
 
 
 if __name__ == "__main__":

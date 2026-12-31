@@ -36,6 +36,14 @@ QR_INSTRUCTIONS = {
 CODE_INSTRUCTIONS = {
     "whatsapp": "On your phone, open WhatsApp, go to Settings › Linked devices › Link a device › Link with phone number instead, and enter this code.",
 }
+# Where a person goes on when the network doesn't let Luma in: its own page, as it is.
+# Nothing is read from it, and nothing of it comes here.
+OWN_PAGE = {
+    "gmessages": ("https://messages.google.com/web", "Open Google's page",
+                  "It opens in your browser. Those conversations stay there and don't appear in Luma Messages.",
+                  "Use another Google account"),
+}
+REFUSED = {"refused_check", "refused_account"}
 FIELD_LABELS = {
     "phone": ("Your phone number", "Include the country code, like +1 555 010 0100."),
     "code": ("The code you received", "It was sent to your phone or to another device where you're signed in."),
@@ -188,6 +196,18 @@ class AccountsDialog(MessagesDialog):
             row.add_suffix(remove)
             accounts.add(row)
         box.append(accounts)
+        offered = self.window.send_services() if hasattr(self.window, "send_services") else []
+        if len(offered) > 1:
+            choices = [("", "The one used last"), *((service.id, f"{name} · {whose}") for service, name, whose in offered)]
+            new = Adw.PreferencesGroup(title="New conversations")
+            start = Adw.ComboRow(title="Start new conversations from", subtitle="You can still choose another each time.",
+                                 model=Gtk.StringList.new([name for _id, name in choices]))
+            wanted = self.window.recall("start-from")
+            start.set_selected(next((n for n, (identity, _name) in enumerate(choices) if identity == wanted), 0))
+            start.connect("notify::selected", lambda row, _property: self.window.remember("start-from", choices[row.get_selected()][0]))
+            start.set_name("messages-start-from")
+            new.add(start)
+            box.append(new)
         add = Gtk.Button(label="Add account", halign=Gtk.Align.CENTER)
         add.add_css_class("suggested-action"); add.add_css_class("pill")
         add.connect("clicked", lambda *_: self._show_networks())
@@ -213,9 +233,12 @@ class AccountsDialog(MessagesDialog):
 
     def _open_connect(self) -> None:
         from luma_appkit.application_directory import launch
+        launch("org.projectluma.Connect.desktop", callback=lambda opened, error: None if opened else self._say_problem(error))
+
+    def _say_problem(self, problem: str) -> None:
+        """Over this dialog, or in the window if it was closed meanwhile."""
         from luma_appkit import Toast
-        launch("org.projectluma.Connect.desktop", callback=lambda opened, error:
-               None if opened else Toast.show(self.window.host, error, kind="error"))
+        Toast.show(self if self.get_root() is not None else self.window, problem, kind="error")
 
     def _show_networks(self) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -339,7 +362,15 @@ class AccountsDialog(MessagesDialog):
             icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic"); icon.set_pixel_size(48)
             box.append(icon)
             box.append(_label(str(data.get("message") or f"{item.name} couldn't sign in."), justify=Gtk.Justification.CENTER, xalign=0.5))
-            again = Gtk.Button(label="Try again", halign=Gtk.Align.CENTER)
+            again_label = "Try again"
+            if data.get("code") in REFUSED and item.id in OWN_PAGE:
+                url, open_label, note, again_label = OWN_PAGE[item.id]
+                page = Gtk.Button(label=open_label, halign=Gtk.Align.CENTER)
+                page.add_css_class("suggested-action"); page.add_css_class("pill")
+                page.connect("clicked", lambda *_: self._open_page(url))
+                box.append(page)
+                box.append(_label(note, "dim-label", justify=Gtk.Justification.CENTER, xalign=0.5))
+            again = Gtk.Button(label=again_label, halign=Gtk.Align.CENTER)
             again.add_css_class("pill")
             again.connect("clicked", lambda *_: self._start_login_again())
             box.append(again)
@@ -361,6 +392,14 @@ class AccountsDialog(MessagesDialog):
         else:
             return
         self._set_content(self.login_page, box)
+
+    def _open_page(self, url: str) -> None:
+        def opened(launcher, result):
+            try:
+                launcher.launch_finish(result)
+            except GLib.Error:
+                self._say_problem(f"Open {url.split('/')[2]} in a browser.")  # one line at phone width
+        Gtk.UriLauncher.new(url).launch(self.window, None, opened)
 
     def _start_login_again(self) -> None:
         self.view.pop()

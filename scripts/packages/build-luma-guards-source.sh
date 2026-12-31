@@ -17,7 +17,8 @@ trap 'rm -rf "$work"' EXIT
 source_dir="$work/luma-guards"
 mkdir -p "$source_dir"
 (cd "$repo_root/src/luma-guards" && tar --exclude=./target --exclude=./vendor -cf - .) | tar -C "$source_dir" -xf -
-mkdir -p "$source_dir/tests/luma-vitals"
+mkdir -p "$source_dir/tests/luma-vitals" "$source_dir/tests/luma-guards"
+cp "$repo_root/tests/luma-guards/test_call_guard.py" "$source_dir/tests/luma-guards/"
 cp "$repo_root"/tests/luma-vitals/{fake_power_bus,test_power_guard}.py "$source_dir/tests/luma-vitals/"
 [ -f "$source_dir/Cargo.lock" ] || { printf 'error: Cargo.lock is missing; the archive must pin every crate\n' >&2; exit 1; }
 mkdir -p "$source_dir/.cargo"

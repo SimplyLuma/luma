@@ -1,0 +1,116 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] viewport: Keep the focused text field above the keyboard
+
+The compositor makes room for the on-screen keyboard by shrinking the
+window. That happens after the tap has focused the text field, and
+GtkViewport scrolls to the focus only when the focus changes: a field in the
+lower part of a page stays where it was and ends up below the new edge, or
+half of it does.
+
+When the page gets shorter, a focused text field that was in view and would
+be cut off stays in view, in the same allocation and with the least
+scrolling. A window made smaller by hand therefore follows its edge and does
+not jump. A field that had been scrolled away, a focus that is not a GtkText
+(text views, terminals, web pages) and a viewport with scroll-to-focus off
+leave the page alone. Not in GTK's main branch as of 2026-12-30.
+
+--- a/gtk/gtkviewport.c
++++ b/gtk/gtkviewport.c
+@@ -492,6 +492,64 @@
+   gtk_viewport_adjustment_value_changed (adjustment, viewport);
+ }
+ 
++/* The text field that has the focus, in the coordinates of the child,
++ * when a resize has to keep it in view.
++ */
++static GtkWidget *
++get_focused_field (GtkViewport     *viewport,
++                   graphene_rect_t *bounds)
++{
++  GtkWidget *widget = GTK_WIDGET (viewport);
++  GtkWidget *field;
++
++  if (!viewport->scroll_to_focus || !viewport->child ||
++      (gtk_widget_get_state_flags (widget) & GTK_STATE_FLAG_FOCUS_WITHIN) == 0)
++    return NULL;
++
++  field = gtk_root_get_focus (gtk_widget_get_root (widget));
++  if (!field || !GTK_IS_TEXT (field))
++    return NULL;
++
++  field = gtk_widget_get_parent (field);
++  if (!gtk_widget_is_ancestor (field, viewport->child) ||
++      gtk_widget_get_native (field) != gtk_widget_get_native (widget) ||
++      !gtk_widget_compute_bounds (field, viewport->child, bounds))
++    return NULL;
++
++  return field;
++}
++
++/* An on-screen keyboard takes its room by shrinking the window, after the
++ * tap has focused the field: focus_change_handler() has run by then, in the
++ * larger page. A field that was in view stays in view, with the least
++ * scrolling: a window made smaller by hand follows the edge and never jumps.
++ */
++static void
++keep_field_in_view (GtkViewport           *viewport,
++                    const graphene_rect_t *old_bounds,
++                    double                 old_value,
++                    double                 old_page_size)
++{
++  GtkAdjustment *adjustment = viewport->adjustment[GTK_ORIENTATION_VERTICAL];
++  double page_size = gtk_adjustment_get_page_size (adjustment);
++  double value = gtk_adjustment_get_value (adjustment);
++  graphene_rect_t bounds;
++  double y, height;
++
++  if (page_size >= old_page_size ||
++      old_bounds->origin.y + old_bounds->size.height <= old_value ||
++      old_bounds->origin.y >= old_value + old_page_size)
++    return;
++
++  if (!get_focused_field (viewport, &bounds))
++    return;
++
++  y = bounds.origin.y;
++  height = bounds.size.height;
++  if (y + height > value + page_size)
++    gtk_adjustment_set_value (adjustment, MIN (floor (y), ceil (y + height - page_size)));
++}
++
+ static void
+ gtk_viewport_size_allocate (GtkWidget *widget,
+                             int        width,
+@@ -500,6 +558,14 @@
+ {
+   GtkViewport *viewport = GTK_VIEWPORT (widget);
+   int child_size[2];
++  graphene_rect_t field_bounds;
++  double old_value, old_page_size;
++  gboolean keep_field;
++
++  old_value = gtk_adjustment_get_target_value (viewport->adjustment[GTK_ORIENTATION_VERTICAL]);
++  old_page_size = gtk_adjustment_get_page_size (viewport->adjustment[GTK_ORIENTATION_VERTICAL]);
++  keep_field = height < old_page_size &&
++               get_focused_field (viewport, &field_bounds) != NULL;
+ 
+   g_object_freeze_notify (G_OBJECT (viewport->adjustment[GTK_ORIENTATION_HORIZONTAL]));
+   g_object_freeze_notify (G_OBJECT (viewport->adjustment[GTK_ORIENTATION_VERTICAL]));
+@@ -550,6 +616,17 @@
+       child_allocation.y = - gtk_adjustment_get_value (viewport->adjustment[GTK_ORIENTATION_VERTICAL]);
+ 
+       gtk_widget_size_allocate (viewport->child, &child_allocation, -1);
++
++      if (keep_field)
++        {
++          keep_field_in_view (viewport, &field_bounds, old_value, old_page_size);
++
++          if (child_allocation.y != - (int) gtk_adjustment_get_value (viewport->adjustment[GTK_ORIENTATION_VERTICAL]))
++            {
++              child_allocation.y = - gtk_adjustment_get_value (viewport->adjustment[GTK_ORIENTATION_VERTICAL]);
++              gtk_widget_size_allocate (viewport->child, &child_allocation, -1);
++            }
++        }
+     }
+ 
+   g_object_thaw_notify (G_OBJECT (viewport->adjustment[GTK_ORIENTATION_HORIZONTAL]));

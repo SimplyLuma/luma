@@ -38,6 +38,13 @@ def runtime_unit_directory() -> Path:
     return Path(runtime) / "systemd/user"
 
 
+def saved_unit_directory() -> Path:
+    """Where the unit files of this session are kept for the start of the next."""
+    state = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(state) if state.startswith("/") else Path.home() / ".local/state"
+    return base / "luma-background" / "units"
+
+
 def unit_from_object_path(path: str) -> str:
     name = path.rsplit("/", 1)[-1]
     return re.sub(r"_([0-9a-f]{2})", lambda m: chr(int(m.group(1), 16)), name)
@@ -45,9 +52,14 @@ def unit_from_object_path(path: str) -> str:
 
 class SystemdClient:
     def __init__(self, connection: Gio.DBusConnection, *, directory: Path | None = None,
+                 saved: Path | None = None,
                  on_unit_changed: Callable[[str], None] = lambda unit: None) -> None:
         self.connection = connection
         self.directory = directory or runtime_unit_directory()
+        #: What luma-background-generator put in front of the user manager when
+        #: it started: the units of the last session, already loaded.
+        self.restored = self.directory.parent / "generator"
+        self.saved = saved or saved_unit_directory()
         self.manifest = self.directory.parent.parent / "luma-background" / "owned-units.json"
         # A start queued while one is pending joins the same job, so several
         # callers can be waiting on one job path.
@@ -121,12 +133,62 @@ class SystemdClient:
         temporary.write_text(json.dumps(sorted(names)), encoding="utf-8")
         os.replace(temporary, self.manifest)
 
+    @staticmethod
+    def _same(path: Path, content: str | None, target: str | None) -> bool:
+        """Whether `path` already is this unit file, or this link."""
+        try:
+            if target is not None:
+                return path.is_symlink() and os.readlink(path) == target
+            return not path.is_symlink() and path.read_text(encoding="utf-8") == content
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    def _save(self, files: dict[str, str], links: dict[str, str]) -> None:
+        """Keep the units for the next session, whose manager then starts with them.
+
+        Without this every sign-in had to reload a user manager that had just
+        started. Losing the copy costs one reload and nothing else.
+        """
+        try:
+            self.saved.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for path in self.saved.iterdir():
+                if path.name not in files and path.name not in links:
+                    path.unlink()
+            for name in sorted({**files, **links}):
+                path, content, target = self.saved / name, files.get(name), links.get(name)
+                if self._same(path, content, target):
+                    continue
+                temporary = path.with_name(f".{name}.tmp")
+                temporary.unlink(missing_ok=True)
+                if target is not None:
+                    os.symlink(target, temporary)
+                else:
+                    temporary.write_text(content or "", encoding="utf-8")
+                    os.chmod(temporary, 0o644)
+                os.replace(temporary, path)
+        except OSError as error:
+            journal.send(f"Could not keep the units for the next session: {error.strerror}",
+                         priority="warning", event="unit-save-failed")
+
+    def _restored_names(self) -> set[str]:
+        try:
+            return {path.name for path in self.restored.iterdir() if _OWNED_NAME.fullmatch(path.name)}
+        except OSError:
+            return set()
+
     def sync_units(self, files: dict[str, str], links: dict[str, str],
                    owned: Iterable[str] = ()) -> bool:
+        """Write what is missing; True if the user manager has to load it.
+
+        A unit the generator restored unchanged is loaded already and isn't
+        written again. One that is no longer wanted leaves with the reload,
+        which runs the generator anew over the saved copy.
+        """
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         previous = self._owned()
         wanted = set(files) | set(links)
-        changed = False
+        restored = self._restored_names()
+        changed = bool(restored - wanted)
         for name in sorted(previous - wanted):
             path = self.directory / name
             try:
@@ -142,6 +204,8 @@ class SystemdClient:
             if not _OWNED_NAME.fullmatch(name):
                 raise ValueError(f"refusing to write unit {name!r}")
             path = self.directory / name
+            if name in restored and not os.path.lexists(path) and self._same(self.restored / name, content, None):
+                continue
             if path.is_symlink() or (path.exists() and name not in previous):
                 journal.send(f"Not overwriting {name}, which luma-background did not write",
                              priority="warning", event="unit-conflict")
@@ -161,6 +225,8 @@ class SystemdClient:
             if not _OWNED_NAME.fullmatch(name) or target != "/dev/null":
                 raise ValueError(f"refusing to link unit {name!r}")
             path = self.directory / name
+            if name in restored and not os.path.lexists(path) and self._same(self.restored / name, None, target):
+                continue
             if path.is_symlink() and os.readlink(path) == target:
                 now_owned.add(name)
                 continue
@@ -175,6 +241,7 @@ class SystemdClient:
             changed = True
         if now_owned != previous:
             self._write_manifest(now_owned)
+        self._save(files, links)
         return changed
 
     # -- Manager -------------------------------------------------------------

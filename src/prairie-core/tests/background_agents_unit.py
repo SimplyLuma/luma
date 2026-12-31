@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -160,6 +161,9 @@ class FakeNotifier:
 
     def keys(self):
         return list(self.shown)
+
+    def take_activation_token(self):
+        return "from the click"
 
     def close(self):
         pass
@@ -393,6 +397,56 @@ class MessagesAgentTests(unittest.TestCase):
         notifier._screensaver_changed(None, None, None, None, None, GLib.Variant("(b)", (False,)))
         self.assertEqual(connection.call_sync.call_args.args[4].unpack()[5],
                          ["default", "Open", "inline-reply", "Reply", "mark-read", "Mark as Read"])
+
+    def test_a_notification_outlives_the_agent_that_showed_it(self):
+        from unittest.mock import Mock, patch
+        from prairie_apps.background_agent import Notifier
+        server = [":1.7"]
+
+        def answer(_name, _path, _interface, method, *_more):
+            return GLib.Variant("(s)", (server[0],)) if method == "GetNameOwner" else GLib.Variant("(u)", (5,))
+
+        def notifier():
+            connection = Mock()
+            connection.call_sync.side_effect = answer
+            return Notifier(connection, "org.projectluma.Messages", "Messages", lock_state=lambda: False, keep="shown.json")
+
+        def signal(name, notifier, *values):
+            getattr(notifier, name)(None, None, None, None, None, GLib.Variant({"_activation_token": "(us)"}.get(name, "(u" + ("s" if name == "_action_invoked" else "u") + ")"), values))
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_RUNTIME_DIR=folder):
+            key = "account:gmessages-0123456789abcdef|chat.one"
+            notifier().notify(key, "Sam", "Dinner?", note="a token")
+            self.assertEqual(os.stat(os.path.join(folder, "shown.json")).st_mode & 0o777, 0o600)
+            with open(os.path.join(folder, "shown.json")) as file:
+                self.assertNotIn("Dinner", file.read())
+            # The next agent: the click it gets names only the number.
+            self.agent.notifier = after = notifier()
+            self.agent._adopt_notifications()
+            self.assertEqual(self.agent._reply_target(5, "a token"), ("gmessages-0123456789abcdef", "chat.one"))
+            with patch("prairie_apps.messages_agent.launch_app") as launch:
+                signal("_activation_token", after, 5, "from the desktop")
+                signal("_action_invoked", after, 5, "default")
+            self.assertEqual((launch.call_args.args[1][1], launch.call_args.kwargs), (f"--conversation={key}", {"token": "from the desktop"}))
+            self.assertEqual(notifier().left, {}, "it was closed")
+            notifier().notify(key, "Sam", "Dinner?")
+            signal("_closed", last := notifier(), 5, 2)
+            self.assertEqual(last.left, {5: (key, "")})
+            server[0] = ":1.9"
+            self.assertEqual(notifier().left, {}, "another desktop shows none of them")
+
+    def test_the_token_of_a_click_reaches_the_window(self):
+        from unittest.mock import patch
+        from prairie_apps import background_agent
+        with tempfile.TemporaryDirectory() as folder, patch.object(background_agent, "is_sandboxed", return_value=True):
+            said = os.path.join(folder, "said")
+            background_agent.launch_app("a.b.C", ["sh", "-c", f'printf %s "$XDG_ACTIVATION_TOKEN" > {said}.new; mv {said}.new {said}'], token="abc")
+            for _ in range(200):
+                if os.path.exists(said):
+                    break
+                time.sleep(.02)
+            with open(said) as file:
+                self.assertEqual(file.read(), "abc")
 
     def test_a_conversation_on_screen_is_not_announced_and_is_marked_seen(self):
         self.agent.viewing[":1.42"] = ("gmessages-0123456789abcdef", "chat.one")

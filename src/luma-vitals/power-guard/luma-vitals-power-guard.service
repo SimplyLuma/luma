@@ -2,7 +2,7 @@
 [Unit]
 Description=Luma Vitals: step Performance down to Balanced while running on battery
 Documentation=https://projectluma.org/vitals
-After=dbus.service upower.service tuned-ppd.service power-profiles-daemon.service
+After=dbus.service upower.service tuned-ppd.service power-profiles-daemon.service luma-call-guard.service
 
 [Service]
 ExecStart=/usr/libexec/luma-vitals-power-guard
@@ -20,6 +20,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
 ProtectSystem=strict
+# It asks whether a call runs, and notes how long nobody has answered: without
+# that a modem service that hangs would keep an empty battery waiting for ever.
+ReadWritePaths=-/run/luma-call-guard
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes

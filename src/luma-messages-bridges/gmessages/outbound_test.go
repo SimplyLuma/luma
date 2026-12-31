@@ -38,7 +38,7 @@ func (f *fakeDelivery) SendReaction(ctx context.Context, req *gmproto.SendReacti
 	return &gmproto.SendReactionResponse{Success: true}, f.fail
 }
 
-func (f *fakeDelivery) UploadMedia(data []byte, name, mime string) (*gmproto.MediaContent, error) {
+func (f *fakeDelivery) UploadMedia(_ context.Context, data []byte, name, mime string) (*gmproto.MediaContent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.uploads++
@@ -138,7 +138,7 @@ func TestTheKillSwitchFileAndEnvironmentStopEverything(t *testing.T) {
 	if _, err := o.sendReaction(context.Background(), client, action("message.react", tokenA), &gmproto.SendReactionRequest{}); code(err) != "outbound_disabled" {
 		t.Fatalf("file switch: %v", err)
 	}
-	if _, err := o.upload(client, action("media.send", tokenA), []byte("x"), "a", "image/png"); code(err) != "outbound_disabled" {
+	if _, err := o.upload(context.Background(), client, action("media.send", tokenA), []byte("x"), "a", "image/png"); code(err) != "outbound_disabled" {
 		t.Fatalf("upload with the switch on: %v", err)
 	}
 	os.Remove(filepath.Join(filepath.Dir(dir), outboundKillName))
