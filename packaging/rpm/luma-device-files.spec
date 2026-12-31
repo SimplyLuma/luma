@@ -23,9 +23,9 @@ Requires:       acl
 Requires:       libsecret
 Requires:       polkit
 # Who the account's devices are.
-Requires:       luma-connect-sync
+Requires:       luma-connect-sync >= 0.2.1-1.luma.59
 # The password, the first time a device opens this one (op=check).
-Requires:       luma-hop-auth
+Requires:       luma-hop-auth >= 0.1.0-1.luma.6
 
 %description
 Shows the files of a person's other devices in Filer and in every app, and,
