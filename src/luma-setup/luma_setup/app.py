@@ -126,10 +126,11 @@ class SetupApplication(Adw.Application):
             return
         setup = initial_setup()
         form = posture()
-        if form == Posture.TV:
+        if form == Posture.TV:   # the keyboard comes by itself there
             from .sheet_tv import SetupTVWindow
             self.window = SetupTVWindow(self, setup)
         else:
+            system.show_keyboard()
             self.window = SetupWindow(self, setup, form)
         # Closing the setup would end GDM's setup session and leave a black screen: a close
         # request (Quit from the dash, Alt+F4) is refused; the setup ends only by signing in.
@@ -148,7 +149,9 @@ class SetupApplication(Adw.Application):
         elif not os.environ.get("LUMAUI_CONFORM_DUMP"):
             self.window.fullscreen()
         self.window.present()
-
+        # The screen stays on for as long as the setup runs: a phone's goes off after a minute,
+        # and reading a page or finding a Wi-Fi password can take longer.
+        system.keep_screen_on(APP_ID, i18n._("Set up this Luma"))
 
     def _cover(self) -> None:
         """The setup's last frame again, in the person's first session: the same code, the same

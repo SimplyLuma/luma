@@ -476,6 +476,38 @@ def set_live_layout(layout: str) -> None:
         settings.set_value("sources", GLib.Variant("a(ss)", [("xkb", layout)]))
 
 
+def keyboard_attached(data: str = "/run/udev/data") -> bool:
+    """Whether a full keyboard is there, by udev's word. Power and volume keys are none."""
+    for file in Path(data).glob("c13:*"):
+        try:
+            if "E:ID_INPUT_KEYBOARD=1" in file.read_text(errors="replace").splitlines():
+                return True
+        except OSError:   # unplugged meanwhile
+            continue
+    return False
+
+
+def show_keyboard() -> None:
+    """Without a keyboard the on-screen one comes up with every field. Only for the setup session:
+    its settings are its own, and the Shell's own rule (touch mode) can miss a device."""
+    settings = _settings("org.gnome.desktop.a11y.applications")
+    if settings is not None:
+        settings.set_boolean("screen-keyboard-enabled", not keyboard_attached())
+
+
+def keep_screen_on(app: str, reason: str) -> None:
+    """Until this process ends. Asked of the session manager itself: GTK only passes this on for an
+    application that registers with the session, which the setup is not."""
+    idle = 8   # its flag for "do not count this session as idle"
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION).call(
+            "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Inhibit",
+            GLib.Variant("(susu)", (app, 0, reason, idle)), None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None,
+            lambda bus, result: _ignore(lambda: bus.call_finish(result)))
+    except GLib.Error as error:   # no session bus (a preview): nothing to keep
+        log.info("screen: %s", error.message)
+
+
 #: The accessibility switches Hello offers, and the setting each one is.
 ACCESSIBILITY = {
     "screen-reader": ("org.gnome.desktop.a11y.applications", "screen-reader-enabled"),
