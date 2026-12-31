@@ -515,6 +515,9 @@ class Notifier:
         path = f"/org/gnome/desktop/notifications/application/{_canonical_app(self.app_id)}/"
         return Gio.Settings.new_full(per_app, None, path).get_boolean("details-in-lock-screen")
 
+    def locked(self) -> bool:
+        return self._locked()
+
     def private(self) -> bool:
         return self._locked() and not self._details()
 

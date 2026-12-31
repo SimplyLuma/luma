@@ -149,7 +149,10 @@ class CalendarWordsTests(unittest.TestCase):
 
 class FakeNotifier:
     def __init__(self):
-        self.shown, self.withdrawn = {}, []
+        self.shown, self.withdrawn, self.behind_the_lock = {}, [], False
+
+    def locked(self):
+        return self.behind_the_lock
 
     def notify(self, key, summary, body="", **options):
         self.shown[key] = (summary, body, options)
@@ -453,6 +456,13 @@ class MessagesAgentTests(unittest.TestCase):
         self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Here now")
         self.assertEqual(self.agent.notifier.shown, {})
         self.assertEqual(self.provider.seen, ["chat.one"])
+
+    def test_nobody_sees_what_arrives_behind_the_lock_screen(self):
+        """The window is still open there: it is announced, and nobody is told that it was read."""
+        self.agent.viewing[":1.42"] = ("gmessages-0123456789abcdef", "chat.one")
+        self.agent.notifier.behind_the_lock = True
+        self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Later")
+        self.assertEqual((len(self.agent.notifier.shown), self.provider.seen), (1, []))
 
 
 class ClockAgentTests(unittest.TestCase):

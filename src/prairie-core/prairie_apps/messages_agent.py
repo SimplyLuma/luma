@@ -344,7 +344,7 @@ class MessagesAgent:
         provider = self.services.get(account_id)
         if provider is None or self.notifier is None:
             return
-        if (account_id, address) in self.viewing.values():
+        if self._looked_at(account_id, address):
             # The window shows this conversation to the person: no announcement,
             # and the sender sees it was read.
             provider.conversation_seen(address)
@@ -380,6 +380,10 @@ class MessagesAgent:
             on_action=lambda action, account_id=account_id, address=address: self._action(account_id, address, action),
             hints=hints, note=token)
         self._schedule_count()
+
+    def _looked_at(self, account_id: str, address: str) -> bool:
+        """Whether a person has this conversation in front of them: a window behind the lock screen shows nobody."""
+        return (account_id, address) in self.viewing.values() and not self.notifier.locked()
 
     def _adopt_notifications(self) -> None:
         """What the last agent showed and is still there keeps opening its conversation and taking a reply."""
