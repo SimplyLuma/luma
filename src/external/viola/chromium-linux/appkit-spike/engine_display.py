@@ -17,11 +17,10 @@ import time
 import uuid
 
 
-# A private display normally starts in well under a second. On a loaded
-# machine Mutter has needed 25 s, so only a stalled or dead compositor fails
-# early; a slow one gets STARTUP_LIMIT before the browser gives up opening.
-STARTUP_LIMIT = 120
-STALL_LIMIT = 20
+# A private display normally starts in well under a second. A slow disk or
+# little memory can take minutes; while it moves, the browser's window says that
+# it is starting. Only a compositor that is gone or stands still ends the wait.
+STALL_LIMIT = 60
 POINTER_SERVICE = 'org.gnome.Mutter.RemoteDesktop'
 
 
@@ -35,7 +34,7 @@ def _activity(pid):
     return tuple(int(fields[index]) for index in (7, 9, 11, 12))
 
 
-def wait_started(ready, processes, what, *, limit=STARTUP_LIMIT, stall=STALL_LIMIT,
+def wait_started(ready, processes, what, *, limit=float('inf'), stall=STALL_LIMIT,
                  clock=time.monotonic, sleep=time.sleep):
     """Wait for ready() while the named startup processes are alive and busy."""
     start = progressed = clock()
@@ -140,8 +139,10 @@ class EngineDisplay:
         try:
             result = self.remote_connection.call_sync('org.projectluma.ViolaHost1',
                 '/org/projectluma/ViolaHost1', 'org.projectluma.ViolaHost1', 'Acquire',
+                # No deadline of our own: the owner answers when the display is
+                # there or has failed, and the bus when the owner is gone.
                 None, GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE,
-                (2 * STARTUP_LIMIT + 30) * 1000, None).unpack()[0]
+                GLib.MAXINT, None).unpack()[0]
             if len(result) > 1024:
                 raise ValueError('The private display reply is oversized.')
             record = json.loads(result)

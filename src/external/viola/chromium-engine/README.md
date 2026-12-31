@@ -156,6 +156,25 @@ position without it, as a main frame's already is.
 `tests/os/gate/viola-frame-input.py` covers mouse, touch, pen, wheel, drag, drop
 and keys in nested frames at several scales; the release gate runs it.
 
+`0015-links-to-apps-ask-in-the-host.patch` applies after `0014`. Chromium asks
+"Open xdg-open?" in a tab-modal dialog. On the engine's hidden display nobody
+sees it, and it blocks its page for good. `ViolaLinkPrompt`
+(`ui/views/viola/viola_link_prompt.cc`) takes its place whenever a Viola window
+exists: the link goes to the host as `{type: 'link'}` on the permission channel
+with the origin Chromium attributes it to (the redirecting server, or the frame
+that asked together with the page around it), and the host asks, opens the
+address through the desktop and answers `allow`, `always` or `dismiss`. The page
+is not blocked meanwhile. Links that need no question (`mailto:`, a site the
+person allowed before) take the same way with `ask` false. A question shows only
+over its own tab, goes when the tab leaves its site, and one tab has one at a
+time. Chromium's rules stay: the denied schemes, who may be remembered, and one
+request per user gesture. The host's commands go to a page from outside it, so
+the ones that are the person's own step (address, reload, back, a tab, a link from
+another app) call `PermitLaunchUrl()` where they arrive, in
+`ViolaMessageHandler::HandleSend` and `StartupBrowserCreatorImpl`. It is never
+inferred from a navigation: Chromium's automatic reload of a network error page is
+browser-initiated too, and a server could make a page ask in a loop with it.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 
@@ -258,7 +277,7 @@ git apply --check /path/to/chromium-engine/patches/0007-pulse-stream-app-name.pa
 git apply /path/to/chromium-engine/patches/0007-pulse-stream-app-name.patch
 git apply --check /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
 git apply /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
-# ... and 0009 to 0014 in order, the same way.
+# ... and 0009 to 0015 in order, the same way.
 # Set the version environment above; choose an admitted output tree and job count.
 cat /path/to/chromium-engine/profiles/common.gn /path/to/chromium-engine/profiles/arm64.gn > "$ENGINE_OUT/args.gn"
 gn gen "$ENGINE_OUT" --root-target=//chrome:chrome --root-pattern=//chrome:chrome

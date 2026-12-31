@@ -54,7 +54,7 @@ class BrowserServices:
 
     def connect(self, timeout=60, targets=None):
         # A loaded machine can take tens of seconds to load the WebUI surfaces.
-        deadline = time.monotonic() + timeout
+        deadline = self.deadline(timeout)
         wanted = {'chrome://viola/': 'sidebar',
                   'chrome://viola/overlay.html': 'overlay'}
         while time.monotonic() < deadline:
@@ -106,6 +106,18 @@ class BrowserServices:
             self.enable_native_media()
         self.enable_native_find()
         self.wait_state(lambda state: bool(state), timeout)
+
+    def deadline(self, timeout):
+        # While the browser starts, only the engine's end is one.
+        return float('inf') if getattr(self.engine, 'patient', False) else time.monotonic() + timeout
+
+    def wait_updated(self, deadline, missing):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(missing)
+        if getattr(self.engine, 'pipe_closed', False):
+            raise RuntimeError('Viola engine pipe closed')
+        self.updated.wait(min(remaining, 1))
 
     def wait_ready(self, surface, url, deadline):
         """Wait until the surface's own document has run its host bridge.
@@ -309,25 +321,19 @@ class BrowserServices:
             'mode': mode, 'meta': False})
 
     def wait_state(self, predicate, timeout=10):
-        deadline = time.monotonic() + timeout
+        deadline = self.deadline(timeout)
         with self.updated:
             while not predicate(self.state):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError('Expected existing browser state was not published')
-                self.updated.wait(remaining)
+                self.wait_updated(deadline, 'Expected existing browser state was not published')
             return self.state
 
     def open_menu(self, channel, payload):
         previous = self.menu
         self.send('sidebar', channel, payload)
-        deadline = time.monotonic() + 10
+        deadline = self.deadline(10)
         with self.updated:
             while self.menu is previous:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError('Native menu model was not published')
-                self.updated.wait(remaining)
+                self.wait_updated(deadline, 'Native menu model was not published')
             return self.menu
 
     def activate_menu(self, nonce, path, *, wait=True):

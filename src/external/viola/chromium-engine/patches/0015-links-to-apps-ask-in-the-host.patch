@@ -1,0 +1,654 @@
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chrome/browser/external_protocol/external_protocol_handler.cc
+--- a/chrome/browser/external_protocol/external_protocol_handler.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler.cc
+@@ -185,6 +185,27 @@ void RunExternalProtocolDialogWithDelegate(
+ }
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
++#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
++void CloseLaunchTab(content::WebContents* web_contents) {
++  // If the protocol navigation occurs in a new tab, close it.
++  // Avoid calling CloseContents if the tab is not in this browser's tab strip
++  // model; this can happen if the protocol was initiated by something
++  // internal to Chrome.
++  BrowserWindowInterface* browser =
++      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
++  if (browser && web_contents->GetController().IsInitialNavigation() &&
++      browser->GetTabStripModel()->count() > 1 &&
++      browser->GetTabStripModel()->GetIndexOfWebContents(web_contents) !=
++          TabStripModel::kNoTab) {
++    // Defer destruction of `WebContents` to avoid synchronously destroying
++    // NavigationURLLoader(Impl) here. See https://issues.chromium.org/361600654
++    content::GetUIThreadTaskRunner({})->PostTask(
++        FROM_HERE, base::BindOnce(&content::WebContents::Close,
++                                  web_contents->GetWeakPtr()));
++  }
++}
++#endif
++
+ void LaunchUrlWithoutSecurityCheckWithDelegate(
+     const GURL& url,
+     content::WebContents* web_contents,
+@@ -206,6 +227,13 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
+   if (!web_contents)
+     return;
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (ExternalProtocolHandler::OpenInHost(url, web_contents, std::nullopt,
++                                          initiator_document, /*ask=*/false)) {
++    return;
++  }
++#endif
++
+   AddMessageToConsole(
+       initiator_document, blink::mojom::ConsoleMessageLevel::kInfo,
+       "Launched external handler for '" + url.possibly_invalid_spec() + "'.");
+@@ -217,22 +245,7 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
+       url);
+ 
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+-  // If the protocol navigation occurs in a new tab, close it.
+-  // Avoid calling CloseContents if the tab is not in this browser's tab strip
+-  // model; this can happen if the protocol was initiated by something
+-  // internal to Chrome.
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
+-  if (browser && web_contents->GetController().IsInitialNavigation() &&
+-      browser->GetTabStripModel()->count() > 1 &&
+-      browser->GetTabStripModel()->GetIndexOfWebContents(web_contents) !=
+-          TabStripModel::kNoTab) {
+-    // Defer destruction of `WebContents` to avoid synchronously destroying
+-    // NavigationURLLoader(Impl) here. See https://issues.chromium.org/361600654
+-    content::GetUIThreadTaskRunner({})->PostTask(
+-        FROM_HERE, base::BindOnce(&content::WebContents::Close,
+-                                  web_contents->GetWeakPtr()));
+-  }
++  CloseLaunchTab(web_contents);
+ #endif
+ }
+ 
+@@ -641,6 +654,24 @@ void ExternalProtocolHandler::LaunchUrlWithoutSecurityCheck(
+       g_external_protocol_handler_delegate);
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++// static
++void ExternalProtocolHandler::FinishInHost(
++    const GURL& url,
++    content::WebContents* web_contents,
++    content::WeakDocumentPtr initiator_document,
++    bool opened) {
++  AddMessageToConsole(
++      initiator_document,
++      opened ? blink::mojom::ConsoleMessageLevel::kInfo
++             : blink::mojom::ConsoleMessageLevel::kError,
++      (opened ? "Launched external handler for '" : "Not launched: '") +
++          url.possibly_invalid_spec() + "'.");
++  // A tab that was opened for this link alone has no page, whatever the answer.
++  CloseLaunchTab(web_contents);
++}
++#endif
++
+ // static
+ void ExternalProtocolHandler::PermitLaunchUrl() {
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.h b/chrome/browser/external_protocol/external_protocol_handler.h
+--- a/chrome/browser/external_protocol/external_protocol_handler.h
++++ b/chrome/browser/external_protocol/external_protocol_handler.h
+@@ -161,6 +161,22 @@ class ExternalProtocolHandler {
+       content::WebContents* web_contents,
+       content::WeakDocumentPtr initiator_document);
+ 
++#if BUILDFLAG(IS_LINUX)
++  // Viola's window is drawn by its host, which asks the person and opens the
++  // address itself (ui/views/viola/viola_link_prompt.cc). False when there is
++  // no such window.
++  static bool OpenInHost(const GURL& url,
++                         content::WebContents* web_contents,
++                         const std::optional<url::Origin>& initiating_origin,
++                         content::WeakDocumentPtr initiator_document,
++                         bool ask);
++  // The host has answered: `opened` or not.
++  static void FinishInHost(const GURL& url,
++                           content::WebContents* web_contents,
++                           content::WeakDocumentPtr initiator_document,
++                           bool opened);
++#endif
++
+   // Allows LaunchUrl to proceed with launching an external protocol handler.
+   // This is typically triggered by a user gesture, but is also called for
+   // each extension API function. Note that each call to LaunchUrl resets
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -3968,6 +3968,8 @@ static_library("ui") {
+       "views/frame/browser_root_view.cc",
+       "views/frame/browser_view.cc",
+       "views/frame/browser_view.h",
++      "views/viola/viola_link_prompt.cc",
++      "views/viola/viola_link_prompt.h",
+       "views/viola/viola_permission_prompt.cc",
+       "views/viola/viola_permission_prompt.h",
+       "views/viola/viola_mini_window.cc",
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+ #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_io_data.h"
+@@ -306,6 +307,12 @@ Browser* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+     profile_ = browser->profile();
+   }
+ 
++  // A link the person opened in another app is worth one question for an app
++  // link of its page, as a click there is (viola_message_handler.cc).
++  if (process_startup == chrome::startup::IsProcessStartup::kNo) {
++    ExternalProtocolHandler::PermitLaunchUrl();
++  }
++
+   // A link handed to an already-running Viola instance is a triage action,
+   // not a request to disturb the user's current workspace. Keep Chromium's
+   // normal cold-start/session-restore path untouched, and route one trusted
+diff --git a/chrome/browser/ui/views/external_protocol_dialog.cc b/chrome/browser/ui/views/external_protocol_dialog.cc
+--- a/chrome/browser/ui/views/external_protocol_dialog.cc
++++ b/chrome/browser/ui/views/external_protocol_dialog.cc
+@@ -102,6 +102,14 @@ void ExternalProtocolHandler::RunExternalProtocolDialog(
+     const std::u16string& program_name) {
+   DCHECK(web_contents);
+ 
++#if BUILDFLAG(IS_LINUX)
++  // Viola's host asks: Chromium's own dialog would block the page unseen.
++  if (OpenInHost(url, web_contents, initiating_origin, initiator_document,
++                 /*ask=*/true)) {
++    return;
++  }
++#endif
++
+   if (program_name.empty()) {
+     // ShellExecute won't do anything. Don't bother warning the user.
+     return;
+diff --git a/chrome/browser/ui/views/viola/viola_link_prompt.cc b/chrome/browser/ui/views/viola/viola_link_prompt.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/viola/viola_link_prompt.cc
+@@ -0,0 +1,216 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#include "chrome/browser/ui/views/viola/viola_link_prompt.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/types/optional_util.h"
++#include "base/unguessable_token.h"
++#include "base/values.h"
++#include "chrome/browser/external_protocol/external_protocol_handler.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/views/viola/viola_product_shell_view.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "components/url_formatter/elide_url.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++
++namespace viola {
++
++namespace {
++
++// What one argument of a program may hold; no app takes a longer address.
++constexpr size_t kMaxAddressLength = 128 * 1024;
++
++std::u16string Site(const url::Origin &origin) {
++  return url_formatter::FormatOriginForSecurityDisplay(
++      origin, url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
++}
++
++// The site around a frame that asked; empty when the page itself asked, or
++// when a server's redirect did.
++std::u16string SiteAround(const std::optional<url::Origin> &origin,
++                          const content::WeakDocumentPtr &document) {
++  content::RenderFrameHost *frame = document.AsRenderFrameHostIfValid();
++  if (!origin || !frame || !frame->GetParentOrOuterDocument()) {
++    return std::u16string();
++  }
++  const url::Origin &committed = frame->GetLastCommittedOrigin();
++  const url::Origin asked = url::Origin::Create(
++      committed.GetTupleOrPrecursorTupleIfOpaque().GetURL());
++  const url::Origin &around =
++      frame->GetOutermostMainFrame()->GetLastCommittedOrigin();
++  if (around.opaque() || !asked.IsSameOriginWith(*origin) ||
++      around.IsSameOriginWith(*origin)) {
++    return std::u16string();
++  }
++  return Site(around);
++}
++
++}  // namespace
++
++// static
++bool ViolaLinkPrompt::Show(const GURL &url,
++                           content::WebContents *contents,
++                           const std::optional<url::Origin> &origin,
++                           content::WeakDocumentPtr initiator_document,
++                           bool ask) {
++  if (!contents) {
++    return false;
++  }
++  contents = contents->GetOutermostWebContents();
++  // A tab's own window, else (an extension's popup) the profile's most recent.
++  ViolaProductShellView *shell =
++      ViolaProductShellView::ForWebContents(contents);
++  if (!shell) {
++    shell = ViolaProductShellView::ForProfile(
++        Profile::FromBrowserContext(contents->GetBrowserContext()));
++  }
++  if (!shell) {
++    return false;
++  }
++  if (ViolaLinkPrompt *shown = FromWebContents(contents);
++      shown && shown->ask_ && ask && shown->url_ == url &&
++      shown->origin_ == origin) {
++    // The same question again changes nothing about the one on screen.
++    return true;
++  }
++  contents->RemoveUserData(UserDataKey());
++  if (url.spec().size() > kMaxAddressLength) {
++    ExternalProtocolHandler::FinishInHost(url, contents, initiator_document,
++                                          /*opened=*/false);
++    return true;
++  }
++  CreateForWebContents(contents, url, origin, std::move(initiator_document),
++                       ask);
++  FromWebContents(contents)->ShowIn(shell);
++  return true;
++}
++
++ViolaLinkPrompt::ViolaLinkPrompt(content::WebContents *contents,
++                                 const GURL &url,
++                                 const std::optional<url::Origin> &origin,
++                                 content::WeakDocumentPtr initiator_document,
++                                 bool ask)
++    : content::WebContentsObserver(contents),
++      content::WebContentsUserData<ViolaLinkPrompt>(*contents),
++      url_(url),
++      origin_(origin && !origin->opaque() ? origin : std::nullopt),
++      initiator_document_(std::move(initiator_document)),
++      ask_(ask),
++      id_(base::UnguessableToken::Create().ToString()) {}
++
++ViolaLinkPrompt::~ViolaLinkPrompt() {
++  if (views::View *shell = shell_.view()) {
++    static_cast<ViolaProductShellView *>(shell)->ClearLinkPrompt(id_);
++  }
++}
++
++void ViolaLinkPrompt::ShowIn(ViolaProductShellView *shell) {
++  shell_.SetView(shell);
++  Profile *profile =
++      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
++  // The same rule as Chromium's own checkbox.
++  remember_ =
++      ask_ &&
++      profile->GetPrefs()->GetBoolean(
++          prefs::kExternalProtocolDialogShowAlwaysOpenCheckbox) &&
++      ExternalProtocolHandler::MayRememberAllowDecisionsForThisOrigin(
++          base::OptionalToPtr(origin_));
++  base::DictValue state;
++  state.Set("id", id_);
++  state.Set("type", "link");
++  state.Set("url", url_.spec());
++  state.Set("scheme", url_.GetScheme());
++  state.Set("site", origin_ ? Site(*origin_) : std::u16string());
++  state.Set("around", SiteAround(origin_, initiator_document_));
++  state.Set("ask", ask_);
++  state.Set("remember", remember_);
++  state.Set("important", true);
++  shell->ShowLinkPrompt(web_contents(), std::move(state),
++                        base::BindOnce(&ViolaLinkPrompt::OnAnswer,
++                                       weak_factory_.GetWeakPtr()));
++}
++
++void ViolaLinkPrompt::OnAnswer(const std::string &decision) {
++  const bool always = decision == "always" && remember_;
++  const bool opened = decision == "allow" || decision == "always";
++  if (ask_) {
++    ExternalProtocolHandler::RecordHandleStateMetrics(
++        always, opened ? ExternalProtocolHandler::DONT_BLOCK
++                       : ExternalProtocolHandler::BLOCK);
++  }
++  if (always) {
++    ExternalProtocolHandler::SetBlockState(
++        url_.GetScheme(), *origin_, ExternalProtocolHandler::DONT_BLOCK,
++        Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
++  }
++  ExternalProtocolHandler::FinishInHost(url_, web_contents(),
++                                        initiator_document_, opened);
++  Remove();
++}
++
++void ViolaLinkPrompt::DidFinishNavigation(content::NavigationHandle *handle) {
++  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
++      handle->IsSameDocument()) {
++    return;
++  }
++  // As Chromium's tab-modal dialogs: another site's page ends it, a step
++  // within the site does not.
++  if (!net::registry_controlled_domains::SameDomainOrHost(
++          handle->GetPreviousPrimaryMainFrameURL(), handle->GetURL(),
++          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES)) {
++    Remove();
++  }
++}
++
++void ViolaLinkPrompt::OnVisibilityChanged(content::Visibility visibility) {
++  // Asked only over its own tab, in the window that now has it.
++  auto *shell = static_cast<ViolaProductShellView *>(shell_.view());
++  ViolaProductShellView *current =
++      ViolaProductShellView::ForWebContents(web_contents());
++  if (current && current != shell) {
++    if (shell) {
++      shell->ClearLinkPrompt(id_);
++    }
++    ShowIn(current);
++  } else if (shell) {
++    shell->RefreshLinkPrompts();
++  }
++}
++
++void ViolaLinkPrompt::PrimaryMainFrameRenderProcessGone(
++    base::TerminationStatus status) {
++  Remove();
++}
++
++void ViolaLinkPrompt::WebContentsDestroyed() {
++  Remove();
++}
++
++void ViolaLinkPrompt::Remove() {
++  // Deletes this.
++  web_contents()->RemoveUserData(UserDataKey());
++}
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(ViolaLinkPrompt);
++
++}  // namespace viola
++
++// static
++bool ExternalProtocolHandler::OpenInHost(
++    const GURL &url,
++    content::WebContents *web_contents,
++    const std::optional<url::Origin> &initiating_origin,
++    content::WeakDocumentPtr initiator_document,
++    bool ask) {
++  return viola::ViolaLinkPrompt::Show(url, web_contents, initiating_origin,
++                                      std::move(initiator_document), ask);
++}
+diff --git a/chrome/browser/ui/views/viola/viola_link_prompt.h b/chrome/browser/ui/views/viola/viola_link_prompt.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/viola/viola_link_prompt.h
+@@ -0,0 +1,78 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_LINK_PROMPT_H_
++#define CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_LINK_PROMPT_H_
++
++#include <optional>
++#include <string>
++
++#include "base/memory/weak_ptr.h"
++#include "content/public/browser/weak_document_ptr.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++#include "ui/views/view_tracker.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace viola {
++
++class ViolaProductShellView;
++
++// A page's link to an app (slack:, zoommtg:, mailto:). Viola draws its browser
++// window off screen, so Chromium's tab-modal question is never seen and leaves
++// its page dead. The host asks in its own bar, opens the address through the
++// desktop and answers. The page is not blocked meanwhile. A tab has one such
++// link at a time; a newer one takes its place, and it goes when the tab leaves
++// its site, crashes or closes.
++class ViolaLinkPrompt : public content::WebContentsObserver,
++                        public content::WebContentsUserData<ViolaLinkPrompt> {
++ public:
++  ViolaLinkPrompt(const ViolaLinkPrompt &) = delete;
++  ViolaLinkPrompt &operator=(const ViolaLinkPrompt &) = delete;
++  ~ViolaLinkPrompt() override;
++
++  // False when no Viola window can take it. With `ask`, the person decides;
++  // `origin` is who asked. Without, the decision was made before (mailto:,
++  // "always for this site") and the host only opens the address.
++  static bool Show(const GURL &url,
++                   content::WebContents *contents,
++                   const std::optional<url::Origin> &origin,
++                   content::WeakDocumentPtr initiator_document,
++                   bool ask);
++
++  // content::WebContentsObserver:
++  void DidFinishNavigation(content::NavigationHandle *handle) override;
++  void OnVisibilityChanged(content::Visibility visibility) override;
++  void PrimaryMainFrameRenderProcessGone(
++      base::TerminationStatus status) override;
++  void WebContentsDestroyed() override;
++
++ private:
++  friend class content::WebContentsUserData<ViolaLinkPrompt>;
++  ViolaLinkPrompt(content::WebContents *contents,
++                  const GURL &url,
++                  const std::optional<url::Origin> &origin,
++                  content::WeakDocumentPtr initiator_document,
++                  bool ask);
++
++  void ShowIn(ViolaProductShellView *shell);
++  void OnAnswer(const std::string &decision);
++  void Remove();
++
++  const GURL url_;
++  const std::optional<url::Origin> origin_;
++  content::WeakDocumentPtr initiator_document_;
++  const bool ask_;
++  bool remember_ = false;
++  std::string id_;
++  views::ViewTracker shell_;
++  base::WeakPtrFactory<ViolaLinkPrompt> weak_factory_{this};
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++}  // namespace viola
++
++#endif  // CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_LINK_PROMPT_H_
+diff --git a/chrome/browser/ui/views/viola/viola_product_shell_view.cc b/chrome/browser/ui/views/viola/viola_product_shell_view.cc
+--- a/chrome/browser/ui/views/viola/viola_product_shell_view.cc
++++ b/chrome/browser/ui/views/viola/viola_product_shell_view.cc
+@@ -1100,6 +1100,8 @@ void ViolaProductShellView::SendAttentionPrompt() {
+     state = base::Value(login_prompts_.front().first.Clone());
+   } else if (!extension_prompts_.empty()) {
+     state = base::Value(extension_prompts_.front().first.Clone());
++  } else if (const LinkPrompt *link = CurrentLinkPrompt()) {
++    state = base::Value(link->state.Clone());
+   } else if (session_restore_callback_) {
+     state = base::Value(session_restore_state_.Clone());
+   }
+@@ -1242,6 +1244,66 @@ bool ViolaProductShellView::ResolveExtensionPrompt(std::string_view id,
+   return true;
+ }
+ 
++ViolaProductShellView::LinkPrompt::LinkPrompt(content::WebContents *contents,
++                                              base::DictValue state,
++                                              LinkAnswer answer)
++    : contents(contents), state(std::move(state)), answer(std::move(answer)) {}
++ViolaProductShellView::LinkPrompt::LinkPrompt(LinkPrompt &&) = default;
++ViolaProductShellView::LinkPrompt &
++ViolaProductShellView::LinkPrompt::operator=(LinkPrompt &&) = default;
++ViolaProductShellView::LinkPrompt::~LinkPrompt() = default;
++
++const ViolaProductShellView::LinkPrompt *
++ViolaProductShellView::CurrentLinkPrompt() const {
++  TabStripModel *tabs = browser_ ? browser_->tab_strip_model() : nullptr;
++  for (const LinkPrompt &link : link_prompts_) {
++    // Decided before: nobody is asked, so it need not wait for its tab. An
++    // extension's popup is no tab.
++    if (!link.state.FindBool("ask").value_or(true) || !tabs ||
++        tabs->GetActiveWebContents() == link.contents ||
++        !tabs::TabInterface::MaybeGetFromContents(link.contents)) {
++      return &link;
++    }
++  }
++  return nullptr;
++}
++
++void ViolaProductShellView::ShowLinkPrompt(content::WebContents *contents,
++                                           base::DictValue state,
++                                           LinkAnswer answer) {
++  if (!contents || !state.FindString("id") || !answer) {
++    return;
++  }
++  link_prompts_.emplace_back(contents, std::move(state), std::move(answer));
++  SendAttentionPrompt();
++}
++
++void ViolaProductShellView::ClearLinkPrompt(std::string_view id) {
++  for (auto it = link_prompts_.begin(); it != link_prompts_.end(); ++it) {
++    const std::string *current = it->state.FindString("id");
++    if (current && id == *current) {
++      link_prompts_.erase(it);
++      SendAttentionPrompt();
++      return;
++    }
++  }
++}
++
++bool ViolaProductShellView::ResolveLinkPrompt(std::string_view id,
++                                              const std::string &decision) {
++  for (auto it = link_prompts_.begin(); it != link_prompts_.end(); ++it) {
++    const std::string *current = it->state.FindString("id");
++    if (current && id == *current) {
++      LinkAnswer answer = std::move(it->answer);
++      link_prompts_.erase(it);
++      SendAttentionPrompt();
++      std::move(answer).Run(decision);
++      return true;
++    }
++  }
++  return false;
++}
++
+ // static
+ ViolaProductShellView *
+ ViolaProductShellView::ForWebContents(content::WebContents *contents) {
+@@ -1291,6 +1353,9 @@ base::Value ViolaProductShellView::PermissionPromptState() const {
+   if (!extension_prompts_.empty()) {
+     return base::Value(extension_prompts_.front().first.Clone());
+   }
++  if (const LinkPrompt *link = CurrentLinkPrompt()) {
++    return base::Value(link->state.Clone());
++  }
+   return session_restore_callback_
+              ? base::Value(session_restore_state_.Clone())
+              : base::Value();
+diff --git a/chrome/browser/ui/views/viola/viola_product_shell_view.h b/chrome/browser/ui/views/viola/viola_product_shell_view.h
+--- a/chrome/browser/ui/views/viola/viola_product_shell_view.h
++++ b/chrome/browser/ui/views/viola/viola_product_shell_view.h
+@@ -136,6 +136,16 @@ public:
+   void ShowExtensionPrompt(base::DictValue state, ExtensionAnswer answer);
+   void ClearExtensionPrompt(std::string_view id);
+   bool ResolveExtensionPrompt(std::string_view id, bool accepted);
++  // A page's link to an app (viola_link_prompt.cc) takes the same channel as
++  // {type: 'link'}, after the others and only over its own tab. The answer
++  // runs once: "allow", "always" (for this site) or "dismiss".
++  using LinkAnswer = base::OnceCallback<void(const std::string &decision)>;
++  void ShowLinkPrompt(content::WebContents *contents,
++                      base::DictValue state,
++                      LinkAnswer answer);
++  void ClearLinkPrompt(std::string_view id);
++  bool ResolveLinkPrompt(std::string_view id, const std::string &decision);
++  void RefreshLinkPrompts() { SendAttentionPrompt(); }
+   // The Viola shell drawing `contents`, or the profile's most recently active
+   // Viola window; null when Chromium's own window is in use.
+   static ViolaProductShellView *ForWebContents(content::WebContents *contents);
+@@ -176,6 +186,19 @@ private:
+   base::DictValue session_restore_state_;
+   std::deque<std::pair<base::DictValue, LoginAnswer>> login_prompts_;
+   std::deque<std::pair<base::DictValue, ExtensionAnswer>> extension_prompts_;
++  struct LinkPrompt {
++    LinkPrompt(content::WebContents *contents,
++               base::DictValue state,
++               LinkAnswer answer);
++    LinkPrompt(LinkPrompt &&);
++    LinkPrompt &operator=(LinkPrompt &&);
++    ~LinkPrompt();
++    raw_ptr<content::WebContents> contents;
++    base::DictValue state;
++    LinkAnswer answer;
++  };
++  const LinkPrompt *CurrentLinkPrompt() const;
++  std::deque<LinkPrompt> link_prompts_;
+   int sidebar_width_ = kSidebarWidth;
+   bool sidebar_collapsed_ = false;
+   uint64_t partial_state_generation_ = 0;
+diff --git a/chrome/browser/ui/webui/viola/viola_message_handler.cc b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+--- a/chrome/browser/ui/webui/viola/viola_message_handler.cc
++++ b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+@@ -55,6 +55,7 @@
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/download/drag_download_item.h"
+ #include "chrome/browser/extensions/extension_context_menu_model.h"
++#include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/history/history_service_factory.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -1812,6 +1813,24 @@ void ViolaMessageHandler::HandleSend(const base::ListValue &args) {
+     return;
+   }
+ 
++  switch (*channel) {
++  case viola::HostChannel::kNavBack:
++  case viola::HostChannel::kNavForward:
++  case viola::HostChannel::kNavReload:
++  case viola::HostChannel::kLittleNavigate:
++  case viola::HostChannel::kLittleReload:
++  case viola::HostChannel::kPaletteCommit:
++  case viola::HostChannel::kTabActivate:
++    // The person's own step to a page is worth one question for an app link,
++    // as a click in a page is. It is counted here, where only the host's
++    // commands arrive: a navigation does not tell who began it (Chromium
++    // reloads a network error page by itself, as the browser).
++    ExternalProtocolHandler::PermitLaunchUrl();
++    break;
++  default:
++    break;
++  }
++
+   switch (*channel) {
+   case viola::HostChannel::kUiReady:
+     AllowJavascript();
+@@ -7567,6 +7586,10 @@ void ViolaMessageHandler::HandlePermissionResponse(const base::Value &payload) {
+                               base::UTF8ToUTF16(*password));
+     return;
+   }
++  // A link to an app; only this one knows "always".
++  if (dict.size() == 2 && shell && shell->ResolveLinkPrompt(*id, *decision)) {
++    return;
++  }
+   if (dict.size() != 2 || (*decision != "allow" && *decision != "block" &&
+                             *decision != "dismiss")) {
+     return;

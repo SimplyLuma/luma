@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import time
 import signal
@@ -81,6 +82,7 @@ class IntegratedWindow(AppWindow):
                          minimum_width=460 if mini else 360, minimum_height=380 if mini else 460,
                          geometry_scope='mini' if mini else '')
         self.on_native_close = None
+        self.starting = None
         self.pip_window = None
         self.connect('close-request', self.close_requested)
         # Mouse history buttons belong to the browser, including while the
@@ -154,6 +156,10 @@ class IntegratedWindow(AppWindow):
         self.island.append(self.page)
         self.page_layers = LayerHost(self.island, name="viola-page")
         self.page_layers.set_hexpand(True)
+        # Over the page, under the bar: the address stays in reach.
+        self.page_notice = Adw.Bin(visible=False)
+        self.page_layers.add_overlay(self.page_notice)
+        self.page_layers.set_measure_overlay(self.page_notice, False)
         composition.append(self.page_layers)
         from resizable_sidebar import ResizableSidebar
         self.sidebar_layout = ResizableSidebar(self, composition, fixed_sidebar, sidebar_bin)
@@ -189,6 +195,8 @@ class IntegratedWindow(AppWindow):
             self.mini_presentation = NativeMini(self)
 
     def close_requested(self, *_):
+        if self.starting is not None and self.starting.close():
+            return True
         if self.on_native_close:
             self.on_native_close()
         if hasattr(self, 'window_manager'):
@@ -524,6 +532,9 @@ class IntegratedWindow(AppWindow):
         return GLib.SOURCE_REMOVE
 
 
+NEXT_START = []     # the command that opens the links this browser could not
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--profile', type=Path, help='Persistent profile for an explicitly installed interactive host')
@@ -552,12 +563,14 @@ def main():
     had_profile = bool(args.profile and args.profile.exists() and any(args.profile.iterdir()))
     args.work_root.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix='native-window-', dir=args.work_root))
-    engine_digest = hashlib.sha256()
-    with args.engine.open('rb') as executable:
-        for chunk in iter(lambda: executable.read(1024 * 1024), b''):
-            engine_digest.update(chunk)
+    engine_digest = None
+    if not args.interactive:
+        # Evidence of a test run. A person's start does not read the whole
+        # engine for it: on a slow disk that alone took longer than the rest.
+        with args.engine.open('rb') as executable:
+            engine_digest = hashlib.file_digest(executable, 'sha256').hexdigest()
     source_root = Path(__file__).resolve().parent
-    provenance = {'engine': str(args.engine.resolve()), 'engine_sha256': engine_digest.hexdigest(),
+    provenance = {'engine': str(args.engine.resolve()), 'engine_sha256': engine_digest,
                   'host_sources': {str(path.relative_to(source_root)): hashlib.sha256(path.read_bytes()).hexdigest()
                                    for path in sorted(source_root.rglob('*'))
                                    if path.is_file() and path.suffix in ('.py', '.css')}}
@@ -609,9 +622,13 @@ def main():
     errors = []
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-services')
     input_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-input-writes')
+    # Links from other apps, in their order; a slow one holds up nothing else.
+    link_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='viola-links')
+    starting = None
     def error(message):
         errors.append(str(message))
-        loop.quit()
+        if starting is None or not starting.failed():
+            loop.quit()
         return GLib.SOURCE_REMOVE
     from command_timeout import CommandTimeoutPolicy, FailureContainment
     def notice(heading, body):
@@ -684,11 +701,76 @@ def main():
     receiver = FrameReceiver(windows.frame, error, windows.cursor, publish_offer,
                              windows.announced, windows.backend_closed)
     windows.frame_receiver = receiver
-    engine = EnginePipe(args.engine, args.profile or run / 'profile', windows.event,
-                        native_frame_probe=True, frame_socket=receiver.path, native_menu_probe=True, native_media_probe=True,
-                        manual_browsing=args.interactive or args.qualify_manual_identity, reuse_profile=bool(args.profile),
-                        on_closed=lambda: GLib.idle_add(lambda: loop.quit() or False))
+    def engine_closed():
+        if starting is None or not starting.failed():
+            loop.quit()
+        return GLib.SOURCE_REMOVE
+    def start_engine():
+        return EnginePipe(args.engine, args.profile or run / 'profile', windows.event,
+                          native_frame_probe=True, frame_socket=receiver.path, native_menu_probe=True, native_media_probe=True,
+                          manual_browsing=args.interactive or args.qualify_manual_identity, reuse_profile=bool(args.profile),
+                          on_closed=lambda: GLib.idle_add(engine_closed))
+    late_urls = []      # links opened while the browser is starting
+    given = []          # links on their way to a window
+    def hand_over(uri):
+        before = windows.opened
+        engine.open_external(uri)
+        end = time.monotonic() + 2
+        def arrived():
+            # The engine has it; its window comes a moment later.
+            if not windows.contexts:
+                return GLib.SOURCE_REMOVE
+            if windows.opened == before and time.monotonic() < end:
+                return GLib.SOURCE_CONTINUE
+            if uri in given:
+                given.remove(uri)
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(50, arrived)
+    def staying():
+        if not take_name(application):
+            return False
+        given.clear()       # the window that keeps this browser is theirs
+        return True
+    if args.interactive:
+        from native_start import StartNotice, finish, give_back_name, take_name
+        def leave():
+            # The person closed the window before the browser was ready. Its
+            # engine goes too, which ends every wait for it.
+            give_back_name(application)
+            if windows.engine is not None:
+                windows.engine.patient = False
+                windows.engine.process.terminate()
+            loop.quit()
+        starting = window.starting = StartNotice(
+            window, window.sidebar_layout.overlay, leave,
+            # Opened again, Viola tries again; this window has said its part.
+            given_up=lambda: give_back_name(application, starting.close))
+        waiting = [application.connect('activate', lambda *_: starting.show()),
+                   application.connect('open', lambda _app, files, *_: (
+                       late_urls.extend(file.get_uri() for file in files), starting.show()))]
+        # The window answers while the private display and the engine start.
+        try:
+            engine = finish(pool.submit(start_engine))
+        except Exception as exception:
+            print('VIOLA_STOPPED ' + str(exception)[:500], flush=True)
+            if starting.failed():
+                loop.run()
+            receiver.close()
+            window.destroy()
+            raise SystemExit(1)
+        if starting.left:
+            engine.close()
+            receiver.close()
+            window.destroy()
+            return
+        for handler in waiting:
+            application.disconnect(handler)
+    else:
+        engine = start_engine()
     windows.engine = engine
+    if args.profile:
+        windows.on_ending = lambda: give_back_name(application)
+        windows.on_staying = staying
     tab_sync = None
     if args.profile and os.environ.get('VIOLA_TAB_SYNC', '1') != '0':
         # Live tab sync with the person's other devices (Luma Connect); silent when not signed in.
@@ -730,8 +812,11 @@ def main():
         if initial_url is not None:
             services.navigate(initial_url)
         for url in args.urls:
-            if not engine.open_external(url, startup=True):
-                error('Chromium did not accept the requested startup URL')
+            if not engine.open_external(url):
+                if not args.interactive:
+                    error('Chromium did not accept the requested startup URL')
+                # A link that did not open is no reason to open nothing.
+                print('VIOLA_COMMAND_FAILED startup link not accepted', flush=True)
         if args.representative:
             from seed_native_layout import seed
             layout_report.update(seed(services, origin, run / 'fixture-downloads', media=bool(args.media_fixture)))
@@ -740,10 +825,17 @@ def main():
         def install_identity(description):
             window.identity_menu = NativeIdentityMenu(window, description)
             if args.qa_present:
+                if starting is not None:
+                    starting.ready()
                 window.present()
                 if not window.address_focused():
                     window._focus_address()
             timeout_policy.ready = True
+            engine.patient = False
+            if args.interactive:
+                from native_start import SignInsNotice
+                windows.sign_ins = SignInsNotice(windows)
+                windows.sign_ins.start()
             if tab_sync:
                 tab_sync.start()
             (args.work_root / 'native-ready').write_text('ready\n')
@@ -781,18 +873,30 @@ def main():
                     GLib.timeout_add_seconds(8, lambda: loop.quit() or False)
         submit(lambda: services.open_menu('app:menu', {'anchorRect': {'x': 0, 'y': 0, 'width': 28, 'height': 28}}), install_identity)
     def activate_app(*_):
+        if starting is not None and not starting.over:
+            starting.show()
+            return
         active = windows.active_window()
         if active:
             active.present()
     def open_urls(_app, files, _count, _hint):
         active = windows.active_window()
-        if active:
+        if starting is not None and not starting.over:
+            # Behind the start on the same worker: the first window takes them.
+            starting.show()
             for file in files:
-                active.submit(lambda uri=file.get_uri(): engine.open_external(uri))
-            active.present()
+                submit(lambda uri=file.get_uri(): engine.open_external(uri))
+        else:
+            for file in files:
+                given.append(file.get_uri())
+                link_pool.submit(hand_over, file.get_uri())
+            if active:
+                active.present()
     application.connect('activate', activate_app)
     application.connect('open', open_urls)
     submit(connect, connected)
+    for uri in late_urls:
+        submit(lambda uri=uri: engine.open_external(uri))
     input_report = {}
     if args.qualify_input:
         from qualify_page_input import InputQualification
@@ -887,10 +991,16 @@ def main():
     if args.interactive:
         windows.on_activity = presentation_changed
         application.connect('notify::active-window', presentation_changed)
-    stop_source = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: loop.quit() or False)
+    def sign_out():
+        windows.stopped = True
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+    stop_source = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, sign_out)
     try:
         loop.run()
     finally:
+        if args.interactive:
+            give_back_name(application)
         if tab_sync:
             try:
                 tab_sync.close()
@@ -932,7 +1042,9 @@ def main():
         gc.collect()
         input_pool.shutdown(wait=True)
         pool.shutdown(wait=True)
-        services.close()
+        # The engine ends with this browser: nothing in it needs undoing, and a
+        # window that is closed already would let each command wait for 15 s.
+        services.close(local_only=args.interactive)
         report = {'classification': 'native integration, not visual or interaction acceptance',
                   'presented': args.qa_present, 'window_active': window_active,
                   'runtime_provenance': str(run / 'runtime-provenance.json'),
@@ -968,6 +1080,10 @@ def main():
         clipboard_bridge.close()
         engine.close()
         report['engine_exit_code'] = engine.process.returncode
+        if given and not windows.stopped:
+            # Given just before the last window closed. The next start opens
+            # them, or passes them to the one that is there already.
+            NEXT_START[:] = [sys.executable, *sys.orig_argv[1:len(sys.orig_argv) - len(args.urls)], *given]
         if report['engine_exit_code'] != 0:
             errors.append('Viola engine exited abnormally (code ' +
                           str(report['engine_exit_code']) + '). Your profile is preserved.')
@@ -1000,4 +1116,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        if NEXT_START:
+            os.execv(NEXT_START[0], NEXT_START)

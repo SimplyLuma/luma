@@ -6,6 +6,7 @@ No TCP listener, production profile, downloaded engine, or sandbox bypass.
 """
 from __future__ import annotations
 import ctypes
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -145,7 +146,58 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmab
     return ['--viola-native-shm-frame-probe']
 
 
+def run_patiently(engine, command, *, timeout, **options):
+    """subprocess.run whose deadline starts once the engine has started, and
+    which ends with the engine."""
+    process = subprocess.Popen(command, **options)
+    began = time.monotonic()
+    while True:
+        try:
+            process.wait(min(1, timeout))
+            return process
+        except subprocess.TimeoutExpired:
+            alive = engine.process.poll() is None
+            if alive and getattr(engine, 'patient', False):
+                began = time.monotonic()
+            elif not alive or time.monotonic() - began >= timeout:
+                process.kill()
+                process.wait()
+                raise
+
+
+def take_profile(profile, *, limit=120, clock=time.monotonic, sleep=time.sleep):
+    """One engine at a time in a profile; the lock's descriptor.
+
+    A Viola that was just closed still writes it for a moment, on a busy
+    computer for longer. The engine inherits the lock, so it also stands for an
+    engine whose window is gone. Two never write one profile: when the other
+    does not end, this start does.
+    """
+    path = profile.parent / (profile.name + '.lock')
+    opened = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        # Above the two descriptors the engine gets by number.
+        lock = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)
+    finally:
+        os.close(opened)
+    end = clock() + limit
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if clock() >= end:
+                os.close(lock)
+                raise TimeoutError('The last Viola of this profile has not ended') from None
+            sleep(.1)
+        except OSError:
+            return lock     # a file system without locks
+        else:
+            return lock
+
+
 class EnginePipe:
+    patient = False
+
     def __init__(self, executable: Path, profile: Path, on_event, *, native_frame_probe=False, frame_socket=None, native_menu_probe=False, native_media_probe=False, on_closed=None, manual_browsing=False, reuse_profile=False):
         if manual_browsing and not native_frame_probe:
             raise ValueError('Manual browsing requires the native interactive host')
@@ -206,23 +258,30 @@ class EnginePipe:
             if not native_frame_probe:
                 raise ValueError('Frame transport is available only in the explicit probe')
             probe_flags.append('--viola-native-frame-socket=' + str(frame_socket))
-        self.process = subprocess.Popen(
-            ['/bin/bash', '-c', fd_setup, 'viola-native-probe',
-             str(executable)] + ([] if native_frame_probe else ['--headless=new']) + [
-             # Chromium's hidden native windows use GTK3; the visible host
-             # owns GTK4. The implicit GTK4 backend crashes during startup
-             # on Luma's patched toolkit in both released engines.
-             '--enable-gpu', '--gtk-version=3',
-             '--ozone-platform=wayland', '--remote-debugging-pipe',
-             '--no-first-run', '--disable-default-apps',
-             '--user-data-dir=' + str(profile), '--no-startup-window'] + probe_flags,
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
-            env=process_environment,
-            close_fds=True, pass_fds=(read_in, write_out),
-        )
+        lock = take_profile(profile)
+        try:
+            self.process = subprocess.Popen(
+                ['/bin/bash', '-c', fd_setup, 'viola-native-probe',
+                 str(executable)] + ([] if native_frame_probe else ['--headless=new']) + [
+                 # Chromium's hidden native windows use GTK3; the visible host
+                 # owns GTK4. The implicit GTK4 backend crashes during startup
+                 # on Luma's patched toolkit in both released engines.
+                 '--enable-gpu', '--gtk-version=3',
+                 '--ozone-platform=wayland', '--remote-debugging-pipe',
+                 '--no-first-run', '--disable-default-apps',
+                 '--user-data-dir=' + str(profile), '--no-startup-window'] + probe_flags,
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
+                env=process_environment,
+                close_fds=True, pass_fds=(read_in, write_out, lock),
+            )
+        finally:
+            os.close(lock)
         os.close(read_in); os.close(write_out)
         self.on_event = on_event
         self.on_closed = on_closed
+        # A person's browser is starting: commands wait as long as the engine
+        # lives. The host ends this when the first window is ready.
+        self.patient = manual_browsing
         self.closing = False
         self.pipe_closed = False
         self.pending = {}
@@ -234,7 +293,7 @@ class EnginePipe:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
-    def open_external(self, uri, *, startup=False):
+    def open_external(self, uri):
         from urllib.parse import urlsplit
         if urlsplit(uri).scheme not in ('http', 'https', 'file'):
             return False
@@ -242,13 +301,13 @@ class EnginePipe:
             return False
         # Reuse Chromium's singleton dispatch: it owns Mini routing, profile
         # cookies, redirects and callbacks. This process only forwards the URL.
-        # Initial dispatch shares Chromium cold-start work; interactive opens
-        # retain their shorter deadline once that startup has completed.
+        # A computer that is slow or busy can need long to start the helper:
+        # ended too early, the link would be lost without a word.
         try:
-            result = subprocess.run([str(self.executable),
+            result = run_patiently(self, [str(self.executable),
             '--user-data-dir=' + str(self.profile), '--no-first-run', '--', uri],
             env=self.display.environment() if self.display else os.environ.copy(),
-                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, timeout=60 if startup else 12)
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             return False
         return result.returncode == 0
@@ -292,6 +351,14 @@ class EnginePipe:
     def call(self, method, params=None, session=None, timeout=15):
         future = self.request(method, params, session)
         try:
+            # A closed pipe answers every pending command, so this ends with
+            # the engine at the latest.
+            while self.patient:
+                try:
+                    return future.result(1)
+                except TimeoutError:
+                    if future.done():
+                        raise
             return future.result(timeout)
         except TimeoutError as error:
             import traceback

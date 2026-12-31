@@ -44,6 +44,71 @@ class PageRequestsTest(unittest.TestCase):
         self.assertFalse(errors)
         self.assertFalse(client.pending)
 
+    def slow_page(self):
+        """A PageInput on a computer where nothing is answered by itself."""
+        from page_input import PageInput
+        requests, timers, errors = [], [], []
+        def request(method, params, session):
+            requests.append((method, session, Future()))
+            return requests[-1][2]
+        adapter = PageInput.__new__(PageInput)
+        adapter.target = adapter.session = adapter.viewport = None
+        adapter.viewport_revision, adapter.viewport_refresh_session = 0, None
+        adapter.desired_size = (584, 686, 1)
+        adapter.resize_inflight, adapter.resize_timer = False, None
+        adapter.metrics = {}
+        adapter.page_requests = PageRequests(SimpleNamespace(request=request), lambda work: work(), errors.append)
+        clock = patch.multiple('page_requests.GLib', source_remove=lambda _: None,
+            timeout_add=lambda after, callback: timers.append((after, callback)) or len(timers))
+        clock.start()
+        self.addCleanup(clock.stop)
+        return adapter, requests, timers, errors
+
+    def test_slow_page_gets_its_size_although_every_answer_is_late(self):
+        adapter, requests, timers, errors = self.slow_page()
+        adapter.frame_changed({'tab_id': 'tab', 'target_id': 'page'})
+        timers[-1][1]()
+        self.assertEqual([request[0] for request in requests], ['Target.attachToTarget'])
+        requests[-1][2].set_result({'sessionId': 's'})
+        self.drain()
+        # The still page was captured at the wrong size and sends no second
+        # frame: only these answers can ever show it.
+        for method, answer in (
+                ('Emulation.setDeviceMetricsOverride', {}), ('Emulation.setVisibleSize', {}),
+                ('Page.getLayoutMetrics', {'cssLayoutViewport': {'clientWidth': 584},
+                                           'cssVisualViewport': {'zoom': 1, 'scale': 1}})):
+            self.assertEqual(requests[-1][:2], (method, 's'))
+            first = requests[-1][2]
+            timers[-1][1]()
+            self.assertEqual(requests[-1][:2], (method, 's'))
+            self.assertIsNot(requests[-1][2], first)
+            again = requests[-1][2]
+            first.set_result(answer)
+            self.drain()
+            again.set_result(answer)
+            self.drain()
+        self.assertEqual(adapter.session, 's')
+        self.assertEqual(adapter.viewport, {'clientWidth': 584, 'input_zoom': 1})
+        self.assertFalse(adapter.resize_inflight)
+        self.assertEqual(adapter.metrics, {})
+        self.assertFalse(adapter.page_requests.pending)
+        self.assertFalse(errors)
+
+    def test_page_that_never_answers_is_asked_less_and_less(self):
+        adapter, requests, timers, _errors = self.slow_page()
+        adapter.frame_changed({'tab_id': 'tab', 'target_id': 'page'})
+        requests[-1][2].set_result({'sessionId': 's'})
+        self.drain()
+        waits = []
+        for _ in range(7):
+            waits.append(timers[-1][0])
+            timers[-1][1]()
+        self.assertEqual(waits, [3000, 6000, 12000, 24000, 48000, 60000, 60000])
+        sent = len(requests)
+        adapter.page_requests.clear()
+        timers[-1][1]()
+        self.assertEqual(len(requests), sent)
+
     def test_unrelated_protocol_error_is_reported(self):
         response, errors = Future(), []
         client = PageRequests(SimpleNamespace(request=lambda *_: response), lambda work: work(), errors.append)

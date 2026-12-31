@@ -9,17 +9,17 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 63
+%global native_release 64
 # The native host is shared. Both CPUs use source-built engines from the same
-# tree (engine patches 0001-0014); each has its own release number.
+# tree (engine patches 0001-0015); each has its own release number.
 %ifarch aarch64
-%global engine_release 61
-%global approved_release 20261214-native61-arm-desktop
-%global engine_sha256 147e44b2f2cd38bf27ddd805e48b7c3e37f65f1f99c14af88e1f2987f760e232
+%global engine_release 66
+%global approved_release 20261231-native66-arm-desktop
+%global engine_sha256 fc2f9631328b90085133123a6707f722dda5482a0182c8205c846df66aaab3f7
 %else
-%global engine_release 60
-%global approved_release 20261214-native60-x86-desktop
-%global engine_sha256 a917354b3a5655fe512ac15b61c4c93d1bc4d494a41ada358e05790506c97b53
+%global engine_release 65
+%global approved_release 20261231-native65-x86-desktop
+%global engine_sha256 7b6dad4028c43e7eca0e47c9ff0f33455f0cc811d84b0b39f59b0b41e81d5a00
 %endif
 
 # Prebuilt Chromium engine: no debuginfo split and no automatic stripping (the
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261229.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261231.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -286,6 +286,12 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native64.creator20261231.1
+- Links to apps ask in Viola's own bar, with the app's name, and open through the
+  desktop. A slow start waits as long as the engine lives and shows itself. While
+  the saved passwords are locked, the page says why it waits.
+  Host release native64; engines native65 (x86) and native66 (ARM), patch 0015.
+
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native63.creator20261229.1
 - A failed command no longer ends the browser, a new window always gets its first
   frame, pages show in virtual machines without 3D, and a still page wakes nothing.

@@ -149,7 +149,7 @@ class PageInput:
             getattr(self, 'on_session_attached', lambda _session: None)(self.session)
             self.flush_resize()
         self.page_requests.call('Target.attachToTarget', {
-            'targetId': target, 'flatten': True}, None, attached)
+            'targetId': target, 'flatten': True}, None, attached, needed=True)
 
     def page_event(self, event):
         if not self.session or event.get('sessionId') != self.session:
@@ -179,7 +179,7 @@ class PageInput:
                 self.refresh_viewport()
                 return
             self.viewport = self.input_viewport(result)
-        self.page_requests.call('Page.getLayoutMetrics', {}, session, ready)
+        self.page_requests.call('Page.getLayoutMetrics', {}, session, ready, needed=True)
 
     @staticmethod
     def input_viewport(result):
@@ -223,19 +223,20 @@ class PageInput:
                 failed()
                 return
             layout_revision[0] = self.viewport_revision
-            self.page_requests.call('Page.getLayoutMetrics', {}, session, layout_ready)
+            self.page_requests.call('Page.getLayoutMetrics', {}, session, layout_ready, needed=True)
         def metrics_ready(result):
             if result is None:
                 failed()
                 return
             self.page_requests.call('Emulation.setVisibleSize', {
-                'width': round(width * scale), 'height': round(height * scale)}, session, visible_ready)
+                'width': round(width * scale), 'height': round(height * scale)},
+                session, visible_ready, needed=True)
         self.page_requests.call('Emulation.setDeviceMetricsOverride', {
             'width': width, 'height': height, 'deviceScaleFactor': scale,
             'scale': scale, 'mobile': False, 'screenWidth': width, 'screenHeight': height,
             # Preserve Blink's root scroll transform; size the physical view
             # separately while applying the native surface's fractional scale.
-            'dontSetVisibleSize': True}, session, metrics_ready)
+            'dontSetVisibleSize': True}, session, metrics_ready, needed=True)
         return GLib.SOURCE_REMOVE
 
     def close(self):

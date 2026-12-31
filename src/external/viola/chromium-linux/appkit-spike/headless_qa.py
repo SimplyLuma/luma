@@ -121,7 +121,7 @@ def main():
                 env=environment, stdout=log, stderr=log, start_new_session=True)
             display_path = Path(environment['XDG_RUNTIME_DIR']) / environment['WAYLAND_DISPLAY']
             processes = (('Mutter', compositor), ('its D-Bus broker', broker))
-            wait_started(display_path.exists, processes, 'The private QA display')
+            wait_started(display_path.exists, processes, 'The private QA display', limit=120)
             # The Wayland socket appears before Mutter owns its capture/input
             # bus names. Wait for those services before starting physical QA.
             from gi.repository import Gio
@@ -132,7 +132,7 @@ def main():
             try:
                 wait_started(lambda: all(_name_owned(bus, name) for name in (
                     'org.gnome.Mutter.ScreenCast', 'org.gnome.Mutter.RemoteDesktop')),
-                    processes, 'The private QA display capture/input services')
+                    processes, 'The private QA display capture/input services', limit=120)
             finally:
                 bus.close_sync(None)
             if args.display_scale != 1:

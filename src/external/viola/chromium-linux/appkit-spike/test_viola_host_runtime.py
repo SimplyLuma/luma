@@ -71,6 +71,17 @@ class Boundary(unittest.TestCase):
         self.assertFalse(self.displays[0].closed)
         self.call('Release',GLib.Variant('(s)',(record['handle'],))); self.assertTrue(self.displays[0].closed)
 
+    def test_link_handler_names_an_app_only_to_viola(self):
+        self.start(lambda *args:'com.rhyme.viola')
+        self.assertEqual(self.call('LinkHandler',GLib.Variant('(s)',('luma-nobody',))).unpack(),(False,'',[]))
+        for bad in ('../x','javascript:x','C'):
+            with self.assertRaises(GLib.Error):self.call('LinkHandler',GLib.Variant('(s)',(bad,)))
+        self.assertEqual(self.displays,[])
+
+    def test_link_handler_is_refused_to_others(self):
+        self.start(lambda *args:'org.projectluma.Notes')
+        with self.assertRaises(GLib.Error):self.call('LinkHandler',GLib.Variant('(s)',('luma-nobody',)))
+
     def test_real_sender_loss_closes_lease(self):
         self.start(lambda *args:'com.rhyme.viola')
         self.call('Acquire');self.client.close_sync(None)

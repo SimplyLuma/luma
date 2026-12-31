@@ -38,12 +38,12 @@ class MiniPresentationTest(unittest.TestCase):
 
     def test_external_dispatch_only_forwards_existing_supported_url(self):
         host=SimpleNamespace(executable='/engine',profile='/profile',display=None,log=None,process=SimpleNamespace(poll=lambda:None))
-        with patch('engine_pipe.subprocess.run',return_value=SimpleNamespace(returncode=0)) as run:
+        with patch('engine_pipe.run_patiently',return_value=SimpleNamespace(returncode=0)) as run:
             self.assertFalse(EnginePipe.open_external(host,'javascript:alert(1)'))
             self.assertFalse(EnginePipe.open_external(host,'--no-sandbox'))
             run.assert_not_called()
             self.assertTrue(EnginePipe.open_external(host,'https://example.test/auth?state=fixture'))
-            self.assertEqual(run.call_args.args[0],['/engine','--user-data-dir=/profile','--no-first-run','--','https://example.test/auth?state=fixture'])
+            self.assertEqual(run.call_args.args[1],['/engine','--user-data-dir=/profile','--no-first-run','--','https://example.test/auth?state=fixture'])
 
 
 class MiniRetentionTest(unittest.TestCase):
