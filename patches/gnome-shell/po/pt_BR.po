@@ -1764,6 +1764,23 @@ msgstr "Automático"
 msgid "Tablet"
 msgstr "Tablet"
 
+#: js/ui/lumaPresentation/presentation.js:494
+#, javascript-format
+msgid "Unable to switch to %s"
+msgstr "Não foi possível mudar para %s"
+
+#: js/ui/lumaPresentation/presentation.js:489
+msgid "Luma didn’t answer. Try again in a moment."
+msgstr "O Luma não respondeu. Tente novamente em instantes."
+
+#: js/ui/lumaPresentation/presentation.js:491
+msgid "Only Luma’s own desktop and Settings can change this."
+msgstr "Somente a área de trabalho do Luma e as Configurações podem alterar isso."
+
+#: js/ui/lumaPresentation/presentation.js:493
+msgid "Luma didn’t accept this choice. Restart and try again."
+msgstr "O Luma não aceitou esta escolha. Reinicie e tente novamente."
+
 #: js/ui/lumaPresentation/presentation.js:1436
 #: js/ui/lumaPresentation/tabletTasks.js:587
 msgid "Unable to open application"

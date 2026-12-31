@@ -1748,6 +1748,23 @@ msgstr ""
 msgid "Tablet"
 msgstr ""
 
+#: js/ui/lumaPresentation/presentation.js:494
+#, javascript-format
+msgid "Unable to switch to %s"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:489
+msgid "Luma didn’t answer. Try again in a moment."
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:491
+msgid "Only Luma’s own desktop and Settings can change this."
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:493
+msgid "Luma didn’t accept this choice. Restart and try again."
+msgstr ""
+
 #: js/ui/lumaPresentation/presentation.js:1436
 #: js/ui/lumaPresentation/tabletTasks.js:587
 msgid "Unable to open application"
