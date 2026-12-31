@@ -505,6 +505,12 @@ class Agent:
                     calls.append(event)
                 elif kind == "working":
                     turn.emit(event)
+                elif kind == "reasoning":
+                    # OpenAI-compatible servers commonly call this
+                    # reasoning_content, reasoning, or thinking.  It is
+                    # already model-provided text, so expose it as a separate
+                    # stream from the user-facing answer.
+                    turn.emit({"type": "reasoning", "text": event.get("text", "")})
                 elif kind == "final_text":
                     text_parts = [event["text"]]
                 elif kind == "untrusted":

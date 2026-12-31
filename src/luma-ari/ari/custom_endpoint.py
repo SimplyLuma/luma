@@ -301,7 +301,26 @@ def parse_models(value) -> list[dict]:
         name = row.get("name")
         name = name.strip()[:MAX_NAME] if isinstance(name, str) and name.strip() and name.isprintable() else identity
         seen.add(identity)
-        found.append({"id": identity, "name": name})
+        def positive_int(*keys):
+            for key in keys:
+                candidate = row.get(key)
+                if isinstance(candidate, bool):
+                    continue
+                try:
+                    candidate = int(candidate)
+                except (TypeError, ValueError):
+                    continue
+                if 0 < candidate <= 16_777_216:
+                    return candidate
+            return 0
+
+        context = positive_int("context_length", "max_context_length", "max_model_len", "context_window", "context")
+        output = positive_int("max_output_tokens", "max_completion_tokens", "max_tokens")
+        capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+        reasoning = bool(row.get("reasoning") or row.get("thinking") or row.get("supports_reasoning") or
+                         capabilities.get("reasoning") or capabilities.get("thinking"))
+        found.append({"id": identity, "name": name, "context_window": context,
+                      "max_output_tokens": output, "reasoning": reasoning})
         if len(found) == MAX_MODELS:
             break
     # Models that only index text can't chat; list them after the ones that can.

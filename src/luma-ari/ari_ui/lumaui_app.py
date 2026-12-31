@@ -2380,6 +2380,33 @@ class AriWindow(AppWindow):
                                          spacing=metrics["model_gap"] if metrics else 10))
                     models.append(button)
                 body.append(models)
+                if live_own:
+                    selected_id = next((key.removeprefix("own:") for key, checked in state["sel"].items() if checked),
+                                       self.own_server.get("model", ""))
+                    selected = next((row for row in self.own_server.get("models", [])
+                                     if row.get("id") == selected_id), None)
+                    if selected is not None:
+                        body.append(ari_text("Model limits", "field-label", "label"))
+                        body.append(ari_text("Set these if Ari could not get them automatically. They will be filled in if Ari gets them automatically.",
+                                             "subtitle", "caption", wrap=True))
+                        context_field = TextField("Context window (tokens)",
+                                                  value=str(selected.get("context_window") or ""),
+                                                  placeholder="Not specified")
+                        output_field = TextField("Maximum output tokens",
+                                                 value=str(selected.get("max_output_tokens") or ""),
+                                                 placeholder="Ari default")
+                        self.custom_context_field = context_field
+                        self.custom_output_field = output_field
+                        body.append(context_field)
+                        body.append(output_field)
+                        save = self.button("Save", lambda model=selected["id"], context=context_field, output=output_field:
+                                           self._save_custom_model_options(model, context, output),
+                                           primary=True, name="save-model-limits")
+                        save.set_halign(Gtk.Align.END)
+                        save.set_hexpand(False)
+                        save_row = box(Gtk.Box(hexpand=True), save, spacing=8)
+                        save_row.set_margin_top(8)
+                        body.append(save_row)
             elif state["test"] == "run":
                 status = box(Gtk.Spinner(spinning=True, width_request=metrics["status_spinner"] if metrics else 12,
                                          height_request=metrics["status_spinner"] if metrics else 12),
@@ -2479,6 +2506,24 @@ class AriWindow(AppWindow):
     def _provider_submit(self):
         if self.connect_button.get_sensitive():
             self._provider_add() if self.provider_state["test"] == "ok" else self._provider_test()
+
+    def _save_custom_model_options(self, model_id, context_field, output_field):
+        def number(field):
+            value = field.entry.get_text().strip()
+            if not value:
+                return 0
+            if not value.isdigit():
+                raise ValueError
+            return int(value)
+        try:
+            context_window, max_output = number(context_field), number(output_field)
+        except ValueError:
+            self.notify("Enter whole numbers for the model limits, or leave them blank", error=True)
+            return
+        self.daemon.call("SetCustomModelOptions", "(suu)", (model_id, context_window, max_output),
+                         lambda result: self.notify("Model limits saved" if result == (True, "")
+                                                    else result[1] if isinstance(result, tuple) and len(result) > 1
+                                                    else "Model limits could not be saved", error=result != (True, "")))
 
     def _own_loaded(self, own):
         """The person's server as the service describes it. An older service says nothing, and nothing is offered."""
@@ -2882,17 +2927,23 @@ class AriWindow(AppWindow):
             return
         messages = chat["msgs"]
         if kind in ("working", "tool"):
-            messages[:] = [item for item in messages if "think" not in item]
+            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
             messages.append({"think": event.get("label", "Thinking")})
+        elif kind == "reasoning":
+            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
+            if messages and messages[-1].get("reasoning"):
+                messages[-1]["think"] += event.get("text", "")
+            else:
+                messages.append({"think": event.get("text", ""), "reasoning": True})
         elif kind == "text":
-            messages[:] = [item for item in messages if "think" not in item]
+            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
             if not messages or not messages[-1].get("streaming"):
                 messages.append({"a": "", "streaming": True})
             messages[-1]["a"] += event["text"]
         elif kind == "discard_text":
             messages[:] = [item for item in messages if not item.get("streaming")]
         elif kind == "done":
-            messages[:] = [item for item in messages if "think" not in item and not item.get("streaming")]
+            messages[:] = [item for item in messages if ("think" not in item or item.get("reasoning")) and not item.get("streaming")]
             reply = {"a": event["text"]}
             metadata = event.get("meta") or {}
             if metadata.get("sources"):
@@ -2919,7 +2970,7 @@ class AriWindow(AppWindow):
             if kind == "approval":
                 self.data["activity"][identity]["ask"] = {"subj": event["summary"], "body": ["", event.get("detail", ""), ""],
                     'permission':event.get('permission',''),'permission_label':event.get('permission_label','')}
-            messages[:] = [item for item in messages if "think" not in item]
+            messages[:] = [item for item in messages if "think" not in item or item.get("reasoning")]
             messages.append({"ch": identity})
         elif kind == "needs_model":
             self.state["busy"] = False
