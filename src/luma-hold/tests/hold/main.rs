@@ -170,6 +170,7 @@ const MORE: &[(&str, u32)] = &[
     ("zxdg_importer_v2", 1),
     ("xdg_toplevel_drag_manager_v1", 1),
     ("wp_pointer_warp_v1", 1),
+    ("zwlr_layer_shell_v1", 5),
 ];
 fn has(rich: bool) -> impl Iterator<Item = &'static (&'static str, u32)> {
     HAS.iter().chain(if rich { MORE } else { &[] })
@@ -511,7 +512,19 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
                 x.titles.insert(*sf, String::from_utf8_lossy(&t[..t.len() - 1]).into());
             }
         }
-        ("xdg_surface", "ack_configure") => {
+        ("zwlr_layer_shell_v1", "get_layer_surface") => {
+            if x.pic.get(&n(1)).copied().unwrap_or(0) != 0 {
+                return bad("a layer surface that has a picture already".into());
+            }
+            if let Some(R::S(Some(t))) = a.get(4) {
+                x.titles.insert(n(1), String::from_utf8_lossy(&t[..t.len() - 1]).into());
+            }
+            x.up.insert(n(0), n(1));
+        }
+        ("zwlr_layer_surface_v1", "set_size") => {
+            seen.lock().unwrap().calls.push(("said".into(), format!("{} {} {}", m.name, n(0), n(1))));
+        }
+        ("xdg_surface" | "zwlr_layer_surface_v1", "ack_configure") => {
             let l = x.open.entry(id).or_default();
             let Some(k) = l.iter().position(|s| *s == n(0)) else { return bad(format!("wrong configure serial {}", n(0))) };
             l.drain(..=k);
@@ -521,6 +534,21 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
         }
         ("wl_surface", "commit") => {
             let xs = x.up.iter().find(|u| *u.1 == id && x.ob.get(u.0).map(|o| o.0.name == "xdg_surface").unwrap_or(false)).map(|u| *u.0);
+            let layer = x.up.iter().find(|u| *u.1 == id && x.ob.get(u.0).is_some_and(|o| o.0.name == "zwlr_layer_surface_v1")).map(|u| *u.0);
+            if let Some(l) = layer {
+                if x.pic.get(&id).copied().unwrap_or(0) == 0 {
+                    x.serial += 1;
+                    x.ev(l, "configure", &[R::I(x.serial), R::I(300), R::I(80)]);
+                    x.open.entry(l).or_default().push(x.serial)
+                } else if x.open.get(&l).is_none_or(|o| !o.is_empty()) {
+                    return bad("a picture before the answer".into());
+                } else if let Some(t) = x.titles.get(&id).cloned() {
+                    let mut s = seen.lock().unwrap();
+                    if !s.shown.contains(&t) {
+                        s.shown.push(t)
+                    }
+                }
+            }
             let role = xs.and_then(|xs| x.up.iter().find(|u| *u.1 == xs && x.ob.contains_key(u.0)).map(|u| *u.0));
             if let (Some(xs), Some(r)) = (xs, role) {
                 if x.pic.get(&id).copied().unwrap_or(0) == 0 {
@@ -2021,6 +2049,43 @@ fn thousands_of_registries_cost_nothing() {
     let first = t.elapsed();
     assert!(first.as_secs_f64() < 15.0 * slow(), "{first:?}");
     assert_eq!(a.heard("wl_registry", "global") % 3001, 0, "not all heard the same")
+}
+/// The window of a call that comes in, a note that stays on the desktop: they have a place of their own, and need it again after a change.
+#[test]
+fn a_window_with_a_place_of_its_own_is_there_again_after_a_change() {
+    let (h, pr) = (Hold::new("layer"), protos());
+    let (p, k, r) = (h.desk("rich"), h.desk("d2"), h.desk("rich2"));
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    assert!(a.alive());
+    let (comp, shm, ls) = (a.bind("wl_compositor", 6), a.bind("wl_shm", 1), a.bind("zwlr_layer_shell_v1", 5));
+    let out = a.bind("wl_output", 4);
+    let sf = a.make(comp, "create_surface", "wl_surface", &[]);
+    let l = a.make(ls, "get_layer_surface", "zwlr_layer_surface_v1", &[R::Id(sf), R::Id(out), R::I(2), s("call")]);
+    a.req(l, "set_size", &[R::I(300), R::I(80)]);
+    a.req(sf, "commit", &[]);
+    assert!(a.hears("zwlr_layer_surface_v1", "configure"));
+    let last = |a: &App| a.log.iter().rev().find(|l| l.0 == "zwlr_layer_surface_v1" && l.1 == "configure").map(|l| l.2[0].clone()).unwrap();
+    let z = last(&a);
+    a.req(l, "ack_configure", &[z]);
+    let pool = a.make(shm, "create_pool", "wl_shm_pool", &[R::F(Rc::new(mem("call", 300 * 80 * 4))), R::I(300 * 80 * 4)]);
+    let pic = a.make(pool, "create_buffer", "wl_buffer", &[R::I(0), R::I(300), R::I(80), R::I(1200), R::I(0)]);
+    a.req(sf, "attach", &[R::Id(pic), R::I(0), R::I(0)]);
+    a.req(sf, "commit", &[]);
+    assert!(p.shows("call") && a.alive(), "{:?}", p.see().wrong);
+    // a desktop that knows no such place: the change doesn't wait for it, and the app lives on
+    let t = Instant::now();
+    let w = h.swap(&k, "");
+    assert!(w.starts_with("swapped") && w.contains("left=[]"), "{w}");
+    assert!(t.elapsed().as_millis() < 3000 * slow() as u128, "the change waited for a window that can't come");
+    a.req(sf, "commit", &[]);
+    assert!(a.alive() && k.see().shown.is_empty() && k.see().wrong.is_empty(), "{:?}", k.see().wrong);
+    // and one that does: in its place and size, with the same picture, though the app draws nothing new
+    let w = h.swap(&r, "");
+    assert!(w.contains("left=[]"), "{w}");
+    assert!(r.shows("call") && a.alive(), "{:?}", r.see().wrong);
+    assert!(at(&r, "said", "set_size 300 80").unwrap() < at(&r, "wl_surface", "commit").unwrap());
+    assert!(r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
 }
 #[test]
 fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {

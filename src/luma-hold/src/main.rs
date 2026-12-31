@@ -70,6 +70,7 @@ pub const OFFERED: &[(&str, u32)] = &[
     ("zxdg_importer_v2", 1),
     ("xdg_toplevel_drag_manager_v1", 1),
     ("wp_pointer_warp_v1", 1),
+    ("zwlr_layer_shell_v1", 5),
 ];
 /// The exit code that asks to be started again at once, as the program that is installed now.
 const AGAIN: i32 = 75;

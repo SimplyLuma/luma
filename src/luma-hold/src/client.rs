@@ -262,7 +262,11 @@ const TRANSIENT: &[(&str, &[&str])] = &[
     ("xdg_system_bell_v1", &["ring"]),
     ("xdg_toplevel_drag_v1", &["attach"]),
     ("wp_pointer_warp_v1", &["warp_pointer"]),
+    (LAYER, &["ack_configure", "get_popup"]),
 ];
+/// A bar, a note on the desktop, a call that comes in: a window with a place of its own in front of or behind the others.
+const LAYER: &str = "zwlr_layer_surface_v1";
+const LAYERS: &str = "zwlr_layer_shell_v1";
 const APPEND: &[&str] =
     &["wl_region", "wl_data_source", "zwp_primary_selection_source_v1", "zwp_linux_buffer_params_v1", "xdg_toplevel_icon_v1"];
 
@@ -884,7 +888,7 @@ impl Client {
                 A::O(None) => Some(R::Id(0)),
                 A::O(Some(o)) => {
                     // a screen that is not there any more: the desktop chooses one
-                    if !self.make(sh, o) && !(o.borrow().iface.name == "wl_output" && matches!(req, "set_fullscreen" | "set_maximized")) {
+                    if !self.make(sh, o) && !(o.borrow().iface.name == "wl_output" && matches!(req, "set_fullscreen" | "set_maximized" | "get_layer_surface")) {
                         return None;
                     }
                     Some(R::Id(o.borrow().sid))
@@ -992,11 +996,16 @@ impl Client {
             if commits == 0 {
                 continue;
             }
+            // a desktop that knows no such place shows nothing of it, and the change waits for nothing
+            let layer = role == LAYER && self.live.values().any(|l| {
+                let l = l.borrow();
+                l.iface.name == LAYER && l.sid != 0 && l.link.as_ref().is_some_and(|s| Rc::ptr_eq(s, o))
+            });
             {
                 let mut b = o.borrow_mut();
                 let s = b.surf.as_mut().unwrap();
                 s.mapped = false;
-                s.needs_map = has && matches!(role, "xdg_toplevel" | "xdg_popup")
+                s.needs_map = has && (matches!(role, "xdg_toplevel" | "xdg_popup") || role == LAYER && layer)
             }
             match role {
                 "xdg_popup" | "xdg_toplevel" => {
@@ -1007,6 +1016,11 @@ impl Client {
                         self.up_req(o, "commit", &[])
                     }
                 }
+                LAYER if layer => {
+                    self.unmapped += has as u32;
+                    self.up_req(o, "commit", &[])
+                }
+                LAYER => {}
                 _ => self.put(sh, o),
             }
         }
@@ -1109,7 +1123,8 @@ impl Client {
                 (b.link.clone(), par)
             };
             let Some(sf) = sf else { continue };
-            let ok = parent.and_then(|x| x.borrow().link.as_ref().and_then(|l| l.borrow().surf.as_ref().map(|s| s.mapped))).unwrap_or(true);
+            // one that hangs on a bar has none here: it was said once, and showing it without is an error. The app hears that it closed
+            let ok = parent.is_some_and(|x| x.borrow().link.as_ref().and_then(|l| l.borrow().surf.as_ref().map(|s| s.mapped)).unwrap_or(true));
             let mut go = false;
             {
                 let mut b = sf.borrow_mut();
@@ -1186,6 +1201,10 @@ impl Client {
         for (n, (name, _)) in crate::OFFERED.iter().enumerate() {
             let Some(k) = sh.globals.iter().position(|g| g.iface == *name) else { continue };
             if !self.upglob.iter().any(|u| u.1 == *name) {
+                continue;
+            }
+            // to a desktop every app looks like the hold: what it keeps from sandboxed ones is kept from them here
+            if *name == LAYERS && !unconfined(self.pid) {
                 continue;
             }
             for r in regs.iter().filter(|r| r.borrow().acks & 1 << n == 0) {
@@ -1676,6 +1695,10 @@ impl Client {
                     let Some(s) = link.clone() else { return };
                     s.borrow_mut().surf.as_mut().unwrap().xdg = Rc::downgrade(&x);
                 }
+                (LAYERS, _) => {
+                    let Some(s) = link.clone() else { return };
+                    s.borrow_mut().surf.as_mut().unwrap().role = LAYER;
+                }
                 ("xdg_surface", _) => {
                     let Some(s) = link.clone() else { return };
                     let mut b = s.borrow_mut();
@@ -1727,7 +1750,7 @@ impl Client {
                     self.uncover(sh, &b)
                 }
             }
-            if iname == "xdg_toplevel" || iname == "xdg_popup" {
+            if iname == "xdg_toplevel" || iname == "xdg_popup" || iname == LAYER {
                 if let Some(l) = &link {
                     let mut b = l.borrow_mut();
                     let s = b.surf.as_mut().unwrap();
@@ -2504,6 +2527,32 @@ impl Client {
                 }
                 return;
             }
+            (LAYER, "configure") => {
+                let Some(l) = o.borrow().link.clone() else { return };
+                self.down_ev(o, name, &a);
+                if let (R::I(s), true) = (&a[0], l.borrow().surf.as_ref().unwrap().needs_map) {
+                    self.maps.retain(|m| !Rc::ptr_eq(&m.0, o));
+                    self.maps.push((o.clone(), *s));
+                    if self.free_to_map {
+                        self.map(sh)
+                    } else if self.maps_at.is_none() {
+                        self.maps_at = Some(Instant::now());
+                        sh.out.push((from::WANT, W::new().n(1), None))
+                    }
+                }
+                return;
+            }
+            // this desktop has no room for it: the change does not wait for its picture
+            (LAYER, "closed") => {
+                if let Some(l) = o.borrow().link.clone() {
+                    if std::mem::take(&mut l.borrow_mut().surf.as_mut().unwrap().needs_map) {
+                        self.unmapped = self.unmapped.saturating_sub(1);
+                        if self.unmapped == 0 {
+                            self.t_mapped = Some(Instant::now())
+                        }
+                    }
+                }
+            }
             ("xdg_popup", "popup_done") => {
                 let l = o.borrow().link.clone().unwrap();
                 let mut b = l.borrow_mut();
@@ -3203,6 +3252,18 @@ impl Client {
     }
 }
 
+/// Is this process in no sandbox? Only a clear answer counts: what can't be read is in one. Flatpak, Snap and Luma's own kinds.
+fn unconfined(pid: i32) -> bool {
+    let at = |n: &str| format!("/proc/{pid}/{n}");
+    let none = |p: String| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    let Ok(label) = std::fs::read_to_string(at("attr/current")).or_else(|e| if e.raw_os_error() == Some(libc::EINVAL) { Ok(String::new()) } else { Err(e) })
+    else {
+        return false;
+    };
+    let Ok(group) = std::fs::read_to_string(at("cgroup")) else { return false };
+    let boxed = label.starts_with("snap.") || label.contains(":luma_application.process:") || group.contains("/app-luma-") || group.contains("/app-flatpak-");
+    !boxed && std::fs::metadata(at("root/")).is_ok() && none(at("root/.flatpak-info"))
+}
 /// What a window says about itself, the last time it said it.
 fn word(b: &Obj, n: &str) -> String {
     b.state
