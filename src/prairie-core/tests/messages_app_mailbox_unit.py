@@ -310,6 +310,42 @@ class ReadsTogetherTest(unittest.TestCase):
         self.assertEqual(asked, ['batch', 'draft', 'batch'])
 
 
+class BusyTest(unittest.TestCase):
+    """The agent takes four requests at a time. One it turns away for that is asked again, any other isn't."""
+
+    def ask(self, *answers):
+        from gi.repository import GLib
+        from prairie_apps.messages_app_rpc import when_free
+        answers = list(answers); self.waits = []
+        def once():
+            answer = answers.pop(0)
+            if isinstance(answer, str): raise GLib.Error('GDBus.Error:org.projectluma.Messages.Agent1.Error.' + answer)
+            return answer
+        with patch('prairie_apps.messages_app_rpc.time.sleep', self.waits.append):
+            try: return when_free(once)
+            except GLib.Error as error: return str(error)
+
+    def test_busy_is_asked_again_for_a_while(self):
+        self.assertEqual(self.ask('Busy: Messages is busy. Try again.', 'Refused: The mailbox request was refused', 7), 7)
+        self.assertEqual(len(self.waits), 2)
+        self.assertIn('Error.Busy', self.ask(*['Busy: Messages is busy. Try again.'] * 20))
+        self.assertTrue(1 < sum(self.waits) < 2)
+
+    def test_what_may_have_been_done_is_never_asked_again(self):
+        for name in ('Failed: The mailbox operation failed', 'Refused: The Messages request was refused', 'InvalidInput: Busy'):
+            with self.subTest(name=name):
+                self.assertIn(name, self.ask(name, 7)); self.assertEqual(self.waits, [])
+
+    def test_the_fifth_request_is_told_that_it_is_busy(self):
+        mailbox = ApplicationMailbox(SimpleNamespace(accounts=SimpleNamespace(list=lambda **_: []), services={}, _schedule_idle_exit=lambda: None))
+        self.addCleanup(mailbox.worker.shutdown); self.addCleanup(mailbox.transport_worker.shutdown)
+        for _ in range(4): mailbox.slots.acquire()
+        replies = []
+        invocation = SimpleNamespace(return_dbus_error=lambda name, _message: replies.append(name))
+        mailbox.call(None, ':1.2', 'ApplicationAccounts', None, invocation, verified=mailbox.APP)
+        self.assertEqual(replies, ['org.projectluma.Messages.Agent1.Error.Busy'])
+
+
 class CallerVerificationTest(unittest.TestCase):
     """The agent verifies a sandboxed caller once before the mailbox takes a
     request, and the mailbox worker checks it again once the request runs."""

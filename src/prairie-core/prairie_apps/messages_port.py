@@ -228,6 +228,7 @@ class MessagesSurface:
         # Stored pictures of the open conversation: (picture, its place, attachment, preview). Their
         # pixels are there only around what is in view (_sync_photos).
         self._photo_slots: list[tuple[Gtk.Picture, Gtk.Box, Any, Path | None]] = []
+        self._preparing, self._prepare_next = threading.Lock(), None  # the row the pointer reached last
         self._photo_pending: set[tuple] = set()
         self._photo_failed: set[tuple] = set()
         self._photo_sync = 0
@@ -668,8 +669,27 @@ class MessagesSurface:
         """Fetch a conversation when the pointer reaches its row, so that it is there when opened."""
         entry = self._entry_by_id.get(row.entry_id)
         prepare = getattr(getattr((entry or {}).get("service"), "store", None), "prepare", None)
-        if callable(prepare):
-            threading.Thread(target=prepare, args=(entry["address"],), daemon=True, name="messages-prepare").start()
+        if not callable(prepare):
+            return
+        # One at a time, then the row reached last: crossing the list asks for a few, not for each.
+        with self._preparing:
+            begun, self._prepare_next = self._prepare_next, (prepare, entry["address"])
+            if begun is None:
+                threading.Thread(target=self._prepare_reached, daemon=True, name="messages-prepare").start()
+
+    def _prepare_reached(self) -> None:
+        done = None
+        while True:
+            with self._preparing:
+                if self._prepare_next == done:
+                    self._prepare_next = None
+                    return
+                done = self._prepare_next
+            prepare, address = done
+            try:
+                prepare(address)
+            except Exception as error:
+                print(f"messages: a conversation wasn't prepared: {type(error).__name__}", file=sys.stderr)
 
     def _append_sidebar_entry(self, entry: dict) -> None:
         if len(entry["group"]) >= 2:
@@ -1846,16 +1866,12 @@ class MessagesSurface:
     @staticmethod
     def _fetch_attachment(store: Any, attachment: Any) -> Path | None:
         """The file, asked for if need be; not for the main thread."""
-        for pause in (.1, .3, .8, None):
-            try:
-                path = store.attachment_path(attachment)
-                return path if path.is_file() else None
-            except (AttributeError, GLib.Error, KeyError, OSError, ValueError) as error:
-                if pause is None or "Error.Busy" not in str(error):
-                    print(f"messages: an attachment didn't come: {type(error).__name__}", file=sys.stderr)
-                    return None
-            time.sleep(pause)
-        return None
+        try:
+            path = store.attachment_path(attachment)
+            return path if path.is_file() else None
+        except (AttributeError, GLib.Error, KeyError, OSError, ValueError) as error:
+            print(f"messages: an attachment didn't come: {type(error).__name__}", file=sys.stderr)
+            return None
 
     def _photo_key(self, attachment: Any) -> tuple:
         return "bubble", self.current["service"].id, attachment.uid, attachment.storage_key, attachment.size
@@ -2597,7 +2613,14 @@ class MessagesSurface:
         if not self.owner.send_button.get_sensitive():
             self._notice("This conversation cannot send right now")
             return
-        self.owner._send_message()
+        try:
+            self.owner._send_message()
+        except GLib.Error as error:
+            from .messages_app_rpc import busy
+            if not busy(error):
+                raise
+            self._notice("Messages is busy. Try again.")  # the text is still in the field
+            return
         if self.center.state == "editor" and self.center.editor is not None:
             self.center.editor.clear()
             self.center.fold()

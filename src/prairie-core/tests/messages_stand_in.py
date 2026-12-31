@@ -26,7 +26,7 @@ os.environ.update(HOME=str(ROOT), XDG_DATA_HOME=str(ROOT / 'data'), XDG_CONFIG_H
 
 from prairie_apps.messages_accounts import Account, AccountStore  # noqa: E402
 from prairie_apps.messages_agent import AgentClient  # noqa: E402
-from prairie_apps.messages_app_rpc import ApplicationMailbox, payload  # noqa: E402
+from prairie_apps.messages_app_rpc import BUSY, ApplicationMailbox, payload  # noqa: E402
 from prairie_apps.messages_backend import MessagingCapability  # noqa: E402
 from prairie_apps.messages_mms import MmsCapability  # noqa: E402
 from prairie_apps.messages import MessagesApplication, MessagesWindow  # noqa: E402
@@ -37,6 +37,7 @@ NETWORKS = {PHONE: 'gmessages', OTHER: 'signal'}
 CAN = {'reaction_emoji': ['❤️', '😂', '👍', '🏳️‍🌈'], 'create_conversations': True}
 WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='stand-in-agent')  # owns the stores, as the agent's does
 requests, stores, reacted = [], {}, []
+SLOTS, turned_away = threading.BoundedSemaphore(4), []
 
 
 def store_path(identity): return ROOT / f'{NETWORKS[identity]}.db'
@@ -50,13 +51,24 @@ def in_store(action, identity=PHONE):
     return on_worker(lambda: action(stores[identity]))
 
 
+@contextmanager
+def slot():
+    """One of the four requests the agent takes at a time; it turns the fifth away."""
+    if not SLOTS.acquire(blocking=False):
+        turned_away.append(threading.current_thread() is MAIN)
+        raise GLib.Error(f'GDBus.Error:{BUSY}: Messages is busy. Try again.')
+    try: yield
+    finally: SLOTS.release()
+
+
 class Connection:
     """Hands over an attachment's file, as the agent does."""
 
     def call_with_unix_fd_list_sync(self, _name, _path, _interface, method, parameters, *_more):
         account, uid, _part = parameters.unpack()
-        requests.append((threading.current_thread() is MAIN, method, ''))
-        time.sleep(COST)
+        with slot():
+            requests.append((threading.current_thread() is MAIN, method, ''))
+            time.sleep(COST)
 
         def opened():
             store = stores[account]
@@ -94,12 +106,13 @@ class StandInAgent(AgentClient):
             return json.dumps({'state': 'sent'})
         return payload([])
 
-    def _request(self, method, parameters=None, timeout=10_000):
+    def _ask(self, method, parameters=None, timeout=10_000):
         values = parameters.unpack() if parameters is not None else ()
-        requests.append((threading.current_thread() is MAIN, method, values[1] if method == 'ApplicationStore' else ''))
-        time.sleep(COST)
-        try: return (WORKER.submit(self.answer, method, values).result(),)
-        except Exception as error: raise GLib.Error(f'The mailbox operation failed: {type(error).__name__}')
+        with slot():
+            requests.append((threading.current_thread() is MAIN, method, values[1] if method == 'ApplicationStore' else ''))
+            time.sleep(COST)
+            try: return (WORKER.submit(self.answer, method, values).result(),)
+            except Exception as error: raise GLib.Error(f'The mailbox operation failed: {type(error).__name__}')
 
     def call_async(self, method, parameters=None): pass
     def close(self): pass

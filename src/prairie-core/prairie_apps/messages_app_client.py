@@ -127,11 +127,12 @@ class ApplicationStore:
             if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_ATTACHMENT_BYTES:
                 raise ValueError('Choose a nonempty regular attachment under 25 MB')
             fds = Gio.UnixFDList.new(); index = fds.append(fd)
-            result, _ = self.client.connection.call_with_unix_fd_list_sync(
+            from .messages_app_rpc import when_free
+            result, _ = when_free(lambda: self.client.connection.call_with_unix_fd_list_sync(
                 'org.projectluma.Messages.Agent', '/org/projectluma/Messages/Agent',
                 'org.projectluma.Messages.Agent1', 'ApplicationImport',
                 GLib.Variant('(sssh)', (self.account, address, str(name or Path(source).name), index)),
-                GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 30000, fds, None)
+                GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 30000, fds, None))
             return unpack(json.loads(result.unpack()[0]))
         finally:
             os.close(fd)
@@ -163,11 +164,12 @@ class ApplicationStore:
         # storage key; caller-provided filenames never select host files.
         path, here = self._kept_file(uid, part, size, cache_key)
         if here: return path
-        result, fds = self.client.connection.call_with_unix_fd_list_sync(
+        from .messages_app_rpc import when_free
+        result, fds = when_free(lambda: self.client.connection.call_with_unix_fd_list_sync(
             'org.projectluma.Messages.Agent', '/org/projectluma/Messages/Agent',
             'org.projectluma.Messages.Agent1', 'ApplicationAttachment',
             GLib.Variant('(sss)', (self.account, uid, part)),
-            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.NO_AUTO_START, 10000, None, None)
+            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.NO_AUTO_START, 10000, None, None))
         fd = fds.get(result.unpack()[0]); temporary = None
         try:
             info = os.fstat(fd)

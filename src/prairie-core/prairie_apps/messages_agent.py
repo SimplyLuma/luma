@@ -802,6 +802,7 @@ class AgentClient:
 
         Whatever doesn't come this way is asked for alone when it is needed.
         """
+        from .messages_app_rpc import busy
         while time.monotonic() >= self._batches_after:
             with self._reads_lock:
                 missing = [read for read in reads if ("ApplicationStore", mailbox, *read) not in self._reads]
@@ -813,7 +814,7 @@ class AgentClient:
                 answers = self._batch(mailbox, [], asked)["reads"]
             except (GLib.Error, ValueError, KeyError, TypeError) as error:
                 # A busy agent answers the next one. One that never did is older than this window.
-                if "Error.Refused" not in str(error):
+                if not busy(error):
                     self._batches_after = time.monotonic() + (5 if self._batches else 60)
                 return
             self._batches = True
@@ -960,6 +961,10 @@ class AgentClient:
         return answer
 
     def _request(self, method: str, parameters: GLib.Variant | None, timeout: int):
+        from .messages_app_rpc import when_free
+        return when_free(lambda: self._ask(method, parameters, timeout))
+
+    def _ask(self, method: str, parameters: GLib.Variant | None, timeout: int):
         try:
             result = self.connection.call_sync(AGENT_NAME, API_PATH, API, method, parameters, None,
                                                Gio.DBusCallFlags.NO_AUTO_START, timeout, None)
