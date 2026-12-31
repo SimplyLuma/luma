@@ -120,6 +120,28 @@ class IconReferenceTest(unittest.TestCase):
         self.change_preview_capability(capabilities={"desktop": True, "windows_apps": True})
         self.assertEqual(self.run_check("--installed")[0], 1)
 
+    def test_hidden_stubs_beside_lumas_own_wine_are_never_drawn(self):
+        self.preview_wine_stubs()
+        self.change_preview_capability(capabilities={"desktop": True, "windows_apps": True})
+        for name in ("wine", "wineboot", "wineserver"):
+            self.write(self.root / "usr/bin" / name, "#!/bin/sh\n")
+        inventory = self.source / "packages.tsv"
+
+        def check(*names):
+            self.write(inventory, "".join(name + "\tx" * 7 + "\n" for name in names))
+            return self.run_check("--installed", "--package-inventory", str(inventory))
+        code, output = check("bash", "luma-wine", "luma-wine-mono")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(check("bash")[0], 1)
+        for fedoras in ("wine", "wine-core", "winetricks"):
+            self.assertEqual(check("luma-wine", fedoras)[0], 1, fedoras)
+        self.write(self.root / "usr/bin/notepad", "#!/bin/sh\n")
+        self.assertEqual(check("luma-wine")[0], 1)
+
+    def test_lumas_own_wine_without_the_capability_still_requires_stub_icons(self):
+        self.preview_wine_stubs()
+        self.assertEqual(len(icon_references.unavailable_preview_wine_stubs(self.root, [self.source], {"luma-wine"})), 0)
+
     def test_x86_full_profile_keeps_normal_icon_requirements(self):
         self.preview_wine_stubs()
         self.change_preview_capability(architecture="x86_64", profile="full",
