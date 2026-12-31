@@ -53,6 +53,11 @@ __all__ = ("UnlockSheet", "Use", "Posture", "posture", "FIRST_TITLE", "FIRST_LIN
 FIRST_TITLE = "Unlock your saved passwords"
 FIRST_LINE = "Wi-Fi, accounts and apps keep their passwords here."
 MANAGE_TITLE = "Saved passwords"
+# How long, and how often, the question comes back in front of windows that open over it.
+FRONT_SECONDS = 30
+FRONT_TIMES = 8
+FRONT_LOOK_MS = 500
+SETTLED_LOOKS = 10
 
 
 class Use(enum.Enum):
@@ -117,19 +122,20 @@ class _KitView:
         size = "touch" if phone else "regular"
         self.primary = TextButton("Unlock", style="key", size=size, on_click=on_primary)
         self.cancel = TextButton("Cancel", size=size, on_click=on_cancel)
-        # In Cancel's place where the password may be forgotten (Use.FIRST, ask_password_only).
+        # Beside Cancel where the password may be forgotten (Use.FIRST, ask_password_only):
+        # never in its place, where a second press on Cancel would find it.
         self.fresh = TextButton("Start Fresh", size=size, on_click=on_fresh or on_cancel)
         self.fresh.set_visible(False)
         if phone:
             # Phone: actions full width, the primary on top, within the thumb's reach.
             self.buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=6)
-            for button in (self.primary, self.fresh, self.cancel):
+            for button in (self.primary, self.cancel, self.fresh):
                 button.set_hexpand(True)
                 self.buttons.append(button)
         else:
             self.buttons = Gtk.Box(spacing=10, homogeneous=True, halign=Gtk.Align.END, margin_top=6)
-            self.buttons.append(self.cancel)
             self.buttons.append(self.fresh)
+            self.buttons.append(self.cancel)
             self.buttons.append(self.primary)
         for part in (self.title_label, self.line, self.field, self.message, self.switch_row, self.buttons):
             self.body.append(part)
@@ -180,8 +186,7 @@ class _KitView:
         self.primary.label_widget.set_label(primary)
 
     def offer_fresh(self) -> None:
-        """Start Fresh in Cancel's place."""
-        self.cancel.set_visible(False)
+        """Start Fresh, beside Cancel."""
         self.fresh.set_visible(True)
 
     def shown(self) -> dict:
@@ -350,6 +355,38 @@ class UnlockSheet(Adw.ApplicationWindow):
             if fresh_now:
                 self._offer_fresh()
         self.view.focus_field()
+
+    def keep_in_front(self) -> None:
+        """Stay in front while the app that asked opens its own windows, which come after the question.
+
+        A window cannot raise itself on Wayland, but one that is shown anew
+        comes to the front. Only for the first moments, a few times at most,
+        and never once something was typed or it stood in front for a while:
+        then whoever puts another window over it means to.
+        """
+        until = GLib.get_monotonic_time() + FRONT_SECONDS * GLib.USEC_PER_SEC
+        left = FRONT_TIMES
+        behind = ahead = 0
+
+        def look() -> bool:
+            nonlocal left, behind, ahead
+            if self._finished or self._busy or self.password or not left \
+                    or GLib.get_monotonic_time() > until:
+                return GLib.SOURCE_REMOVE
+            # Twice in a row: focus also wanders for an instant while windows open.
+            # It can have the keyboard and still be out of sight, under a window that has not.
+            seen = self.is_active() and not self.is_suspended()
+            behind, ahead = (0, ahead + 1) if seen else (behind + 1, 0)
+            if ahead >= SETTLED_LOOKS:
+                return GLib.SOURCE_REMOVE
+            if behind >= 2:
+                left, behind = left - 1, 0
+                self.set_visible(False)
+                self.present()
+                self.view.focus_field()
+            return GLib.SOURCE_CONTINUE
+
+        GLib.timeout_add(FRONT_LOOK_MS, look)
 
     def _offer_fresh(self) -> None:
         if self._fresh_work is not None:
@@ -542,7 +579,7 @@ class UnlockSheet(Adw.ApplicationWindow):
         self._finish(None)
 
     def _on_close_request(self, _window) -> bool:
-        if self._busy:
+        if self._busy and not self._finished:
             return True  # the answer is on its way; closing now would drop it
         self._finish(self._result if self._result and self._result.unlocked else None,
                      destroy=False)

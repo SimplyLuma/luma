@@ -21,6 +21,9 @@ Type=notify
 NotifyAccess=main
 ExecStart=/usr/libexec/luma-keyring --gapplication-service
 TimeoutStartSec=20
+# Killed, crashed or cut off from its display with a question open: gnome-keyring would wait
+# for its answer for ever, and with it the next sign-in.
+ExecStopPost=-/usr/bin/sh -c '[ "$$EXIT_CODE$$EXIT_STATUS" = exited0 ] || exec /usr/libexec/luma-keyring --let-go'
 # It looks once, says its piece and goes; a failure is not worth a loop.
 Restart=no
 Slice=session.slice

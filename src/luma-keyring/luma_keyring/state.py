@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .secrets import Keyring
 
-__all__ = ("State", "Reading", "read", "keyring_path", "stored_entries", "nothing_stored")
+__all__ = ("State", "Reading", "read", "keyring_path", "stored_entries", "nothing_stored", "other_keyrings")
 
 SETTLE_SECONDS = 20
 
@@ -45,6 +45,7 @@ class Reading:
     state: State
     repairable: bool
     label: str = ""
+    answered: bool = True   # False: the daemon is stopped at a question for a password
 
     @property
     def sentence(self) -> str:
@@ -55,6 +56,8 @@ class Reading:
             return "There is no login keyring yet; one is made when it is first needed."
         if self.state is State.UNLOCKED:
             return "Your saved passwords unlock when you log in."
+        if not self.answered:
+            return "Your saved passwords are locked, and an app is waiting for them."
         if not self.repairable:
             return ("Your saved passwords are locked with an older password, and "
                     "this keyring cannot be re-keyed in place.")
@@ -108,6 +111,30 @@ def nothing_stored(path: Path | None = None) -> bool:
     return not os.path.lexists(path) or stored_entries(path) == 0
 
 
+def other_keyrings() -> list[str]:
+    """The names of the keyrings beside the login keyring, from their files' plain headers."""
+    names = []
+    try:
+        files = [path for path in keyring_path().parent.glob("*.keyring") if path != keyring_path()]
+    except OSError:
+        return names
+    for path in files:
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read(4096)
+        except OSError:
+            continue
+        name = b""
+        if data[:16] == _MAGIC and len(data) >= 24:
+            (length,) = struct.unpack_from(">I", data, 20)
+            name = b"" if length == 0xFFFFFFFF else data[24:24 + length]
+        elif data.startswith(b"[keyring]"):
+            name = next((line.partition(b"=")[2] for line in data.splitlines()
+                         if line.startswith(b"display-name=")), b"")
+        names.append(name.decode("utf-8", "replace").strip() or path.stem)
+    return names
+
+
 def read(keyring: Keyring | None = None) -> Reading:
     """The state right now, without waiting for anything."""
     keyring = keyring or Keyring()
@@ -125,6 +152,10 @@ def read(keyring: Keyring | None = None) -> Reading:
 
     if not keyring_path().exists():
         return Reading(State.NO_KEYRING, repairable=False, label=collection.label)
+
+    if not collection.answered:
+        # Never "no keyring": what is stored is there, behind the question being asked.
+        return Reading(State.LOCKED, repairable=False, answered=False)
 
     return Reading(State.LOCKED, repairable=keyring.supports_repair(),
                    label=collection.label)

@@ -63,7 +63,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from .secrets import Keyring, KeyringError
+from .secrets import Keyring, KeyringError, NoAnswer
 from .state import keyring_path, nothing_stored
 
 __all__ = ("autologin_users", "is_autologin", "state_dir", "credential_path", "wrap_path",
@@ -93,6 +93,8 @@ BACKUP_IGNORE = ".deja-dup-ignore"
 SLOT_MAX_BYTES = 1 << 20
 # gnome-keyring is socket- or bus-activated; this is a bound, not a wait.
 DAEMON_WAIT_SECONDS = 2
+# A new keyring was asked for and nobody said whether it was made: how long to wait for that.
+FREE_WAIT_SECONDS = 60
 WRAP_MAGIC = "luma-login-keyring-wrap"
 WRAP_VERSION = 3
 # RFC 9106 section 4, second recommended option: about 0.25 s on a Pi 5.
@@ -106,6 +108,7 @@ class Result:
     """What ensure() did, as a word for logs and tests."""
     NOT_AUTOLOGIN = "not-autologin"
     NO_DAEMON = "no-daemon"
+    ASKING = "asking"  # gnome-keyring is stopped at its own question; nothing was touched
     ALREADY_UNLOCKED = "already-unlocked"
     CREATED = "created"
     UNLOCKED = "unlocked"
@@ -1007,6 +1010,33 @@ def _wait_for_daemon(keyring: Keyring, seconds: float) -> bool:
         time.sleep(0.1)
 
 
+def wait_until_free(keyring: Keyring, seconds: float) -> bool:
+    """Until gnome-keyring takes calls: an app's question for a password stops it (asked)."""
+    deadline = time.monotonic() + seconds
+    while not keyring.answers():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def settle_pending(keyring: Keyring, unseal=None) -> None:
+    """Keep the key of a change whose end nobody saw, before a new one takes its place.
+
+    A daemon that gave no answer may still have moved the keyring onto the
+    pending seal's key: then that seal is the only thing that opens it.
+    """
+    credential = credential_path()
+    if not pending(credential).exists():
+        return
+    try:
+        key = (unseal or unseal_key)(pending(credential))
+        keyring.change_password(key, key)
+    except KeyringError:
+        return
+    promote(wrap_path(), credential)
+
+
 def open_with_slots(keyring: Keyring, unseal=unseal_key, create: bool = False) -> str | None:
     """Unlock with whichever seal opens the keyring; promote a ``*.new`` that did.
 
@@ -1075,6 +1105,8 @@ def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
     """
     import datetime
 
+    keyring.must_answer()  # nothing moves while gnome-keyring is stopped at a question
+    settle_pending(keyring)
     key = new_key()
     try:
         sealed = (seal or seal_key)(key)
@@ -1090,7 +1122,18 @@ def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
     if path.exists():
         path.rename(kept)
     try:
-        keyring.create_login(key)
+        try:
+            keyring.create_login(key)
+        except NoAnswer:
+            # It may still make it: what is there once it answers says which.
+            if not wait_until_free(keyring, FREE_WAIT_SECONDS):
+                # The old one goes back; the pending seal stays, for a new one that still
+                # comes: the daemon never writes over a keyring that is there.
+                if kept.exists() and not path.exists():
+                    kept.rename(path)
+                raise
+            if not path.exists():
+                raise KeyringError("the keyring daemon gave no answer") from None
     except KeyringError as error:
         discard_pending(credential)
         if kept.exists() and not path.exists():
@@ -1137,6 +1180,10 @@ def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
         if not _wait_for_daemon(keyring, wait):
             return Result.NO_DAEMON
 
+    if not wait_until_free(keyring, wait):
+        # Whoever holds the keyring prompter answers it (ready, the service), with the
+        # device key where that opens it. Not a keyring nothing opens, and not "none".
+        return Result.ASKING
     collection = keyring.collection()
     if collection is not None and not collection.locked:
         return Result.ALREADY_UNLOCKED
@@ -1177,6 +1224,7 @@ def seal_unattended(keyring: Keyring, current: str | None) -> str:
     (repair.onto_device_key) writes it. Nothing changes if the device
     cannot seal a key.
     """
+    settle_pending(keyring)
     key = new_key()
     try:
         sealed = seal_key(key)
