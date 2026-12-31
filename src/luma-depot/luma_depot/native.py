@@ -793,7 +793,11 @@ class NativeInstallation:
         return shutil.disk_usage('/var').free
 
     def _record(self, app_id):
-        record = next((r for r in inventory() if r.desktop_id == app_id or identity_for_installed(r) == app_id), None)
+        def own(record):  # a browser's web apps carry its Flatpak ID too, and may come first by name
+            flatpak = getattr(record.app_info, 'get_string', lambda _key: None)('X-Flatpak')
+            return record.desktop_id == app_id or bool(flatpak) and record.desktop_id == flatpak + '.desktop'
+        found = [r for r in inventory() if r.desktop_id == app_id or identity_for_installed(r) == app_id]
+        record = next(filter(own, found), found[0] if found else None)
         if record is None:
             raise ProviderError('Application no longer installed', hint='Refresh My apps and try again.')
         return record

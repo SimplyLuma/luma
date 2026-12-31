@@ -115,6 +115,17 @@ class RemovalDataTest(unittest.TestCase):
                 self.assertTrue(result.ok, result.error)
                 removed.assert_called_once_with(record, keep_data=True)
 
+    def test_a_browser_is_its_own_launcher_not_its_first_web_app(self):
+        from luma_depot import native
+        flatpak = SimpleNamespace(get_string=lambda key: "com.example.Browser" if key == "X-Flatpak" else None)
+        rows = tuple(SimpleNamespace(desktop_id=desktop_id, name=name, app_info=flatpak) for desktop_id, name in (
+            ("com.example.Browser.flextop.abc.desktop", "Docs"), ("com.example.Browser.desktop", "Example Browser")))
+        with (patch.object(native, "inventory", return_value=rows),
+              patch.object(native, "identity_for_installed", return_value="catalog:browser")):
+            record = native.NativeInstallation()._record
+            self.assertEqual(record("catalog:browser").name, "Example Browser")
+            self.assertEqual(record("com.example.Browser.flextop.abc.desktop").name, "Docs")
+
     def test_a_package_that_goes_at_the_restart_says_so(self):
         record = {"application_id": "layered-rpm-example", "format": "rpm", "external_layered": True}
         _removed, result = self.remove_local(
