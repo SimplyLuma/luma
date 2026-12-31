@@ -1707,10 +1707,14 @@ class AccountProvider:
         except BridgeError:
             self._fetched.pop(conversation, None)
             return
-        for message in page.get("messages") or []:
-            if isinstance(message, dict):
-                announce = announce_after is not None and int(message.get("time") or 0) > announce_after
-                self._message(message, notify=announce)
+        # Stored oldest first, whichever end the network lists first: within one second
+        # a conversation keeps the order its messages were stored in.
+        messages = [message for message in page.get("messages") or [] if isinstance(message, dict)]
+        if messages and int(messages[0].get("time") or 0) > int(messages[-1].get("time") or 0):
+            messages.reverse()
+        for message in messages:
+            announce = announce_after is not None and int(message.get("time") or 0) > announce_after
+            self._message(message, notify=announce)
 
     def _resync(self) -> None:
         if self._closed or self._synced or self.status.get("network_state") != "connected":
