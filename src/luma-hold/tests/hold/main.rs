@@ -96,7 +96,8 @@ impl Desk {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let (tell, hear) = channel();
         let se = seen.clone();
-        let end = Some(std::thread::spawn(move || desktop(l, se, hear)));
+        let rich = path.file_name().unwrap().to_string_lossy().starts_with("rich");
+        let end = Some(std::thread::spawn(move || desktop(l, se, hear, rich)));
         Desk { path, seen, tell, end }
     }
     fn say(&self, d: Do) {
@@ -127,6 +128,7 @@ impl Drop for Desk {
     }
 }
 struct Guest {
+    rich: bool,
     c: Conn,
     pid: i32,
     ob: HashMap<u32, (&'static Iface, u32, u32)>, // what, parent object, version
@@ -159,6 +161,19 @@ const HAS: &[(&str, u32)] = &[
     ("zwp_linux_dmabuf_v1", 3),
     ("zxdg_output_manager_v1", 3),
 ];
+/// A desktop called "rich.." has these too, as Prairie does.
+const MORE: &[(&str, u32)] = &[
+    ("luma_window_capture_manager_v1", 1),
+    ("luma_window_shape_manager_v1", 1),
+    ("ext_background_effect_manager_v1", 1),
+    ("zxdg_exporter_v2", 1),
+    ("zxdg_importer_v2", 1),
+    ("xdg_toplevel_drag_manager_v1", 1),
+    ("wp_pointer_warp_v1", 1),
+];
+fn has(rich: bool) -> impl Iterator<Item = &'static (&'static str, u32)> {
+    HAS.iter().chain(if rich { MORE } else { &[] })
+}
 const SCREEN: u32 = 100;
 impl Guest {
     fn ev(&mut self, id: u32, name: &str, a: &[R]) {
@@ -177,7 +192,7 @@ impl Guest {
         self.up.iter().find(|u| self.up.get(u.1) == Some(&w)).map(|u| *u.0)
     }
 }
-fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
+fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>, rich: bool) {
     let pr = Protos::load();
     let mut g: Vec<Guest> = vec![];
     let mut focus: Option<String> = None;
@@ -187,6 +202,7 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
         let mut n = std::mem::size_of_val(&c) as u32;
         unsafe { libc::getsockopt(f.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut c as *mut _ as _, &mut n) };
         Guest {
+            rich,
             c: Conn::new(f),
             pid: c.pid,
             ob: [(1, (pr.get("wl_display"), 0, 1))].into(),
@@ -414,6 +430,19 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
     };
     let _ = parent;
     seen.lock().unwrap().calls.push((ifc.name.into(), m.name.into()));
+    if let ("set_visibility", Some(R::I(v))) = (m.name, a.first()) {
+        seen.lock().unwrap().calls.push(("said".into(), format!("{} {v}", m.name)))
+    }
+    if let ("set_aspect_ratio", [R::I(w), R::I(h), ..]) = (m.name, &a[..]) {
+        seen.lock().unwrap().calls.push(("said".into(), format!("{} {w}:{h}", m.name)))
+    }
+    if m.name == "export_toplevel" {
+        // as in Mutter: an app that names a surface without a window is ended
+        if x.top_of(n(1)).is_none() {
+            return bad("export_toplevel: exported surface had an invalid role".into());
+        }
+        x.ev(n(0), "handle", &[s("rich-window")])
+    }
     let l = seen.lock().unwrap().calls.len();
     if l > 20000 {
         seen.lock().unwrap().calls.drain(..10000);
@@ -423,7 +452,7 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
         ("wl_surface", "frame") => x.frames.push(n(0)),
         ("wl_display", "get_registry") => {
             x.regs.push(n(0));
-            for (k, (i, v)) in HAS.iter().enumerate() {
+            for (k, (i, v)) in has(x.rich).enumerate() {
                 x.ev(n(0), "global", &[R::I(k as u32 + 1), s(i), R::I(*v)])
             }
             for k in 0..screens {
@@ -436,7 +465,7 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
             let ok = if i == "wl_output" {
                 g >= SCREEN && g < SCREEN + screens as u32 + 9
             } else {
-                HAS.get(g as usize - 1).map(|h| h.0 == i).unwrap_or(false)
+                has(x.rich).nth(g as usize - 1).map(|h| h.0 == i).unwrap_or(false)
             };
             if !ok {
                 return bad(format!("bind {i} as {g}"));
@@ -735,6 +764,11 @@ fn window(a: &mut App, title: &str, bytes: usize) -> Win {
 }
 fn one(a: &mut App, comp: u32, shm: u32, wm: u32, title: &str, bytes: usize) -> (u32, u32, u32) {
     let sf = a.make(comp, "create_surface", "wl_surface", &[]);
+    let (xs, top) = open(a, sf, shm, wm, title, bytes);
+    (sf, xs, top)
+}
+/// A window on a surface that is there.
+fn open(a: &mut App, sf: u32, shm: u32, wm: u32, title: &str, bytes: usize) -> (u32, u32) {
     let xs = a.make(wm, "get_xdg_surface", "xdg_surface", &[R::Id(sf)]);
     let top = a.make(xs, "get_toplevel", "xdg_toplevel", &[]);
     a.req(top, "set_title", &[s(title)]);
@@ -751,7 +785,16 @@ fn one(a: &mut App, comp: u32, shm: u32, wm: u32, title: &str, bytes: usize) -> 
     a.make(sf, "frame", "wl_callback", &[]);
     a.req(sf, "commit", &[]);
     a.pump();
-    (sf, xs, top)
+    (xs, top)
+}
+/// As GTK and Electron hide a window: it goes, its surface stays.
+fn hide(a: &mut App, w: &Win) {
+    let xs = *a.ob.iter().find(|o| o.1.name == "xdg_surface").unwrap().0;
+    a.end(w.top, "destroy");
+    a.end(xs, "destroy");
+    a.req(w.sf, "attach", &[R::Id(0), R::I(0), R::I(0)]);
+    a.req(w.sf, "commit", &[]);
+    assert!(a.alive())
 }
 
 // ---------------------------------------------------------------- the hold, with a service manager as systemd is one
@@ -1692,20 +1735,61 @@ fn a_password_in_a_prompt_right_after_the_change() {
     nap(5000);
     assert_eq!((a.keys(), b.keys()), (vec![], vec![]));
 }
+/// Whether the desktop reads the keyboard already or not: every letter once and in order, and none in the window that had the keyboard before.
 #[test]
 fn a_program_that_comes_after_the_change_and_asks_gets_what_is_typed_soon() {
-    let (h, _d, e, mut a, _b, mut k) = typing("ask6");
+    for reads in [false, true] {
+        let (h, _d, e, mut a, _b, mut k) = typing(&format!("ask6{reads}"));
+        let mut c = App::new(&h.app(), &protos());
+        e.say(Do::Focus("letter".into()));
+        key(&mut k, 44);
+        window(&mut c, "asks", 64);
+        assert!(e.shows("asks"));
+        e.say(Do::Focus("asks".into()));
+        // real time, not this computer's: a third of a second later the stream has ended and the desktop is the only one that brings a letter
+        std::thread::sleep(Duration::from_millis(40));
+        for n in [25, 30, 31, 32] {
+            let t = now();
+            let _ = k.write_all(format!("key {t} {n} 1\nkey {t} {n} 0\n").as_bytes());
+            if reads {
+                e.say(Do::Key(t, n, 1));
+                e.say(Do::Key(t, n, 0))
+            }
+            std::thread::sleep(Duration::from_millis(4))
+        }
+        let want = |l: &[u32]| l.iter().flat_map(|k| [(*k, 1), (*k, 0)]).collect::<Vec<_>>();
+        wait(3000, || (c.keys().len() == 8).then_some(()));
+        assert_eq!((a.keys(), c.keys()), (want(&[44]), want(&[25, 30, 31, 32])), "the desktop reads: {reads}");
+        nap(400);
+        e.say(Do::Key(now(), 48, 1));
+        e.say(Do::Key(now(), 48, 0));
+        wait(3000, || (c.keys().len() == 10).then_some(()));
+        assert_eq!((a.keys(), c.keys()), (want(&[44]), want(&[25, 30, 31, 32, 48])), "later, the desktop reads: {reads}")
+    }
+}
+/// The desktop reads, and somebody goes on typing past the moment the stream ends (300 ms): there a letter could be lost, or come from both.
+#[test]
+fn letters_on_both_sides_of_the_end_of_the_stream() {
+    let (h, _d, e, mut a, _b, mut k) = typing("ask7");
+    let mut c = App::new(&h.app(), &protos());
     e.say(Do::Focus("letter".into()));
     key(&mut k, 44);
-    let mut c = App::new(&h.app(), &protos());
     window(&mut c, "asks", 64);
     assert!(e.shows("asks"));
     e.say(Do::Focus("asks".into()));
-    nap(60);
-    secret(&mut k, false);
-    let t = Instant::now();
-    assert!(wait(3000, || (c.keys().len() == 8).then_some(())).is_some(), "{:?} {:?} {:?}", t.elapsed(), a.keys(), c.keys());
-    assert_eq!(a.keys(), [(44, 1), (44, 0)])
+    let (t0, l) = (Instant::now(), 16..31);
+    for n in l.clone() {
+        let t = now();
+        let _ = k.write_all(format!("key {t} {n} 1\nkey {t} {n} 0\n").as_bytes());
+        e.tell.send(Do::Key(t, n, 1)).unwrap();
+        e.tell.send(Do::Key(t, n, 0)).unwrap();
+        std::thread::sleep(Duration::from_millis(40))
+    }
+    assert!(t0.elapsed().as_millis() > 500);
+    let want = |l: &mut dyn Iterator<Item = u32>| l.flat_map(|k| [(k, 1), (k, 0)]).collect::<Vec<_>>();
+    wait(3000, || (c.keys().len() == 30).then_some(()));
+    nap(300); // one too many would come now
+    assert_eq!((a.keys(), c.keys()), (want(&mut [44].into_iter()), want(&mut l.clone())))
 }
 #[test]
 fn a_menu_opened_and_closed_with_the_mouse_right_after_the_change() {
@@ -1777,6 +1861,166 @@ fn a_password_typed_into_the_desktop_before_the_change() {
         nap(300);
         assert_eq!(a.keys(), []);
     }
+}
+/// Where in the desktop's list of calls something is.
+fn at(d: &Desk, i: &str, m: &str) -> Option<usize> {
+    wait(2000, || d.see().calls.iter().position(|c| c.0 == i && c.1 == m))
+}
+#[test]
+fn what_prairie_can_do_more_reaches_apps_and_comes_back_after_a_change() {
+    let (h, pr) = (Hold::new("offered"), protos());
+    let (p, k) = (h.desk("rich"), h.desk("d2"));
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    assert!(a.alive());
+    // a window that is not to be seen in recordings, and a file dialog that wants to be tied to it
+    let m = a.bind("luma_window_capture_manager_v1", 1);
+    let e = a.bind("zxdg_exporter_v2", 1);
+    let b = a.bind("ext_background_effect_manager_v1", 1);
+    let w = window(&mut a, "secret", 64);
+    let c = a.make(m, "get_window_capture", "luma_window_capture_v1", &[R::Id(w.sf)]);
+    a.make(b, "get_background_effect", "ext_background_effect_surface_v1", &[R::Id(w.sf)]);
+    a.req(c, "set_visibility", &[R::I(1)]);
+    a.req(w.sf, "commit", &[]);
+    assert!(a.alive());
+    assert!(at(&p, "said", "set_visibility 1").is_some(), "the desktop never heard that the window is hidden");
+    let x = a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+    assert!(a.hears("zxdg_exported_v2", "handle"));
+    // a desktop without all that: nothing is asked of it that it doesn't know, and nobody waits for an answer
+    h.swap(&k, "");
+    assert!(k.shows("secret") && a.alive());
+    assert!(k.see().wrong.is_empty(), "{:?}", k.see().wrong);
+    assert!(wait(2000, || (a.heard("ext_background_effect_manager_v1", "capabilities") > 0).then_some(())).is_some());
+    a.end(x, "destroy");
+    let n = a.heard("zxdg_exported_v2", "handle");
+    a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+    assert!(wait(2000, || (a.heard("zxdg_exported_v2", "handle") > n).then_some(())).is_some(), "the file dialog never opens");
+    let mut late = App::new(&h.app(), &pr);
+    assert!(late.alive() && !late.glob.iter().any(|g| g.1.starts_with("luma_")), "promised where it isn't");
+    // and back: hidden again before its first picture, and the app that came meanwhile hears what there is
+    let r = h.desk("rich2");
+    h.swap(&r, "");
+    assert!(r.shows("secret") && a.alive() && late.alive());
+    let hidden = at(&r, "said", "set_visibility 1").expect("visible in recordings after the change");
+    assert!(hidden < at(&r, "wl_surface", "attach").unwrap(), "seen for a moment");
+    assert_eq!(a.heard("zxdg_exported_v2", "handle"), n + 1, "a second name for the same window");
+    assert_eq!(late.glob.iter().filter(|g| g.1 == "luma_window_capture_manager_v1").count(), 1);
+    assert_eq!(a.glob.iter().filter(|g| g.1 == "luma_window_capture_manager_v1").count(), 1);
+    assert!(r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
+}
+/// A chat app that has sent a file and is closed to the tray: what it told a file dialog about its window outlives the window, and the next desktop would end
+/// an app that says it of none.
+#[test]
+fn a_window_that_is_gone_or_hidden_is_not_named_to_the_next_desktop() {
+    for how in ["hidden", "closed", "shown again"] {
+        let (h, pr) = (Hold::new(&format!("tray{}", how.len())), protos());
+        let p = h.desk("rich");
+        h.swap(&p, "");
+        let mut a = App::new(&h.app(), &pr);
+        let e = a.bind("zxdg_exporter_v2", 1);
+        let w = window(&mut a, "chat", 64);
+        a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+        assert!(a.hears("zxdg_exported_v2", "handle") && a.alive());
+        hide(&mut a, &w);
+        match how {
+            "closed" => a.end(w.sf, "destroy"),
+            "shown again" => {
+                open(&mut a, w.sf, w.shm, w.wm, "chat", 64);
+                assert!(p.shows("chat"))
+            }
+            _ => {}
+        }
+        assert!(a.alive());
+        let mut last = p;
+        for n in ["rich2", "d3", "rich4"] {
+            let d = h.desk(n);
+            h.swap(&d, "");
+            assert!(a.alive(), "{how}: the change to {n} has ended the app: {:?}", d.see().wrong);
+            if how == "shown again" {
+                assert!(d.shows("chat"));
+                assert_eq!(at_once(&d, "zxdg_exporter_v2", "export_toplevel"), n != "d3", "{n}")
+            }
+            assert!(d.see().wrong.is_empty(), "{how} {n}: {:?}", d.see().wrong);
+            last = d
+        }
+        assert_eq!(a.heard("zxdg_exported_v2", "handle"), 1);
+        if how != "closed" {
+            // and one hidden now can be shown and named once more
+            let n = a.heard("zxdg_exported_v2", "handle");
+            if how == "hidden" {
+                open(&mut a, w.sf, w.shm, w.wm, "chat", 64);
+            }
+            a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+            let named = wait(2000, || (a.heard("zxdg_exported_v2", "handle") > n).then_some(())).is_some();
+            assert!(named && a.alive(), "{how}: {named} {:?}", last.see().wrong)
+        }
+    }
+}
+fn at_once(d: &Desk, i: &str, m: &str) -> bool {
+    d.see().calls.iter().any(|c| c.0 == i && c.1 == m)
+}
+/// What one desktop said and did stays there: the name of somebody else's window, a tab that was being dragged, a pointer that was moved. The shape comes along.
+#[test]
+fn what_was_said_to_one_desktop_only_is_not_said_to_the_next() {
+    let (h, pr) = (Hold::new("once"), protos());
+    let p = h.desk("rich");
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    let (i, g, t, l) = (
+        a.bind("zxdg_importer_v2", 1),
+        a.bind("xdg_toplevel_drag_manager_v1", 1),
+        a.bind("wp_pointer_warp_v1", 1),
+        a.bind("luma_window_shape_manager_v1", 1),
+    );
+    let w = window(&mut a, "dialog", 64);
+    let x = a.make(i, "import_toplevel", "zxdg_imported_v2", &[s("rich-window")]);
+    a.req(x, "set_parent_of", &[R::Id(w.sf)]);
+    let o = a.make(l, "get_window_shape", "luma_window_shape_v1", &[R::Id(w.sf)]);
+    a.req(o, "set_aspect_ratio", &[R::I(16), R::I(9), R::I(0), R::I(0)]);
+    let c = a.make(w.man, "create_data_source", "wl_data_source", &[]);
+    let d = a.make(g, "get_xdg_toplevel_drag", "xdg_toplevel_drag_v1", &[R::Id(c)]);
+    a.req(d, "attach", &[R::Id(w.top), R::I(1), R::I(1)]);
+    p.say(Do::Click("dialog".into()));
+    a.pump();
+    let k = *a.ob.iter().find(|o| o.1.name == "wl_pointer").unwrap().0;
+    a.req(t, "warp_pointer", &[R::Id(w.sf), R::Id(k), R::I(0), R::I(0), R::I(a.serial)]);
+    assert!(a.alive());
+    for (i, m) in [("zxdg_imported_v2", "set_parent_of"), ("xdg_toplevel_drag_v1", "attach"), ("said", "set_aspect_ratio 16:9")] {
+        assert!(at(&p, i, m).is_some(), "{m} never arrived")
+    }
+    for n in ["rich2", "d3", "rich4"] {
+        let d = h.desk(n);
+        h.swap(&d, "");
+        assert!(d.shows("dialog") && a.alive() && d.see().wrong.is_empty(), "{n}: {:?}", d.see().wrong);
+        for (i, m) in [
+            ("zxdg_importer_v2", "import_toplevel"),
+            ("zxdg_imported_v2", "set_parent_of"),
+            ("xdg_toplevel_drag_v1", "attach"),
+            ("wp_pointer_warp_v1", "warp_pointer"),
+        ] {
+            assert!(!at_once(&d, i, m), "{n} hears {m}")
+        }
+        assert_eq!(at_once(&d, "said", "set_aspect_ratio 16:9"), n != "d3", "{n}: the shape");
+        assert_eq!(a.heard("zxdg_imported_v2", "destroyed"), 1, "{n}: the app doesn't know that the tie is gone, or hears it twice")
+    }
+}
+/// Graphics drivers ask for a new list again and again, and none ever goes away: the thousandth costs what the first did.
+#[test]
+fn thousands_of_registries_cost_nothing() {
+    let (h, pr) = (Hold::new("lists"), protos());
+    let p = h.desk("rich");
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    let t = Instant::now();
+    for _ in 0..30 {
+        for _ in 0..100 {
+            a.make(1, "get_registry", "wl_registry", &[]);
+        }
+        assert!(a.alive())
+    }
+    let first = t.elapsed();
+    assert!(first.as_secs_f64() < 15.0 * slow(), "{first:?}");
+    assert_eq!(a.heard("wl_registry", "global") % 3001, 0, "not all heard the same")
 }
 #[test]
 fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {

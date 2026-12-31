@@ -4,7 +4,7 @@
 //   Agent             ask for the administrator's password: see below
 //   Places / Place    where every window is; put them there (one line per window, tab separated)
 import Clutter from 'gi://Clutter'; import Cogl from 'gi://Cogl'; import Gio from 'gi://Gio'; import GLib from 'gi://GLib';
-import GObject from 'gi://GObject'; import Meta from 'gi://Meta'; import Mtk from 'gi://Mtk'; import Shell from 'gi://Shell'; import St from 'gi://St';
+import GObject from 'gi://GObject'; import IBus from 'gi://IBus'; import Meta from 'gi://Meta'; import Mtk from 'gi://Mtk'; import Shell from 'gi://Shell'; import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const IFACE = `<node><interface name="org.simplyluma.Swap">
@@ -35,6 +35,7 @@ export default class {
         } else if (!GLib.getenv('LUMA_FIRST')) this._away();
         // the person signs out (or the computer goes off): the session manager says so, and only then. A desktop that is changed never gets here, its manager is ended without a word
         Gio.DBus.session.signal_subscribe('org.gnome.SessionManager', 'org.gnome.SessionManager', 'SessionOver', '/org/gnome/SessionManager', null, 0, () => { if (!this._lent) try { Gio.Subprocess.new([`${GLib.getenv('LUMA_SWAP_LIB') ?? '/usr/libexec/luma-swap'}/swapd`, 'signout'], 0); } catch (e) { logError(e); } });
+        if (GLib.getenv('LUMA_FIRST')) this._letters();
         this._obj = Gio.DBusExportedObject.wrapJSObject(IFACE, this); this._obj.export(Gio.DBus.session, '/org/simplyluma/Swap');
         this._own = Gio.bus_own_name_on_connection(Gio.DBus.session, `org.simplyluma.Swap.${this._desk}`, 0, null, null);
     }
@@ -56,11 +57,19 @@ export default class {
             let k = [name, name.replace('HDMI-A', 'HDMI')].map(n => mm.get_monitor_for_connector(n)).find(k => k >= 0) ?? -1; if (k < 0) { if (shots.length > 1) continue; k = 0; }
             const g = global.display.get_monitor_geometry(k); if ((g.width > g.height) !== (w > h)) continue; // a turned screen: a cut there
             const c = new St.ImageContent({preferred_width: w, preferred_height: h}); c.set_bytes(ctx, new GLib.Bytes(d.subarray(at, at + w * h * 4)), Cogl.PixelFormat.BGRX_8888, w, h, w * 4);
-            const a = new Clutter.Actor({content: c, x: g.x, y: g.y, width: g.width, height: g.height}); a._fx = new Dissolve(); global.stage.add_child(a); a.add_effect(a._fx); a._fx.set(0); this._covers.push(a);
+            const a = new Clutter.Actor({content: c, x: g.x, y: g.y, width: g.width, height: g.height}); a.set_hidden_from_capture?.(true) /* windows that hide from recordings are in this picture */; a._fx = new Dissolve(); global.stage.add_child(a); a.add_effect(a._fx); a._fx.set(0); this._covers.push(a);
         }
         global.compositor.disable_unredirect?.();
     }
+    // Every Shell has an ibus of its own, under the name of its display. Apps look for one under theirs, which is the same in all desktops: they find the one of the Shell in use.
+    _letters() {
+        try {
+            const p = IBus.get_socket_path(), to = p.replace(/-unix-[^/]*$/, '-unix-wayland-0'), f = Gio.File.new_for_path(`${to}.new`); if (p === to) return;
+            if (f.query_exists(null)) f.delete(null); f.make_symbolic_link(GLib.path_get_basename(p), null); f.move(Gio.File.new_for_path(to), Gio.FileCopyFlags.OVERWRITE | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, null, null);
+        } catch (e) { logError(e); }
+    }
     Go() {
+        this._letters();
         this._rows && this._put(this._rows); const rows = this._rows; this._rows = null; GLib.timeout_add(0, 120, () => { rows && this._put(rows); return false; }); const m = rows && global.window_manager.connect('map', () => { this._put(rows, true, true); }); if (m) GLib.timeout_add(0, 2500, () => { global.window_manager.disconnect(m); return false; });
         for (const t of [400, 900, 1600, 2500]) GLib.timeout_add(0, t, () => { rows && this._put(rows, true, true); return false; }); // only windows that came even later
         if (this._still) { this._still = false; St.Settings.get().uninhibit_animations(); }
@@ -145,5 +154,5 @@ export default class {
         }
         this._agentRuns = false; if (this._agentOn) this._agent().catch(e => logError(e));
     }
-    Settled() { this._keep?.(); this._keep = null; }
+    Settled() { this._letters(); this._keep?.(); this._keep = null; }
 }
