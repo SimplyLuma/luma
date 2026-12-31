@@ -1,8 +1,7 @@
 #!/bin/bash
 # Prairie's shell in its own login session. The apps are open already: nothing to reopen.
 [ -n "$LUMA_FIRST" ] || for f in "$HOME"/.local/state/luma*/session/current.json "$HOME"/.local/share/luma*/session/current.json; do [ -f "$f" ] && mv -f "$f" "$f.kept"; done
-# what the usual session tells apps besides: their menus, and where letters are composed
-printf 'XDG_MENU_PREFIX=gnome-\nQT_IM_MODULES=wayland;ibus\nQT_IM_MODULE=ibus\nXMODIFIERS=@im=ibus\n' > "$XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env"
+e=$XDG_RUNTIME_DIR/luma-hold/$LUMA_DESK.env; : > "$e"; . "$LUMA_SWAP_LIB/shell-env" "$e"
 # awake before it is seen: see src/hidden.rs
 [ -n "$LUMA_FIRST" ] || export LD_PRELOAD=$LUMA_SWAP_LIB/libluma_hidden.so
-exec gnome-shell --mode=luma-swap --no-x11 --wayland-display wayland-prairie
+exec /usr/bin/gnome-shell --mode=luma-swap --no-x11 --wayland-display wayland-prairie # by its whole name: PATH is the person's own

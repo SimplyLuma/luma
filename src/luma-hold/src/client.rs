@@ -82,7 +82,7 @@ pub struct Obj {
     pub offer_of: Option<(usize, u64)>, // an offer the hold made: which clipboard, which generation
     pub tiled: bool,
     pub loose: u8, // wl_data_source: 1 while it is dragged; wl_data_device: 1 while something is dragged over the app; xdg_popup: 1 closes on a click elsewhere, 2 no desktop watches for that click any more
-    pub acks: u32, // seat: capabilities given; wl_buffer: given to the compositor; text input: commits
+    pub acks: u32, // seat: capabilities given; wl_buffer: given to the compositor; text input: commits; wl_registry: what of OFFERED it has heard of, a bit each; xdg-foreign: 1 once it was answered
     pub batch: Vec<(String, Vec<R>)>, // what an input method has said and not finished
     pub half: Vec<u8>, // what is being composed, as the app shows it
     pub table: Vec<u8>,
@@ -225,7 +225,6 @@ pub struct Client {
     fmts: Vec<(u32, u32, u32)>,
     fmt_sid: u32,
     fmt_ready: bool, // a desktop with an older dmabuf protocol: its formats, told the app the new way
-    offered: Vec<(u64, usize)>, // what each registry of the app has heard of besides the promised
 }
 
 pub struct Saving {
@@ -313,7 +312,6 @@ impl Client {
             fmts: vec![],
             fmt_sid: 0,
             fmt_ready: false,
-            offered: vec![],
             rec: sh.record.as_ref().and_then(|d| Rec::new(d, id, &comm(pid))),
             down: Conn::new(fd),
             up: None,
@@ -815,6 +813,18 @@ impl Client {
                 }
             }
             W::Q(p, r) => {
+                // a desktop ends an app that names a surface without a window, and this one had its window when it was asked. Since then it may have been
+                // closed or hidden: that desktop let the name go without a word, so the next one doesn't hear of it. One that is there comes first
+                if name == "zxdg_exported_v2" {
+                    let t = o.borrow().link.as_ref().and_then(|l| l.borrow().surf.as_ref()?.top.upgrade());
+                    let Some(t) = t.filter(|t| !t.borrow().dead && t.borrow().iface.name == "xdg_toplevel") else { return false };
+                    if !self.make(sh, &t) {
+                        return false;
+                    }
+                }
+                if name == "zxdg_imported_v2" && o.borrow().acks != 0 {
+                    return false; // the app knows that this tie is gone
+                }
                 if !self.make(sh, &p) {
                     return false;
                 }
@@ -932,9 +942,9 @@ impl Client {
                 self.params_buffer(sh, o);
                 continue;
             }
-            if n == "xdg_popup" {
-                let p = o.borrow().state.clone();
-                let _ = p;
+            if n == "zxdg_imported_v2" && o.borrow().acks == 0 {
+                o.borrow_mut().acks = 1;
+                self.down_ev(o, "destroyed", &[]) // the name another app gave means nothing in the next desktop
             }
             self.make(sh, o);
             self.stub(o);
@@ -1166,24 +1176,26 @@ impl Client {
             self.uncommitted(sh, o)
         }
     }
-    /// Answers for things this compositor does not have.
     /// Tells every registry what this desktop has besides the promised, once.
     fn offer(&mut self, sh: &Shared) {
         let regs: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "wl_registry").cloned().collect();
-        for (k, g) in sh.globals.iter().enumerate() {
-            if !crate::OFFERED.iter().any(|o| o.0 == g.iface) || !self.upglob.iter().any(|u| u.1 == g.iface) {
+        self.offer_to(sh, &regs)
+    }
+    /// An app may have thousands of registries (graphics drivers ask for a new one again and again): a new one costs nothing for those before it.
+    fn offer_to(&mut self, sh: &Shared, regs: &[ORef]) {
+        for (n, (name, _)) in crate::OFFERED.iter().enumerate() {
+            let Some(k) = sh.globals.iter().position(|g| g.iface == *name) else { continue };
+            if !self.upglob.iter().any(|u| u.1 == *name) {
                 continue;
             }
-            for r in &regs {
-                let seq = r.borrow().seq;
-                if !self.offered.contains(&(seq, k)) {
-                    self.offered.push((seq, k));
-                    let s = [g.iface.as_bytes(), b"\0"].concat();
-                    self.down_ev(r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(g.ver)])
-                }
+            for r in regs.iter().filter(|r| r.borrow().acks & 1 << n == 0) {
+                r.borrow_mut().acks |= 1 << n;
+                let s = [name.as_bytes(), b"\0"].concat();
+                self.down_ev(r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(sh.globals[k].ver)])
             }
         }
     }
+    /// Answers for things this compositor does not have.
     fn stub(&mut self, o: &ORef) {
         let (n, sid, dead) = {
             let b = o.borrow();
@@ -1206,7 +1218,10 @@ impl Client {
                 o.borrow_mut().acks = 1;
                 self.down_ev(o, "handle", &[R::S(Some(b"none\0".to_vec()))])
             }
-            "zxdg_imported_v2" => self.down_ev(o, "destroyed", &[]),
+            "zxdg_imported_v2" if o.borrow().acks == 0 => {
+                o.borrow_mut().acks = 1;
+                self.down_ev(o, "destroyed", &[])
+            }
             "wp_presentation_feedback" => {
                 self.down_ev(o, "discarded", &[]);
                 self.finish(o)
@@ -1520,7 +1535,7 @@ impl Client {
                     s.push(0);
                     self.down_ev(&r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(g.ver)])
                 }
-                self.offer(sh);
+                self.offer_to(sh, &[r]);
                 return;
             }
             ("wl_registry", "bind") => {
@@ -2150,6 +2165,12 @@ impl Client {
             ("wl_shm", "format") if !matches!(a[0], R::I(0 | 1)) => return,
             // each desktop has a name of its own for the window; apps expect one, once
             ("zxdg_exported_v2", "handle") => {
+                if o.borrow().acks != 0 {
+                    return;
+                }
+                o.borrow_mut().acks = 1
+            }
+            ("zxdg_imported_v2", "destroyed") => {
                 if o.borrow().acks != 0 {
                     return;
                 }

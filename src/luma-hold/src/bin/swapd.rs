@@ -859,8 +859,13 @@ impl Who {
         !p.exists() || run(&mut self.as_user(&format!("exec {}", p.display()))).is_ok()
     }
     fn as_user(&self, c: &str) -> Command {
-        let mut x = Command::new("bash");
-        x.args(["-c", c]).uid(self.uid).gid(self.gid).current_dir(&self.home).env_clear().envs([
+        let mut x = self.program("bash");
+        x.args(["-c", c]);
+        x
+    }
+    fn program(&self, exe: &str) -> Command {
+        let mut x = Command::new(exe);
+        x.uid(self.uid).gid(self.gid).current_dir(&self.home).env_clear().envs([
             ("PATH", "/usr/local/bin:/usr/bin"),
             ("HOME", &self.home),
             ("USER", &self.user),
@@ -872,6 +877,35 @@ impl Who {
         #[cfg(test)]
         x.env("PATH", format!("{}/bin:/usr/bin:/bin", self.rt));
         x
+    }
+    /// What the person's services and all they start are told, in place of what they were told before. A login script may have put a password there, and a
+    /// command line can be read by everybody on this computer: it has the names only, the values go along in the program's own surroundings. The journal gets no value either.
+    fn surroundings(&self, l: &[String]) {
+        let mut v: Vec<(&str, &str)> = vec![];
+        for x in l {
+            let (k, y) = x.split_once('=').unwrap_or((x, "\n"));
+            if !name_of_one(k) || y.contains('\n') {
+                eprintln!("environment: left out {k:?}");
+                continue;
+            }
+            v.retain(|o| o.0 != k); // a name twice and the manager takes none of them
+            v.push((k, y))
+        }
+        v.retain(|x| !["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].contains(&x.0)); // where the manager is found: nobody changes that
+        // the socket of the SSH keys is said by its own service, once, and that one outlives every desktop
+        let _ = run(&mut self.as_user("systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|SSH_AUTH_SOCK)$')"));
+        let hand = |v: &[(&str, &str)]| {
+            #[cfg(not(test))]
+            let exe = "/usr/bin/systemctl".to_string(); // not as the person's PATH has it, that is on its way with the others
+            #[cfg(test)]
+            let exe = format!("{}/bin/systemctl", self.rt);
+            run(self.program(&exe).envs(v.iter().copied()).args(["--user", "import-environment"]).args(v.iter().map(|x| x.0))).is_ok()
+        };
+        // one the manager does not take must not cost all the others
+        if !v.is_empty() && !hand(&v) {
+            let bad: Vec<&str> = v.iter().filter(|x| !hand(&[**x])).map(|x| x.0).collect();
+            eprintln!("environment: not taken: {}", bad.join(" "))
+        }
     }
     fn dir(&self) -> String {
         format!("{}/luma-hold", self.rt)
@@ -1109,7 +1143,6 @@ impl Seat {
     }
     fn setenv(&self, d: &str, names: &str, extra: &[String]) {
         // what apps started from now on see
-        let c = String::from("systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment");
         let mut l: Vec<String> = self
             .base
             .iter()
@@ -1143,28 +1176,9 @@ impl Seat {
                 l.push(x.into())
             }
         }
-        let mut each = vec![];
-        let mut seen = std::collections::HashSet::new();
-        l.reverse();
-        l.retain(|x| seen.insert(x.split('=').next().unwrap_or("").to_string())); // a name twice and the manager takes none of them
-        for x in l {
-            let k = x.split('=').next().unwrap_or("");
-            if !x.contains('=') || k.is_empty() || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') || x.contains('\n') {
-                eprintln!("environment: left out {k:?}");
-                continue;
-            }
-            each.push(format!("'{}'", x.replace('\'', "'\\''")))
-        }
-        // one the manager does not take must not cost all the others
-        if run(&mut self.as_user(&format!("{c} {}", each.join(" ")))).is_err() {
-            let all: String = each.iter().map(|x| format!("systemctl --user set-environment {x} || printf '%q\\n' {x} >&2; ")).collect();
-            if let Ok(o) = self.as_user(&all).stdin(Stdio::null()).output() {
-                eprintln!("environment: {}", String::from_utf8_lossy(&o.stderr).trim())
-            }
-        }
+        self.surroundings(&l)
     }
     fn begin(&mut self, name: &str, vt: u32) -> Res<Desk> {
-        let d = desktops().join(name);
         let conf = conf(name)?;
         self.count += 1;
         let unit = format!("luma-desktop-{}-{name}-{}", self.uid, self.count); // never the same name twice: news of an old one must not hit a new one
@@ -1177,13 +1191,34 @@ impl Seat {
         let _ = fs::remove_file(format!("/run/luma-swap/{unit}.log"));
         tty_ioctl(vt, 0x4B3A, 1); // no text console may show on the way
         let _ = run(Command::new("systemctl").args(["reset-failed", &unit]));
+        let (mut c, told) = self.start_of(name, &conf, &unit, vt);
+        self.fresh = false;
+        // the service manager reads it while it starts the desktop, and nobody else ever
+        let f = env_file(&unit);
+        let _ = fs::remove_file(&f);
+        let r = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&f)
+            .and_then(|mut f| f.write_all(told.as_bytes()))
+            .map_err(|e| format!("{f}: {e}"))
+            .and_then(|_| run(&mut c));
+        let _ = fs::remove_file(&f);
+        r?;
+        let pid: i32 = run(Command::new("systemctl").args(["show", &unit, "-p", "MainPID", "--value"]))?.trim().parse().unwrap_or(0);
+        self.tend(unit.clone(), pid);
+        Ok(Desk { name: name.into(), vt, unit, session: String::new(), sock, conf, public: None })
+    }
+    /// How a desktop is started, and what it is told: in a file of its own. Everybody may ask the service manager for what stands in the call.
+    fn start_of(&self, name: &str, conf: &BTreeMap<String, String>, unit: &str, vt: u32) -> (Command, String) {
         let mut c = Command::new("systemd-run");
         let names = conf.get("names").cloned().unwrap_or(name.into());
         c.args([
             "-q",
             "--collect",
             "--unit",
-            &unit,
+            unit,
             &format!("--uid={}", self.uid),
             "-p",
             "PAMName=luma-desktop",
@@ -1207,16 +1242,20 @@ impl Seat {
             &format!("WorkingDirectory={}", self.home),
             "-p",
             "OOMScoreAdjust=-500",
+            "-p",
+            &format!("EnvironmentFile={}", env_file(unit)),
         ]);
-        for l in &self.base {
-            if !["XDG_SESSION_ID=", "XDG_VTNR=", "XDG_SEAT=", "WAYLAND_DISPLAY=", "DISPLAY=", "NOTIFY_SOCKET="]
-                .iter()
-                .any(|k| l.starts_with(k))
-            {
-                c.args(["-E", l]);
-            }
-        }
-        for e in [
+        let mut l: Vec<String> = self
+            .base
+            .iter()
+            .filter(|l| {
+                !["XDG_SESSION_ID=", "XDG_VTNR=", "XDG_SEAT=", "WAYLAND_DISPLAY=", "DISPLAY=", "NOTIFY_SOCKET="]
+                    .iter()
+                    .any(|k| l.starts_with(k))
+            })
+            .cloned()
+            .collect();
+        l.extend([
             "XDG_SEAT=seat0".into(),
             format!("XDG_VTNR={vt}"),
             "XDG_SESSION_TYPE=wayland".into(),
@@ -1227,18 +1266,12 @@ impl Seat {
             format!("LUMA_SWAP_LIB={LIB}"),
             format!("LUMA_COMPOSITOR={}", plain(conf.get("compositor").map(|s| s.as_str()).unwrap_or(""))),
             "DISPLAY=:0".into(),
-        ] {
-            c.args(["-E", &e]);
-        }
+        ]);
         if self.cur.is_none() && self.fresh {
-            c.args(["-E", "LUMA_FIRST=1"]);
+            l.push("LUMA_FIRST=1".into());
         }
-        self.fresh = false;
-        c.args(["setpriv", "--ambient-caps", "-all", "--inh-caps", "-all"]).arg(d.join("start"));
-        run(&mut c)?;
-        let pid: i32 = run(Command::new("systemctl").args(["show", &unit, "-p", "MainPID", "--value"]))?.trim().parse().unwrap_or(0);
-        self.tend(unit.clone(), pid);
-        Ok(Desk { name: name.into(), vt, unit, session: String::new(), sock, conf, public: None })
+        c.args(["setpriv", "--ambient-caps", "-all", "--inh-caps", "-all"]).arg(desktops().join(name).join("start"));
+        (c, l.iter().filter_map(|l| env_line(l)).collect())
     }
     /// Tells when the desktop with this process is gone, and how it ended.
     fn tend(&self, u: String, pid: i32) {
@@ -1433,12 +1466,9 @@ impl Seat {
     }
     /// The surroundings the person had before any desktop of ours: whatever session follows starts from those.
     fn usual_environment(&self) {
-        let l: Vec<String> = self.base.iter().filter(|x| x.contains('=')).map(|x| format!("'{}'", x.replace('\'', "'\\''"))).collect();
-        if l.is_empty() {
-            return;
+        if !self.base.is_empty() {
+            self.surroundings(&self.base)
         }
-        let c = "systemctl --user unset-environment $(systemctl --user show-environment | cut -d= -f1 | grep -vE '^(PATH|HOME|USER|LOGNAME|SHELL|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)$'); systemctl --user set-environment";
-        let _ = run(&mut self.as_user(&format!("{c} {}", l.join(" "))));
     }
     /// Screen sharing, screenshots and file dialogs go through a service that asks once, when it starts, which desktop this is. It starts anew, but not
     /// while one of its windows is open: the app behind it would wait for an answer that never comes.
@@ -2193,6 +2223,7 @@ impl Seat {
             }
         }
         let (at, old) = self.rest_at.take().unwrap();
+        let _ = fs::remove_file(last_picture(self.uid)); // all that was on the screen: nobody shows it any more
         if Path::new("/run/luma-swap/debug").exists() {
             eprintln!(
                 "the one before may go after {} ms, on the screen {:?}, before {:?}",
@@ -2826,6 +2857,27 @@ fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
     s.offer("wayland-0", "")?;
     // the graphical session itself comes with the first desktop, see session()
     run(&mut s.as_user("systemctl --user start luma-channel.service")).map(|_| ())
+}
+fn env_file(unit: &str) -> String {
+    format!("/run/luma-swap/{unit}.env")
+}
+fn name_of_one(k: &str) -> bool {
+    !k.is_empty() && !k.as_bytes()[0].is_ascii_digit() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+/// NAME=VALUE as an EnvironmentFile= has it; the last one of a name counts.
+fn env_line(l: &str) -> Option<String> {
+    let (k, v) = l.split_once('=')?;
+    if !name_of_one(k) || v.contains(|c: char| c.is_control() && c != '\t') {
+        return None;
+    }
+    let mut o = format!("{k}=\"");
+    for c in v.chars() {
+        if matches!(c, '\\' | '"' | '$' | '`') {
+            o.push('\\')
+        }
+        o.push(c)
+    }
+    Some(o + "\"\n")
 }
 /// One line of the service manager's surroundings, without the marks it puts around values that a shell would take apart.
 fn plain_line(l: &str) -> Option<String> {
@@ -3482,23 +3534,54 @@ mod tests {
         fs::create_dir_all(rt.join("luma-hold")).unwrap();
         fs::write(
             bin.join("systemctl"),
-            format!("#!/bin/sh\nls {}/luma-hold >> {l}\necho \"$@\" >> {l}\n", rt.display(), l = log.display()),
+            // the names in the call, and what the program itself was given for them
+            format!(
+                "#!/bin/bash\nls {}/luma-hold >> {l}\necho \"$@\" >> {l}\n[ \"$2\" = import-environment ] || exit 0\nshift 2; for v; do [ \"$v\" != BAD ] || exit 1; done\nfor v; do echo \"given $v=${{!v}}\" >> {l}; done\n",
+                rt.display(),
+                l = log.display()
+            ),
         )
         .unwrap();
         fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755)).unwrap();
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let who = Who { uid, gid, user: "ann".into(), home: "/".into(), rt: rt.display().to_string() };
-        let s = seat("1".into(), who, UnixStream::pair().unwrap().0, &std::sync::mpsc::channel().0);
+        let mut s = seat("1".into(), who, UnixStream::pair().unwrap().0, &std::sync::mpsc::channel().0);
+        s.base = vec!["SECRET=hush \"a\" 'b' $c `d` \\".into(), "PATH=/home/ann/bin:/usr/bin".into(), "XMODIFIERS=@im=fcitx".into()];
         let conf = BTreeMap::from([("names".to_string(), "KDE".to_string())]);
         let d = Desk { name: "kde".into(), vt: 8, unit: "u".into(), session: String::new(), sock: String::new(), conf, public: None };
         let at = |l: &str, w: &str| l.lines().position(|l| l.contains(w));
         s.tell(&d, "wayland-kde");
         let l = fs::read_to_string(&log).unwrap();
-        let told = at(&l, "set-environment").filter(|_| l.contains("XDG_CURRENT_DESKTOP=KDE") && l.contains("XDG_SESSION_CLASS=user") && l.contains("WAYLAND_DISPLAY=wayland-kde"));
+        let told = at(&l, "given SECRET=").filter(|_| {
+            ["XDG_CURRENT_DESKTOP=KDE", "XDG_SESSION_CLASS=user", "WAYLAND_DISPLAY=wayland-kde", "PATH=/home/ann/bin:/usr/bin"]
+                .iter()
+                .all(|x| l.lines().any(|l| l.strip_prefix("given ") == Some(x)))
+        });
         assert!(told.is_some() && told < at(&l, "start luma-session.target"), "{l}");
         // Plasma's and Hyprland's own services wait for this: they come after the session
         assert!(at(&l, "kde.told").is_none() && Path::new(&format!("{}/kde.told", s.dir())).exists(), "{l}");
+        // everybody can read a command line
+        let calls = |l: &str| l.lines().filter(|l| !l.starts_with("given ")).collect::<Vec<_>>().join("\n");
+        assert!(l.lines().any(|l| l == format!("given {}", s.base[0])) && !calls(&l).contains("hush"), "{l}");
+        // one that isn't taken doesn't cost the others, and the way back to the usual session is as silent
+        fs::write(&log, "").unwrap();
+        s.base.push("BAD=hush".into());
+        s.usual_environment();
+        let l = fs::read_to_string(&log).unwrap();
+        assert!(l.contains("given SECRET=hush") && l.contains("given XMODIFIERS=@im=fcitx") && !calls(&l).contains("hush"), "{l}");
         let _ = fs::remove_dir_all(&rt);
+        // and everybody can ask the service manager how a desktop was started
+        let (c, f) = s.start_of("kde", &d.conf, "u", 8);
+        assert!(
+            !c.get_args().any(|a| a.to_string_lossy().contains("hush") || a == "-E" || a.to_string_lossy().contains("Environment=")),
+            "{c:?}"
+        );
+        assert!(
+            f.contains("SECRET=\"hush \\\"a\\\" 'b' \\$c \\`d\\` \\\\\"\n")
+                && f.contains("XDG_VTNR=\"8\"\n")
+                && f.contains("LUMA_DESK=\"kde\"\n"),
+            "{f}"
+        );
     }
     #[test]
     fn values_with_spaces_reach_the_apps_too() {
