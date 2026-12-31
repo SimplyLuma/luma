@@ -38,7 +38,7 @@ def patch_catalog(test, module, applications=(VIVALDI,)):
         if exact:
             return exact
         return [app for app in applications
-                if depot_catalog._related(target, app.id.lower()) or depot_catalog._related(target, app.name.lower())]
+                if depot_catalog.same_app(target, app.id) or depot_catalog.same_app(target, app.name)]
 
     original = module.depot_catalog.find
     module.depot_catalog.find = fake_find
@@ -552,6 +552,16 @@ class DepotCatalogTest(unittest.TestCase):
     def test_vendor_suffix_matches_the_base_id(self):
         self.assertEqual([m.id for m in depot_catalog.find("vivaldi-stable", paths=(self.path,))], ["vivaldi"])
 
+    def test_another_edition_is_not_the_same_app(self):
+        for name in ("vivaldi-origin-nightly", "vivaldi-snapshot", "vivaldi-plugin-x", "google"):
+            self.assertEqual(depot_catalog.find(name, paths=(self.path,)), [], name)
+        self.assertEqual([m.id for m in depot_catalog.find("google-chrome-stable", paths=(self.path,))],
+                         ["google-chrome"])
+        self.assertIn("sudo apt install vivaldi",
+                      depot_catalog.similar_note("vivaldi-snapshot", "apt", paths=(self.path,)))
+        self.assertEqual(depot_catalog.similar_note("vivaldi-stable", "apt", paths=(self.path,)), "")
+        self.assertEqual(depot_catalog.similar_note("chromium", "apt", paths=(self.path,)), "")
+
     def test_unrelated_name_does_not_match(self):
         self.assertEqual(depot_catalog.find("chromium", paths=(self.path,)), [])
 
@@ -709,6 +719,24 @@ class AptTest(unittest.TestCase):
         self.assertIn("installing it from Flathub instead", text)
         self.assertIn("No restart needed.", text)
         self.assertNotIn("Unable to locate package", text)
+
+    def test_another_edition_is_never_installed_in_its_place(self):
+        # A maker's install script asks apt-get for its own edition: getting
+        # another application and "Complete!" would be wrong.
+        catalogue = Path(tempfile.mkdtemp()) / "depot-catalog-4.json"
+        self.addCleanup(lambda: (catalogue.unlink(), catalogue.parent.rmdir()))
+        catalogue.write_text(json.dumps({"applications": [
+            {"id": "vivaldi", "name": "Vivaldi", "backend": "flatpak", "source_id": "com.vivaldi.Vivaldi",
+             "repository": "flathub"}]}))
+        find, note = depot_catalog.find, depot_catalog.similar_note
+        runner, calls = self.runner_for()
+        with mock.patch.object(depot_catalog, "find", lambda name, **_: find(name, paths=(catalogue,))), \
+                mock.patch.object(depot_catalog, "similar_note", lambda *a, **_: note(*a, paths=(catalogue,))):
+            code, text = self.capture(["install", "-y", "vivaldi-origin-nightly"], runner=runner, euid=0)
+        self.assertEqual(code, apt.APT_FAILURE)
+        self.assertFalse([call for call in calls if call[0] == "/usr/bin/flatpak"])
+        self.assertIn("nothing was installed", text)
+        self.assertIn("work on Luma", text)
 
     def test_install_vivaldi_stable_matches_the_catalogue_id(self):
         # apt install vivaldi-stable (also covers running without sudo: the

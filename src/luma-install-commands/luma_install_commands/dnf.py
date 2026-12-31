@@ -340,6 +340,10 @@ def install(ctx: Context, parsed: options.Parsed, args: list[str] | None = None,
     if result.text:
         ctx.say(result.text)
     if not result.ok:
+        if len(rest) == 1 and "No match for argument:" in result.text:
+            note = depot_catalog.similar_note(rest[0], "dnf")
+            if note:
+                ctx.say(note)
         return 1
     if restore:
         ctx.say("Restoring (part of Luma, removed on this computer):")

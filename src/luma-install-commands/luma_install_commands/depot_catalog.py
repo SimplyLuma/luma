@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,23 +77,33 @@ def _load(paths=CANDIDATES) -> list[dict]:
     return []
 
 
+#: Words packagers add to an application's name without meaning another
+#: application (``vivaldi-stable``, ``spotify-client``). Anything else that is
+#: added names another edition or application (``brave-origin-nightly``,
+#: ``vlc-plugin-x``) and is never installed in its place.
+_PACKAGING_WORDS = frozenset({"app", "bin", "browser", "client", "desktop", "installer", "launcher", "stable"})
+
+
+def _base(value: str) -> tuple[str, ...]:
+    words = [word for word in re.split(r"[-_ ]+", value.lower()) if word]
+    while len(words) > 1 and words[-1] in _PACKAGING_WORDS:
+        words.pop()
+    return tuple(words)
+
+
+def same_app(target: str, value: str) -> bool:
+    """``target`` names the same application as ``value``, packaging words aside."""
+    return bool(_base(target)) and _base(target) == _base(value)
+
+
 def _related(target: str, value: str) -> bool:
-    """``target`` names the same application as ``value``, allowing the vendor
-    suffixes real-world install commands add (``vivaldi-stable``, ``-bin``,
-    ``-beta``) without matching an unrelated name that merely contains it."""
-    if not value:
-        return False
-    return (target == value or target.startswith(value + "-") or target.startswith(value + "_")
-            or value.startswith(target + "-") or value.startswith(target + "_"))
+    """One name begins with the other: worth a hint, never an install."""
+    short, long = sorted((_base(target), _base(value)), key=len)
+    return bool(short) and long[:len(short)] == short
 
 
-def find(name: str, *, paths=CANDIDATES) -> list[Match]:
-    """Catalogue entries matching ``name``, best (exact) matches first."""
-    target = name.strip().lower()
-    if not target:
-        return []
-    exact: list[Match] = []
-    partial: list[Match] = []
+def _matches(paths) -> list[Match]:
+    out: list[Match] = []
     for row in _load(paths):
         if not isinstance(row, dict) or row.get("backend") not in AUTOMATABLE:
             continue
@@ -103,11 +114,32 @@ def find(name: str, *, paths=CANDIDATES) -> list[Match]:
         source_id = row.get("source_id")
         if not row_id or not row_name or not source_id:
             continue
-        match = Match(row_id, row_name, row["backend"], str(source_id), str(row.get("repository", "")),
-                     str(row.get("branch") or "stable"))
-        row_id_l, row_name_l = row_id.lower(), row_name.lower()
-        if target in (row_id_l, row_name_l):
-            exact.append(match)
-        elif _related(target, row_id_l) or _related(target, row_name_l):
-            partial.append(match)
-    return exact or partial
+        out.append(Match(row_id, row_name, row["backend"], str(source_id), str(row.get("repository", "")),
+                         str(row.get("branch") or "stable")))
+    return out
+
+
+def find(name: str, *, paths=CANDIDATES) -> list[Match]:
+    """Catalogue entries for the application ``name``, exact names first."""
+    target = name.strip().lower()
+    if not target:
+        return []
+    rows = _matches(paths)
+    return [row for row in rows if target in (row.id.lower(), row.name.lower())] or \
+        [row for row in rows if same_app(target, row.id) or same_app(target, row.name)]
+
+
+def similar(name: str, *, paths=CANDIDATES) -> list[Match]:
+    """Entries whose name is only related to ``name``: another edition or app."""
+    if find(name, paths=paths):
+        return []
+    return [row for row in _matches(paths) if _related(name, row.id) or _related(name, row.name)]
+
+
+def similar_note(name: str, program: str, *, paths=CANDIDATES) -> str:
+    """One line for a name that was not found but resembles something in Depot."""
+    rows = similar(name, paths=paths)[:3]
+    if not rows:
+        return ""
+    return (f"Depot has {', '.join(row.name for row in rows)}, which can be a different app than {name}, so nothing "
+            f"was installed. If that is the one you want: sudo {program} install {rows[0].id}")

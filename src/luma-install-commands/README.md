@@ -43,7 +43,10 @@ question), list `--installed`/`--upgradable`, autoremove and clean are
 translated; `-y` and exit code 100 on failure behave like apt. Debian package
 names are translated (`build-essential`, `libssl-dev`, the `-dev` → `-devel`
 pattern and a table of exceptions); a name Fedora lacks is answered with the
-Fedora packages that provide or match it. `.deb` files open in Depot's
+Fedora packages that provide or match it. An application in Depot's catalogue
+is installed only when its name is the one asked for, packaging words such as
+`-stable` or `-desktop` aside; one that only resembles it is named, never
+installed. `.deb` files open in Depot's
 installer. There is no dpkg emulation.
 
 ## Flathub

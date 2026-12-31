@@ -134,6 +134,9 @@ fi
   dnf or Depot has installed it: rpm-ostree apply-live leaves the /opt links
   to the next start, so they are made after it. If that fails, the person is
   told that a restart is needed.
+- apt, apt-get and dnf no longer install an application from Depot's
+  catalogue whose name only resembles the one asked for (another edition, a
+  plugin). They install nothing, name it, and say how to get it.
 
 * Mon Dec 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.8
 - dnf install/remove unmerge the system extensions around rpm-ostree
