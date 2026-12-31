@@ -287,6 +287,10 @@ def main(argv: list[str] | None = None, *, runner=subprocess.run, euid: int | No
                 else:
                     say(f"E: Unable to locate package {name}, and no Fedora package provides or matches it. "
                         f"Try: dnf search {name}")
+                note = depot_catalog.similar_note(name, program)
+                if note:
+                    say(note)
+                    say(f"If the maker of {name} has instructions for Fedora (dnf), those work on Luma.")
             return APT_FAILURE
 
         result = 0
