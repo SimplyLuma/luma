@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.38%{?dist}
+Release:        1.luma.39%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -219,7 +219,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.39
 - Android and Mods merge on drives with 4096-byte sectors.
 - An extension image that does not open no longer keeps the others from merging.
 

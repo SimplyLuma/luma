@@ -5,7 +5,7 @@
 
 Name:           luma-guards
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Luma's small system guards in one native program
 # luma-guards: MPL-2.0. Crates linked into the binary (Cargo.lock): MIT OR
 # Apache-2.0, MIT; memchr Unlicense OR MIT; unicode-ident with Unicode-3.0;

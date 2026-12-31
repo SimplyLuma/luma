@@ -13,11 +13,11 @@
 # deployment's rpmdb. Keep the shared pins in step with inputs.env.
 
 # Shell, window manager and settings (replace Fedora base packages)
-gnome-control-center-50.4-1.luma.138.fc44.x86_64
-gnome-control-center-filesystem-50.4-1.luma.138.fc44.noarch
-gnome-shell-50.3-1.luma.275.fc44.x86_64
+gnome-control-center-50.4-1.luma.139.fc44.x86_64
+gnome-control-center-filesystem-50.4-1.luma.139.fc44.noarch
+gnome-shell-50.3-1.luma.276.fc44.x86_64
 gdm-1:50.3-1.luma.5.fc44.x86_64
-gnome-shell-common-50.3-1.luma.275.fc44.noarch
+gnome-shell-common-50.3-1.luma.276.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.4.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.33.fc44.noarch
@@ -38,7 +38,7 @@ nautilus-extensions-50.2.2-1.luma.89.fc44.x86_64
 
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.12.fc44.x86_64
-gtk4-4.22.4-1.luma.26.fc44.x86_64
+gtk4-4.22.4-1.luma.27.fc44.x86_64
 libadwaita-1.9.3-1.luma.56.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
 xorg-x11-server-Xwayland-24.1.13-1.luma.1.fc44.x86_64
@@ -73,7 +73,7 @@ NetworkManager-config-connectivity-fedora-1:1.56.1-2.luma.2.fc44.noarch
 wpa_supplicant-1:2.11-9.luma.1.fc44.x86_64
 luma-keyring-0.3.0-1.luma.9.fc44.x86_64
 luma-logos-0.1.0-1.luma.3.fc44.noarch
-luma-setup-0.2.0-1.luma.16.fc44.noarch
+luma-setup-0.2.0-1.luma.17.fc44.noarch
 luma-logos-httpd-0.1.0-1.luma.3.fc44.noarch
 luma-release-1-1.luma.2.fc44.noarch
 plymouth-24.004.60-24.luma.3.fc44.x86_64
@@ -96,7 +96,7 @@ google-caveat-fonts-2.000-1.luma.1.fc44.noarch
 google-figtree-fonts-2.0.3-1.luma.4.fc44.noarch
 luma-audio-policy-0.1.0-1.luma.7.fc44.noarch
 luma-sound-theme-0.1.0-2.luma.2.fc44.noarch
-luma-background-0.1.0-1.luma.10.fc44.noarch
+luma-background-0.1.0-1.luma.11.fc44.noarch
 luma-backgrounds-0.2.0-1.luma.4.fc44.noarch
 luma-desktop-launcher-policy-0.1.0-36.fc44.noarch
 luma-cast-0.1.0-1.luma.8.fc44.noarch
@@ -106,7 +106,7 @@ luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
 luma-developer-platform-0.1.0-1.luma.185.fc44.x86_64
 luma-developer-platform-sdk-0.1.0-1.luma.185.fc44.noarch
-luma-mods-0.1.0-1.luma.38.fc44.noarch
+luma-mods-0.1.0-1.luma.39.fc44.noarch
 # Changes the desktop under open apps, for a person who chose another one in Mods; nothing of it runs for others.
 luma-hold-0.1.0-1.luma.3.fc44.x86_64
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
@@ -117,10 +117,10 @@ luma-install-commands-0.1.0-1.luma.8.fc44.noarch
 luma-search-0.1.0-1.luma.10.fc44.noarch
 luma-home-widgets-0.1.0-1.luma.8.fc44.x86_64
 luma-shell-state-0.2.0-1.luma.49.fc44.noarch
-luma-os-remote-1.0.0-1.luma.45.fc44.noarch
-luma-update-1.0.0-1.luma.45.fc44.noarch
-prairie-core-apps-0.1.0-1.luma.153.fc44.noarch
-luma-messages-bridges-0.1.0-0.11.experiment.fc44.x86_64
+luma-os-remote-1.0.0-1.luma.46.fc44.noarch
+luma-update-1.0.0-1.luma.46.fc44.noarch
+prairie-core-apps-0.1.0-1.luma.154.fc44.noarch
+luma-messages-bridges-0.1.0-0.12.experiment.fc44.x86_64
 prairie-icon-theme-0.1.0-1.luma.55.fc44.noarch
 
 # Luma Connect, messaging and accounts
@@ -169,17 +169,17 @@ luma-tide-0.1.0-2.luma.44.fc44.noarch
 luma-streamy-0.1.0-1.luma.22.fc44.x86_64
 luma-viewer-0.1.0-1.luma.24.fc44.noarch
 intel-crashlog-1.2.0-1.luma.1.fc44.x86_64
-luma-vitals-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-charger-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-energy-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-memory-guard-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-crash-evidence-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-power-guard-0.1.0-1.luma.26.fc44.noarch
-luma-vitals-wifi-power-0.1.0-1.luma.26.fc44.noarch
+luma-vitals-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-charger-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-energy-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-memory-guard-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-crash-evidence-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-power-guard-0.1.0-1.luma.27.fc44.noarch
+luma-vitals-wifi-power-0.1.0-1.luma.27.fc44.noarch
 viola-browser-stable-151.0.7922.72-15.viola8210.native63.creator20261229.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
 luma-glide-0.1.0-1.luma.7.fc44.x86_64
-luma-guards-0.1.0-1.luma.1.fc44.x86_64
+luma-guards-0.1.0-1.luma.2.fc44.x86_64
 luma-beam-0.1.0-1.luma.5.fc44.x86_64
 luma-nearbyd-0.1.0-1.luma.15.fc44.x86_64
 luma-nearby-hand-0.2.0-1.luma.6.fc44.noarch
