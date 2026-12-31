@@ -1,8 +1,9 @@
 # mesa patches
 
-Applied by `0000-luma-fedora-spec.patch` to Fedora's mesa 26.2.5-1 spec
-(release `.luma.N`) on top of `mesa-26.2.5.tar.xz`; built by
+Applied by `0000-luma-fedora-spec.patch` to Fedora's mesa 26.3.3-1 spec
+(release `.luma.N`) on top of `mesa-26.3.3.tar.xz`; built by
 `scripts/packages/build-mesa.sh` (desktop-components group `mesa`).
+26.3 is the first release that drives the Arm Mali-G715 (Pixel 8 and Pixel 9).
 
 The spec patch also builds hardware H.264 and H.265 encode:
 `-Dvideo-codecs=all_free,h264enc,h265enc`. Fedora builds Mesa with the
