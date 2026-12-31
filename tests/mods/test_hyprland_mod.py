@@ -102,7 +102,8 @@ class Session(unittest.TestCase):
 
     def test_lock_follows_logind_both_ways(self):
         idle = (DEFAULTS / 'hypr/hypridle.conf').read_text()
-        self.assertRegex(idle, r'(?m)^\s*lock_cmd = pidof hyprlock \|\| hyprlock')
+        self.assertRegex(idle, r'(?m)^\s*lock_cmd = /usr/libexec/luma-mod-hyprland/lock\b')
+        self.assertRegex(idle, r'(?m)^\s*inhibit_sleep = 3\b')
         self.assertRegex(idle, r'(?m)^\s*unlock_cmd = pkill -USR1 hyprlock')
         dropin = (LAYER / 'usr/lib/systemd/user/hypridle.service.d/luma-mod.conf').read_text()
         self.assertIn('XDG_CONFIG_DIRS=/usr/share/luma/mods/hyprland/defaults:', dropin)
