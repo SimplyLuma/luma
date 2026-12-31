@@ -62,5 +62,32 @@ class NoCutCall(unittest.TestCase):
         self.assertEqual([x.strip() for x in log.read_text().splitlines()[:3]], ["sleep 5", "sleep 5", "systemctl stop ModemManager.service"])
 
 
+    def test_no_answer_is_a_call_for_two_minutes(self):
+        class Silent(mode.Modem):
+            def run(self, *args, timeout=60):
+                return 1, ""
+        modem, now = Silent(mode.Paths(tempfile.mkdtemp())), [0]
+        clock, mode.time.monotonic = mode.time.monotonic, lambda: now[0]
+        try:
+            self.assertTrue(modem.calling())
+            now[0] = 119
+            self.assertTrue(modem.calling())
+            now[0] = 121
+            self.assertFalse(modem.calling())
+        finally:
+            mode.time.monotonic = clock
+
+    def test_the_shared_guard_answers_first(self):
+        guard = pathlib.Path(tempfile.mkdtemp()) / "guard"
+        old, mode.CALL_GUARD = mode.CALL_GUARD, str(guard)
+        try:
+            for code in (0, 1):
+                guard.write_text(f'#!/bin/sh\n[ "$1" = busy ] || exit 2\nexit {code}\n')
+                guard.chmod(0o755)
+                self.assertEqual(mode.Modem(mode.Paths(tempfile.mkdtemp())).calling(), code == 0)
+        finally:
+            mode.CALL_GUARD = old
+
+
 if __name__ == "__main__":
     unittest.main()

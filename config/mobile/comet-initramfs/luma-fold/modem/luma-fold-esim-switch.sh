@@ -6,7 +6,16 @@
 # discarded (it prints modem identifiers).
 log() { echo "luma-fold-esim-switch: $*"; }
 # luma-esim starts this only without a call; one may have begun since, an emergency call above all.
-calling() { timeout 20 mmcli -m any --voice-list-calls 2>/dev/null | grep '/Call/' | grep -qv '(terminated)'; }
+# Luma's call guard answers for all phones; an OS without it: does ModemManager list one that is not over? No answer
+# counts as a call for two minutes.
+guard=${LUMA_CALL_GUARD:-/usr/libexec/luma-call-guard}
+silent=0
+calling() {
+	[ ! -x "$guard" ] || { "$guard" busy >/dev/null; return; }
+	calls=$(timeout 20 mmcli -m any --voice-list-calls 2>/dev/null) || { silent=$((silent + 1)); [ $silent -le 24 ]; return; }
+	silent=0
+	echo "$calls" | grep '/Call/' | grep -qv '(terminated)'
+}
 while calling; do log "waiting for the end of a call"; sleep 5; done
 log "reloading the card after a profile switch"
 systemctl stop ModemManager.service
