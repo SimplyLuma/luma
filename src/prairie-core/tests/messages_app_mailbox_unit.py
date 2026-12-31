@@ -15,7 +15,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload
+from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload, request
 from prairie_apps.messages_native_mailbox import NativeMailbox, import_mms
 from prairie_apps.messages_backend import MessageStore
 
@@ -56,6 +56,54 @@ class MailboxTest(unittest.TestCase):
             with self.subTest(operation=operation), self.assertRaises(ValueError): self.execute(operation, '/etc/passwd')
         for account in ('../accounts', '/tmp/other.db', 'not-an-account'):
             with self.subTest(account=account), self.assertRaises((ValueError, KeyError)): self.mailbox.store(account)
+
+    def batch(self, writes, reads):
+        return self.execute('batch', [[name, request(*args)] for name, *args in writes],
+                            [[name, request(*args)] for name, *args in reads])
+
+    def test_batch_writes_in_order_then_answers_as_single_requests_do(self):
+        first = self.execute('add', '+12025550123', 'one', direction='outgoing')
+        self.execute('set_reaction', first.uid, 'self', '♥', state='sent')
+        reply = self.batch([('set_draft', '+12025550123', 'half'), ('set_draft', '+12025550123', 'whole')],
+                           [('threads',), ('thread', '+12025550123'), ('draft', '+12025550123')])
+        self.assertEqual(reply['writes'], ['null', 'null'])
+        answers = {(name, text): answer for name, text, answer in reply['reads']}
+        self.assertEqual(json.loads(answers['draft', request('+12025550123')]), 'whole')
+        self.assertIn(('reactions', request(first.uid)), answers, 'a message brings what is read for it')
+        for (name, text), answer in answers.items():
+            self.assertEqual(answer, payload(self.mailbox.execute('native', name, text)), name)
+
+    def test_batch_holds_each_request_to_its_own_rules(self):
+        for writes, reads in (([('_connection',)], []), ([('threads',)], []), ([], [('add', '+12025550123', 'x')]),
+                              ([], [('authorize_send', 'x')]), ([], [('batch', [], [])]), ([('batch', [], [])], [])):
+            with self.subTest(writes=writes, reads=reads), self.assertRaises(ValueError): self.batch(writes, reads)
+        received = self.execute('add', '+12025550123', 'received', direction='incoming')
+        with self.assertRaises(ValueError): self.batch([('authorize_send', received.uid)], [])
+
+    def test_batch_stops_at_a_failed_write_and_leaves_a_failed_read_out(self):
+        with self.assertRaises(KeyError):
+            self.batch([('update_state', 'unknown', 'sent'), ('set_draft', '+12025550123', 'later')], [])
+        self.assertEqual(self.execute('draft', '+12025550123'), '')
+        self.assertEqual([name for name, *_ in self.batch([], [('message', 'unknown'), ('draft', '+12025550123')])['reads']], ['draft'])
+
+    def test_batch_stops_reading_before_the_reply_limit(self):
+        store = self.mailbox.store('native')
+        for n in range(40): store.add(f'+1202555{n:04}', 'x' * 60000, direction='incoming')
+        reply = self.batch([], [('thread', f'+1202555{n:04}') for n in range(40)])
+        self.assertLess(len(payload(reply).encode()), 3 * 1024 * 1024)
+        self.assertTrue(0 < sum(name == 'thread' for name, *_ in reply['reads']) < 40)
+
+    def test_a_write_is_answered_whatever_the_reads_come_to(self):
+        """A thread just within the limit is over it once it is quoted in the reply."""
+        from prairie_apps.messages_app_rpc import MAX_OUTPUT
+        long, short = '+12025550123', '+12025550124'
+        store = self.mailbox.store('native')
+        for n in range(3): store.add(long, '"' * 600_000, direction='incoming')
+        self.assertLess(len(payload(store.thread(long)).encode()), MAX_OUTPUT)
+        reply = self.batch([('set_draft', short, 'written')], [('thread', long), ('draft', short), ('thread', short)])
+        self.assertLessEqual(len(payload(reply).encode()), MAX_OUTPUT)
+        self.assertEqual((len(reply['writes']), store.draft(short)), (1, 'written'))
+        self.assertEqual([name for name, *_ in reply['reads']], ['draft', 'thread'], 'the window asks for the long one alone')
 
     def test_descriptor_import_preserves_shared_offset_and_roundtrips(self):
         source = self.root/'chosen.txt'; data = b'attachment bytes selected by the person'
@@ -240,6 +288,125 @@ class ProtocolTest(unittest.TestCase):
         encoded = payload({'preview': Path('/private/host/path'), 'result': 'ready'})
         self.assertNotIn('/private/host', encoded)
         self.assertIn('$preview', encoded)
+
+
+class SignInStepTest(unittest.TestCase):
+    def test_a_refusal_reaches_the_window_with_its_code(self):
+        import uuid
+        from gi.repository import Gio
+        steps, owner = {}, SimpleNamespace(start=lambda _method: None, cancel=lambda: None)
+        def account_login(_network, _accounts, *, on_step, **_options):
+            steps['say'] = on_step
+            return owner
+        said, session = [], str(uuid.uuid4())
+        connection = SimpleNamespace(emit_signal=lambda *signal: said.append(signal[-1].unpack()))
+        agent = SimpleNamespace(accounts=SimpleNamespace(list=lambda: []), secrets=None, helper_dir=Path('/nonexistent'))
+        mailbox = SimpleNamespace(agent=agent, logins={}, login_watches={})
+        mailbox.cancel_login = lambda sender: ApplicationMailbox.cancel_login(mailbox, sender)
+        from prairie_apps.messages_accounts import network
+        with patch('prairie_apps.messages_accounts.AccountLogin', account_login), \
+             patch('prairie_apps.messages_accounts.available_networks', lambda _directory: (network('gmessages'),)), \
+             patch.object(Gio, 'bus_watch_name_on_connection', lambda *_args: 0):
+            ApplicationMailbox.login(mailbox, connection, ':1.1', 'start', 'gmessages',
+                                     json.dumps({'method': 'cookies', 'account': '', 'session': session}))
+            steps['say']('login.error', {'code': 'refused_check', 'message': 'Google refused.', 'other': 'x'})
+        self.assertEqual([(said[0][0], said[0][1], json.loads(said[0][2]))],
+                         [(session, 'login.error', {'code': 'refused_check', 'message': 'Google refused.'})])
+        self.assertEqual(mailbox.logins, {})
+
+
+class ReadsTogetherTest(unittest.TestCase):
+    """What the window's client does with an agent that is busy, and with one that doesn't know the batch."""
+
+    def client(self, refusal):
+        from gi.repository import GLib
+        from prairie_apps.messages_agent import AgentClient
+        asked = []
+        class Client(AgentClient):
+            def __init__(self):
+                self._reads, self._reads_lock, self._reads_generation, self._mailbox_generations = {}, threading.Lock(), 0, {}
+                self._start_batches()
+            def _request(self, method, parameters=None, timeout=10_000):
+                operation = parameters.unpack()[1]; asked.append(operation)
+                if operation == 'batch' and refusal: raise GLib.Error(refusal[0])
+                if operation == 'batch': return (json.dumps({'writes': [], 'reads': [['draft', request('a'), '"kept"']]}),)
+                return ('"alone"',)
+        return Client(), asked, lambda: GLib.Variant('(sss)', ('native', 'draft', request('a')))
+
+    def test_an_older_agent_is_asked_one_by_one(self):
+        client, asked, draft = self.client(['GDBus.Error:org.projectluma.Messages.Agent1.Error.Failed: The mailbox operation failed: ValueError'])
+        self.assertEqual(client.call('ApplicationStore', draft()), ('"alone"',))
+        client.forget_reads(); client.call('ApplicationStore', draft())
+        self.assertEqual(asked, ['batch', 'draft', 'draft'])
+
+    def test_a_busy_agent_is_asked_together_again(self):
+        refusal = ['GDBus.Error:org.projectluma.Messages.Agent1.Error.Refused: The mailbox request was refused']
+        client, asked, draft = self.client(refusal)
+        client.call('ApplicationStore', draft()); refusal.clear(); client.forget_reads()
+        self.assertEqual(client.call('ApplicationStore', draft()), ('"kept"',))
+        self.assertEqual(asked, ['batch', 'draft', 'batch'])
+
+
+class BusyTest(unittest.TestCase):
+    """The agent takes four requests at a time. One it turns away for that is asked again, any other isn't."""
+
+    def ask(self, *answers):
+        from gi.repository import GLib
+        from prairie_apps.messages_app_rpc import when_free
+        answers = list(answers); self.waits = []
+        def once():
+            answer = answers.pop(0)
+            if isinstance(answer, str): raise GLib.Error('GDBus.Error:org.projectluma.Messages.Agent1.Error.' + answer)
+            return answer
+        with patch('prairie_apps.messages_app_rpc.time.sleep', self.waits.append):
+            try: return when_free(once)
+            except GLib.Error as error: return str(error)
+
+    def test_busy_is_asked_again_for_a_while(self):
+        self.assertEqual(self.ask('Busy: Messages is busy. Try again.', 'Refused: The mailbox request was refused', 7), 7)
+        self.assertEqual(len(self.waits), 2)
+        self.assertIn('Error.Busy', self.ask(*['Busy: Messages is busy. Try again.'] * 20))
+        self.assertTrue(1 < sum(self.waits) < 2)
+
+    def test_what_may_have_been_done_is_never_asked_again(self):
+        for name in ('Failed: The mailbox operation failed', 'Refused: The Messages request was refused', 'InvalidInput: Busy'):
+            with self.subTest(name=name):
+                self.assertIn(name, self.ask(name, 7)); self.assertEqual(self.waits, [])
+
+    def test_a_send_is_authorized_last(self):
+        """One by one, as an older agent wants it, a send may stop on the way: it must not go out by itself later."""
+        from prairie_apps.messages_app_client import ApplicationStore
+        asked = []
+        def write(_account, writes):
+            asked.extend(name for name, _text in writes)
+            return [json.dumps(name) for name in asked]
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', XDG_CACHE_HOME=folder):
+            answer = ApplicationStore(SimpleNamespace(write=write), 'native').add_and_authorize('+12025550123', 'hello')
+        self.assertEqual((asked[0], asked[-1], len(asked)), ('add', 'authorize_send', 5))
+        self.assertEqual(answer, ('add', 'authorize_send'))
+
+    def test_the_background_leaves_one_request_to_the_person(self):
+        from prairie_apps.messages_app_rpc import when_free
+        begun, go = [], threading.Event()
+        def photo(): begun.append(1); go.wait(10)
+        threads = [threading.Thread(target=when_free, args=(photo,), daemon=True) for _ in range(6)]
+        for thread in threads: thread.start()
+        until = time.monotonic() + 5
+        while len(begun) < 3 and time.monotonic() < until: time.sleep(.01)
+        time.sleep(.1)
+        self.assertEqual((len(begun), when_free(lambda: 7)), (3, 7))
+        go.set()
+        for thread in threads: thread.join(5)
+        self.assertEqual(len(begun), 6)
+
+    def test_the_fifth_request_is_told_that_it_is_busy(self):
+        mailbox = ApplicationMailbox(SimpleNamespace(accounts=SimpleNamespace(list=lambda **_: []), services={}, _schedule_idle_exit=lambda: None))
+        self.addCleanup(mailbox.worker.shutdown); self.addCleanup(mailbox.transport_worker.shutdown)
+        for _ in range(4): mailbox.slots.acquire()
+        replies = []
+        invocation = SimpleNamespace(return_dbus_error=lambda name, _message: replies.append(name))
+        mailbox.call(None, ':1.2', 'ApplicationAccounts', None, invocation, verified=mailbox.APP)
+        self.assertEqual(replies, ['org.projectluma.Messages.Agent1.Error.Busy'])
 
 
 class CallerVerificationTest(unittest.TestCase):
