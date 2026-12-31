@@ -252,7 +252,22 @@ def new_message(view):
     view.owner.accounts_dialog.close(); settle()
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus, new_message)
+def let_go(view):
+    """What was drawn before is let go: a window that is open for days doesn't grow with every message."""
+    import gc
+
+    def kept():
+        gc.collect(); gc.collect()
+        return sum(type(thing).__name__ in ('MessageBubble', 'MessageRun', 'SidebarRow') for thing in gc.get_objects())
+    for address in ('chat.photos', 'chat.team', 'chat.sam'):
+        view.open(key(view, address)); settle(.5); view.render_thread(); settle(.5)
+        before = kept()
+        for _ in range(5):
+            view.render_thread(); view._listed = None; view.render_sidebar(); settle(.1)
+        assert kept() <= before, (address, before, kept())
+
+
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message, let_go)
 
 
 def main(wanted):

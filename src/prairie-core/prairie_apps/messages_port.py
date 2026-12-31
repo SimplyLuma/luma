@@ -1342,9 +1342,11 @@ class MessagesSurface:
             self._message_bubbles[str(item["id"])] = bubble
             # Keep activation on the actual bubble: a button around it adds
             # padding and expands the hover target across the whole column.
+            # Its handlers ask their controller for the bubble: one that holds
+            # it keeps it, and all it shows, alive long after the redraw.
             click = Gtk.GestureClick()
-            click.connect("released", lambda _gesture, _count, x, y, message=item, target=bubble:
-                          self._bubble_clicked(target, message, x, y))
+            click.connect("released", lambda gesture, _count, x, y, message=item:
+                          self._bubble_clicked(gesture.get_widget(), message, x, y))
             bubble.add_controller(click)
             bubble.set_focusable(True)
             keys = Gtk.EventControllerKey()
@@ -1352,10 +1354,10 @@ class MessagesSurface:
                          self._message_key(key, message))
             bubble.add_controller(keys)
             hover = Gtk.EventControllerMotion()
-            hover.connect("enter", lambda _motion, x, y, button=bubble, message=item, own=mine:
-                          self._show_quick(button, message, own, x, y))
-            hover.connect("motion", lambda _motion, x, y, button=bubble:
-                          self._dismiss_quick() if self._over_bubble_control(button, x, y) else None)
+            hover.connect("enter", lambda motion, x, y, message=item, own=mine:
+                          self._show_quick(motion.get_widget(), message, own, x, y))
+            hover.connect("motion", lambda motion, x, y:
+                          self._dismiss_quick() if self._over_bubble_control(motion.get_widget(), x, y) else None)
             hover.connect("leave", lambda *_args: self._hide_quick_soon())
             bubble.add_controller(hover)
             activation = Gtk.Button(visible=False)
