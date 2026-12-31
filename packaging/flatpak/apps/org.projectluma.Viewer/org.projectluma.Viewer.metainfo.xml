@@ -21,6 +21,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.6" date="2026-12-30">
+      <description>
+        <p>Opening one photo after another stays smooth, also when they are on another device or a slow drive.</p>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-14">
       <description>
         <p>A click on text found in a picture opens its menu again.</p>
