@@ -1,0 +1,133 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 03:00:00 -0600
+Subject: [PATCH] luma: Power Off and Restart ask during a call
+
+luma-call-guard (luma-guards) holds a logind lock while a call runs, and for
+15 minutes after an emergency call. A person's Power Off and Restart ran into
+it as well: the dialog counted down and nothing happened.
+
+The end-session dialog asks the guard why (org.projectluma.CallGuard1). With
+a reason it says so and asks, without a countdown: a call never ends because
+nobody answered. A yes has the lock let go, then everything goes on as ever.
+A call that begins during the countdown stops it and is asked about.
+
+Without the service (a computer without it, an older system) nothing changes.
+---
+ js/ui/endSessionDialog.js | 68 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 67 insertions(+), 1 deletions(-)
+
+diff --git a/js/ui/endSessionDialog.js b/js/ui/endSessionDialog.js
+index 2897068..fb438db 100644
+--- a/js/ui/endSessionDialog.js
++++ b/js/ui/endSessionDialog.js
+@@ -151,6 +151,43 @@ const SoftwareOfflineUpdatesProxy = Gio.DBusProxy.makeProxyWrapper(SoftwareOffli
+ const UPowerIface = loadInterfaceXML('org.freedesktop.UPower.Device');
+ const UPowerProxy = Gio.DBusProxy.makeProxyWrapper(UPowerIface);
+ 
++// Luma's call guard keeps the phone from restarting or turning off by itself
++// during a call, and for a while after an emergency call. A person is asked,
++// and may do it all the same.
++const CALL_GUARD = 'org.projectluma.CallGuard1';
++
++function callGuard(method, reply = null) {
++    return new Promise(resolve => {
++        Gio.DBus.system.call(CALL_GUARD, '/org/projectluma/CallGuard1', CALL_GUARD, method, null,
++            reply, Gio.DBusCallFlags.NO_AUTO_START, 3000, null, (bus, result) => {
++                try {
++                    resolve(bus.call_finish(result).deepUnpack());
++                } catch {
++                    resolve([]); // no guard, no lock
++                }
++            });
++    });
++}
++
++// Why the phone should stay on: 'call', 'callback' (an emergency call just
++// ended) or ''.
++async function callReason() {
++    const [reason] = await callGuard('Reason', new GLib.VariantType('(s)'));
++    return reason ?? '';
++}
++
++function callDescription(reason, type) {
++    const off = type === DialogType.SHUTDOWN;
++    if (reason === 'callback') {
++        return off
++            ? _('You just made an emergency call, and they may call back. Power off anyway?')
++            : _('You just made an emergency call, and they may call back. Restart anyway?');
++    }
++    return off
++        ? _('You’re on a call. Power off anyway?')
++        : _('You’re on a call. Restart anyway?');
++}
++
+ function findAppFromInhibitor(inhibitor) {
+     let desktopFile;
+     try {
+@@ -240,6 +277,7 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
+ 
+         this._secondsLeft = 0;
+         this._totalSecondsToStayOpen = 0;
++        this._call = '';
+         this._applications = [];
+         this._sessions = [];
+         this._capturedEventId = 0;
+@@ -364,6 +402,9 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
+         if (!description)
+             description = dialogContent.description(displayTime);
+ 
++        if (this._call)
++            description = callDescription(this._call, this._type);
++
+         this._messageDialogContent.title = subject;
+         this._messageDialogContent.description = description;
+ 
+@@ -466,7 +507,28 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
+         this._confirm('ConfirmedReboot').catch(logError);
+     }
+ 
++    // A call that began while the countdown ran: nobody was asked about it yet.
++    _askAboutCall(reason) {
++        this._call = reason;
++        this._stopTimer();
++        this._updateButtons();
++        if (this.open())
++            this._sync();
++        else
++            this.cancel();
++    }
++
+     async _confirm(signal) {
++        if (signal !== 'ConfirmedLogout') {
++            const reason = await callReason();
++            if (reason && !this._call) {
++                this._askAboutCall(reason);
++                return;
++            }
++            // Also without a reason: right after a call the lock is still on.
++            await callGuard('LetGo');
++        }
++
+         if (this._checkBox.visible) {
+             // Trigger the offline update as requested
+             if (this._checkBox.checked) {
+@@ -705,6 +767,7 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
+         }
+ 
+         const dialogContent = DialogContent[this._type];
++        this._call = this._type === DialogType.LOGOUT ? '' : await callReason();
+ 
+         for (let i = 0; i < inhibitorObjectPaths.length; i++) {
+             const inhibitor = new GnomeSession.Inhibitor(inhibitorObjectPaths[i], proxy => {
+@@ -733,7 +796,10 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
+             return;
+         }
+ 
+-        if (!dialogContent.disableTimer)
++        // Nothing that ends a call happens because nobody answered.
++        if (this._call)
++            this._stopTimer();
++        else if (!dialogContent.disableTimer)
+             this._startTimer();
+ 
+         this._sync();

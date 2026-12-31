@@ -20,6 +20,7 @@ Source0:        luma-guards.tar.gz
 BuildRequires:  cargo >= 1.85
 BuildRequires:  rust >= 1.85
 BuildRequires:  gcc
+BuildRequires:  systemd-rpm-macros
 # The guards' tests run them on a private bus against a fake UPower, profiles service and logind.
 BuildRequires:  dbus-daemon
 BuildRequires:  python3
@@ -31,6 +32,10 @@ end, started under each guard's own name by its own unit:
 luma-vitals-power-guard steps the Performance power mode down to Balanced on
 battery, puts the person's choice back when power returns, and powers off
 cleanly when the battery runs flat on a charger too weak for the load.
+luma-call-guard answers whether a call is up, for everything that would restart
+the radio, the modem, its services or the phone by itself, and keeps logind from
+restarting, turning off or sleeping while one runs. A person is asked by the
+Shell, and may do it all the same (org.projectluma.CallGuard1).
 
 %prep
 %autosetup -n luma-guards
@@ -42,6 +47,11 @@ cargo build --release --offline --locked
 %install
 install -D -m 0755 target/release/luma-guards %{buildroot}%{_libexecdir}/luma-guards
 ln -s luma-guards %{buildroot}%{_libexecdir}/luma-vitals-power-guard
+ln -s luma-guards %{buildroot}%{_libexecdir}/luma-call-guard
+install -D -m 0644 luma-call-guard.service %{buildroot}%{_unitdir}/luma-call-guard.service
+install -D -m 0644 org.projectluma.CallGuard1.conf %{buildroot}%{_datadir}/dbus-1/system.d/org.projectluma.CallGuard1.conf
+install -d %{buildroot}%{_unitdir}/multi-user.target.wants
+ln -s ../luma-call-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-call-guard.service
 # Licence texts of every vendored crate, by crate.
 (cd vendor && find . -mindepth 2 -maxdepth 2 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' -o -iname 'UNLICENSE*' \) -print0 |
   while IFS= read -r -d '' file; do install -D -m 0644 "$file" "../licenses/vendor/$file"; done)
@@ -56,13 +66,28 @@ passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log |
 # The tests written for the Python guard, against the installed program.
 LUMA_POWER_GUARD=%{buildroot}%{_libexecdir}/luma-vitals-power-guard python3 tests/luma-vitals/test_power_guard.py -v 2>&1 | tee guard.log
 [ "$(grep -c '(__main__\.PowerGuardTest\.test_[a-z_]*) \.\.\. ok$' guard.log)" -eq 13 ] || { echo "power guard: 13 tests must pass" >&2; exit 1; }
+# A made-up modem on a private bus: an emergency call while every trigger fires.
+LUMA_CALL_GUARD=%{buildroot}%{_libexecdir}/luma-call-guard python3 tests/luma-guards/test_call_guard.py -v
 # It switches through the profiles API; it must never drive tuned or the platform itself.
 if grep -aE 'tuned-adm|com\.redhat\.tuned|/sys/firmware/acpi/platform_profile|energy_performance_preference' %{buildroot}%{_libexecdir}/luma-guards; then exit 1; fi
+
+%post
+%systemd_post luma-call-guard.service
+
+%preun
+%systemd_preun luma-call-guard.service
+
+%postun
+%systemd_postun_with_restart luma-call-guard.service
 
 %files
 %license licenses/vendor
 %{_libexecdir}/luma-guards
 %{_libexecdir}/luma-vitals-power-guard
+%{_libexecdir}/luma-call-guard
+%{_unitdir}/luma-call-guard.service
+%{_datadir}/dbus-1/system.d/org.projectluma.CallGuard1.conf
+%{_unitdir}/multi-user.target.wants/luma-call-guard.service
 
 %changelog
 * Mon Dec 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1

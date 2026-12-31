@@ -3387,3 +3387,19 @@ msgstr "Pokazywanie okien na innych urządzeniach jest tutaj wyłączone."
 #: js/ui/lumaBorrowStrings.js:68
 msgid "Something went wrong. Try again."
 msgstr "Coś poszło nie tak. Spróbuj ponownie."
+
+#: js/ui/endSessionDialog.js:183
+msgid "You just made an emergency call, and they may call back. Power off anyway?"
+msgstr "Przed chwilą dzwoniono pod numer alarmowy i mogą oddzwonić. Wyłączyć mimo to?"
+
+#: js/ui/endSessionDialog.js:184
+msgid "You just made an emergency call, and they may call back. Restart anyway?"
+msgstr "Przed chwilą dzwoniono pod numer alarmowy i mogą oddzwonić. Uruchomić ponownie mimo to?"
+
+#: js/ui/endSessionDialog.js:187
+msgid "You’re on a call. Power off anyway?"
+msgstr "Trwa połączenie. Wyłączyć mimo to?"
+
+#: js/ui/endSessionDialog.js:188
+msgid "You’re on a call. Restart anyway?"
+msgstr "Trwa połączenie. Uruchomić ponownie mimo to?"
