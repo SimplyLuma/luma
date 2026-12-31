@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,81 @@
+@@ -37,6 +37,82 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -88,10 +88,11 @@
 +Patch1077:     0078-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
 +Patch1078:     0079-background-Load-images-at-the-size-the-monitors-need.patch
 +Patch1079:     0080-backends-monitor-Give-a-handheld-panel-the-scales-its-size-has-none-for.patch
++Patch1080:     0081-monitor-manager-Follow-the-built-in-panel-that-is-lit.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +245,16 @@
+@@ -170,6 +246,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -108,7 +109,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +265,52 @@
+@@ -180,6 +266,54 @@
  
  %find_lang %{name}
  
@@ -147,6 +148,8 @@
 +# is saved, and the primary display and the layout follow the displays (0063,
 +# 0064, 0068, 0073).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-display-settings-tests
++# Luma: the second panel of a foldable turns with the device too (0081).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-orientation-tests
 +# Luma: a finger drags what the Shell shows into a window (0074).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:touch-data-drag
 +# Luma: a background is scaled to what the monitors can show, in its place
@@ -161,7 +164,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +332,7 @@
+@@ -201,6 +335,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
