@@ -10,9 +10,9 @@ PrepareDownload when the server asks for it.
 Report what went wrong in codes a caller can tell apart: subject and reason
 code of SGP.22, the HTTP status or the transport driver's error number.
 
-Cancel a session that failed with "postponed". "End user rejection" makes the
-server withdraw the profile, so a lost connection or a missing confirmation
-code cost the user the activation code.
+Cancel a session that failed with "postponed". "End user rejection" says that
+the user does not want the profile, and a server may end the order on it: a
+lost connection or a missing confirmation code must not cost the user the code.
 ---
 diff -u -r a/driver/http/curl.c b/driver/http/curl.c
 --- a/driver/http/curl.c
@@ -230,8 +230,8 @@ diff -u -r a/src/applet/profile/download.c b/src/applet/profile/download.c
      fret = -1;
      jprint_progress("es10b_cancel_session", smdp);
 -    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
-+    /* After "end user rejection" a server withdraws the profile and the code is
-+     * spent. A failure is no decision of the user: "postponed" keeps it. */
++    /* A failure is no decision of the user. After "end user rejection" a server
++     * may end the order, and the code would be spent. */
 +    es10b_cancel_session(&euicc_ctx, cancel_reason);
      jprint_progress("es9p_cancel_session", smdp);
      es9p_cancel_session(&euicc_ctx);

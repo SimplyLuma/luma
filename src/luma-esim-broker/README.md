@@ -15,8 +15,8 @@ not retried automatically. Cancel is scoped to the initiating sender.
 A download that is refused while the card stays unchanged returns the reason as
 an error name (`CodeRefused`, `ConfirmationCodeRequired`, `ServerUnreachable`
 and others, listed in `org.projectluma.ESim1.xml`). The text of a server is
-never passed on. A failed download is postponed, not rejected, at the server:
-the code stays valid.
+never passed on. A failed download is postponed, not rejected, at the server,
+so the code is not given up by us.
 
 Public rows also provide an optional `identifier-suffix` display hint containing
 the last four selector characters, so Settings can distinguish similarly named

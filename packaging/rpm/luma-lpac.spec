@@ -95,7 +95,7 @@ python3 %{SOURCE5} . "$(find %{_vpath_builddir} -name driver_http_curl.so)" %{SO
 * Thu Dec 31 2026 Project Luma - 2.3.0-4.luma1
 - Take a confirmation code from standard input.
 - Report the server's status codes, and postpone instead of rejecting a
-  download that failed, so its code stays valid.
+  download that failed.
 
 * Thu Dec 31 2026 Project Luma - 2.3.0-3.luma1
 - Load plans of more than 58 KB, and allow 15 minutes for one.
