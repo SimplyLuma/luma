@@ -41,4 +41,23 @@ static void suffix_collision(void) {
  g_assert_true(luma_esim_store_select(&s,":1.42",s.generation,bi)==g_ptr_array_index(s.profiles,1));
  luma_esim_store_clear(&s);
 }
-int main(int argc,char**argv){g_test_init(&argc,&argv,NULL);g_test_add_func("/esim/public-boundary",public_boundary);g_test_add_func("/esim/malformed-inventory",bad_inventory);g_test_add_func("/esim/empty-card",empty_inventory);g_test_add_func("/esim/stale-inventory",same_inventory);g_test_add_func("/esim/suffix-collision-is-not-authority",suffix_collision);return g_test_run();}
+static void download_refusals(void) {
+ static const struct {const char *step,*answer,*name;} t[]={
+  {"es9p_authenticate_client","8.2.6/3.8","CodeRefused"},{"es9p_authenticate_client","8.8.5/4.10","CodeExpired"},{"es9p_authenticate_client","8.1.1/3.8","WrongDevice"},
+  {"es9p_authenticate_client","8.2/1.2","NotReleased"},{"confirmation_code","required","ConfirmationCodeRequired"},{"es9p_get_bound_profile_package","8.2.7/3.8","ConfirmationCodeWrong"},
+  {"es9p_get_bound_profile_package","8.2.7/6.4","ConfirmationCodeLocked"},{"es9p_initiate_authentication","transport/6","ServerUnreachable"},{"es9p_initiate_authentication","http/404","ServerUnreachable"},
+  {"es9p_initiate_authentication","transport/60","ServerUntrusted"},{"es9p_initiate_authentication","http/503","ServerFailed"},
+  {"es10b_load_bound_profile_package","load_profile_elements,install_failed_due_to_insufficient_memory_for_profile","NoRoom"},
+  {"es10b_load_bound_profile_package","store_metadata,install_failed_due_to_iccid_already_exists_on_euicc","AlreadyInstalled"},
+  {"es9p_authenticate_client","9.9/9.9",NULL},{"es10b_authenticate_server","",NULL},{"cancelled","",NULL}};
+ for(guint i=0;i<G_N_ELEMENTS(t);i++){
+  g_autofree char*text=g_strdup_printf("{\"type\":\"progress\",\"payload\":{\"code\":0,\"message\":\"es8p_metadata_parse\",\"data\":{\"iccid\":\"1234567890123456789\"}}}\n{\"type\":\"lpa\",\"payload\":{\"code\":-1,\"message\":\"%s\",\"data\":\"%s\"}}\n",t[i].step,t[i].answer);
+  g_autoptr(GError) e=luma_esim_download_refusal((const guint8*)text,strlen(text));
+  if(!t[i].name){g_assert_no_error(e);continue;}
+  g_assert_nonnull(e);g_autofree char*name=g_dbus_error_encode_gerror(e);g_autofree char*want=g_strconcat("org.projectluma.ESim1.",t[i].name,NULL);
+  g_assert_cmpstr(name,==,want);g_assert_null(strstr(e->message,"123456789"));
+ }
+ const char*bad[]={"","\n","x","[]","{}","{\"type\":\"lpa\",\"payload\":{\"code\":0,\"message\":\"confirmation_code\",\"data\":\"required\"}}","{\"type\":\"progress\",\"payload\":{\"code\":-1,\"message\":\"confirmation_code\",\"data\":\"required\"}}"};
+ for(guint i=0;i<G_N_ELEMENTS(bad);i++)g_assert_null(luma_esim_download_refusal((const guint8*)bad[i],strlen(bad[i])));
+}
+int main(int argc,char**argv){g_test_init(&argc,&argv,NULL);g_test_add_func("/esim/public-boundary",public_boundary);g_test_add_func("/esim/malformed-inventory",bad_inventory);g_test_add_func("/esim/empty-card",empty_inventory);g_test_add_func("/esim/stale-inventory",same_inventory);g_test_add_func("/esim/download-refusals",download_refusals);g_test_add_func("/esim/suffix-collision-is-not-authority",suffix_collision);return g_test_run();}

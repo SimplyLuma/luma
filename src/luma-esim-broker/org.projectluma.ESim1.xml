@@ -22,8 +22,14 @@
       <arg name="confirmed" type="b" direction="in"/>
     </method>
     <method name="Download">
-      <!-- Exactly one bounded activation-code line through a private pipe.
-           The broker consumes/closes the FD. Never automatically enable. -->
+      <!-- One bounded activation-code line through a private pipe, then, when
+           the carrier gave one, a second line with the confirmation code.
+           The broker consumes/closes the FD. Never automatically enable.
+           A refusal that left the card unchanged has its own error name:
+           CodeRefused, CodeExpired, WrongDevice, NotReleased,
+           ConfirmationCodeRequired, ConfirmationCodeWrong,
+           ConfirmationCodeLocked, ServerUnreachable, ServerUntrusted,
+           ServerFailed, NoRoom, AlreadyInstalled. -->
       <arg name="activation_code" type="h" direction="in"/>
     </method>
     <!-- Cancels only this exact unique sender's active request. Never a rollback. -->

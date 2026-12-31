@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-esim-broker
 Version:        0.1.0
-Release:        17.luma2%{?dist}
+Release:        17.luma3%{?dist}
 Summary:        Native eSIM profile management for Luma Settings
 License:        Apache-2.0 AND GPL-2.0-or-later
 Source0:        luma-esim-broker-%{version}.tar.gz
@@ -16,7 +16,7 @@ BuildRequires:  pkgconfig(json-glib-1.0) >= 1.8
 BuildRequires:  dbus-daemon
 BuildRequires:  systemd-rpm-macros
 Requires:       polkit
-Requires:       luma-lpac >= 2.3.0-3
+Requires:       luma-lpac >= 2.3.0-4
 %{?systemd_requires}
 
 %description
@@ -59,6 +59,10 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %{_unitdir}/luma-esim.service
 
 %changelog
+* Thu Dec 31 2026 Project Luma - 0.1.0-17.luma3
+- Tell a refused code, a missing or wrong confirmation code and an unknown
+  server apart, and pass a confirmation code on.
+
 * Thu Dec 31 2026 Project Luma - 0.1.0-17.luma2
 - Load plans of more than 58 KB, and give a download 15 minutes.
 

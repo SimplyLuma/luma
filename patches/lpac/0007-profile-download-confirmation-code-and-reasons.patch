@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 07:45:00 +0000
+Subject: [PATCH] profile: confirmation code from standard input, reasons in codes
+
+-A takes an optional second line: the carrier's confirmation code, so it stays
+out of the arguments like the activation code. Without one, stop before
+PrepareDownload when the server asks for it.
+
+Report what went wrong in codes a caller can tell apart: subject and reason
+code of SGP.22, the HTTP status or the transport driver's error number.
+
+Cancel a session that failed with "postponed". "End user rejection" makes the
+server withdraw the profile, so a lost connection or a missing confirmation
+code cost the user the activation code.
+---
+diff -u -r a/driver/http/curl.c b/driver/http/curl.c
+--- a/driver/http/curl.c
++++ b/driver/http/curl.c
+@@ -123,6 +123,7 @@
+ 
+     if (res != CURLE_OK) {
+         fprintf(stderr, "curl_easy_perform() failed: %s\n", libcurl._curl_easy_strerror(res));
++        *rcode = res; /* on failure: why, for the caller's error report */
+         goto err;
+     }
+ 
+diff -u -r a/euicc/es9p.c b/euicc/es9p.c
+--- a/euicc/es9p.c
++++ b/euicc/es9p.c
+@@ -29,12 +29,14 @@
+ static int es9p_trans_ex(struct euicc_ctx *ctx, const char *url, const char *url_postfix, uint32_t *rcode,
+                          char **str_rx, const char *str_tx) {
+     int fret = 0;
+-    uint32_t rcode_mearged;
++    uint32_t rcode_mearged = 0;
+     uint8_t *rbuf = NULL;
+     uint32_t rlen;
+     char *full_url = NULL;
+     const char *url_prefix = "https://";
+ 
++    *rcode = 0;
++
+     if (!ctx->http.interface) {
+         goto err;
+     }
+@@ -54,6 +56,7 @@
+     if (ctx->http.interface->transmit(ctx, full_url, &rcode_mearged, &rbuf, &rlen, (const uint8_t *)str_tx,
+                                       strlen(str_tx), lpa_header)
+         < 0) {
++        *rcode = rcode_mearged; // the driver's own error number
+         goto err;
+     }
+ 
+@@ -118,7 +121,7 @@
+     if (es9p_trans_ex(ctx, smdp, api, &rcode, &rbuf, sbuf) < 0) {
+         strncpy(ctx->http.status.reasonCode, "0.0.0", sizeof(ctx->http.status.reasonCode));
+         strncpy(ctx->http.status.subjectCode, "0.0.0", sizeof(ctx->http.status.subjectCode));
+-        strncpy(ctx->http.status.subjectIdentifier, "unknown", sizeof(ctx->http.status.subjectIdentifier));
++        snprintf(ctx->http.status.subjectIdentifier, sizeof(ctx->http.status.subjectIdentifier), "%u", rcode);
+         strncpy(ctx->http.status.message, "HTTP transport failed", sizeof(ctx->http.status.message));
+         goto err;
+     }
+diff -u -r a/src/applet/profile/download.c b/src/applet/profile/download.c
+--- a/src/applet/profile/download.c
++++ b/src/applet/profile/download.c
+@@ -1,6 +1,8 @@
+ #include "download.h"
+ #include "main.h"
+ 
++#include <euicc/base64.h>
++#include <euicc/derutil.h>
+ #include <euicc/es10a.h>
+ #include <euicc/es10b.h>
+ #include <euicc/es8p.h>
+@@ -20,6 +22,7 @@
+ 
+ static const char *opt_string = "s:m:i:c:a:Aph?";
+ static const size_t activation_code_max = 4096;
++static const size_t confirmation_code_max = 255;
+ 
+ static volatile int cancelled = 0;
+ 
+@@ -93,6 +96,65 @@
+     return line;
+ }
+ 
++/* Optional second line of the input: the confirmation code (SGP.22 4.7). */
++static bool read_confirmation_code(char **code) {
++    char *line = calloc(activation_code_max + 2, 1);
++    size_t length = 0;
++    int ch;
++
++    *code = NULL;
++    if (line == NULL)
++        return false;
++    if (mlock(line, activation_code_max + 2) != 0) {
++        secure_activation_code_free(&line);
++        return false;
++    }
++    while (length <= confirmation_code_max && (ch = fgetc(stdin)) != EOF && ch != '\n')
++        line[length++] = (char)ch;
++    if (ferror(stdin) || length > confirmation_code_max || strlen(line) != length) {
++        secure_activation_code_free(&line);
++        return false;
++    }
++    if (length == 0)
++        secure_activation_code_free(&line);
++    *code = line;
++    return true;
++}
++
++/* What the profile server or the transport said, in codes a caller can tell
++ * apart: "8.2.6/3.8", "http/404", "transport/60" (a libcurl error). */
++static char *server_answer(void) {
++    char buffer[64];
++
++    if (strcmp(euicc_ctx.http.status.subjectCode, "0.0.0") != 0)
++        snprintf(buffer, sizeof(buffer), "%.16s/%.16s", euicc_ctx.http.status.subjectCode,
++                 euicc_ctx.http.status.reasonCode);
++    else if (strcmp(euicc_ctx.http.status.message, "HTTP transport failed") == 0)
++        snprintf(buffer, sizeof(buffer), "transport/%.16s", euicc_ctx.http.status.subjectIdentifier);
++    else if (strcmp(euicc_ctx.http.status.message, "HTTP status code error") == 0)
++        snprintf(buffer, sizeof(buffer), "http/%.16s", euicc_ctx.http.status.subjectIdentifier);
++    else
++        snprintf(buffer, sizeof(buffer), "answer/invalid");
++    return strdup(buffer);
++}
++
++/* The server wants a confirmation code: smdpSigned2.ccRequiredFlag. */
++static bool confirmation_code_required(const char *b64_signed) {
++    struct euicc_derutil_node signed2, flag;
++    unsigned char *der = NULL;
++    bool required = false;
++    int length;
++
++    if (b64_signed == NULL || (der = malloc(euicc_base64_decode_len(b64_signed))) == NULL)
++        return false;
++    if ((length = euicc_base64_decode(der, b64_signed)) > 0
++        && euicc_derutil_unpack_find_tag(&signed2, 0x30, der, length) >= 0
++        && euicc_derutil_unpack_find_tag(&flag, 0x01, signed2.value, signed2.length) >= 0)
++        required = euicc_derutil_convert_bin2long(flag.value, flag.length) != 0;
++    free(der);
++    return required;
++}
++
+ static void sigint_handler(__attribute__((unused)) int x) { cancelled = 1; }
+ 
+ static cJSON *build_download_result_json(const struct es10b_load_bound_profile_package_result *result) {
+@@ -146,6 +208,8 @@
+     char *confirmation_code = NULL;
+     char *activation_code = NULL;
+     _cleanup_(secure_activation_code_free) char *activation_code_stdin = NULL;
++    _cleanup_(secure_activation_code_free) char *confirmation_code_stdin = NULL;
++    enum es10b_cancel_session_reason cancel_reason = ES10B_CANCEL_SESSION_REASON_POSTPONED;
+     int interactive_preview = 0;
+ 
+     _cleanup_(es10a_euicc_configured_addresses_free) struct es10a_euicc_configured_addresses configured_addresses = {0};
+@@ -176,6 +240,13 @@
+             break;
+         case 'A':
+             activation_code_stdin = read_activation_code();
++            if (activation_code_stdin != NULL && !feof(stdin) && !read_confirmation_code(&confirmation_code_stdin)) {
++                error_function_name = "confirmation_code";
++                error_detail = strdup("invalid");
++                goto err;
++            }
++            if (confirmation_code_stdin != NULL)
++                confirmation_code = confirmation_code_stdin;
+             activation_code = activation_code_stdin;
+             if (activation_code != NULL && strncasecmp(activation_code, "LPA:", 4) == 0)
+                 activation_code += 4;
+@@ -231,7 +302,7 @@
+                 // ignored; this function is not implemented
+                 break;
+             case 4: // Confirmation Code Required Flag
+-                if (strncmp(token, "1", strlen(token)) == 0 && confirmation_code == NULL) {
++                if (strcmp(token, "1") == 0 && confirmation_code == NULL) {
+                     error_function_name = "confirmation_code";
+                     error_detail = strdup("required");
+                     goto err;
+@@ -277,7 +348,7 @@
+     jprint_progress("es9p_initiate_authentication", smdp);
+     if (es9p_initiate_authentication(&euicc_ctx)) {
+         error_function_name = "es9p_initiate_authentication";
+-        error_detail = strdup(euicc_ctx.http.status.message);
++        error_detail = server_answer();
+         goto err;
+     }
+ 
+@@ -293,7 +364,7 @@
+     jprint_progress("es9p_authenticate_client", smdp);
+     if (es9p_authenticate_client(&euicc_ctx)) {
+         error_function_name = "es9p_authenticate_client";
+-        error_detail = strdup(euicc_ctx.http.status.message);
++        error_detail = server_answer();
+         goto err;
+     }
+ 
+@@ -332,10 +403,18 @@
+             c = getchar();
+             if (c != 'y' && c != 'Y') {
+                 cancelled = 1;
++                cancel_reason = ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION;
+             }
+         }
+     }
+ 
++    if ((confirmation_code == NULL || *confirmation_code == '\0')
++        && confirmation_code_required(euicc_ctx.http._internal.prepare_download_param->b64_smdpSigned2)) {
++        error_function_name = "confirmation_code";
++        error_detail = strdup("required");
++        goto err;
++    }
++
+     CANCELPOINT();
+     jprint_progress("es10b_prepare_download", smdp);
+     if (es10b_prepare_download(&euicc_ctx, confirmation_code)) {
+@@ -348,7 +427,7 @@
+     jprint_progress("es9p_get_bound_profile_package", smdp);
+     if (es9p_get_bound_profile_package(&euicc_ctx)) {
+         error_function_name = "es9p_get_bound_profile_package";
+-        error_detail = strdup(euicc_ctx.http.status.message);
++        error_detail = server_answer();
+         goto err;
+     }
+ 
+@@ -375,7 +454,9 @@
+ err:
+     fret = -1;
+     jprint_progress("es10b_cancel_session", smdp);
+-    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
++    /* After "end user rejection" a server withdraws the profile and the code is
++     * spent. A failure is no decision of the user: "postponed" keeps it. */
++    es10b_cancel_session(&euicc_ctx, cancel_reason);
+     jprint_progress("es9p_cancel_session", smdp);
+     es9p_cancel_session(&euicc_ctx);
+     if (!cancelled) {

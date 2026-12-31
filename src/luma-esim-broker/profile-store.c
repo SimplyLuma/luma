@@ -177,3 +177,75 @@ gboolean luma_esim_store_equal (const LumaEsimStore *a,const LumaEsimStore *b) {
   }
   return TRUE;
 }
+
+static const GDBusErrorEntry refusals[]={
+  {LUMA_ESIM_REFUSAL_CODE_REFUSED,"org.projectluma.ESim1.CodeRefused"},
+  {LUMA_ESIM_REFUSAL_CODE_EXPIRED,"org.projectluma.ESim1.CodeExpired"},
+  {LUMA_ESIM_REFUSAL_WRONG_DEVICE,"org.projectluma.ESim1.WrongDevice"},
+  {LUMA_ESIM_REFUSAL_NOT_RELEASED,"org.projectluma.ESim1.NotReleased"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED,"org.projectluma.ESim1.ConfirmationCodeRequired"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG,"org.projectluma.ESim1.ConfirmationCodeWrong"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_LOCKED,"org.projectluma.ESim1.ConfirmationCodeLocked"},
+  {LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE,"org.projectluma.ESim1.ServerUnreachable"},
+  {LUMA_ESIM_REFUSAL_SERVER_UNTRUSTED,"org.projectluma.ESim1.ServerUntrusted"},
+  {LUMA_ESIM_REFUSAL_SERVER_FAILED,"org.projectluma.ESim1.ServerFailed"},
+  {LUMA_ESIM_REFUSAL_NO_ROOM,"org.projectluma.ESim1.NoRoom"},
+  {LUMA_ESIM_REFUSAL_ALREADY_INSTALLED,"org.projectluma.ESim1.AlreadyInstalled"},
+};
+GQuark luma_esim_refusal_quark(void) {
+  static gsize quark=0;
+  g_dbus_error_register_error_domain("luma-esim-refusal",&quark,refusals,G_N_ELEMENTS(refusals));
+  return (GQuark)quark;
+}
+/* lpac's step and answer, first match wins. "8.2.6/3.8": subject and reason of
+ * SGP.22 5.2.6. "transport/60": libcurl's number. */
+static const struct {const char *step,*answer;LumaEsimRefusal why;} reasons[]={
+  {"confirmation_code","required",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED},
+  {"confirmation_code","",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG},
+  {"activation_code","",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"matching_id","",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"es10b_load_bound_profile_package","install_failed_due_to_insufficient_memory_for_profile",LUMA_ESIM_REFUSAL_NO_ROOM},
+  {"es10b_load_bound_profile_package","install_failed_due_to_iccid_already_exists_on_euicc",LUMA_ESIM_REFUSAL_ALREADY_INSTALLED},
+  {"es9p_","8.1/4.8",LUMA_ESIM_REFUSAL_NO_ROOM},
+  {"es9p_","8.1.1/",LUMA_ESIM_REFUSAL_WRONG_DEVICE},
+  {"es9p_","8.2.5/",LUMA_ESIM_REFUSAL_WRONG_DEVICE},
+  {"es9p_","8.2/1.2",LUMA_ESIM_REFUSAL_NOT_RELEASED},
+  {"es9p_","8.2.6/",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"es9p_","8.2.7/2.2",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED},
+  {"es9p_","8.2.7/6.4",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_LOCKED},
+  {"es9p_","8.2.7/",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG},
+  {"es9p_","8.8.5/",LUMA_ESIM_REFUSAL_CODE_EXPIRED},
+  {"es9p_","8.8.1/",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","transport/60",LUMA_ESIM_REFUSAL_SERVER_UNTRUSTED},
+  {"es9p_","transport/",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","http/4",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","http/",LUMA_ESIM_REFUSAL_SERVER_FAILED},
+  {"es9p_","answer/",LUMA_ESIM_REFUSAL_SERVER_FAILED},
+};
+GError *luma_esim_download_refusal(const guint8 *data,gsize size) {
+  GError *error=NULL;
+  if(!data || !size || size>1024*1024 || memchr(data,0,size))return NULL;
+  /* The verdict is lpac's last line; progress lines before it name the plan. */
+  while(size && data[size-1]=='\n')size--;
+  const guint8 *line=data+size;while(line>data && line[-1]!='\n')line--;
+  gsize length=(gsize)(data+size-line);
+  g_autoptr(JsonParser) parser=json_parser_new();
+  if(!length || length>4096 || !json_parser_load_from_data(parser,(const char*)line,(gssize)length,NULL))return NULL;
+  JsonNode *root=json_parser_get_root(parser),*payload=NULL,*code=NULL;
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root))goto out;
+  payload=json_object_get_member(json_node_get_object(root),"payload");
+  if(!payload || !JSON_NODE_HOLDS_OBJECT(payload) || g_strcmp0(string_member(json_node_get_object(root),"type"),"lpa"))goto out;
+  JsonObject *o=json_node_get_object(payload);
+  code=json_object_get_member(o,"code");
+  const char *step=string_member(o,"message"),*answer=string_member(o,"data");
+  if(!code || !JSON_NODE_HOLDS_VALUE(code) || json_node_get_value_type(code)!=G_TYPE_INT64 ||
+     json_node_get_int(code)==0 || !step || !answer)goto out;
+  /* "command,reason" of the chip: only the reason counts. */
+  if(g_str_equal(step,"es10b_load_bound_profile_package") && strchr(answer,','))answer=strchr(answer,',')+1;
+  for(guint i=0;!error && i<G_N_ELEMENTS(reasons);i++)
+    if(g_str_has_prefix(step,reasons[i].step) && g_str_has_prefix(answer,reasons[i].answer))
+      error=g_error_new_literal(LUMA_ESIM_REFUSAL,(gint)reasons[i].why,"The plan was not downloaded; the card is unchanged.");
+out:
+  if(root)wipe_json(root);
+  return error;
+}

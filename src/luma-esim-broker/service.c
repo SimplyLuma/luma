@@ -319,12 +319,15 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
   LumaMmBinding *normal_current=NULL,*normal_expected=NULL,*normal_after=NULL;
 #endif
   const gboolean sit=luma_sit_transport_selected();
+  /* A reason is only passed on when the card reads the same as before. */
+  gboolean refused=FALSE;
   LumaEsimStore current={0},after={0};GVariant*reply=NULL;LumaEsimSnapshot *snapshot=NULL;
   const char *failure="The eSIM operation could not be verified. Refresh profiles before retrying.";
   /* NOT_INITIALIZED: phone ownership is not available yet (early boot, or a
    * call); clients retry instead of reporting a failure. */
   GIOErrorEnum code=G_IO_ERROR_FAILED;
   const char *generation=NULL,*handle=NULL,*name=NULL,*op=NULL,*id=NULL;gboolean enabled=FALSE,confirmed=FALSE,leased=FALSE;
+  GError *refusal=NULL;
   if(!authorize(j)){failure="eSIM access was not authorized.";goto out;}
   g_atomic_int_set(&j->loading,g_str_equal(j->method,"Download"));
   if(!sender_present(j) || !reservation(j,TRUE)){
@@ -458,13 +461,17 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
 #else
   luma_esim_lpac_owned(bus,j->reservation_token,j->ims_owner,op,name,input,j->cancel,&raw,&size,&error);
 #endif
-  luma_esim_secret_free(raw,size);g_clear_error(&error);
+  luma_esim_secret_free(raw,size);
+  if(error && error->domain==LUMA_ESIM_REFUSAL)refusal=g_steal_pointer(&error);
+  g_clear_error(&error);
 #ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
   if(g_cancellable_is_cancelled(j->cancel)||!inventory_native(j,&after,&normal_after)||!profile_native_same(normal_current,normal_after))goto out;
 #else
   if(g_cancellable_is_cancelled(j->cancel) || !inventory(j,&after))goto out;
 #endif
-  if(!verify_result(&current,&after,op,id,name,enabled))goto out;
+  if(!verify_result(&current,&after,op,id,name,enabled)){
+    refused=refusal && luma_esim_store_equal(&current,&after);goto out;
+  }
 #ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
   /* Card installation/state readback does not notify the carrier. The eUICC
    * owns the durable pending queue; upstream LPAC sends it over HTTPS and only
@@ -484,7 +491,7 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
 out:
   if(leased && !reservation(j,FALSE)){
     g_clear_pointer(&reply,g_variant_unref);
-    failure="Native modem ownership could not be released. Wait for phone recovery before retrying.";
+    failure="Native modem ownership could not be released. Wait for phone recovery before retrying.";refused=FALSE;
   }
   /* SIT modems load a newly enabled profile only after a card reload. */
   if(reply && op && (g_str_equal(op,"enable") || g_str_equal(op,"disable")) && sit)
@@ -503,7 +510,9 @@ out:
   luma_esim_snapshot_unref(snapshot);
   luma_esim_store_clear(&current);luma_esim_store_clear(&after);
   if(reply)g_task_return_pointer(task,reply,(GDestroyNotify)g_variant_unref);
+  else if(refused && !g_cancellable_is_cancelled(j->cancel))g_task_return_error(task,g_steal_pointer(&refusal));
   else g_task_return_new_error(task,G_IO_ERROR,code,"%s",failure);
+  g_clear_error(&refusal);
 }
 static void finished(GObject*source,GAsyncResult*result,gpointer data) {
   (void)source;(void)data;GTask*task=G_TASK(result);Job*j=g_task_get_task_data(task);
@@ -512,7 +521,8 @@ static void finished(GObject*source,GAsyncResult*result,gpointer data) {
   if(g_atomic_int_get(&j->mutation_attempted) || g_atomic_int_get(&j->observed_card_changed))g_dbus_connection_emit_signal(bus,NULL,OBJECT,BUS,"ProfilesChanged",NULL,NULL);
   if(reply){g_dbus_method_invocation_return_value(j->invocation,reply);g_variant_unref(reply);
 
-  }else{g_dbus_method_invocation_return_dbus_error(j->invocation,
+  }else if(error && error->domain==LUMA_ESIM_REFUSAL)g_dbus_method_invocation_take_error(j->invocation,error);
+  else{g_dbus_method_invocation_return_dbus_error(j->invocation,
     g_error_matches(error,G_IO_ERROR,G_IO_ERROR_NOT_INITIALIZED)?"org.projectluma.ESim1.NotReady":"org.projectluma.ESim1.Error",
     error?error->message:"eSIM unavailable");g_clear_error(&error);}
 }

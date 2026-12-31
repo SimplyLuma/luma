@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "lpac-client.h"
 #include "native-terminal-client.h"
+#include "profile-store.h"
 #include <string.h>
 #include <unistd.h>
 #ifndef LUMA_ESIM_LPAC
@@ -79,7 +80,11 @@ gboolean luma_esim_lpac_bound(GDBusConnection *bus,const char *token,const char 
     if(n==0)break;
     used+=(gsize)n;
   }
-  if(!g_subprocess_wait_check(child,cancel,NULL))goto out;
+  if(!g_subprocess_wait_check(child,cancel,NULL)){
+    GError *refusal=g_str_equal(operation,"download") && !g_cancellable_is_cancelled(cancel)?luma_esim_download_refusal(bytes,used):NULL;
+    if(refusal)g_propagate_error(error,refusal);
+    goto out;
+  }
   *size=used;*output=bytes;bytes=NULL;ok=TRUE;
 out:
   if(input_fd>=0)close(input_fd);

@@ -8,7 +8,7 @@
 
 Name:           luma-lpac
 Version:        2.3.0
-Release:        3.luma1%{?dist}
+Release:        4.luma1%{?dist}
 Summary:        Local profile agent for luma-esim-broker
 License:        AGPL-3.0-only AND LGPL-2.1-only AND MIT AND CC0-1.0
 URL:            https://github.com/estkme-group/lpac
@@ -24,6 +24,7 @@ Patch2:         0003-profile-enable-accept-19-digit-iccid.patch
 Patch3:         0004-profile-management-protected-selectors.patch
 Patch4:         0005-luma-owned-fd-driver.patch
 Patch5:         0006-http-curl-verify-the-gsma-root.patch
+Patch6:         0007-profile-download-confirmation-code-and-reasons.patch
 
 ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cmake >= 3.23
@@ -91,6 +92,11 @@ python3 %{SOURCE5} . "$(find %{_vpath_builddir} -name driver_http_curl.so)" %{SO
 %{private}/
 
 %changelog
+* Thu Dec 31 2026 Project Luma - 2.3.0-4.luma1
+- Take a confirmation code from standard input.
+- Report the server's status codes, and postpone instead of rejecting a
+  download that failed, so its code stays valid.
+
 * Thu Dec 31 2026 Project Luma - 2.3.0-3.luma1
 - Load plans of more than 58 KB, and allow 15 minutes for one.
 
