@@ -12,7 +12,8 @@
 //!
 //! `luma-call-guard watch` runs from start to end. It notes emergency calls nobody asked about while they were up, and
 //! holds a logind lock against restart, power off and sleep as long as the answer is "wait" for a call. A person isn't
-//! bound by it: the Shell reads the reason (`Reason`), asks, and has the lock let go (`LetGo`).
+//! bound by it: the Shell reads the reason (`Reason`), asks, and has the lock let go (`LetGo`). Those two never say
+//! "emergency": a short number may be one, that is all that is known.
 //!
 //! What both know is in one small file under /run. No number is ever written or logged.
 use crate::bus::{Bus, Target, PROPERTIES};
@@ -112,7 +113,7 @@ impl Why {
             Why::Call => "a call is up",
             Why::Unknown => "can't tell yet whether a call is up",
             Why::Ended => "a call ended a moment ago",
-            Why::Callback => "an emergency call was up less than 15 minutes ago",
+            Why::Callback => "a call to an emergency or other short number was up less than 15 minutes ago",
         }
     }
 }
@@ -325,18 +326,21 @@ struct Face { bus: Bus, lock: Shared }
 
 #[zbus::interface(name = "org.projectluma.CallGuard1")]
 impl Face {
-    /// Why the phone should stay on: "call", "callback" (an emergency call just ended, they may call back) or "".
+    /// Why the phone should stay on: "call", "callback" (a call to an emergency or other short number just ended, they
+    /// may call back) or "".
     fn reason(&self) -> &'static str { self.lock.lock().unwrap().reason }
 
     /// The person was asked and wants it all the same: the lock is off when this returns, for a minute.
     async fn let_go(&self) {
         let held = {
             let mut lock = self.lock.lock().unwrap();
+            // Nothing to let go: a call that begins in the next minute is kept as ever.
+            if lock.fd.is_none() && lock.reason.is_empty() { return; }
             lock.let_go = Some(Instant::now() + LET_GO);
             lock.fd.take()
         };
         if held.is_none() { return; }
-        eprintln!("<5>luma-call-guard: a person restarts or turns off during a call: lock let go");
+        eprintln!("<5>luma-call-guard: a person restarts, turns off or sleeps during a call: lock let go");
         give_back(&self.bus, held).await;
     }
 }
@@ -372,8 +376,9 @@ async fn keep_lock(bus: &Bus, shared: &Shared, why: Option<Why>) {
     let (held, text) = { let lock = shared.lock().unwrap(); (lock.fd.is_some(), lock.text) };
     let wanted = match why {
         Some(Why::Call) => Some(("A call is running", "call")),
-        // Asleep or off the phone can't be called back.
-        Some(Why::Callback) => Some(("An emergency call just ended, they may call back", "callback")),
+        // Asleep or off the phone can't be called back. The words fit every call: a voicemail's number is as short as
+        // an emergency one.
+        Some(Why::Callback) => Some(("A call just ended, they may call back", "callback")),
         Some(Why::Unknown) if held => Some((text, "call")),
         Some(Why::Ended) if held => Some((text, "")),
         _ => None,
