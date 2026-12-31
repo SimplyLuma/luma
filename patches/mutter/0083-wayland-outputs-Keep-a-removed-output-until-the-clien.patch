@@ -1,0 +1,365 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 12:00:00 -0600
+Subject: [PATCH] wayland/outputs: Keep a removed output until the clients are heard
+
+The global of an output that went away was destroyed 10 s later. A client that
+binds it after that is disconnected, and with Xwayland every X11 application.
+
+The 10 s ran on while Mutter was blocked, as it is while the kernel waits for a
+display that doesn't answer, or suspended. Then the timeout, at the default
+priority, was dispatched before the requests in the clients' sockets were read.
+The events of a display that comes and goes have that priority as well and can
+keep Mutter from its clients for as long.
+
+Count six ticks of 10 s below the priority of the clients. A stall takes one
+tick at most, and there is no tick before the clients have been heard.
+
+https://gitlab.gnome.org/GNOME/mutter/-/issues/5365
+---
+ src/tests/meson.build                           |  11 ++
+ src/tests/removed-output-tests.c                | 138 ++++++++++++++++++++++++
+ src/tests/wayland-test-clients/meson.build      |   3 +
+ src/tests/wayland-test-clients/removed-output.c |  85 +++++++++++++++
+ src/wayland/meta-wayland-outputs.c              |  48 ++++++++-
+ 5 files changed, 281 insertions(+), 4 deletions(-)
+
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index fd022f4..a3b28fd 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1201,6 +1201,17 @@ wayland_test_cases = [
+       test_client_executables.get('buffer-less-viewport-client'),
+     ],
+   },
++  {
++    'name': 'removed-output',
++    'suite': 'wayland',
++    'sources': [
++      'removed-output-tests.c',
++      wayland_test_utils,
++    ],
++    'depends': [
++      test_client_executables.get('removed-output'),
++    ],
++  },
+   {
+     'name': 'descriptors',
+     'suite': 'wayland',
+diff --git a/src/tests/removed-output-tests.c b/src/tests/removed-output-tests.c
+new file mode 100644
+index 0000000..897dfb2
+--- /dev/null
++++ b/src/tests/removed-output-tests.c
+@@ -0,0 +1,138 @@
++/*
++ * Copyright 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "backends/meta-virtual-monitor.h"
++#include "meta-test/meta-context-test.h"
++#include "tests/meta-test-utils.h"
++#include "tests/meta-wayland-test-driver.h"
++#include "tests/meta-wayland-test-utils.h"
++
++/* Longer than the 10 s after which the global used to be destroyed. */
++#define STALL_S 12
++
++static MetaContext *test_context;
++static MetaVirtualMonitor *virtual_monitor;
++static MetaWaylandTestDriver *test_driver;
++
++static gboolean
++set_true (gpointer data)
++{
++  gboolean *done = data;
++
++  *done = TRUE;
++
++  return G_SOURCE_REMOVE;
++}
++
++static MetaWaylandTestClient *
++bind_output_removed_by_now (void)
++{
++  MetaVirtualMonitor *removed_monitor;
++  MetaWaylandTestClient *client;
++  gboolean done = FALSE;
++
++  removed_monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
++  client = meta_wayland_test_client_new (test_context, "removed-output");
++  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
++  g_object_unref (removed_monitor);
++
++  /* Tell the client. It answers after 2 s. */
++  g_timeout_add (500, set_true, &done);
++  while (!done)
++    g_main_context_iteration (NULL, TRUE);
++
++  return client;
++}
++
++static void
++compositor_blocked (void)
++{
++  MetaWaylandTestClient *client = bind_output_removed_by_now ();
++
++  g_usleep (STALL_S * G_USEC_PER_SEC);
++  meta_wayland_test_client_finish (client);
++}
++
++static gboolean
++keep_busy (gpointer data)
++{
++  g_usleep (10 * 1000);
++
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++compositor_busy (void)
++{
++  MetaWaylandTestClient *client = bind_output_removed_by_now ();
++  int64_t until = g_get_monotonic_time () + STALL_S * G_USEC_PER_SEC;
++  guint busy_id;
++
++  /* Events of a display that comes and goes are handled before clients. */
++  busy_id = g_idle_add_full (G_PRIORITY_DEFAULT, keep_busy, NULL, NULL);
++  while (g_get_monotonic_time () < until)
++    g_main_context_iteration (NULL, TRUE);
++  g_source_remove (busy_id);
++
++  meta_wayland_test_client_finish (client);
++}
++
++static void
++on_before_tests (void)
++{
++  MetaWaylandCompositor *compositor =
++    meta_context_get_wayland_compositor (test_context);
++
++  test_driver = meta_wayland_test_driver_new (compositor);
++  virtual_monitor = meta_create_test_monitor (test_context,
++                                              1920, 1080, 60.0);
++}
++
++static void
++on_after_tests (void)
++{
++  g_clear_object (&virtual_monitor);
++  g_clear_object (&test_driver);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_autoptr (MetaContext) context = NULL;
++
++  context = meta_create_test_context (META_CONTEXT_TEST_TYPE_HEADLESS,
++                                      META_CONTEXT_TEST_FLAG_NO_X11);
++  g_assert_true (meta_context_configure (context, &argc, &argv, NULL));
++
++  test_context = context;
++
++  g_test_add_func ("/wayland/removed-output/compositor-blocked",
++                   compositor_blocked);
++  g_test_add_func ("/wayland/removed-output/compositor-busy",
++                   compositor_busy);
++
++  g_signal_connect (context, "before-tests",
++                    G_CALLBACK (on_before_tests), NULL);
++  g_signal_connect (context, "after-tests",
++                    G_CALLBACK (on_after_tests), NULL);
++
++  return meta_context_test_run_tests (META_CONTEXT_TEST (context),
++                                      META_TEST_RUN_FLAG_NONE);
++}
+diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
+index 8bc6794..1f517a7 100644
+--- a/src/tests/wayland-test-clients/meson.build
++++ b/src/tests/wayland-test-clients/meson.build
+@@ -192,6 +192,9 @@ wayland_test_clients = [
+   {
+     'name': 'descriptors',
+   },
++  {
++    'name': 'removed-output',
++  },
+   {
+     'name': 'dnd-order',
+   },
+diff --git a/src/tests/wayland-test-clients/removed-output.c b/src/tests/wayland-test-clients/removed-output.c
+new file mode 100644
+index 0000000..53c1ee0
+--- /dev/null
++++ b/src/tests/wayland-test-clients/removed-output.c
+@@ -0,0 +1,85 @@
++/*
++ * Copyright 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include <glib.h>
++#include <wayland-client.h>
++
++#include "wayland-test-client-utils.h"
++
++static uint32_t output_name;
++static gboolean output_removed;
++
++static void
++handle_global (void               *data,
++               struct wl_registry *registry,
++               uint32_t            name,
++               const char         *interface,
++               uint32_t            version)
++{
++  /* The output that was added last is the one that goes away. */
++  if (g_strcmp0 (interface, wl_output_interface.name) == 0)
++    output_name = name;
++}
++
++static void
++handle_global_remove (void               *data,
++                      struct wl_registry *registry,
++                      uint32_t            name)
++{
++  if (name == output_name)
++    output_removed = TRUE;
++}
++
++static const struct wl_registry_listener registry_listener = {
++  handle_global,
++  handle_global_remove,
++};
++
++/* Binds an output that is gone already, as a client does that has not read
++ * that yet, while the compositor doesn't read what clients send.
++ */
++int
++main (int    argc,
++      char **argv)
++{
++  g_autoptr (WaylandDisplay) display = NULL;
++  struct wl_registry *registry;
++  struct wl_output *output;
++
++  display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
++  registry = wl_display_get_registry (display->display);
++  wl_registry_add_listener (registry, &registry_listener, NULL);
++  wl_display_roundtrip (display->display);
++  g_assert_cmpuint (output_name, !=, 0);
++
++  test_driver_sync_point (display->test_driver, 0, NULL);
++  while (!output_removed)
++    wayland_display_dispatch (display);
++
++  g_usleep (2 * G_USEC_PER_SEC);
++  output = wl_registry_bind (registry, output_name, &wl_output_interface, 2);
++
++  if (wl_display_roundtrip (display->display) < 0)
++    g_error ("Disconnected for binding a removed output");
++
++  wl_output_destroy (output);
++  wl_registry_destroy (registry);
++
++  return EXIT_SUCCESS;
++}
+diff --git a/src/wayland/meta-wayland-outputs.c b/src/wayland/meta-wayland-outputs.c
+index 1b9ea7d..b352161 100644
+--- a/src/wayland/meta-wayland-outputs.c
++++ b/src/wayland/meta-wayland-outputs.c
+@@ -561,10 +561,34 @@ make_output_inert (gpointer key,
+   make_output_resources_inert (wayland_output);
+ }
+ 
++/* A removed output stays bindable for at least a minute. */
++#define DELAYED_DESTROY_TICK_S 10
++#define DELAYED_DESTROY_TICKS 6
++
++typedef struct
++{
++  GHashTable *outputs;
++  int remaining_ticks;
++} DelayedDestroy;
++
+ static void
+-delayed_destroy_outputs (gpointer data)
++delayed_destroy_free (gpointer data)
++{
++  DelayedDestroy *delayed_destroy = data;
++
++  g_hash_table_destroy (delayed_destroy->outputs);
++  g_free (delayed_destroy);
++}
++
++static gboolean
++delayed_destroy_tick (gpointer data)
+ {
+-  g_hash_table_destroy (data);
++  DelayedDestroy *delayed_destroy = data;
++
++  if (--delayed_destroy->remaining_ticks > 0)
++    return G_SOURCE_CONTINUE;
++
++  return G_SOURCE_REMOVE;
+ }
+ 
+ static void
+@@ -611,9 +635,25 @@ meta_wayland_compositor_update_outputs (MetaWaylandCompositor *compositor,
+ 
+   if (old_table)
+     {
++      DelayedDestroy *delayed_destroy;
++
+       g_hash_table_foreach (old_table, make_output_inert, NULL);
+-      g_timeout_add_seconds_once (10, delayed_destroy_outputs,
+-                                  g_steal_pointer (&old_table));
++
++      /* A client that binds an output after its global is destroyed is
++       * disconnected, and with Xwayland every X11 client. A single timeout
++       * also counts the time Mutter was blocked, as it is while the kernel
++       * waits for a display that doesn't answer, or suspended, and is then
++       * dispatched before the requests that wait in the clients' sockets are
++       * read. Count ticks, of which a stall takes one at most, below the
++       * priority of the clients: a tick means that they have been heard.
++       */
++      delayed_destroy = g_new0 (DelayedDestroy, 1);
++      delayed_destroy->outputs = g_steal_pointer (&old_table);
++      delayed_destroy->remaining_ticks = DELAYED_DESTROY_TICKS;
++      g_timeout_add_seconds_full (G_PRIORITY_LOW, DELAYED_DESTROY_TICK_S,
++                                  delayed_destroy_tick,
++                                  delayed_destroy,
++                                  delayed_destroy_free);
+     }
+ }
+ 
