@@ -80,6 +80,13 @@ export function bottomCornerClearance(profile, monitor) {
     return clearance;
 }
 
+// Whether an exclusion lies in @box (a camera hole behind it or in it).
+export function exclusionUnder(profile, monitor, box) {
+    return displayExclusions(profile, monitor).some(r =>
+        r.x < box.x + box.width && r.x + r.width > box.x &&
+        r.y < box.y + box.height && r.y + r.height > box.y);
+}
+
 export function statusInsets(profile, monitor, height, edge = 12, gap = 8) {
     let left = edge, right = edge;
     for (const r of displayExclusions(profile, monitor)) {

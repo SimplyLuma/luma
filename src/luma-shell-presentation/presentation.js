@@ -554,6 +554,7 @@ export class Presentation {
                     if (JSON.stringify(profile) === JSON.stringify(this._displayGeometry)) return;
                     this._displayGeometry = profile;
                     this._queueRebuild();
+                    peekNotificationLip()?._queuePlace?.();
                 } catch (error) {
                     if (!this._destroyed) console.warn(`Display exclusion transform unavailable: ${error.message}`);
                 }

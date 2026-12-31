@@ -1,0 +1,46 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] notifications: no resting lip over a camera hole
+
+At rest, with nothing to show, the notification lip is a 44 x 5 nub in the
+middle of the top edge. On a phone whose camera is there, the nub is a small
+empty tab above the hole.
+
+Where the display's profile has an exclusion within the nub's 44 px touch
+target, the resting nub is not painted: the hole marks the place. The target
+stays, a pull or a tap opens the notifications as before, and a lip that shows
+something (pill, card, notifications) is painted as before, as is the nub while
+it is hovered or has the key focus.
+
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -17,11 +17,13 @@
+ import {peekCast} from './lumaCast.js';
+ import {LumaIconMask} from './iconMask.js';
+ import {notificationAccess} from './lumaPresentation/layout.js';
+-import {displayExclusions, statusInsets, surfaceInsets} from './lumaPresentation/safeAreas.js';
++import {displayExclusions, exclusionUnder, statusInsets, surfaceInsets} from './lumaPresentation/safeAreas.js';
+ 
+ const MORPH_TIME = 460;
+ const RETRACT_TIME = 6500;
+ const PILL_MAX_WIDTH = 392;
++// The resting nub's touch target, from its edge.
++const NUB_REACH = 44;
+ // Glow eases (in and out) after a notification arrives, before the steady glow.
+ const BREATHS = 6;
+ // The phone lip is painted flat (no backdrop) except while it shows a status
+@@ -587,6 +589,15 @@
+             }
+             height = Math.min(height, monitor.height - (top - monitor.y) - 24 * scale);
+         }
++        // At rest the lip only marks where to pull. Over a camera hole the
++        // hole is that mark, and the nub would stand above it as a tab.
++        const overCamera = this._state === 'idle' && !this._engaged() &&
++            Main.presentation?.mode !== 'desktop' &&
++            exclusionUnder(Main.presentation?._displayGeometry, monitor, {
++                x: (monitor.width - width) / 2, y: bottom ? monitor.height - NUB_REACH * scale : top - monitor.y,
++                width, height: NUB_REACH * scale});
++        if (this._state === 'idle')
++            this._surface.opacity = overCamera ? 0 : 217;
+         const wasFullPage = this._fullPage;
+         this._fullPage = this.isOpen && monitor.width / scale <= 700 && Main.presentation?.mode !== 'desktop';
+         if (wasFullPage && !this._fullPage) {

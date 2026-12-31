@@ -1616,3 +1616,10 @@ status, the clock and the dock's depth keep their size, so no window moves.
 Nothing changes under the pointer. The button for all apps
 (`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
 now, not in it. Test: `tests/gnome-shell/dock-scroll/`.
+
+`0501-no-resting-lip-over-a-camera-hole.patch`: with nothing to show, the
+notification lip is a 44 x 5 nub in the middle of the top edge. Where the
+display's profile (`/etc/luma/display-geometry.json`) has a camera hole within
+the nub's touch target, the nub is not painted: it was a small empty tab above
+the hole. The target stays, and the lip is painted as before as soon as it
+shows something. Test: `tests/shell-surfaces/safe-areas.mjs`.
