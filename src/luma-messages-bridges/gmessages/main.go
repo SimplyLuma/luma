@@ -513,9 +513,20 @@ func (h *helper) pair(cookies map[string]string) {
 	h.event("login.done", map[string]any{"account": map[string]any{"name": client.Config.GetDeviceInfo().GetEmail(), "handle": ""}})
 }
 
-// pairingFailure is what the person reads, and the code Messages knows it by.
+// googlesPage is where a person whom Google doesn't let link Luma still has
+// their texts. Messages offers it as a button (messages_accounts_ui.py).
+const googlesPage = "You can still use your texts on Google's own page, messages.google.com."
+
+// pairingFailure is what the person reads, and the code Messages and the
+// journal know it by. Google refuses in two ways that read alike in its answer:
+// it wants its own page's check (refused_check), or the account may not use
+// Messages for web at all (refused_account).
 func pairingFailure(err error) (code, message string) {
 	switch {
+	case errors.Is(err, events.ErrAttestationRequired):
+		return "refused_check", "Google didn't let Luma link this account: it wants a check that only its own page can do. Trying again now won't help. " + googlesPage
+	case errors.Is(err, events.ErrCallerNoPermission):
+		return "refused_account", "Google didn't let this account link a computer. That happens with accounts from work or school and with supervised ones. If your phone also has a personal Google account, try that one. " + googlesPage
 	case errors.Is(err, libgm.ErrNoDevicesFound), errors.Is(err, libgm.ErrPhoneNotFound):
 		return "no_phone", "Google Messages didn't find your phone. On your phone, open Google Messages, tap your profile picture, then Device pairing, and try again."
 	case errors.Is(err, libgm.ErrIncorrectEmoji):

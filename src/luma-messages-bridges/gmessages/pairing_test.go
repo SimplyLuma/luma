@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,49 @@ func signIn(t *testing.T, google *fakeGoogle) (said []map[string]any, journal st
 		said = append(said, event)
 	}
 	return said, log.String()
+}
+
+var anyNumber = regexp.MustCompile(`[0-9]`)
+
+func TestARefusedSignInSaysWhichRefusalItIs(t *testing.T) {
+	refusal := func(detail string) string { return fmt.Sprintf(`[7,%q%s]`, noPermission, detail) }
+	for name, test := range map[string]struct{ body, code string }{
+		"Google wants its page's check":    {refusal(fmt.Sprintf(`,[[%q,[49]]]`, tachyonError)), "refused_check"},
+		"the account may not":              {refusal(""), "refused_account"},
+		"another reason":                   {refusal(fmt.Sprintf(`,[[%q,[12]]]`, tachyonError)), "refused_account"},
+		"a detail of a kind we don't know": {refusal(`,[["type.googleapis.com/google.rpc.ErrorInfo","SOMETHING"]]`), "refused_account"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			google := &fakeGoogle{email: "someone@example.com", signIn: test.body}
+			said, journal := signIn(t, google)
+			if len(said) != 1 || said[0]["event"] != "login.error" {
+				t.Fatalf("Messages was told %v", said)
+			}
+			data := said[0]["data"].(map[string]any)
+			message := data["message"].(string)
+			if data["code"] != test.code {
+				t.Fatalf("code %v, want %s", data["code"], test.code)
+			}
+			if anyNumber.MatchString(message) || strings.Contains(message, "HTTP") || strings.Contains(message, "permission") ||
+				!strings.Contains(message, googlesPage) {
+				t.Fatalf("the person reads %q", message)
+			}
+			if !strings.Contains(journal, `"code":"`+test.code+`"`) {
+				t.Fatalf("the journal doesn't tell the two apart: %s", journal)
+			}
+			// Asked once, and no check made up for it.
+			if want := "messages.google.com config|instantmessaging-pa.clients6.google.com SignInGaia"; strings.Join(google.asked, "|") != want {
+				t.Fatalf("asked %v", google.asked)
+			}
+			request := &gmproto.SignInGaiaRequest{}
+			if err := pblite.Unmarshal([]byte(google.bodies["SignInGaia"]), request); err != nil {
+				t.Fatal(err)
+			}
+			if request.GetInner().GetBotGuardToken() != nil {
+				t.Fatal("the helper answered Google's check")
+			}
+		})
+	}
 }
 
 // Google's page names the computer by the identity its settings hand it. The
