@@ -3,6 +3,7 @@
   "displays": [
     {
       "connector": "DSI-1",
+      "panel": "outer",
       "nativeWidth": 1080,
       "nativeHeight": 2424,
       "cutouts": [
@@ -15,6 +16,7 @@
     },
     {
       "connector": "DSI-2",
+      "panel": "inner",
       "nativeWidth": 2076,
       "nativeHeight": 2152,
       "cutouts": [

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma fold gate: only the panel facing the user takes touch
+After=systemd-udevd.service
+# Started by udev when a hinge appears (71-luma-fold-gate.rules); not on other devices.
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/luma-fold-gate
+Restart=on-failure
+RestartSec=5
+# /run/luma/posture: kept across restarts, readable by the session
+RuntimeDirectory=luma
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Nice=5
+MemoryHigh=32M
+MemoryMax=64M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Reads the hinge's event device and writes the touchscreens' sysfs inhibited attribute.
+DevicePolicy=closed
+DeviceAllow=char-input r
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# No PrivateNetwork=: udevd's device events are netlink broadcasts in the
+# host network namespace.
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077

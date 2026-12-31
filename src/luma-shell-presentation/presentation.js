@@ -20,7 +20,7 @@ import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, earlierToolkit, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
     visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
-import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
+import {bottomCornerClearance, foldMonitors, foldPanels, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {CallTakeover} from './incomingCall.js';
 import {reconcileGrid} from './grid.js';
 import {HomeEditor} from './homeEditor.js';
@@ -57,6 +57,10 @@ function move(actor, parent) {
 function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
 }
+
+// A foldable's other panel is shown when nothing moved for this many rounds of
+// this many milliseconds, or after the longest time it may stay dark.
+const FOLD_COVER_ROUNDS = 5, FOLD_COVER_ROUND = 50, FOLD_COVER_MAX = 1500;
 
 // Android task windows reserve the Shell's bars themselves (bars.json), so
 // they stay full screen under them; every other client is maximized: below
@@ -120,6 +124,148 @@ class StatusGlyphs {
     }
 }
 
+function loadDisplayProfiles() {
+    for (const path of ['/etc/luma/display-geometry.json', '/usr/share/luma/display-geometry.json']) {
+        try {
+            const [ok, bytes] = GLib.file_get_contents(path);
+            const profiles = ok ? readDisplayProfiles(new TextDecoder().decode(bytes)) : null;
+            if (profiles) return profiles;
+        } catch { /* Displays without exclusions retain their normal insets. */ }
+    }
+    return null;
+}
+
+// A foldable lights the panel facing the person: its hinge service writes
+// /run/luma/posture, its display profiles name the two panels. In every
+// session mode, the login screen too (main.js). The presentation (Mobile
+// outside, Tablet inside) follows the same word through the shell-state service.
+export class FoldScreens {
+    constructor() {
+        this._cancellable = new Gio.Cancellable();
+        this._panels = foldPanels(loadDisplayProfiles());
+        if (!this._panels) return;
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._follow());
+        this._file = Gio.File.new_for_path('/run/luma/posture');
+        this._monitor = this._file.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._monitor.connect('changed', () => {
+            const before = this._posture;
+            this._follow();
+            // Opening a phone is a wish to use it: light it if it was dark.
+            // Closing one never wakes it.
+            if (before === 'folded' && this._posture === 'unfolded')
+                Main.screenShield?._wakeUpScreen?.();
+        });
+        this._follow();
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._cancellable.cancel();
+        this._monitor?.cancel();
+        if (this._monitorsId) Main.layoutManager.disconnect(this._monitorsId);
+        this._release()?.destroy();
+    }
+
+    _follow() {
+        if (!this._panels) return;
+        try {
+            const [, bytes] = this._file.load_contents(null);
+            this._posture = new TextDecoder().decode(bytes).trim();
+        } catch {
+            this._posture = null;   // hinge unknown: the panels stay as they are
+            return;
+        }
+        // One change at a time; a hinge that moved meanwhile is read again after it.
+        if (this._busy) {
+            this._again = true;
+            return;
+        }
+        this._busy = true;
+        const done = error => {
+            this._busy = false;
+            if (this._destroyed) return;
+            if (error) console.warn(`Panels after folding: ${error.message}`);
+            if (this._again) {
+                this._again = false;
+                this._follow();
+            }
+        };
+        const call = (method, parameters, callback) => Gio.DBus.session.call(
+            'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
+            'org.gnome.Mutter.DisplayConfig', method, parameters, null, Gio.DBusCallFlags.NONE, 5000,
+            this._cancellable, (bus, result) => {
+                try { callback(bus.call_finish(result)); } catch (error) { done(error); }
+            });
+        call('GetCurrentState', null, reply => {
+            const state = reply.deep_unpack();
+            const monitors = foldMonitors(state, this._panels, this._posture);
+            if (!monitors) {
+                done();
+                return;
+            }
+            this._hide();
+            // 1: for now, not saved; the hinge decides again at the next start.
+            call('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+                [state[0], 1, monitors, {}]), () => {
+                    this._applied = GLib.get_monotonic_time();
+                    done();
+                    this.moved();
+                });
+        });
+    }
+
+    // The other panel starts dark and stays so until everything has its new
+    // place: the application, Home and the presentation arrive one after the
+    // other, which would show as several jumps.
+    _hide() {
+        if (!this._cover) {
+            this._cover = new St.Widget({style: 'background-color: #000000;', reactive: true});
+            this._cover.add_constraint(new Clutter.BindConstraint({source: global.stage,
+                coordinate: Clutter.BindCoordinate.SIZE}));
+            global.stage.add_child(this._cover);
+            this._window = global.display.focus_window;
+            this._windowId = this._window?.connect('size-changed', () => this.moved()) ?? 0;
+            this._began = GLib.get_monotonic_time();
+            this._moves = 0;
+            this._end = this._began + FOLD_COVER_MAX * 1000;
+        }
+        this.moved();
+    }
+
+    // Something moved: start counting again. The panel is shown once nothing
+    // moved for a few rounds of the main loop, and in any case in time. Rounds,
+    // not a clock: switching panels can hold the loop up for half a second.
+    moved() {
+        if (!this._cover) return;
+        this._rounds = 0;
+        this._moves++;
+        this._moved = GLib.get_monotonic_time();
+        this._tick ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, FOLD_COVER_ROUND, () => {
+            const late = GLib.get_monotonic_time() > this._end;
+            if (!late && (this._busy || ++this._rounds < FOLD_COVER_ROUNDS))
+                return GLib.SOURCE_CONTINUE;
+            this._tick = 0;
+            const ms = time => Math.round((time - this._began) / 1000);
+            console.log(`Panel after folding (${this._posture}): switched after ${ms(this._applied)} ms, ` +
+                `the last of ${this._moves} moves after ${ms(this._moved)} ms, shown after ${ms(GLib.get_monotonic_time())} ms`);
+            const cover = this._release();
+            cover.reactive = false;
+            cover.ease({opacity: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onStopped: () => cover.destroy()});
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _release() {
+        if (this._tick) GLib.source_remove(this._tick);
+        if (this._windowId) this._window.disconnect(this._windowId);
+        const cover = this._cover;
+        this._cover = this._window = null;
+        this._tick = this._windowId = 0;
+        return cover;
+    }
+}
+
 export class Presentation {
     constructor({stylesheet = null, widgets = null, settings = null} = {}) {
         this.mode = 'desktop';
@@ -140,7 +286,6 @@ export class Presentation {
         this._callTakeover = new CallTakeover(this);
         this._motion = new HandheldMotion(this);
         this._page = 0;
-        this._displayProfiles = null;
         this._displayGeometry = null;
         this._displayGeometrySerial = 0;
         this._density = null;
@@ -148,13 +293,7 @@ export class Presentation {
         this._sampledInk = null;
         this._inkSampleSource = 0;
         this._publishedBars = null;
-        for (const path of ['/etc/luma/display-geometry.json', '/usr/share/luma/display-geometry.json']) {
-            try {
-                const [ok, bytes] = GLib.file_get_contents(path);
-                if (ok) this._displayProfiles = readDisplayProfiles(new TextDecoder().decode(bytes));
-                if (this._displayProfiles) break;
-            } catch { /* Displays without exclusions retain their normal insets. */ }
-        }
+        this._displayProfiles = loadDisplayProfiles();
         this._refreshDisplayGeometry();
         this._refreshDensity();
         this._liveWidgets = widgets === null ? new HomeWidgets(this) : null;
@@ -511,6 +650,7 @@ export class Presentation {
             return;
         }
         const previous = this.mode;
+        Main.foldScreens?.moved();
         this._editor.setEditing(false);
         this.mode = mode;
         this._gridDrag.setMode();
@@ -1477,6 +1617,7 @@ export class Presentation {
     }
 
     _rebuild() {
+        Main.foldScreens?.moved();
         if (this.mode === 'desktop') return;
         if (this._editor.dragging || this._editor.resizing || this._editor.savingResize || this._editor.reflowing) { this._queueRebuild(); return; }
         const display = Main.layoutManager.primaryMonitor;

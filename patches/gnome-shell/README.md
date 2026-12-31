@@ -1630,3 +1630,5 @@ status, the clock and the dock's depth keep their size, so no window moves.
 Nothing changes under the pointer. The button for all apps
 (`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
 now, not in it. Test: `tests/gnome-shell/dock-scroll/`.
+
+`0499-a-foldable-lights-the-panel-in-use.patch`: starts `FoldScreens` (`src/luma-shell-presentation/presentation.js`) in every session mode. It lights the panel of a foldable that faces the person, after `/run/luma/posture` (`src/luma-fold-gate/`), and keeps it dark until everything has its place.

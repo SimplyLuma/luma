@@ -38,6 +38,52 @@ export function readDisplayProfiles(text) {
     } catch { return null; }
 }
 
+// A foldable's panels by the side of the hinge they are on ("panel" in its
+// profile), as {inner, outer} connectors; null unless both are named.
+export function foldPanels(profiles) {
+    const at = side => profiles?.find(display => display.panel === side)?.connector;
+    const [inner, outer] = [at('inner'), at('outer')];
+    return inner && outer && inner !== outer ? {inner, outer} : null;
+}
+
+// The logical monitors that light the panel facing the person and leave the
+// other one dark, for DisplayConfig's ApplyMonitorsConfig: folded the outer
+// panel, unfolded the inner one. Displays that are not part of the phone stay
+// lit, to the right of it. STATE is GetCurrentState's reply. Null when it is
+// like that already, or the panel is not there: never no panel at all.
+export function foldMonitors(state, panels, posture) {
+    const facing = {folded: panels?.outer, unfolded: panels?.inner}[posture];
+    const monitor = state[1].find(([spec, modes]) => spec[0] === facing && modes.length);
+    if (!monitor) return null;
+    const value = v => v?.deep_unpack ? v.deep_unpack() : v;
+    const built = [panels.inner, panels.outer];
+    const lit = state[2].filter(entry => entry[5].some(spec => built.includes(spec[0])));
+    if (lit.length === 1 && lit[0][5].length === 1 && lit[0][5][0][0] === facing) return null;
+    const flagged = (modes, flag) => modes.find(mode => value(mode[6]?.[flag]));
+    const pick = modes => flagged(modes, 'is-current') ?? flagged(modes, 'is-preferred') ?? modes[0];
+    const mode = pick(monitor[1]);
+    const [, width, height, , preferred, supported] = mode;
+    // Mutter's preferred scale is the one last used on this panel, else the one
+    // for its size in millimetres. A panel without a size gets 100 % there,
+    // which nobody can read on a phone: aim at a phone's width instead.
+    const wanted = preferred > 1 ? preferred : Math.min(width, height) / (posture === 'folded' ? 360 : 780);
+    const scale = supported.length
+        ? supported.reduce((best, s) => Math.abs(s - wanted) < Math.abs(best - wanted) ? s : best) : 1;
+    // Both panels are upright the same way, so a phone held sideways stays so.
+    const own = lit.find(entry => entry[5].some(spec => spec[0] === facing));
+    const turned = (own ?? lit[0])?.[3] ?? 0;
+    const result = [[0, 0, scale, turned, true, [[facing, mode[0], {}]]]];
+    let x = Math.round((turned % 2 ? height : width) / scale);
+    for (const [, , otherScale, transform, , specs] of state[2]) {
+        const others = specs.filter(spec => !built.includes(spec[0]));
+        const modes = others.map(spec => pick(state[1].find(entry => entry[0][0] === spec[0])[1]));
+        if (!others.length) continue;
+        result.push([x, 0, otherScale, transform, false, others.map((spec, i) => [spec[0], modes[i][0], {}])]);
+        x += Math.round(modes[0][transform % 2 ? 2 : 1] / otherScale);
+    }
+    return result;
+}
+
 // The profile for the current primary display, or null. Nothing is
 // discarded: the next monitor change selects again from all profiles.
 export function selectDisplayProfile(profiles, connector, builtIn, transform = 0) {
