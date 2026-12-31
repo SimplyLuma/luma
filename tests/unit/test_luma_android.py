@@ -1406,7 +1406,7 @@ class EngineTests(unittest.TestCase):
         engine = WaydroidEngine("waydroid")
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
             os.environ, {"XDG_DATA_HOME": directory}
-        ), mock.patch("luma_android.engine.user_installed_packages", return_value={"tv.example.player"}):
+        ), mock.patch("luma_android.engine.packages_the_person_added", return_value={"tv.example.player"}):
             application_root = Path(directory) / "applications"
             application_root.mkdir()
             for package in ("tv.example.player", "com.android.calculator2"):

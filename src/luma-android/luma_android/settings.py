@@ -89,7 +89,8 @@ class SettingsWindow(Adw.PreferencesWindow):
             title="Installed Android applications",
             description=(
                 "Permissions remain separate for each application. "
-                "The switch shows or hides an application in the app grid."
+                "The switch shows or hides an application in the app grid; "
+                "the ones that come with Android start hidden."
             ),
         )
         page.add(self.applications)
