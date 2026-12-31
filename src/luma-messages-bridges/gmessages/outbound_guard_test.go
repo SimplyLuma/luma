@@ -23,6 +23,9 @@ var deliveryCalls = map[string]bool{"SendMessage": true, "SendReaction": true, "
 var forbiddenCalls = map[string]bool{
 	"ResendMessage": true, "ForwardMessage": true, "SendTypingUpdate": true,
 	"sendUserMessage": true, "sendMessageWithParams": true, "requestFull": true,
+	// Google's check of who is asking is its own page's to answer. The library
+	// can carry an answer; this helper never makes, takes or sends one.
+	"BotGuardToken": true, "ParseBotGuardToken": true, "BotGuardExtractJS": true,
 }
 
 // Each full-size request call and the only file and function allowed to make it.

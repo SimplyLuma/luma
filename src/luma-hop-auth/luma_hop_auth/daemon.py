@@ -32,7 +32,7 @@ PAM_SERVICE = "luma-hop"
 SOCKET_PATH = "/run/luma-hop/auth.sock"
 HOST_USER = "luma-hop"
 # luma-borrowd and luma-device-files are setgid to these; nobody is a member.
-CHECK_GROUPS = ("luma-borrow", "luma-files")
+CHECK_GROUPS = ("luma-borrow", "luma-device-files")
 HOST_UNITS = ("luma-hop-host.service",)
 BUS_NAME = "org.projectluma.HopAuth1"
 OBJECT_PATH = "/org/projectluma/HopAuth1"

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """The gate's unit check, on what systemd logged in real gate machines."""
+import contextlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tests/os/gate/failed-units.py'
@@ -84,6 +88,95 @@ class FailedUnits(unittest.TestCase):
 
     def test_nothing_to_read_is_no_pass(self):
         self.assertEqual(self.check('')[0], 2)
+
+    BOOTS = ('b1', 'b2', 'b3', 'b4')
+    UP = 'Started gdm.service - GNOME Display Manager.\n'
+    EXIT = "luma-mod-builtin.service: Failed with result 'exit-code'.\n"
+
+    def on(self, note, *words, up=3, broken=(), silent=(), waits=''):
+        """The program on a computer after UP boots; those in BROKEN have the failure, those in SILENT no journal."""
+        def run(*command):
+            if command[:2] == ('journalctl', '--list-boots'):
+                return json.dumps([{'boot_id': b} for b in self.BOOTS[:up]])
+            if command[0] != 'journalctl':
+                return waits if command[1] == 'list-units' else ''
+            return '' if command[2] in silent else self.UP + (self.EXIT if command[2] in broken else '')
+        out = io.StringIO()
+        with mock.patch.object(failed_units, 'run', run), \
+                mock.patch.object(failed_units, 'running_boot', lambda: self.BOOTS[up - 1]), \
+                mock.patch.object(sys, 'argv', ['x', *words, '--run', str(note)]), contextlib.redirect_stdout(out):
+            code = failed_units.main()
+        return code, out.getvalue().splitlines()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.note = Path(folder.name, 'run')
+
+    def begin(self, name, **state):
+        return self.on(self.note, '--begin', '--name', name, **state)[0]
+
+    def judge(self, **state):
+        return self.on(self.note, '--boots', 'run', **state)
+
+    def test_a_failure_in_any_start_of_this_run_is_red(self):
+        for boot, number in (('b1', 1), ('b2', 2), ('b3', 3)):
+            self.note.unlink(missing_ok=True)
+            self.assertEqual(self.begin('one', up=1), 0)
+            self.assertEqual(self.judge(broken=[boot]), (1, [f'luma-mod-builtin.service (exit-code, boot {number} of 3)']))
+
+    def test_a_repeat_names_what_was_red_before_and_in_which_run(self):
+        self.begin('one', up=1)
+        self.assertEqual(self.judge(up=2, broken=['b2'])[0], 1)
+        self.assertEqual(self.begin('two', up=3), 0)
+        self.assertEqual(self.judge(up=3, broken=['b2']), (0, [
+            'no failed system unit in 1 boot(s) of run two',
+            'luma-mod-builtin.service (exit-code, boot 2 of 3) was red in run one']))
+        # a failure of its own is red all the same
+        self.assertEqual(self.judge(up=4, broken=['b2', 'b4']), (1, [
+            'luma-mod-builtin.service (exit-code, boot 4 of 4)',
+            'luma-mod-builtin.service (exit-code, boot 2 of 4) was red in run one']))
+
+    def test_what_only_the_unit_states_showed_is_named_too(self):
+        self.begin('one', up=1)
+        self.assertEqual(self.judge(up=1, waits='a.service loaded activating auto-restart\n')[0], 1)
+        self.begin('two', up=2)
+        self.assertIn('a.service (waits for an automatic restart, boot 1 of 2) was red in run one', self.judge(up=2)[1])
+
+    def test_a_failure_no_run_was_red_for_is_red_here(self):
+        self.begin('one', up=1)
+        self.judge(up=2)                                                            # good up to b2
+        self.begin('two', up=3)
+        row = 'luma-mod-builtin.service (exit-code, boot 1 of 3, before this run, and no run was red for it)'
+        self.assertEqual(self.judge(up=3, broken=['b1']), (1, [row]))
+        self.begin('three', up=4)
+        self.assertEqual(self.judge(up=4, broken=['b1']), (0, [
+            'no failed system unit in 1 boot(s) of run three',
+            'luma-mod-builtin.service (exit-code, boot 1 of 4) was red in run two']))
+
+    def test_no_start_falls_between_two_runs(self):
+        self.begin('one', up=1)
+        self.judge(up=2)
+        self.begin('two', up=4)                                                     # b3 failed and restarted by itself
+        self.assertEqual(self.judge(up=4, broken=['b3'])[0], 1)
+
+    def test_a_run_cut_off_before_it_was_judged_goes_on(self):
+        self.begin('one', up=1)
+        self.begin('two', up=3)
+        self.assertEqual(self.judge(up=3, broken=['b1'])[0], 1)
+
+    def test_a_run_nobody_began_or_named_is_no_pass(self):
+        self.assertEqual(self.judge()[0], 2)
+        self.note.write_text('gone one\n')
+        self.assertEqual(self.judge()[0], 2)
+        self.assertEqual(self.on(self.note, '--begin')[0], 2)
+
+    def test_a_start_without_a_journal_is_no_pass(self):
+        self.begin('one', up=1)
+        self.assertEqual(self.judge(silent=['b2'])[0], 2)
+        self.judge(up=2)
+        self.begin('two')
+        self.assertEqual(self.judge(silent=['b1'])[0], 0)                           # an earlier run's
 
     def test_states_the_failed_list_leaves_out(self):
         listing = ('luma-probe.service loaded activating auto-restart [systemd-run] /usr/bin/false\n'

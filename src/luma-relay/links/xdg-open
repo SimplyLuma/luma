@@ -1,0 +1,20 @@
+#!/usr/bin/python3 -IS
+# SPDX-License-Identifier: Apache-2.0
+"""What Wine finds inside a program's sandbox when it wants to open a link.
+
+It only carries the address to the door outside (luma_relay/links.py), which
+decides. Without a door nothing happens: a browser can't run in here.
+"""
+import os
+import socket
+import sys
+
+door = os.environ.get("LUMA_RELAY_LINKS")
+if door and len(sys.argv) == 2:
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(5)
+            connection.connect(door)
+            connection.sendall(os.fsencode(sys.argv[1]))
+    except OSError:
+        sys.exit(1)

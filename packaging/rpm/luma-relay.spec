@@ -2,7 +2,7 @@
 
 Name:           luma-relay
 Version:        0.1.0
-Release:        1.luma.18%{?dist}
+Release:        1.luma.19%{?dist}
 Summary:        Project Luma application compatibility integration
 License:        Apache-2.0 AND OFL-1.1
 URL:            https://projectluma.org/relay
@@ -66,6 +66,8 @@ install -D -m 0755 bin/luma-relay %{buildroot}%{_bindir}/luma-relay
 install -D -m 0755 bin/luma-relay-installer %{buildroot}%{_bindir}/luma-relay-installer
 install -D -m 0755 bin/luma-relay-settings %{buildroot}%{_bindir}/luma-relay-settings
 install -D -m 0755 bin/luma-relay-session %{buildroot}%{_bindir}/luma-relay-session
+install -D -m 0755 links/xdg-open %{buildroot}%{_libexecdir}/luma-relay/links/xdg-open
+ln -s xdg-open %{buildroot}%{_libexecdir}/luma-relay/links/xdg-email
 install -D -m 0644 data/org.projectluma.Relay.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.Relay.desktop
 install -D -m 0644 data/org.projectluma.RelayInstaller.desktop \
@@ -118,6 +120,8 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_bindir}/luma-relay-settings
 %{_bindir}/luma-relay-session
 %{python3_sitelib}/luma_relay/
+%dir %{_libexecdir}/luma-relay
+%{_libexecdir}/luma-relay/links/
 %{_userunitdir}/luma-windows-ready.service
 %{_userunitdir}/luma-windows-ready.path
 %{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path

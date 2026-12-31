@@ -49,6 +49,9 @@ There is no switch to find. The package is in the image or it isn't, and `luma-b
 It ends after ten minutes in which nobody asked for anything and nothing was shown, except after the third of these. A
 computer whose person never does any of it has the files on its disk and one name watch in the Shell.
 
+The one that was started for the other goes with it, and an offer starts the other one again. So the first to end
+takes its offer back and keeps its name on the bus until the other's offer is gone too, 5 to 20 seconds (`idle.rs`, `End`).
+
 The first time, the person is asked once, where they met it: the password of the computer the app runs on
 (`need-password`), with what it is good for. A no costs nothing and is not remembered. "Allow my devices to borrow"
 (`Allowed`) is for a computer that must never lend a window.

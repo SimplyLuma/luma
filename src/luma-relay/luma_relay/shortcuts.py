@@ -56,6 +56,11 @@ def read_link(path: Path | inside.File) -> dict[str, str] | None:
         return None
 
 
+def split_arguments(line: str) -> list[str]:
+    """The arguments of a shortcut, split where Windows splits them."""
+    return [part.replace('"', "") for part in re.findall(r'(?:[^\s"]|"[^"]*"?)+', line.split("\0", 1)[0])]
+
+
 def place(prefix: Path, windows: str) -> PurePosixPath | None:
     """Where C:\\... is below ``prefix``; Windows does not care about upper and lower case."""
     if not windows.lower().startswith("c:\\") or not inside.one_line(windows):

@@ -28,6 +28,8 @@ NUL; two are each NUL-terminated. They switch core dumps off first.
   Exit 0 when it does or there was nothing to do, 1 when it was left alone.
 * `--screen-unlocked` (luma-keyring-unlock@.service, the password on the
   socket from pam_luma_keyring.so): the session was unlocked with it.
+* `--let-go` (luma-keyring.service, when it did not end by itself): what waited for
+  its sheet is told "no", or gnome-keyring would wait for ever.
 * `--enrol USER` (root): the installer's step.
 """
 
@@ -195,6 +197,16 @@ def enrol(args: list[str]) -> int:
     return 0
 
 
+def let_go() -> int:
+    from .asked import let_go as answer
+    from .secrets import Keyring
+
+    # Only one it is stopped at: any other question still has somebody who shows it.
+    if not Keyring(timeout_ms=1000).answers():
+        answer()
+    return 0
+
+
 def verify_login() -> int:
     """luma-keyring-verify@.service: one password on stdin (the socket), one answer out."""
     from .login import PamUnavailable, _check_with_pam
@@ -211,6 +223,16 @@ def verify_login() -> int:
 
 def dispatch(argv: list[str]) -> int | None:
     """The command-line steps, without loading GTK; None for the service."""
+    from .secrets import NoAnswer
+
+    try:
+        return _dispatch(argv)
+    except NoAnswer as error:
+        print(f"luma-keyring: gnome-keyring gave no answer; left as it is ({error})", file=sys.stderr)
+        return 1
+
+
+def _dispatch(argv: list[str]) -> int | None:
     if "--verify-login" in argv:
         return verify_login()
     if "--check" in argv:
@@ -227,6 +249,8 @@ def dispatch(argv: list[str]) -> int | None:
         return pam_login()
     if "--screen-unlocked" in argv:
         return screen_unlocked()
+    if "--let-go" in argv:
+        return let_go()
     if "--rewrap" in argv:
         return rewrap()
     if "--enrol" in argv:

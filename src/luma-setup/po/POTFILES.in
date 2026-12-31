@@ -1,4 +1,5 @@
 # Source files with translatable strings; paths relative to the project root.
+luma_setup/app.py
 luma_setup/apply.py
 luma_setup/catalog.py
 luma_setup/connect.py

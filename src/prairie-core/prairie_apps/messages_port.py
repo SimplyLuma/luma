@@ -12,7 +12,10 @@ from datetime import datetime
 from html import escape
 import math
 import os
+import sys
+import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +39,7 @@ from luma_appkit import (  # noqa: E402
 from luma_appkit.action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from luma_appkit.bar_items import BarSearch  # noqa: E402
 from luma_appkit.bar_panel import PanelField, PanelRow  # noqa: E402
+from luma_appkit.choice_list import ChoiceList  # noqa: E402
 from luma_appkit.action_center import make_control  # noqa: E402
 from luma_appkit import lumaui  # noqa: E402
 from luma_appkit import lumaui_tokens as tokens  # noqa: E402
@@ -59,16 +63,25 @@ def _picture(source: str | Path | bytes | None) -> Gdk.Texture | None:
         return None
 
 
-def _live_photo_texture(path: Path, content_type: str = "") -> Gdk.Texture | None:
-    """Decode a stored photo near its displayed size, with EXIF orientation."""
+def _photo_pixels(path: Path, content_type: str = "") -> tuple | None:
+    """Decode a stored photo near its displayed size, with EXIF orientation; for any thread."""
     from . import messages_photos as photos
 
     width, height = photos.photo_dimensions(path, content_type)
     if not width:
         return None
-    shown = photos.display_size(width, height, max_width=600, max_height=450)
-    pixels = photos.decode(path, *shown)
+    return photos.decode(path, *photos.display_size(width, height, max_width=600, max_height=450))
+
+
+def _live_photo_texture(path: Path, content_type: str = "") -> Gdk.Texture | None:
+    from . import messages_photos as photos
+
+    pixels = _photo_pixels(path, content_type)
     return photos.texture(pixels) if pixels is not None else None
+
+
+def _is_photo(attachment: Any) -> bool:
+    return attachment.content_type.startswith("image/") and "svg" not in attachment.content_type
 
 
 def _label(text: str, role: str, **props) -> Gtk.Label:
@@ -98,6 +111,62 @@ def _unique_participants(participants: tuple[dict, ...]) -> dict[str, dict]:
         seen.add(identity)
         unique[str(person.get("id") or f"row:{index}")] = person
     return unique
+
+
+def _first_name(name: str) -> str:
+    """The first name. A number or an address has none and stays whole."""
+    name = str(name or "").strip()
+    words = name.split()
+    if not words or "@" in name or (any(c.isdigit() for c in name) and not any(c.isalpha() for c in name)):
+        return name
+    return words[0]
+
+
+def _ago(at: float, now: float | None = None) -> str:
+    """When a conversation was last written in: the time within a day, then how long ago, then the date."""
+    if not at:
+        return ""
+    when, days = datetime.fromtimestamp(at), int(((time.time() if now is None else now) - at) // 86400)
+    if days < 1:
+        return when.strftime("%-I:%M %p")
+    if days < 7:
+        return "1 day ago" if days == 1 else f"{days} days ago"
+    if days < 28:
+        return "1 week ago" if days < 14 else f"{days // 7} weeks ago"
+    return when.strftime("%b %-d" if days < 300 else "%b %Y")
+
+
+def _plain(text: object) -> str:
+    """For comparing: no accents, no case."""
+    return "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c)).casefold()
+
+
+def _figures(text: object) -> str:
+    return "".join(c for c in str(text or "") if c.isdigit())
+
+
+def _matches(query: str, words: tuple, numbers: tuple = ()) -> bool:
+    """Whether every word typed is somewhere in it; a number typed in any spelling finds that number."""
+    text = _plain(" ".join(str(word or "") for word in words))
+    if all(word in text for word in _plain(query).split()):
+        return True
+    figures = _figures(query)
+    return len(figures) >= 3 and not any(c.isalpha() for c in query) and any(figures in _figures(n) for n in numbers)
+
+
+def _found_by(entry: dict) -> tuple[tuple, tuple]:
+    """What a conversation can be found by without looking into its messages: (words, numbers)."""
+    person = entry.get("person_data") or {}
+    people = tuple((entry.get("group_people") or {}).values())
+    return ((entry["name"], entry["preview"], entry["address"], person.get("name"), person.get("handle"),
+             *(member.get("name") for member in people)),
+            (entry["address"], person.get("phone"), *entry.get("phones", ())))
+
+
+def _first_names(names: dict[str, str]) -> dict[str, str]:
+    """{who: first name}, or the whole name where two would be called the same."""
+    first = {who: _first_name(name) for who, name in names.items()}
+    return {who: first[who] if list(first.values()).count(first[who]) == 1 else names[who] for who in names}
 
 
 class _PhotoClip(Gtk.Box):
@@ -135,6 +204,9 @@ class MessagesSurface:
         self.selected_message: dict | None = None
         self.reply: dict | None = None
         self.query = ""
+        self._search_wait = 0
+        self._search_said: tuple[str, set[str]] = ("", set())  # what was looked for, and where it was written
+        self._search_hint: Gtk.ListBoxRow | None = None
         self._drafts: dict[str, str] = {}
         self._rich_drafts: dict[str, tuple[str, list[tuple[str, int, int]]]] = {}
         self._fixture_reply_index: dict[str, int] = {}
@@ -147,11 +219,27 @@ class MessagesSurface:
         self._quick_hide_source = 0
         self._phone_mode = False
         self._navigated = False
+        self._new_from: str | None = None  # the account chosen in New message, while it is open
         self._new_field: PanelField | None = None
         self._new_rows: Gtk.Box | None = None
         self._columns: list[Adw.Clamp] = []
         self._photos: list[Gtk.Picture] = []
         self._photo_clamps: list[Adw.Clamp] = []
+        # Stored pictures of the open conversation: (picture, its place, attachment, preview). Their
+        # pixels are there only around what is in view (_sync_photos).
+        self._photo_slots: list[tuple[Gtk.Picture, Gtk.Box, Any, Path | None]] = []
+        self._preparing, self._prepare_next = threading.Lock(), None  # the row the pointer reached last
+        self._photo_pending: set[tuple] = set()
+        self._photo_failed: set[tuple] = set()
+        self._photo_sync = 0
+        self._records_by_id: dict[str, Any] = {}
+        self._first_drawn: str | None = None  # the earliest message drawn, and how many there are before it
+        self._jump_next: str | None = None
+        self._first_day: tuple[str, Gtk.Widget] | tuple[None, None] = (None, None)
+        self._earlier = 0
+        self._earlier_source = 0
+        self._keep_below: float | None = None  # what is below the top of the view, until earlier ones have their size
+        self._files_asked: set[tuple] = set()
         self._links: list[Gtk.Box] = []
         self._message_rows: dict[str, Gtk.Widget] = {}
         self._message_bubbles: dict[str, Gtk.Widget] = {}
@@ -162,6 +250,7 @@ class MessagesSurface:
         self._editor_scroll_origin = 0.0
         self._editor_was_at_end = False
         self._rows: dict[str, Gtk.ListBoxRow] = {}
+        self._listed: tuple | None = None  # what the rows show now (render_sidebar)
         self._entry_by_id: dict[str, dict] = {}
         self.pending: dict | None = None
         self._build()
@@ -246,6 +335,8 @@ class MessagesSurface:
         adjustment.connect("value-changed", self._thread_scrolled)
         adjustment.connect("notify::upper", self._thread_resized)
         adjustment.connect("notify::page-size", self._thread_resized)
+        self._lay_out_again = False
+        self.scroller.connect("realize", self._watch_layout)
         self.body.append(self.scroller)
         layered = Gtk.Overlay(child=Gtk.Box(hexpand=True, vexpand=True), hexpand=True, vexpand=True)
         layered.add_overlay(self.light)
@@ -409,7 +500,7 @@ class MessagesSurface:
         except (OSError, ValueError):
             preferences = {}
         for service in self.owner.services:
-            for record in service.store.threads(self.query):
+            for record in service.store.threads():  # all of them; a search hides rows (_show_found)
                 flags = self.owner._luma_flags(service, record)
                 pref = preferences.get(service.key(record.address), {})
                 try:
@@ -423,17 +514,18 @@ class MessagesSurface:
                                 "hue": contact.hue} if contact else {})
                 group = self.owner._is_group(service, record)
                 reader = getattr(service.store, "conversation_participants", None)
-                participants = reader(record.address) if group and callable(reader) else ()
-                group_people = _unique_participants(participants)
+                participants = reader(record.address) if callable(reader) else ()
+                group_people = _unique_participants(participants) if group else {}
                 result.append({"id": service.key(record.address), "name": record.display_name,
                                "address": record.address, "record": record, "service": service,
                                "person": None, "person_data": person_data,
                                "group": tuple(group_people), "is_group": group,
                                "group_people": group_people,
+                               "phones": tuple(person.get("phone") for person in participants),
                                "sms": service.native, "unread": record.unread, "pinned": pref.get("pinned", False),
                                "muted": pref.get("muted", False), "preview": " ".join(record.preview.split()),
                                "request": bool(flags.get("request")),
-                               "when": datetime.fromtimestamp(record.updated).strftime("%-I:%M %p") if record.updated else "",
+                               "when": _ago(record.updated),
                                "hue": person_data.get("hue"), "meta": flags})
         if self.pending:
             if any(entry["id"] == self.pending["id"] for entry in result):
@@ -462,9 +554,8 @@ class MessagesSurface:
     def _conversation_face(self, entry: dict, size: int) -> Gtk.Widget:
         if len(entry["group"]) < 2:
             return self._face(entry["name"], entry["person"], size, entry.get("person_data"))
-        people = [(entry["group_people"].get(key, {}).get("name", key),
-                   _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
-                  for key in entry["group"]]
+        people = [(name, _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
+                  for key, name in self._member_names(entry).items()]
         return GroupFace(people, size=size)
 
     def _sync_details_gap(self) -> None:
@@ -481,31 +572,129 @@ class MessagesSurface:
         if self.fixture and self.query:
             entries = [entry for entry in entries if self.query.casefold() in entry["search_text"]]
         self._entry_by_id = {entry["id"]: entry for entry in entries}
+        listed = None if self.fixture or not entries else (
+            self._phone_mode, tuple(self._row_shows(entry) for entry in entries))
+        if listed is not None and listed == self._listed:
+            # Nothing a row shows has changed: keep the rows, and the pointer's place on them.
+            row = self._rows.get(self.current["id"]) if self.current and not self._phone_mode else None
+            if row is None:
+                self.sidebar.list.unselect_all()
+            elif self.sidebar.list.get_selected_row() is not row:
+                self.sidebar.list.select_row(row)
+            self._show_found()
+            return
+        self._listed = listed
         self.sidebar.clear()
         self._rows.clear()
         # v71: pinned conversations sort first and carry the pin mark; the list
         # has no Pinned / All Conversations headings (_entries sorts them).
         for entry in entries:
             self._append_sidebar_entry(entry)
-        if self.query and not entries:
-            hint = _label(f'No one matches “{self.query}”.', "caption", wrap=True)
-            hint.set_margin_start(12)
-            hint.set_margin_end(12)
-            hint.set_margin_top(12)
-            hint.set_name("msg-no-results")
-            self.sidebar.list.append(Gtk.ListBoxRow(child=hint, selectable=False, activatable=False))
+        self._search_hint = None  # went with the rows
+        if self.fixture and self.query and not entries:
+            self._append_no_results()
         elif not entries and not getattr(self.owner, "_host_loading", False):
             self.sidebar.list.append(Gtk.ListBoxRow(child=ListEmptyState('No conversations yet'),
                                                    selectable=False, activatable=False))
         # A phone's list-first page shows no selected row (v71 `.win.phone #m-side .crow.on`).
         if self.current and self.current["id"] in self._rows and not self._phone_mode:
             self.sidebar.list.select_row(self._rows[self.current["id"]])
+        self._show_found()
+
+    def _append_no_results(self) -> None:
+        hint = _label(f'No one matches “{self.query}”.', "caption", wrap=True)
+        hint.set_margin_start(12)
+        hint.set_margin_end(12)
+        hint.set_margin_top(12)
+        hint.set_name("msg-no-results")
+        self._search_hint = Gtk.ListBoxRow(child=hint, selectable=False, activatable=False)
+        self.sidebar.list.append(self._search_hint)
+
+    def _show_found(self) -> None:
+        """Shows the rows that match what is searched and hides the others; none is drawn anew."""
+        if self.fixture:
+            return
+        looked_for, written = self._search_said
+        listed = 0
+        for key, row in self._rows.items():
+            entry = self._entry_by_id.get(key)
+            fits = not self.query or (entry is not None and _matches(self.query, *_found_by(entry))) or (
+                looked_for == self.query and key in written)
+            if row.get_visible() != fits:
+                row.set_visible(fits)
+            listed += fits
+        if self._search_hint is not None:
+            self.sidebar.list.remove(self._search_hint)
+            self._search_hint = None
+        if self.query and self._rows and not listed and looked_for == self.query:  # once all of it was looked at
+            self._append_no_results()
+
+    def _look_through_messages(self, value: str) -> bool:
+        """What was written, in every conversation of every account; each store on its own connection, off the main thread."""
+        self._search_wait = 0
+
+        def look() -> None:
+            found: set[str] = set()
+            for service in tuple(self.owner.services):
+                if self.query != value or self.owner.closed:
+                    return
+                store = None
+                try:
+                    store = service.writer()
+                    found.update(service.key(record.address) for record in store.threads(value))
+                except Exception as error:
+                    print(f"messages: an account wasn't searched: {type(error).__name__}", file=sys.stderr)
+                finally:
+                    if store is not None:
+                        store.close()
+            GLib.idle_add(done, found)
+
+        def done(found: set[str]) -> bool:
+            if self.query == value and not self.owner.closed:
+                self._search_said = value, found
+                self._show_found()
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=look, daemon=True, name="messages-search").start()
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _row_shows(entry: dict) -> tuple:
+        """Everything _append_sidebar_entry draws; equal means the same row."""
+        person = entry.get("person_data") or {}
+        return (*(entry.get(key) for key in ("id", "name", "preview", "when", "unread", "pinned", "muted", "request")),
+                person.get("photo_bytes"), person.get("online"),
+                tuple(MessagesSurface._member_names(entry).values()))
+
+    def _prepare(self, row: Gtk.ListBoxRow) -> None:
+        """Fetch a conversation when the pointer reaches its row, so that it is there when opened."""
+        entry = self._entry_by_id.get(row.entry_id)
+        prepare = getattr(getattr((entry or {}).get("service"), "store", None), "prepare", None)
+        if not callable(prepare):
+            return
+        # One at a time, then the row reached last: crossing the list asks for a few, not for each.
+        with self._preparing:
+            begun, self._prepare_next = self._prepare_next, (prepare, entry["address"])
+            if begun is None:
+                threading.Thread(target=self._prepare_reached, daemon=True, name="messages-prepare").start()
+
+    def _prepare_reached(self) -> None:
+        done = None
+        while True:
+            with self._preparing:
+                if self._prepare_next == done:
+                    self._prepare_next = None
+                    return
+                done = self._prepare_next
+            prepare, address = done
+            try:
+                prepare(address)
+            except Exception as error:
+                print(f"messages: a conversation wasn't prepared: {type(error).__name__}", file=sys.stderr)
 
     def _append_sidebar_entry(self, entry: dict) -> None:
         if len(entry["group"]) >= 2:
-            people = [(entry["group_people"].get(key, {}).get("name", key),
-                       _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
-                      for key in entry["group"]]
+            people = [(name, _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
+                      for key, name in self._member_names(entry).items()]
             lead = RowLead.group(people)
         else:
             person = (self._person(entry["person"]) if self.fixture else
@@ -521,6 +710,10 @@ class MessagesSurface:
                          pinned=entry["pinned"] and not bool(entry["unread"]), muted=entry["muted"])
         row.set_name("msg-row-" + entry["id"].replace("|", "-"))
         row.entry_id = entry["id"]
+        if not self.fixture:
+            pointer = Gtk.EventControllerMotion()
+            pointer.connect("enter", lambda motion, *_: self._prepare(motion.get_widget()))
+            row.add_controller(pointer)
         # v71 phone swipe rows: right = Pin (yellow), left = Mute (blue); the row's
         # own actions stay in the island and the details pane.
         line = row.get_child()
@@ -537,8 +730,23 @@ class MessagesSurface:
         self._rows[entry["id"]] = row
 
     def _search(self, value: str) -> None:
+        if self.fixture:
+            self.query = value
+            self.render_sidebar()
+            return
+        value = value.strip()
+        if value == self.query:
+            return
         self.query = value
-        self.render_sidebar()
+        if self._search_wait:
+            GLib.source_remove(self._search_wait)
+            self._search_wait = 0
+        if value:  # the rows answer now, what was written once typing rests
+            self._search_wait = GLib.timeout_add(140, self._look_through_messages, value)
+        self._show_found()
+        view = self.sidebar.list.get_ancestor(Gtk.ScrolledWindow)
+        if view is not None:
+            view.get_vadjustment().set_value(0)
 
     def _row_activated(self, _box, row: Gtk.ListBoxRow) -> None:
         key = getattr(row, "entry_id", None)
@@ -579,6 +787,7 @@ class MessagesSurface:
         if self.list_center.grown == "new":
             self.list_center.fold_panel()
             return
+        self._new_from = None
         self._new_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._new_rows.set_name("msg-new-panel")
         self._new_field = PanelField("user", "To: name, username or phone", on_change=self._fill_new_rows,
@@ -594,8 +803,11 @@ class MessagesSurface:
         while child := rows.get_first_child():
             rows.remove(child)
         rows.append(_label("New message", "label"))
-        rows.append(_label("Find Luma friends by username, with or without @. Phone numbers match your contacts or send texts.",
-                           "caption", wrap=True))
+        if self.fixture:
+            rows.append(_label("Find Luma friends by username, with or without @. Phone numbers match your contacts or send texts.",
+                               "caption", wrap=True))
+        else:
+            rows.append(self._sender_row(lambda: self._fill_new_rows(self._new_field.text)))
         self._new_candidates = self._recipients(query, limit=4 if self.fixture else 20)
         for candidate in self._new_candidates:
             row = PanelRow(candidate["name"], lead=self._face(candidate["name"], candidate["key"], 36),
@@ -603,6 +815,8 @@ class MessagesSurface:
                            on_activate=lambda chosen=candidate: self._pick_recipient(chosen))
             row.add_css_class("messages-recipient")
             rows.append(row)
+        if not self._new_candidates and not self.fixture:
+            rows.append(_label(self._new_hint(), "caption", wrap=True))
         own = PanelRow("Your Luma username", icon="scan", subtitle="Show your code or share your link",
                        on_activate=self._show_own_code)
         own.set_name("msg-own-code")
@@ -623,6 +837,9 @@ class MessagesSurface:
                               "handle": None, "subtitle": ("@" + person["handle"]) if person.get("handle")
                               else person.get("phone", "")})
             return found[:limit]
+        sender = self._new_sender()
+        if sender is not None:
+            return self._recipients_of(sender, query)[:limit]
         from . import messages_luma as luma
 
         handle = luma.handle_from(query)
@@ -646,6 +863,107 @@ class MessagesSurface:
                               "subtitle": "Phone number"})
         return found[:limit]
 
+    def _new_sender(self) -> tuple | None:
+        """The account a new message goes out from: the one chosen now, or where new ones start."""
+        if self.fixture:
+            return None
+        offered = {service.id: (service, name, whose) for service, name, whose in self.owner.send_services()}
+        return offered.get(self._new_from) or offered.get(self.owner._default_send_service().id)
+
+    def _recipients_of(self, sender: tuple, query: str) -> list[dict]:
+        """Whom that account can write to: who it already has a conversation with, the contacts, what was typed."""
+        from . import messages_luma as luma
+        from .messages_backend import normalize_address
+        service, called, _whose = sender
+        found: list[dict] = []
+        seen: set[str] = set()
+
+        def add(name: str, address: str, subtitle: str, **more: Any) -> None:
+            key = _figures(address)[-10:] if address.startswith("+") else address.casefold()
+            if key not in seen:
+                seen.add(key)
+                found.append({"name": name, "key": None, "address": address, "handle": None, "subtitle": subtitle,
+                              "service": service} | more)
+
+        by_name = service.account is not None and service.account.network == "luma"
+        handle = luma.handle_from(query) if self.owner._luma_service() is not None else None
+        if by_name and handle:
+            add("@" + handle, "@" + handle, "Luma · End-to-end encrypted", handle=handle)
+        for entry in self._entries():
+            if (entry["service"] is not service or entry.get("is_group") or
+                    not _matches(query, (entry["name"], entry["address"]), _found_by(entry)[1])):
+                continue
+            phone = next((phone for phone in entry.get("phones", ()) if phone), None)
+            add(entry["name"], phone or entry["address"], f"{phone} · {called}" if phone and phone != entry["name"] else called,
+                open=entry["id"])
+        for contact in self.owner.contacts:
+            name, organization = contact.name, contact.organization
+            if by_name:
+                if contact.handle and _matches(query, (name, organization, contact.handle)):
+                    add(name, "@" + contact.handle.lstrip("@"), "@" + contact.handle.lstrip("@"), handle=contact.handle.lstrip("@"))
+            elif contact.phone and _matches(query, (name, organization), (contact.phone,)):
+                add(name, contact.phone, " · ".join(part for part in (organization, contact.phone) if part))
+        if query and not by_name:
+            try:
+                direct = normalize_address(query)
+                add(direct, direct, f"New, from {called}")
+            except ValueError:
+                pass
+            if handle:
+                add("@" + handle, "@" + handle, "Luma · End-to-end encrypted", handle=handle, service=self.owner._luma_service())
+        return found
+
+    def _sender_row(self, changed: Any) -> Gtk.Box:
+        """Which account a new message goes out from; pressed, it becomes the choice between them."""
+        place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        place.set_name("msg-new-from")
+
+        def show(*rows: Gtk.Widget) -> None:
+            while child := place.get_first_child():
+                place.remove(child)
+            for row in rows:
+                place.append(row)
+
+        def closed() -> None:
+            sender = self._new_sender()
+            if sender is None:
+                show()
+                return
+            several = len(self.owner.send_services()) > 1
+            if self._phone_mode:
+                show(PanelRow("From " + sender[1], icon="send-horizontal", subtitle=sender[2], submenu=several,
+                              sensitive=several, closes=False, on_activate=opened))
+                return
+            # In the desktop's menu it is a row like the people below it.
+            row = NavigationRow("From " + sender[1], subtitle=sender[2], icon_widget=icons.image("send-horizontal"))
+            row.set_size_request(-1, 48)
+            row.set_activatable(several)
+            listed = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            listed.append(row)
+            listed.connect("row-activated", lambda *_args: opened())
+            show(listed)
+
+        def opened() -> None:
+            offered = self.owner.send_services()
+            place.choices = ChoiceList([(service.id, name, whose) for service, name, whose in offered],
+                                       selected=self._new_sender()[0].id, on_choose=chose)
+            show(_label("Send from", "label", margin_start=10, margin_top=4, margin_bottom=4), place.choices)
+
+        def chose(identity: str) -> None:
+            self._new_from = identity
+            closed()
+            changed()
+        closed()
+        place.open, place.choose = opened, chose
+        return place
+
+    def _new_hint(self) -> str:
+        sender = self._new_sender()
+        if sender is not None and sender[0].account is not None and sender[0].account.network == "luma":
+            return "Type a Luma username, with or without @."
+        return ("Type a name or a whole phone number." if self.owner._luma_service() is None else
+                "Type a name, a whole phone number or a Luma username.")
+
     def _pick_first_recipient(self) -> None:
         if getattr(self, "_new_candidates", None):
             self._pick_recipient(self._new_candidates[0])
@@ -662,8 +980,15 @@ class MessagesSurface:
             else:
                 self._notice("Starting a conversation with " + chosen["name"])
             return
+        service = chosen.get("service")
+        if service is not None:
+            self.owner.remember("send-service", service.id)
+        if chosen.get("open") in self._entry_by_id:
+            self._navigated = True
+            self.open(chosen["open"])
+            return
         from types import SimpleNamespace
-        row = SimpleNamespace(address=chosen["address"], display_name=chosen["name"],
+        row = SimpleNamespace(address=chosen["address"], display_name=chosen["name"], service=service,
                               luma_handle=chosen["handle"], person_key=chosen["key"],
                               luma_service=self.owner._luma_service() if chosen["handle"] else None)
         self._navigated = True
@@ -677,12 +1002,15 @@ class MessagesSurface:
         self.current = entry
         self.selected_message = None
         self.reply = None
+        self._photo_failed.clear()  # what didn't come last time gets another chance
+        self._files_asked.clear()
         self.details.show(open=False, subject=entry["id"])
         if self.fixture:
             self.fixture.mark_read(entry["address"])
             entry["meta"]["unread"] = 0
         else:
             self.owner._open_thread(entry["record"], reveal=True, service=entry["service"])
+            return  # it presents what it opened, here (LumaUIMessagesWindow)
         self._present_entry(entry)
         self.render_thread()
         self.render_details()
@@ -815,25 +1143,11 @@ class MessagesSurface:
         entry = self.current
         if entry is None:
             return []
-        messages = self._messages()
         if self.fixture:
-            photos = [self._asset(message.get("photo")) for message in messages if message.get("kind") == "photo"]
+            photos = [self._asset(message.get("photo")) for message in self._messages() if message.get("kind") == "photo"]
             photos.extend(self._asset(path) for path in entry["meta"].get("gallery", ()))
             return [path for path in photos if path][:limit]
-        photos = []
-        for message in reversed(messages):
-            for attachment in message.get("attachments", ()):
-                if len(photos) >= limit:
-                    return photos
-                if not attachment.content_type.startswith("image/"):
-                    continue
-                try:
-                    path = entry["service"].store.attachment_path(attachment)
-                except (AttributeError, OSError, ValueError):
-                    continue
-                if path is not None:
-                    photos.append(path)
-        return photos
+        return self._recent_files(limit)[0]
 
     def _search_conversation(self) -> None:
         self.title_island.fold()
@@ -842,7 +1156,7 @@ class MessagesSurface:
     def _subtitle(self, entry: dict) -> str:
         typing = entry.get("meta", {}).get("typing")
         if typing:
-            return self._person(typing).get("name", typing).split()[0] + " is typing…"
+            return _first_name(self._person(typing).get("name") or typing) + " is typing…"
         if entry["sms"]:
             return "Text message"
         if entry.get("is_group") or entry["group"]:
@@ -877,7 +1191,21 @@ class MessagesSurface:
         pill.who_button = button
         return pill
 
-    def _messages(self) -> list[dict]:
+    #: A conversation is drawn from its end, this many messages at a time; earlier ones as the reader gets there.
+    PART = 120
+
+    def _records(self) -> tuple:
+        return self.owner._thread_messages(self.current["address"], self.current["service"])
+
+    def _message(self, uid: str) -> dict | None:
+        """One message of the open conversation, drawn or not."""
+        if self.fixture:
+            return next((message for message in self._messages() if message["id"] == uid), None)
+        record = self._records_by_id.get(uid) or next((record for record in self._records() if record.uid == uid), None)
+        return next(iter(self._messages([record])), None) if record is not None else None
+
+    def _messages(self, records: Any = None) -> list[dict]:
+        """The open conversation's messages, or those of these records, with all that is shown of them."""
         if not self.current:
             return []
         entry = self.current
@@ -889,7 +1217,7 @@ class MessagesSurface:
             pinned_messages = self.preferences.pinned_messages(entry["id"])
         except (OSError, ValueError):
             pinned_messages = set()
-        for record in self.owner._thread_messages(entry["address"], service):
+        for record in self._records() if records is None else records:
             sender = getattr(service.provider, "sender", None)
             from_name = sender(record.uid) if record.direction == "incoming" and callable(sender) else ""
             reactions: dict[str, list[str]] = {}
@@ -897,8 +1225,11 @@ class MessagesSurface:
             if callable(read_reactions):
                 for reaction in read_reactions(record.uid):
                     if reaction.state in {"sent", "received"}:
-                        reactions.setdefault(reaction.emoji, []).append(reaction.sender)
+                        reactions.setdefault(reaction.emoji, []).append(
+                            "me" if reaction.sender == "self" else reaction.sender)
             quote = record.quote
+            if from_name and entry["group"]:
+                from_name = self._sender_key(entry, from_name)
             result.append({"id": record.uid, "from": "me" if record.direction == "outgoing" else from_name,
                            "text": record.body, "at": datetime.fromtimestamp(record.timestamp).strftime("%-I:%M %p"),
                            "day": datetime.fromtimestamp(record.timestamp).strftime("%b %-d"),
@@ -937,7 +1268,13 @@ class MessagesSurface:
         self._columns.clear()
         self._photos.clear()
         self._photo_clamps.clear()
+        self._photo_slots.clear()
         self._links.clear()
+        self._keep_below = self._jump_next = None
+        self._first_day = None, None
+        if self._earlier_source:
+            GLib.source_remove(self._earlier_source)
+            self._earlier_source = 0
         while child := self.history.get_first_child():
             self.history.remove(child)
         if not self.current:
@@ -952,7 +1289,7 @@ class MessagesSurface:
                               halign=Gtk.Align.CENTER)
             members = (*entry["group"], "me") if self.fixture else entry["group"]
             for index, key in enumerate(members):
-                name = "Nick" if key == "me" else entry["group_people"].get(key, {}).get("name", key)
+                name = "Nick" if key == "me" else self._member_names(entry)[key]
                 faces.put(self._face(name, key, 56), index * 44, 0)
             intro.append(faces)
         else:
@@ -962,8 +1299,8 @@ class MessagesSurface:
         title.set_margin_top(10)
         intro.append(title)
         person = self._person(entry["person"])
-        subtitle = ((", ".join(entry["group_people"].get(key, {}).get("name", key).split()[0]
-                                for key in entry["group"]) + (" and you" if self.fixture else "")) if entry["group"] else
+        subtitle = ((", ".join(_first_names(self._member_names(entry)).values()) +
+                     (" and you" if self.fixture else "")) if entry["group"] else
                     ("@" + person["handle"] if person.get("handle") else person.get("phone", "")))
         if subtitle:
             intro.append(_label(subtitle, "body", halign=Gtk.Align.CENTER))
@@ -984,7 +1321,76 @@ class MessagesSurface:
             security.append(_label(encryption_note, "small", wrap=True, max_width_chars=72))
         intro.append(security)
         self.history.append(intro)
-        messages = self._messages()
+        if self.fixture:
+            self._draw_messages(self._messages(), self.history)
+        else:
+            records = self._records()
+            self._records_by_id = {record.uid: record for record in records}
+            start = max(0, len(records) - self.PART)
+            if retained_scroll is not None:  # what the reader looks at stays where it is
+                start = min(start, next((n for n, record in enumerate(records) if record.uid == self._first_drawn), start))
+            self._draw_part(records, start, len(records), self.history)
+        intro.set_visible(self.fixture or not self._earlier)
+        typing = entry.get("meta", {}).get("typing")
+        if typing:
+            dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            dots.add_css_class("messages-typing")
+            dots.set_name("msg-typing")
+            for _ in range(3):
+                dot = Gtk.Box()
+                dot.add_css_class("messages-typing-dot")
+                dots.append(dot)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.START)
+            if entry["group"]:
+                row.append(self._face(self._person(typing).get("name", typing), typing, 28))
+            row.append(MessageBubble(child=dots))
+            self.history.append(row)
+        self._rendered_thread_id = thread_id
+        if retained_scroll is not None:
+            # Rebuilt rows do not have their final bounds until the next
+            # allocation; restoring on idle can be undone by that allocation.
+            self._scroll_source = GLib.timeout_add(100, self._finish_restore_scroll, retained_scroll)
+        else:
+            self._stick_end = True
+            GLib.idle_add(self._scroll_if_following)
+            # The phone drawer and rich cards can finish allocating after the
+            # first idle. Follow the end only on a new thread or when the
+            # reader was already at the bottom before the redraw.
+            self._scroll_source = GLib.timeout_add(100, self._finish_scroll_to_end)
+            self._end_pending = True
+
+    def _draw_part(self, records: tuple, start: int, end: int, into: Gtk.Box) -> None:
+        """Draws records[start:end], and a little before them: a run of one side's messages isn't cut."""
+        least = max(0, start - 40)
+        while start > least and records[start - 1].direction == records[start].direction:
+            start -= 1
+        self._earlier = start
+        self._first_drawn = records[start].uid if records else None
+        self._draw_messages(self._messages(records[start:end]), into)
+
+    def _draw_earlier(self, start: int | None = None) -> bool:
+        """Draws the part before what is drawn (from `start`, if given); what is in view stays where it is."""
+        self._earlier_source = 0
+        if self.current is None or self.fixture or not self._earlier or self.owner.closed:
+            return GLib.SOURCE_REMOVE
+        records = self._records()
+        end = next((n for n, record in enumerate(records) if record.uid == self._first_drawn), None)
+        if not end:
+            return GLib.SOURCE_REMOVE  # the conversation changed: it is about to be drawn again
+        part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        day, separator = self._first_day
+        if day == datetime.fromtimestamp(records[end - 1].timestamp).strftime("%b %-d"):
+            separator.get_parent().remove(separator)  # that day begins earlier
+        self._draw_part(records, max(0, end - self.PART if start is None else min(start, end - 1)), end, part)
+        intro = self.history.get_first_child()
+        adjustment = self.scroller.get_vadjustment()
+        self._keep_below = adjustment.get_upper() - adjustment.get_value()
+        self.history.insert_child_after(part, intro)
+        intro.set_visible(not self._earlier)
+        return GLib.SOURCE_REMOVE
+
+    def _draw_messages(self, messages: list[dict], into: Gtk.Box) -> None:
+        entry = self.current
         previous = None
         current_day = None
         run: MessageRun | None = None
@@ -993,27 +1399,29 @@ class MessagesSurface:
             day_changed = bool(day and day != current_day)
             if day_changed:
                 separator = _label(day, "caption", halign=Gtk.Align.CENTER)
-                self.history.append(separator)
+                into.append(separator)
                 current_day = day
+                if not index:
+                    self._first_day = day, separator
             mine = item.get("from") == "me"
             same_above = previous is not None and previous.get("from") == item.get("from") and not day_changed
             next_item = messages[index + 1] if index + 1 < len(messages) else None
             same_below = (next_item is not None and next_item.get("from") == item.get("from") and
                           not (next_item.get("day") and next_item["day"] != current_day))
             if entry["group"] and not mine and not same_above:
-                sender = _label(self._sender_name(item).split()[0], "label")
+                sender = _label(self._sender_short(item), "label")
                 sender.set_margin_start(48)
                 sender.set_margin_top(10)
                 sender.set_margin_bottom(1)
                 lumaui.hue_tint(sender, self._person(item["from"]).get("hue"))
-                self.history.append(sender)
+                into.append(sender)
             if run is None or not same_above:
                 # v71: one sender's consecutive messages are one block (MessageRun shapes the corners).
                 run = MessageRun(mine=mine)
                 if mine or not entry["group"]:
                     run.set_margin_top(10)
                 run.set_name("msg-run-" + str(item["id"]))
-                self.history.append(run)
+                into.append(run)
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
                           halign=Gtk.Align.END if mine else Gtk.Align.START,
                           spacing=8 if entry["group"] and not mine else 0)
@@ -1051,9 +1459,11 @@ class MessagesSurface:
             self._message_bubbles[str(item["id"])] = bubble
             # Keep activation on the actual bubble: a button around it adds
             # padding and expands the hover target across the whole column.
+            # Its handlers ask their controller for the bubble: one that holds
+            # it keeps it, and all it shows, alive long after the redraw.
             click = Gtk.GestureClick()
-            click.connect("released", lambda _gesture, _count, x, y, message=item, target=bubble:
-                          self._bubble_clicked(target, message, x, y))
+            click.connect("released", lambda gesture, _count, x, y, message=item:
+                          self._bubble_clicked(gesture.get_widget(), message, x, y))
             bubble.add_controller(click)
             bubble.set_focusable(True)
             keys = Gtk.EventControllerKey()
@@ -1061,10 +1471,10 @@ class MessagesSurface:
                          self._message_key(key, message))
             bubble.add_controller(keys)
             hover = Gtk.EventControllerMotion()
-            hover.connect("enter", lambda _motion, x, y, button=bubble, message=item, own=mine:
-                          self._show_quick(button, message, own, x, y))
-            hover.connect("motion", lambda _motion, x, y, button=bubble:
-                          self._dismiss_quick() if self._over_bubble_control(button, x, y) else None)
+            hover.connect("enter", lambda motion, x, y, message=item, own=mine:
+                          self._show_quick(motion.get_widget(), message, own, x, y))
+            hover.connect("motion", lambda motion, x, y:
+                          self._dismiss_quick() if self._over_bubble_control(motion.get_widget(), x, y) else None)
             hover.connect("leave", lambda *_args: self._hide_quick_soon())
             bubble.add_controller(hover)
             activation = Gtk.Button(visible=False)
@@ -1102,36 +1512,8 @@ class MessagesSurface:
                     lumaui.hue_tint(mark, entry.get("hue"))
                     receipt.append(mark)
                 receipt.append(_label(item["status"].capitalize() + " " + item.get("at", ""), "small"))
-                self.history.append(receipt)
+                into.append(receipt)
             previous = item
-        typing = entry.get("meta", {}).get("typing")
-        if typing:
-            dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            dots.add_css_class("messages-typing")
-            dots.set_name("msg-typing")
-            for _ in range(3):
-                dot = Gtk.Box()
-                dot.add_css_class("messages-typing-dot")
-                dots.append(dot)
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.START)
-            if entry["group"]:
-                row.append(self._face(self._person(typing).get("name", typing), typing, 28))
-            row.append(MessageBubble(child=dots))
-            self.history.append(row)
-        self._rendered_thread_id = thread_id
-        if retained_scroll is not None:
-            # Rebuilt rows do not have their final bounds until the next
-            # allocation; restoring on idle can be undone by that allocation.
-            self._scroll_source = GLib.timeout_add(100, self._finish_restore_scroll, retained_scroll)
-        else:
-            self._stick_end = True
-            GLib.idle_add(self._scroll_if_following)
-            # The phone drawer and rich cards can finish allocating after the
-            # first idle. Follow the end only on a new thread or when the
-            # reader was already at the bottom before the redraw.
-            self._scroll_source = GLib.timeout_add(100, self._finish_scroll_to_end)
-            self._end_pending = True
-
     def _finish_restore_scroll(self, value: float) -> bool:
         self._scroll_source = 0
         self._stick_end = False
@@ -1165,11 +1547,14 @@ class MessagesSurface:
 
     def _scroll_to_end(self) -> bool:
         adjustment = self.scroller.get_vadjustment()
-        adjustment.set_value(max(0, adjustment.get_upper() - adjustment.get_page_size()))
+        end = max(0, adjustment.get_upper() - adjustment.get_page_size())
+        if abs(end - adjustment.get_value()) >= 1:
+            adjustment.set_value(end)
         self._stick_end = True
         return GLib.SOURCE_REMOVE
 
     def _thread_scrolled(self, adjustment: Gtk.Adjustment) -> None:
+        self._sync_photos_soon()
         end = max(0, adjustment.get_upper() - adjustment.get_page_size())
         if end - adjustment.get_value() < 24:
             self._stick_end = True
@@ -1179,13 +1564,50 @@ class MessagesSurface:
             if self._scroll_source:
                 GLib.source_remove(self._scroll_source)
                 self._scroll_source = 0
+        if self._earlier and self._keep_below is None and not self._stick_end:
+            # Once the reader rests near the top of what is drawn, or as soon as they are there.
+            value = adjustment.get_value()
+            if value < 3 * adjustment.get_page_size():
+                if self._earlier_source:
+                    GLib.source_remove(self._earlier_source)
+                self._earlier_source = GLib.timeout_add(120 if value > 60 else 0, self._draw_earlier)
 
     def _thread_resized(self, *_args: object) -> None:
+        self._sync_photos_soon()
+        if self._keep_below is not None:
+            adjustment = self.scroller.get_vadjustment()
+            value, self._keep_below = adjustment.get_upper() - self._keep_below, None
+            adjustment.set_value(value)
+            self._lay_out_again = True
+            if self._jump_next is not None:
+                GLib.timeout_add(0, lambda message: (self._jump_to_message(message), False)[1], self._jump_next)
+                self._jump_next = None
+            return
         # v70's desktop editor floats over the last message and places the thread itself.
         center = getattr(self, "center", None)
-        if not self._stick_end or (not self._phone_mode and center is not None and center.state == "editor"):
+        if (not (self._stick_end or self._end_pending) or
+                (not self._phone_mode and center is not None and center.state == "editor")):
             return
+        # Now, or the next frames are drawn at the old place.
+        self._scroll_to_end()
+        self._lay_out_again = True
         GLib.idle_add(self._scroll_if_following)
+
+    def _watch_layout(self, scroller: Gtk.ScrolledWindow) -> None:
+        clock = scroller.get_frame_clock()
+        handler = clock.connect("layout", self._laid_out)
+
+        def stop(_scroller: Gtk.Widget) -> None:
+            clock.disconnect(handler)
+            scroller.disconnect(gone)
+        gone = scroller.connect("unrealize", stop)
+
+    def _laid_out(self, _clock: Gdk.FrameClock) -> None:
+        """A place set while the thread gets its size isn't laid out by itself; asked for here, it still is before
+        this frame is painted."""
+        if self._lay_out_again:
+            self._lay_out_again = False
+            self.scroller.get_child().queue_allocate()
 
     def _center_state_changed(self, _center: ActionCenter, state: str) -> None:
         if self._compose_scroll_source:
@@ -1234,7 +1656,21 @@ class MessagesSurface:
     def _thread_foot(self) -> int:
         # A phone's one safe area (LumaUI) gives the thread its room above the bar;
         # a window keeps v70's measured room under the floating bar.
-        return 0 if self._phone_mode else 69
+        if self._phone_mode:
+            return 0
+        # 69 is the room of a bar 44 high; an answered message or files make it taller.
+        center = getattr(self, "center", None)
+        if center is None or center.state not in {"bar", "double"}:
+            return 69
+        return max(69, 25 + center.bar.measure(Gtk.Orientation.VERTICAL, -1)[1])
+
+    def _fit_thread_foot(self) -> None:
+        foot = self._thread_foot()
+        if self.center.state != "editor" and self.history.get_margin_bottom() != foot:
+            at_end = self._at_end()
+            self.history.set_margin_bottom(foot)
+            if at_end:
+                self._follow_end()
 
     def _scroll_to_position(self, target: float) -> bool:
         adjustment = self.scroller.get_vadjustment()
@@ -1259,7 +1695,8 @@ class MessagesSurface:
     def _hide_quick_soon(self) -> None:
         if self._quick_hide_source:
             GLib.source_remove(self._quick_hide_source)
-        self._quick_hide_source = GLib.timeout_add(160, self._quick_hide)
+        # Long enough to get there without aiming.
+        self._quick_hide_source = GLib.timeout_add(420, self._quick_hide)
 
     def _quick_hide(self) -> bool:
         self._quick_hide_source = 0
@@ -1280,6 +1717,9 @@ class MessagesSurface:
         if (self.selected_message is not None or
                 (x is not None and y is not None and self._over_bubble_control(anchor, x, y))):
             return
+        if self._quick_pop is not None and self._quick_pop.get_parent() is anchor:
+            self._cancel_quick_hide()  # there already: coming back to its message must not make it blink
+            return
         self._dismiss_quick()
         offered = ("❤️", "😂", "👍")
         if not self.fixture:
@@ -1288,6 +1728,8 @@ class MessagesSurface:
         pop = Gtk.Popover(position=Gtk.PositionType.LEFT if mine else Gtk.PositionType.RIGHT,
                           has_arrow=False, autohide=False)
         pop.set_name("msg-quick-actions")
+        pop.add_css_class("messages-quick")
+        pop.set_offset(-4 if mine else 4, 0)
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         for emoji in offered:
             action = make_control(BarAction("", emoji, on_activate=lambda symbol=emoji: (
@@ -1360,7 +1802,10 @@ class MessagesSurface:
             button.add_css_class("messages-reaction")
             if "me" in people:
                 button.add_css_class("on")
-            button.update_property([Gtk.AccessibleProperty.LABEL], [emoji])
+            from_whom = ", ".join("You" if who == "me" else
+                                  self._sender_name({"from": who if self.current["group"] else None}) for who in people)
+            button.set_tooltip_text(from_whom)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [f"{emoji} {from_whom}"])
             mark = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             mark.append(_label(emoji, "body"))
             if len(people) > 1:
@@ -1374,6 +1819,22 @@ class MessagesSurface:
 
     def _sender_name(self, item: dict) -> str:
         return self._person(item.get("from")).get("name") or item.get("from") or self.current["name"]
+
+    @staticmethod
+    def _member_names(entry: dict) -> dict[str, str]:
+        people = entry.get("group_people") or {}
+        return {key: people.get(key, {}).get("name") or people.get(key, {}).get("phone") or key for key in entry["group"]}
+
+    def _sender_short(self, item: dict) -> str:
+        """What a message in the conversation says above it: first names, told apart where two share one."""
+        name = self._sender_name(item)
+        return _first_names(self._member_names(self.current)).get(item.get("from")) or _first_name(name) or name
+
+    def _sender_key(self, entry: dict, name: str) -> str:
+        """A group's member by the name a message came with; the name itself when that isn't one person."""
+        fits = [key for key in entry["group"] for person in (entry["group_people"].get(key, {}),)
+                if name in (key, person.get("name"), person.get("phone"), person.get("handle"))] if name else []
+        return fits[0] if len(fits) == 1 else name
 
     def _append_photo(self, content: Gtk.Box, texture: Gdk.Texture) -> None:
         picture = Gtk.Picture.new_for_paintable(texture)
@@ -1389,13 +1850,161 @@ class MessagesSurface:
         self._photo_clamps.append(photo_clamp)
         content.append(photo_clamp)
 
+    # -- Stored files. The agent hands them over one request each, and a photo takes a
+    # while to unpack: neither ever happens on the thread that draws.
+
+    @staticmethod
+    def _attachment_here(store: Any, attachment: Any) -> Path | None:
+        """The file, if it can be had without asking anybody."""
+        try:
+            here = getattr(store, "attachment_here", None)
+            path = here(attachment) if here is not None else store.attachment_path(attachment)
+            return path if path is not None and path.is_file() else None
+        except (AttributeError, OSError, ValueError):
+            return None
+
+    @staticmethod
+    def _fetch_attachment(store: Any, attachment: Any) -> Path | None:
+        """The file, asked for if need be; not for the main thread."""
+        try:
+            path = store.attachment_path(attachment)
+            return path if path.is_file() else None
+        except (AttributeError, GLib.Error, KeyError, OSError, ValueError) as error:
+            print(f"messages: an attachment didn't come: {type(error).__name__}", file=sys.stderr)
+            return None
+
+    def _photo_key(self, attachment: Any) -> tuple:
+        return "bubble", self.current["service"].id, attachment.uid, attachment.storage_key, attachment.size
+
+    def _live_photo(self, item: dict, attachment: Any) -> Gtk.Widget:
+        """A photo's place, at its size; the photo comes when it is near what is in view."""
+        place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        key = self._photo_key(attachment)
+        if key in self._photo_failed:
+            place.append(self._file_card(attachment))
+            return place
+        self._append_photo(place, self.owner.picture_cache.get(key) or Gdk.Paintable.new_empty(4, 3))
+        self._photos[-1].update_property([Gtk.AccessibleProperty.LABEL], [attachment.name])
+        preview = next((part.preview for part in item.get("media", ()) if part.attachment_uid == attachment.uid), None)
+        self._photo_slots.append((self._photos[-1], place, attachment, preview))
+        self._sync_photos_soon()
+        return place
+
+    def _sync_photos_soon(self) -> None:
+        if self._photo_slots and not self._photo_sync:
+            self._photo_sync = GLib.idle_add(self._sync_photos, priority=GLib.PRIORITY_LOW)  # once it is laid out
+
+    def _sync_photos(self) -> bool:
+        """Asks for the pictures near what is in view, and lets go of those far from it."""
+        self._photo_sync = 0
+        adjustment = self.scroller.get_vadjustment()
+        page, scrolled = adjustment.get_page_size(), adjustment.get_value()
+        if self.owner.closed or self.current is None or page <= 0:
+            return GLib.SOURCE_REMOVE
+        for picture, place, attachment, preview in self._photo_slots:
+            known, bounds = picture.compute_bounds(self.history)
+            if not known or not picture.get_mapped() or bounds.get_height() <= 0:
+                continue
+            top = bounds.get_y() - scrolled
+            away = max(-(top + bounds.get_height()), top - page, 0)
+            if away > 4 * page:
+                if isinstance(picture.get_paintable(), Gdk.Texture):
+                    picture.set_paintable(Gdk.Paintable.new_empty(4, 3))
+            elif away <= 1.5 * page and not isinstance(picture.get_paintable(), Gdk.Texture):
+                key = self._photo_key(attachment)
+                texture = self.owner.picture_cache.get(key)
+                if texture is not None:
+                    picture.set_paintable(texture)
+                elif key not in self._photo_pending and key not in self._photo_failed:
+                    self._photo_pending.add(key)
+                    self.owner.picture_worker.submit(self._load_photo, key, self.current["service"].store, attachment, preview)
+        return GLib.SOURCE_REMOVE
+
+    def _load_photo(self, key: tuple, store: Any, attachment: Any, preview: Path | None) -> None:
+        pixels = None
+        try:
+            path = self._fetch_attachment(store, attachment)
+            pixels = _photo_pixels(path, attachment.content_type) if path is not None else None
+            if pixels is None and preview is not None and preview.is_file():
+                pixels = _photo_pixels(preview)
+        finally:
+            GLib.idle_add(self._photo_loaded, key, pixels)
+
+    def _photo_loaded(self, key: tuple, pixels: tuple | None) -> bool:
+        from . import messages_photos as photos
+
+        self._photo_pending.discard(key)
+        if self.owner.closed:
+            return GLib.SOURCE_REMOVE
+        if pixels is not None:
+            texture = photos.texture(pixels)
+            self.owner.picture_cache.put(key, texture)
+        else:
+            self._photo_failed.add(key)
+        for picture, place, attachment, _preview in self._photo_slots if self.current else ():
+            if self._photo_key(attachment) == key:
+                if pixels is not None:
+                    picture.set_paintable(texture)
+                elif (shown := place.get_first_child()) is not None:
+                    place.remove(shown)
+                    place.append(self._file_card(attachment))
+        return GLib.SOURCE_REMOVE
+
+    def _file_card(self, attachment: Any) -> FileCard:
+        store = self.current["service"].store
+        here = self._attachment_here(store, attachment)
+        return FileCard(str(here) if here is not None else attachment.name, name=attachment.name, size=attachment.size,
+                        on_open=lambda: self._open_attachment(store, attachment))
+
+    def _open_attachment(self, store: Any, attachment: Any) -> None:
+        def came(path: Path | None) -> bool:
+            if self.owner.closed:
+                pass
+            elif path is None:
+                self._notice("Attachment is unavailable")
+            else:
+                self._open_live_file(path, attachment.content_type)
+            return GLib.SOURCE_REMOVE
+        self.owner.picture_worker.submit(lambda: GLib.idle_add(came, self._fetch_attachment(store, attachment)))
+
+    def _recent_files(self, photos: int, others: int = 0) -> tuple[list[Path], list]:
+        """The conversation's newest photos that are here, and its newest other files. A photo that isn't
+        here yet is fetched behind the window, which then draws its details again."""
+        entry, wanted, files = self.current, [], []
+        for record in reversed(self._records()):
+            for attachment in record.attachments:
+                if attachment.content_type.startswith("image/"):
+                    if len(wanted) < photos: wanted.append(attachment)
+                elif len(files) < others: files.append(attachment)
+            if len(wanted) >= photos and len(files) >= others:
+                break
+        store = entry["service"].store
+        here = [self._attachment_here(store, attachment) for attachment in wanted]
+        missing = [attachment for attachment, path in zip(wanted, here)
+                   if path is None and self._photo_key(attachment) not in self._files_asked]
+        self._files_asked.update(self._photo_key(attachment) for attachment in missing)
+
+        def fetch() -> None:
+            if any([self._fetch_attachment(store, attachment) is not None for attachment in missing]):
+                GLib.idle_add(came)
+
+        def came() -> bool:
+            if not self.owner.closed and self.current is not None and self.current["id"] == entry["id"]:
+                self.render_details()
+                if self.title_island.grown:
+                    self.title_island.grow_into(self._island_body())
+            return GLib.SOURCE_REMOVE
+        if missing:
+            self.owner.picture_worker.submit(fetch)
+        return [path for path in here if path is not None], files
+
     def _message_content(self, item: dict) -> Gtk.Widget | None:
         kind = item.get("kind")
         if not kind and not item.get("attachments") and not item.get("media") and not item.get("link") and not item.get("reply") and not item.get("markup"):
             return None
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         if item.get("reply") or item.get("quote"):
-            quoted = next((message for message in self._messages() if message["id"] == item["reply"]), None)
+            quoted = self._message(item["reply"])
             quoted = quoted or item.get("quote")
             if quoted is not None:
                 quote = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1406,7 +2015,7 @@ class MessagesSurface:
                 quote_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                         margin_top=5, margin_bottom=5, margin_start=9, margin_end=9)
                 quote_author = ("You" if quoted.get("from") == "me" else
-                                self._sender_name(quoted).split()[0])
+                                self._sender_short(quoted))
                 quote_content.append(_label(quote_author, "label"))
                 quote_excerpt = _label(quoted.get("text") or quoted.get("name") or
                                        quoted.get("kind", "Message"), "caption")
@@ -1511,26 +2120,10 @@ class MessagesSurface:
             content.append(link_card)
         if item.get("attachments"):
             for attachment in item["attachments"]:
-                try:
-                    file_path = self.current["service"].store.attachment_path(attachment)
-                except (AttributeError, ValueError):
-                    file_path = None
-                available = file_path is not None and file_path.is_file()
-                if available and attachment.content_type.startswith("image/") and "svg" not in attachment.content_type:
-                    texture = _live_photo_texture(file_path, attachment.content_type)
-                    if texture is None:
-                        part = next((part for part in item.get("media", ())
-                                     if part.attachment_uid == attachment.uid), None)
-                        texture = (_live_photo_texture(part.preview)
-                                   if part is not None and part.preview is not None and part.preview.is_file() else None)
-                    if texture is not None:
-                        self._append_photo(content, texture)
-                        continue
-                content.append(FileCard(str(file_path) if available else attachment.name,
-                                        name=attachment.name, size=attachment.size,
-                                        on_open=(lambda path=file_path, kind=attachment.content_type:
-                                                 self._open_live_file(path, kind))
-                                        if available else lambda: self._notice("Attachment is unavailable")))
+                if _is_photo(attachment):
+                    content.append(self._live_photo(item, attachment))
+                else:
+                    content.append(self._file_card(attachment))
         for part in item.get("media", ()):
             if part.state == "done" and part.attachment_uid and any(
                     attachment.uid == part.attachment_uid for attachment in item.get("attachments", ())):
@@ -1543,6 +2136,8 @@ class MessagesSurface:
             body.add_css_class("lumaui-message-text")
             if item.get("reply") or item.get("quote"):
                 body.set_margin_top(6)
+            elif (item.get("attachments") or item.get("media")) and not item.get("link"):
+                body.add_css_class("messages-under-files")  # the bubble leaves files no room around them
             if item.get("link"):
                 content.insert_child_after(body, link_card.get_prev_sibling())
             else:
@@ -1560,7 +2155,8 @@ class MessagesSurface:
         card.set_name("msg-media-" + str(item["id"]) + "-" + str(part.part))
         card.add_css_class("messages-media-pending")
         heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        heading.append(icons.image("image" if part.mime.startswith("image/") else "file"))
+        heading.append(icons.image({"image": "image", "video": "video-off", "audio": "volume-x"}.get(
+            part.mime.split("/")[0], "file-text")))
         heading.append(_label(part.noun.capitalize() + " unavailable", "body"))
         card.append(heading)
         card.append(_label(status, "caption", wrap=True))
@@ -1622,6 +2218,12 @@ class MessagesSurface:
 
     def _jump_to_message(self, message_id: str | int | None) -> None:
         row = self._message_rows.get(str(message_id))
+        if row is None and message_id in self._records_by_id and self._earlier:
+            self._stick_end = self._end_pending = False
+            self._draw_earlier(max(0, list(self._records_by_id).index(message_id) - 20))
+            if str(message_id) in self._message_rows:
+                self._jump_next = message_id  # once it has its place
+                return
         if row is None:
             self._notice("Quoted message is no longer in this conversation")
             return
@@ -1688,6 +2290,10 @@ class MessagesSurface:
             buffer.apply_tag_by_name(name, buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
 
     def _composer(self) -> None:
+        self._draw_composer()
+        self._fit_thread_foot()
+
+    def _draw_composer(self) -> None:
         if not self.current:
             self.center.hide_bar()
             return
@@ -1735,7 +2341,7 @@ class MessagesSurface:
             subject = self.center.bar_row.get_first_child()
             if subject is not None and self.current["group"]:
                 subject.update_property([Gtk.AccessibleProperty.LABEL],
-                                        [f"Selected: {self._sender_name(item).split()[0]}, {description}"])
+                                        [f"Selected: {self._sender_short(item)}, {description}"])
             more = self.center.bar_row.get_last_child()
             if more is not None:
                 more.set_name("msg-more")
@@ -1747,7 +2353,7 @@ class MessagesSurface:
                 action = action.get_next_sibling()
             return
         entry = self.current
-        recipient = entry["name"] if entry["group"] or entry.get("is_group") else entry["name"].split()[0]
+        recipient = entry["name"] if entry["group"] or entry.get("is_group") else _first_name(entry["name"])
         if not self.fixture:
             if self.center.state == "editor":
                 self.center.fold()
@@ -1881,11 +2487,35 @@ class MessagesSurface:
         return tiles
 
     def _reply_to(self, item: dict) -> None:
+        # The store keeps what is answered: sending takes it from there (MessagesWindow._send_message).
+        if not self._keep_reply(item["id"]):
+            self._notice("This message can’t be answered right now")
+            return
         self._remember_draft()
         self.reply, self.selected_message = item, None
         self._composer()
         if self.fixture:
             self.center.grow()
+        elif self.bar_entry is not None:
+            self.bar_entry.focus()
+
+    def _keep_reply(self, uid: str | None) -> bool:
+        if self.fixture:
+            return True
+        try:
+            self.current["service"].store.set_draft_reply(self.current["address"], uid)
+        except (GLib.Error, OSError, ValueError) as error:
+            print(f"messages: the reply wasn't kept: {type(error).__name__}", file=sys.stderr)
+            return False
+        return True
+
+    def restore_reply(self) -> None:
+        """What was being answered in this conversation when it was left."""
+        try:
+            quote = self.current["service"].store.draft_reply(self.current["address"])
+        except (GLib.Error, OSError, ValueError):
+            quote = None
+        self.reply = self._message(quote.message_uid) if quote else None
 
     def _format_draft(self, kind: str) -> None:
         editor = self.center.editor
@@ -1952,6 +2582,7 @@ class MessagesSurface:
         return "".join(html_parts), "".join(markup_parts)
 
     def _cancel_reply(self) -> None:
+        self._keep_reply(None)
         self._remember_draft()
         self.reply = None
         self._composer()
@@ -1973,11 +2604,26 @@ class MessagesSurface:
         # The live MessageStore and its SMS/MMS transports persist a plain
         # body. Keep rich tags in the v70 fixture only; sending HTML here would
         # deliver literal markup to recipients.
-        self.owner._set_composer_text(text)
+        # It is sent now: not a draft to save first.
+        self.owner._loading_draft = True
+        try:
+            self.owner._set_composer_text(text)
+        finally:
+            self.owner._loading_draft = False
         if not self.owner.send_button.get_sensitive():
             self._notice("This conversation cannot send right now")
             return
-        self.owner._send_message()
+        try:
+            self.owner._send_message()
+        except GLib.Error as error:
+            from .messages_app_rpc import busy
+            if busy(error):
+                self._notice("Messages is busy. Try again.")  # the text is still in the field
+            else:
+                # Taken or not, nobody knows: it may stand in the conversation and go out.
+                print(f"messages: no answer to a send: {error.message}", file=sys.stderr)
+                self._notice("This may be on its way. Look before sending again.")
+            return
         if self.center.state == "editor" and self.center.editor is not None:
             self.center.editor.clear()
             self.center.fold()
@@ -1985,6 +2631,9 @@ class MessagesSurface:
             self.bar_entry.clear()
         self._drafts.pop(self.current["id"], None)
         self._rich_drafts.pop(self.current["id"], None)
+        if self.reply is not None:
+            self.reply = None  # sent with the message
+            self._composer()
         self.render_thread(to_end=True)
         self.render_sidebar()
 
@@ -2184,7 +2833,9 @@ class MessagesSurface:
             return
         record = item.get("record")
         if record is not None:
-            self.owner._react(self.current["service"], record, emoji)
+            # Choosing the one that is there already takes it back.
+            chosen = "me" in item.get("reactions", {}).get(emoji, ())
+            self.owner._react(self.current["service"], record, None if chosen else emoji)
 
     def _attach(self) -> None:
         if self.center.state == "editor":
@@ -2251,9 +2902,12 @@ class MessagesSurface:
             return
         pop = Gtk.Popover(position=Gtk.PositionType.TOP, has_arrow=False)
         pop.set_name("msg-emoji-pop")
+        pop.add_css_class("messages-emoji-pop")
         grid = Gtk.Grid(column_spacing=2, row_spacing=2)
         for index, symbol in enumerate(symbols):
-            button = Gtk.Button(label=symbol, has_frame=False, width_request=36, height_request=36)
+            button = Gtk.Button(label=symbol)
+            button.add_css_class("lumaui-mark-cell")
+            button.add_css_class("emoji")
             button.update_property([Gtk.AccessibleProperty.LABEL], ["Insert " + symbol])
             button.connect("clicked", lambda _button, emoji=symbol: (pop.popdown(), self._insert_emoji(emoji)))
             grid.attach(button, index % 6, index // 6, 1, 1)
@@ -2378,7 +3032,6 @@ class MessagesSurface:
             ), size="tile"))
         self.details.add_section("Conversation",
                                  action=("Unmute" if entry["muted"] else "Mute", self._mute))
-        messages = self._messages()
         facts = []
         if self.fixture:
             facts = [("Started", "Sep 2" if entry["group"] else "Aug 14"),
@@ -2386,11 +3039,11 @@ class MessagesSurface:
                      ("Encryption", "None (text message)" if entry["sms"] else "End-to-end")]
             if not entry["sms"]:
                 facts.append(("Safety code", "48213 90552 17608"))
-        elif messages:
+        elif records := self._records():
             from .messages_luma import is_luma
             encryption = ("None (text message)" if entry["sms"] else
                           "End-to-end" if is_luma(entry["service"]) else "Provider managed")
-            facts = [("Started", messages[0].get("day", "")),
+            facts = [("Started", datetime.fromtimestamp(records[0].timestamp).strftime("%b %-d")),
                      ("Notifications", "Muted" if entry["muted"] else "On"),
                      ("Encryption", encryption)]
         self.details.add_facts(facts)
@@ -2406,10 +3059,10 @@ class MessagesSurface:
                 row = DetailsRow(name, "@" + p["handle"] if p.get("handle") else "",
                                  lead=self._face(name, key, 32),
                                  on_activate=lambda person=name: self._open_contact(person),
-                                 actions=(("message-square", "Message " + name.split()[0],
+                                 actions=(("message-square", "Message " + _first_name(name),
                                            lambda person=key: self._message_person(person)),
-                                          ("phone", "Call " + name.split()[0], self._call),
-                                          ("bell-off", "Mute " + name.split()[0] + " here",
+                                          ("phone", "Call " + _first_name(name), self._call),
+                                          ("bell-off", "Mute " + _first_name(name) + " here",
                                            lambda person=key: self._mute_person(person))))
                 row.button.set_tooltip_text("Open in Contacts")
                 row.button.update_property([Gtk.AccessibleProperty.LABEL], ["Open in Contacts"])
@@ -2422,7 +3075,7 @@ class MessagesSurface:
             self.details.add_list((AddRow("Add people", on_activate=lambda: self._notice("Add people")),))
         self.details.add_section("Photos and files", action=("View all", lambda: self._notice("All photos and files")))
         if self.fixture:
-            photos = [self._asset(message.get("photo")) for message in messages if message.get("kind") == "photo"]
+            photos = [self._asset(message.get("photo")) for message in self._messages() if message.get("kind") == "photo"]
             photos.extend(self._asset(path) for path in entry["meta"].get("gallery", ()))
             self.details.add_photos([path for path in photos if path])
             file_card = FileCard(str(self._asset("messages-v70/launch-deck.stage")), name="launch-deck.stage",
@@ -2431,27 +3084,11 @@ class MessagesSurface:
             file_card.second_line.set_label("18.4 MB · Stage presentation")
             self.details.add(file_card)
         else:
-            photos = []
-            files = []
-            for message in reversed(messages):
-                for attachment in message.get("attachments", ()):
-                    try:
-                        path = entry["service"].store.attachment_path(attachment)
-                    except (AttributeError, OSError, ValueError):
-                        continue
-                    if path is None:
-                        continue
-                    if attachment.content_type.startswith("image/"):
-                        if len(photos) < 6:
-                            photos.append(path)
-                    elif len(files) < 6:
-                        files.append((path, attachment))
+            photos, files = self._recent_files(6, 6)
             if photos:
                 self.details.add_photos(photos)
-            for path, attachment in files:
-                self.details.add(FileCard(str(path), name=attachment.name, size=attachment.size,
-                                          on_open=lambda file=path, kind=attachment.content_type:
-                                                  self._open_live_file(file, kind)))
+            for attachment in files:
+                self.details.add(self._file_card(attachment))
         actions = []
         if group:
             actions.append(StackedButton("log-out", "Leave", on_click=self._leave))
@@ -2675,7 +3312,11 @@ class MessagesSurface:
         help_text.set_margin_start(10)
         help_text.set_margin_end(10)
         help_text.set_margin_bottom(8)
-        content.append(help_text)
+        self._new_from = None
+        if self.fixture:
+            content.append(help_text)
+        else:
+            content.append(self._sender_row(lambda: (changed(search), search.grab_focus())))
         results = Gtk.ListBox()
         results.set_name("msg-new-results")
         result_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
@@ -2712,34 +3353,23 @@ class MessagesSurface:
                         continue
                     add(name, "@" + person["handle"], key, "@" + person["handle"])
                 return
-            from . import messages_luma as luma
-
-            handle = luma.handle_from(query)
-            if handle and self.owner._luma_service() is not None:
-                add("@" + handle, "Luma · End-to-end encrypted", None, "@" + handle, handle=handle)
-            candidates = tuple(contact for contact in self.owner.contacts if contact.phone and
-                               (not query or query in contact.name.casefold() or query in contact.phone or
-                                query in contact.organization.casefold()))[:20]
-            for contact in candidates:
-                detail = (contact.organization + " · " if contact.organization else "") + contact.phone
-                add(contact.name, detail, None, contact.phone)
-            if query:
-                try:
-                    from .messages_backend import normalize_address
-                    direct = normalize_address(query)
-                except ValueError:
-                    direct = None
-                if direct and not any(contact.phone == direct for contact in candidates):
-                    add(direct, "Phone number", None, direct)
+            self._new_candidates = self._recipients(query)
+            for candidate in self._new_candidates:
+                add(candidate["name"], candidate["subtitle"], None, candidate["address"], handle=candidate["handle"])
+                results.get_last_child().candidate = candidate
+            if not self._new_candidates:
+                hint = _label(self._new_hint(), "caption", wrap=True, margin_start=10, margin_end=10, margin_top=6, margin_bottom=8)
+                results.append(Gtk.ListBoxRow(child=hint, selectable=False, activatable=False))
         search.connect("changed", changed)
         def picked(_box, row):
             pop.popdown()
             if self.fixture:
                 self._notice("Starting a conversation with " + row.display_name)
                 return
-            row.luma_service = self.owner._luma_service() if row.luma_handle else None
-            self.owner._recipient_activated(results, row)
+            self._pick_recipient(row.candidate)
         results.connect("row-activated", picked)
+        search.connect("activate", lambda _entry: next(
+            (picked(results, row) for row in [results.get_row_at_index(0)] if hasattr(row, "address")), None))
         changed(search)
         divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         divider.set_margin_start(6)

@@ -4,7 +4,7 @@
 
 Name:           luma-device-files
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Files of a person's other devices
 # luma-device-files, luma-hop-net: Apache-2.0. Crates linked into the binary (Cargo.lock) as in luma-hop.spec; fuser MIT,
 # landlock MIT OR Apache-2.0.
@@ -23,9 +23,9 @@ Requires:       acl
 Requires:       libsecret
 Requires:       polkit
 # Who the account's devices are.
-Requires:       luma-connect-sync
+Requires:       luma-connect-sync >= 0.2.1-1.luma.59
 # The password, the first time a device opens this one (op=check).
-Requires:       luma-hop-auth
+Requires:       luma-hop-auth >= 0.1.0-1.luma.6
 
 %description
 Shows the files of a person's other devices in Filer and in every app, and,
@@ -65,7 +65,7 @@ cargo test --release --offline --locked
 
 %files
 %license LICENSE.md licenses
-%attr(2755,root,luma-files) %{_libexecdir}/luma-device-files
+%attr(2755,root,luma-device-files) %{_libexecdir}/luma-device-files
 %{_libexecdir}/luma-device-files-place
 %{_userunitdir}/luma-device-files.service
 %{_userunitdir}/luma-device-files-on.service

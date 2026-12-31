@@ -92,3 +92,12 @@ own distro-wide window material at its canonical toolkit source.
   100 ms timer of the press before; it could write into a drag source already
   freed after a quick double click. Fixed on GTK's main branch, dropped with
   the next rebase. `tests/toolkit-native/drag-source-timer.py` runs in %check.
+- `0021-viewport-keep-the-focused-field-above-the-keyboard.patch` keeps the
+  focused text field in view when a page gets shorter. The compositor shrinks
+  a window for the on-screen keyboard after the tap has focused the field, and
+  `GtkViewport` scrolled to the focus only when the focus changed. The page
+  moves by what is missing and only when the field would be cut off, so a
+  window made smaller by hand does not jump. A field that had been scrolled
+  away, a focus that is not a `GtkText`, and a viewport with `scroll-to-focus`
+  off leave the page alone.
+  `tests/toolkit-native/field-above-keyboard.py` runs in %check.

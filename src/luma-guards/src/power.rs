@@ -298,6 +298,11 @@ impl Service {
         let Ok(on_battery) = self.bus.get::<bool>(UPOWER, "OnBattery").await else { return };
         let Ok(batteries) = self.batteries().await else { return };
         if self.floor.observe(on_battery, &batteries) {
+            if crate::calls::hold_on(&self.bus).await {
+                // The call gets what is left of the battery, and so does a call back from an emergency centre.
+                self.floor_timer = Some(Instant::now() + Duration::from_secs(15));
+                return;
+            }
             self.powering_off = true;
             LOG.event(2, "battery-floor", "Battery empty on a charger that cannot keep up: powering off",
                 json!({"batteries": batteries, "reason": why}));

@@ -8,7 +8,7 @@ ConditionPathExists=%D/luma/connect/device.json
 
 [Service]
 # Started by D-Bus when Filer or Settings asks, and at sign-in while the switch is on (luma-device-files-on.service). It
-# ends by itself. Setgid luma-files: NoNewPrivileges=, and every option that implies it, would take the group away, and
+# ends by itself. Setgid luma-device-files: NoNewPrivileges=, and every option that implies it, would take the group away, and
 # fusermount3 its rights. The program gives the group up itself before it hears from anybody.
 Type=dbus
 BusName=org.projectluma.Files1

@@ -78,7 +78,11 @@ SCHEMA = "org.luma.builtin-mods/v1"
 DESKTOPS_SCHEMA = "org.luma.desktop-mods/v1"
 TRANSACTION_SCHEMA = "org.luma.builtin-mod-transaction/v1"
 DRILL_SCHEMA = "org.luma.builtin-mod-drill/v1"
-ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+# SYSTEMD_LOOP_DIRECT_IO: data/10-luma-loop.conf says why.
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "SYSTEMD_LOOP_DIRECT_IO": "0"}
+#: Where systemd-sysext looks for images, and the ending of one that a merge leaves out for a moment.
+EXTENSION_DIRS = tuple(Path(folder) for folder in ("/etc/extensions", "/run/extensions", "/var/lib/extensions"))
+ASIDE = ".does-not-open"
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
 KEPT = ".local/share/luma/mods/kept"
 
@@ -812,8 +816,39 @@ def reload_managers() -> None:
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", check=False)
 
 
+def _put_back() -> None:
+    """Images set aside by a merge go back to their names, also after one that was cut off."""
+    for folder in EXTENSION_DIRS:
+        for image in folder.glob(f"*.raw{ASIDE}"):
+            os.rename(image, image.with_name(image.name.removesuffix(ASIDE)))
+
+
 def _merge() -> None:
-    run("systemd-sysext", "merge", "--no-reload", timeout=300)
+    """Merge what is enabled. systemd-sysext merges nothing at all when one
+    image does not open; then the images that do not are left out of this
+    merge, and said, and the rest merges. They stay enabled."""
+    _put_back()
+    merge = ("systemd-sysext", "merge", "--no-reload")
+    try:
+        run(*merge, timeout=300)
+        return
+    except EngineError:
+        pass   # which image it is, systemd-sysext says only in words
+    left_out = []
+    try:
+        for image in (image for folder in EXTENSION_DIRS for image in sorted(folder.glob("*.raw"))):
+            if run("systemd-dissect", "--json=short", "--no-pager", str(image), check=False, timeout=120).returncode != 0:
+                os.rename(image, image.with_name(image.name + ASIDE))
+                left_out.append(image.name.removesuffix(".raw"))
+        run(*merge, timeout=300)
+    finally:
+        _put_back()
+    print(f"luma-mod-builtin: merged without {', '.join(left_out)}: the image does not open", file=sys.stderr)
+
+
+def nothing_merged() -> bool:
+    """At boot: systemd-sysext.service had something to merge and merged nothing."""
+    return any(os.path.lexists(folder) and any(folder.iterdir()) for folder in EXTENSION_DIRS) and not merged_extensions()
 
 
 def _unmerge() -> None:
@@ -827,8 +862,8 @@ def refresh(remerge: bool = True) -> dict:
     the new overlay over the old one, and the old overlay (with the removed
     image and its loop device) stays referenced; an unmerge first releases it
     wherever nothing still uses it. The managers are reloaded by the caller."""
-    record = system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set,
-                                       stale=unmerged_default_icon_themes)
+    record = system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge or nothing_merged(),
+                                       shipped=shipped_set, stale=unmerged_default_icon_themes)
     if remerge:
         restart_worker_pools()
         restart_polkit()
@@ -1255,6 +1290,24 @@ def layer_conflicts(manifest: dict, name: str) -> tuple[list[str], list[str]]:
     return titles, clashes
 
 
+def unit_states(user: str, units: list[str]):
+    """What USER's service manager says of UNITS; None when it is gone.
+
+    The login screen's account and its manager go away seconds after a
+    sign-in, also between the list of managers and the question to one of
+    them ("Unknown user"). Only a manager that is still there owes an answer.
+    """
+    for wait in (0.5, 1, 2, None):
+        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *units, check=False)
+        if states.returncode == 0:
+            return states
+        if user not in user_managers():
+            return None
+        if wait:
+            time.sleep(wait)
+    return states
+
+
 def removal_health(manifest: dict, name: str) -> list[str]:
     problems = []
     if name in merged_extensions():
@@ -1283,12 +1336,18 @@ def removal_health(manifest: dict, name: str) -> list[str]:
         if not asked:
             continue
         run("systemctl", *_user(user), "reset-failed", *asked, check=False)
-        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *asked, check=False)
+        states = unit_states(user, asked)
+        if states is None:
+            continue
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
+        # luma-hold puts units of its own into the person's runtime directory, one of them under a name the
+        # Hyprland Mod has too (hyprland-session.target): that one stays, and it is not the Mod's.
         loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
-                   if state != "not-found"]
+                   if state != "not-found" and not run(
+                       "systemctl", *_user(user), "show", "-P", "FragmentPath", unit,
+                       check=False).stdout.startswith("/run/user/")]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
     names = set(manifest.get("dbus_names", [])) - {
@@ -1589,6 +1648,10 @@ def drill(booted: str) -> dict:
     the merge, roll back, prove the previous state is back exactly."""
     manifest = json.loads(DRILL_MANIFEST.read_text())
     name = manifest["name"]
+    if enabled(manifest):
+        # The computer went off in the middle of the last one, and nobody else ever links it.
+        set_link(manifest, False)
+        refresh()
     before = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
               "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
     marker = next(entry["path"] for entry in layer(manifest)["files"] if entry.get("type") == "file"
@@ -1730,6 +1793,10 @@ def recover_early() -> str:
     """At boot, before systemd-sysext merges: put the link back the way the
     snapshot had it, so the boot merges the known-good set. The rest of the
     rollback (launchers, units) runs in `recover` once the system is up."""
+    _put_back()
+    if DRILL_MANIFEST.is_file():
+        # The drill keeps no journal: what it left when the computer went off in the middle goes here.
+        set_link(json.loads(DRILL_MANIFEST.read_text()), False)
     record = read_journal()
     if not record or record.get("result") != "running" or "snapshot" not in record:
         return "none"

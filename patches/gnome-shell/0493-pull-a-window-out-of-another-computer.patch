@@ -493,7 +493,7 @@ index ca1f28be81..7af03e686b 100644
 +            this.add_style_class_name('luma-borrow-flyout-open');
              return;
          }
-         this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
+         if (!this._panel.visible)
 @@ -780,7 +1048,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
      }
  

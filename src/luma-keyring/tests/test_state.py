@@ -99,7 +99,7 @@ class FailedLoginTests(unittest.TestCase):
                         connection.sendall(answer)
                 thread = threading.Thread(target=serve)
                 thread.start()
-                Keyring.forget_failed_login(object.__new__(Keyring), password)
+                self.known = Keyring.forget_failed_login(object.__new__(Keyring), password)
                 thread.join(5)
             return heard[0]
 
@@ -110,9 +110,22 @@ class FailedLoginTests(unittest.TestCase):
 
     def test_a_refusal_or_no_daemon_is_not_an_error(self):
         self.told(struct.pack(">II", 8, 1))
+        self.assertTrue(self.known)
         self.told(b"")
+        self.assertFalse(self.known)
         with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/nonexistent"):
-            Keyring.forget_failed_login(object.__new__(Keyring), "x")
+            self.assertFalse(Keyring.forget_failed_login(object.__new__(Keyring), "x"))
+
+    def test_a_slip_is_forgotten_only_where_there_is_a_keyring_and_it_was_heard(self):
+        for there, sent, known in ((None, 0, True),
+                                   (Collection("/login", locked=True, label="Login"), 1, True),
+                                   (Collection("/login", locked=False, label="Login"), 1, True),
+                                   (Collection("/login", locked=True, label="", answered=False), 0, False)):
+            keyring = object.__new__(Keyring)
+            with unittest.mock.patch.object(Keyring, "collection", lambda _self, there=there: there), \
+                    unittest.mock.patch.object(Keyring, "forget_failed_login", return_value=True) as forget:
+                self.assertIs(keyring.forget_mistyped(), known)
+            self.assertEqual([call.args for call in forget.call_args_list], [("",)] * sent)
 
 
 if __name__ == "__main__":

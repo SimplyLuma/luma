@@ -2,7 +2,7 @@
 
 Name:           luma-background
 Version:        0.1.0
-Release:        1.luma.10%{?dist}
+Release:        1.luma.11%{?dist}
 Summary:        Background activity for Luma apps: small agents that keep apps working
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/kit/background-agents
@@ -65,6 +65,7 @@ done
 %find_lang luma-background
 install -D -m 0755 bin/luma-background-service %{buildroot}%{_libexecdir}/luma-background-service
 install -D -m 0755 bin/luma-background %{buildroot}%{_bindir}/luma-background
+install -D -m 0755 bin/luma-background-generator %{buildroot}%{_prefix}/lib/systemd/user-generators/luma-background-generator
 install -D -m 0644 data/luma-background.service %{buildroot}%{_userunitdir}/luma-background.service
 install -m 0644 data/luma-background.slice data/luma-background-essential.slice \
   data/luma-background-deferrable.slice %{buildroot}%{_userunitdir}/
@@ -96,7 +97,7 @@ install -D -m 0644 data/org.projectluma.background.policy \
 
 %check
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest -v test_declaration test_registry_units test_manager test_wake test_login \
-  test_session_autostart test_native_service test_session_providers test_translations
+  test_session_autostart test_native_service test_session_providers test_systemd_units test_translations
 cd .. && %{python3} -m py_compile luma_background/*.py
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Background.desktop || :
 for entry in Calendar Charlie Connect Messages Phone; do
@@ -125,6 +126,7 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 %{python3_sitelib}/luma_background/
 %{_libexecdir}/luma-background-service
 %{_bindir}/luma-background
+%{_prefix}/lib/systemd/user-generators/luma-background-generator
 %{_userunitdir}/luma-background.service
 %{_userunitdir}/luma-background.slice
 %{_userunitdir}/luma-background-essential.slice
@@ -149,6 +151,13 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 %{_datadir}/polkit-1/actions/org.projectluma.background.policy
 
 %changelog
+* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.11
+- A sign-in no longer reloads the user manager: a generator puts the units of
+  the last session in place before the manager loads anything, and the service
+  asks for a reload only when they changed.
+- The desktop no longer waits for the service: it is wanted by
+  graphical-session.target, still ahead of the session's autostart.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
 - The Background portal backend has its own bus connection and answers only
   xdg-desktop-portal, checked by process.

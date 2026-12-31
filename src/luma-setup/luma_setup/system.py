@@ -476,6 +476,111 @@ def set_live_layout(layout: str) -> None:
         settings.set_value("sources", GLib.Variant("a(ss)", [("xkb", layout)]))
 
 
+def keyboard_attached(data: str = "/run/udev/data") -> bool:
+    """Whether a full keyboard is there, by udev's word. Power and volume keys are none."""
+    for file in Path(data).glob("c13:*"):
+        try:
+            if "E:ID_INPUT_KEYBOARD=1" in file.read_text(errors="replace").splitlines():
+                return True
+        except OSError:   # unplugged meanwhile
+            continue
+    return False
+
+
+def show_keyboard() -> None:
+    """Without a keyboard the on-screen one comes up with every field. Only for the setup session:
+    its settings are its own, and the Shell's own rule (touch mode) can miss a device."""
+    settings = _settings("org.gnome.desktop.a11y.applications")
+    if settings is not None:
+        settings.set_boolean("screen-keyboard-enabled", not keyboard_attached())
+
+
+#: On battery the screen stays on for so long after the last touch or key: a page is read by then.
+#: A device left at the setup goes dark and to sleep as ever, and isn't empty in the morning.
+SCREEN_ON_BATTERY = 15 * 60
+
+
+class ScreenOn:
+    """Keeps the screen on while the setup runs. Asked of the session manager itself: GTK only passes
+    this on for an application that registers with the session, which the setup is not."""
+    IDLE = 8     # the session manager's flag for "do not count this session as idle"
+    LOOK = 20    # seconds between two looks; shorter than the shortest time to a dark screen
+
+    def __init__(self, app: str, reason: str, bus=None) -> None:
+        self.app, self.reason = app, reason
+        self.session = bus or Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.cookie: int | None = None   # the lock, once the session manager gave it
+        self.let_go: float | None = None   # when the lock was let go because nobody was there
+
+    @staticmethod
+    def wanted(on_battery: bool | None, idle: float) -> bool:
+        """On power always; on battery, or when nobody can say, only while somebody is there."""
+        return on_battery is False or idle < SCREEN_ON_BATTERY
+
+    @staticmethod
+    def now() -> float:
+        return GLib.get_monotonic_time() / 1e6
+
+    def start(self) -> None:
+        self.look()
+        GLib.timeout_add_seconds(self.LOOK, self.look)
+
+    def look(self) -> bool:
+        on_battery, idle, now = self.on_battery(), self.idle(), self.now()
+        if self.let_go is not None and on_battery is not False and idle > now - self.let_go - 2:
+            return GLib.SOURCE_CONTINUE   # Mutter counts anew once a lock is let go: that is nobody's touch
+        wanted = self.wanted(on_battery, idle)
+        self.keep(wanted)
+        self.let_go = now if not wanted and self.cookie is None else None
+        return GLib.SOURCE_CONTINUE
+
+    def on_battery(self) -> bool | None:
+        try:
+            answer = Gio.bus_get_sync(Gio.BusType.SYSTEM).call_sync(
+                "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.freedesktop.UPower", "OnBattery")), None,
+                Gio.DBusCallFlags.NONE, 1000, None)
+            return bool(answer.unpack()[0])
+        except GLib.Error:
+            return None
+
+    def idle(self) -> float:
+        """Seconds since the last touch, key or pointer, by the Shell."""
+        try:
+            return self.session.call_sync(
+                "org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", "org.gnome.Mutter.IdleMonitor",
+                "GetIdletime", None, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None).unpack()[0] / 1000
+        except GLib.Error:   # not the Shell: count from the start of this process
+            return GLib.get_monotonic_time() / 1e6 - _STARTED
+
+    def keep(self, on: bool) -> None:
+        if on == (self.cookie is not None):
+            return
+        try:
+            manager = ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager")
+            if on:
+                self.cookie = self.session.call_sync(
+                    *manager, "Inhibit", GLib.Variant("(susu)", (self.app, 0, self.reason, self.IDLE)), None,
+                    Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()[0]
+            else:
+                self.session.call_sync(*manager, "Uninhibit", GLib.Variant("(u)", (self.cookie,)), None,
+                                       Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+                self.cookie = None
+        except GLib.Error as error:   # a preview without a session manager: asked again at the next look
+            log.debug("screen: %s", error.message)
+
+
+_STARTED = GLib.get_monotonic_time() / 1e6
+
+
+def keep_screen_on(app: str, reason: str) -> None:
+    """Until this process ends, within what `ScreenOn` says for a battery."""
+    try:
+        ScreenOn(app, reason).start()
+    except GLib.Error as error:   # no session bus (a preview): nothing to keep
+        log.info("screen: %s", error.message)
+
+
 #: The accessibility switches Hello offers, and the setting each one is.
 ACCESSIBILITY = {
     "screen-reader": ("org.gnome.desktop.a11y.applications", "screen-reader-enabled"),

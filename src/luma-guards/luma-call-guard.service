@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma: no restart, power off or sleep while a call runs
+After=dbus.service
+
+[Service]
+# Up only once its folder is there: whoever starts after it wants to write in it.
+Type=exec
+ExecStart=/usr/libexec/luma-call-guard watch
+Restart=always
+RestartSec=5
+Nice=10
+CPUWeight=10
+MemoryMax=16M
+# What was seen outlives a restart of the guard, not one of the phone.
+RuntimeDirectory=luma-call-guard
+RuntimeDirectoryPreserve=yes
+UMask=0022
+# Root only so that logind and ModemManager answer without a session.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

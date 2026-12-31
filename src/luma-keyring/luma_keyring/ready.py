@@ -19,6 +19,8 @@ log = logging.getLogger("luma-keyring")
 
 READY_BOUND_SECONDS = 8
 DECIDE_TIMEOUT_MS = 3000
+# One look at a keyring daemon that may be stopped at a question held here (see asked).
+LOOK_TIMEOUT_MS = 1000
 # How long, at the session's start, the keyring daemon gets to come onto the bus.
 DAEMON_WAIT_SECONDS = 8
 # How long the device seal gets to open the keyring before a question is prepared, and what
@@ -86,11 +88,15 @@ def decide(argv: list[str]):
             # This early the keyring daemon may not be on the bus yet: start it and give it a
             # moment, rather than read "no daemon" as "nothing to ask" and let the name go.
             _wait_for_keyring(keyring, DAEMON_WAIT_SECONDS)
-        locked = read(keyring).state is State.LOCKED
+        reading = read(keyring)
+        locked = reading.state is State.LOCKED
+        if prompter is not None and locked and reading.answered:
+            # Before an app's question can stop it: a slip from an earlier session's lock screen.
+            prompter.forgotten = keyring.forget_mistyped()
         if prompter is not None and is_automatic():
             # Also when it is open by now: something may have asked just before.
             notify_ready()  # the session does not wait for this
-            locked = not _opened_by_seal(keyring, prompter)
+            locked = not _opened_by_seal(keyring, prompter, look=Keyring(timeout_ms=LOOK_TIMEOUT_MS))
         ask = should_ask(keyring)
     except Exception as error:  # noqa: BLE001 - never hold the session up over this
         log.info("could not tell whether to ask: %s", error)
@@ -108,35 +114,59 @@ def decide(argv: list[str]):
     return ask, prompter
 
 
-def _opened_by_seal(keyring, prompter, seconds: float = SEAL_WAIT_SECONDS) -> bool:
+def _opened_by_seal(keyring, prompter, seconds: float = SEAL_WAIT_SECONDS, look=None) -> bool:
     """Whether luma-keyring-autologin, running beside this, opened the keyring with the device
-    seal. What asked for it meanwhile is answered with the key at once: nobody is asked."""
+    seal. What asked for it meanwhile is answered with the key at once: nobody is asked.
+
+    A question from the Secret portal stops the keyring daemon itself, that step included:
+    then the key is the answer to it, and opens the keyring for everything else.
+    """
     import time
 
     from gi.repository import GLib
 
-    from . import repair
+    from . import asked, repair
     from .state import State, read
 
     context = GLib.MainContext.default()
+
+    def turn() -> None:
+        while context.iteration(False):
+            pass
+        time.sleep(0.05)
+
+    tried = False
+
+    def open_now() -> bool:
+        nonlocal tried
+        reading = read(look or keyring)
+        if reading.state is not State.LOCKED:
+            return True
+        if reading.answered or tried:
+            return False
+        request = prompter.active
+        if request is not None and request.waiting and asked.for_login(request):
+            tried = True
+            for key in repair.sealed_keys():
+                if asked.offer(request, key, turn, lambda answer: answer()):
+                    break
+        return False
 
     def until(done, limit: float) -> bool:
         deadline = time.monotonic() + limit
         while not done():
             if time.monotonic() >= deadline:
                 return False
-            while context.iteration(False):
-                pass
-            time.sleep(0.05)
+            turn()
         return True
 
-    if not until(lambda: read(keyring).state is not State.LOCKED, seconds):
+    if not until(open_now, seconds):
         return False
     key = repair.device_key(keyring) if prompter.pending() else None
 
     def answered() -> bool:
         for request in prompter.pending():
-            if key is not None and request.waiting and request.answers == 0 and request.kind == "password":
+            if key is not None and request.waiting and request.answers == 0 and asked.for_login(request):
                 request.answer(key)
         return not prompter.pending()
     until(answered, ANSWER_SECONDS)
