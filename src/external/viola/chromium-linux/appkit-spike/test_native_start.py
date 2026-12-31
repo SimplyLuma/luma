@@ -2,6 +2,7 @@
 """A slow start waits as long as its engine lives, and shows itself meanwhile."""
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -13,11 +14,11 @@ from unittest.mock import patch
 import gi
 gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from browser_services import BrowserServices
 from command_timeout import EngineCommandTimeout
-from engine_pipe import EnginePipe, run_patiently
-from native_start import SIGN_INS, STARTING, STOPPED, SignInsNotice, StartNotice, finish
+from engine_pipe import EnginePipe, run_patiently, take_profile
+from native_start import SIGN_INS, STARTING, STOPPED, SignInsNotice, StartNotice, finish, give_back_name, take_name
 from native_windows import NativeWindows
 
 
@@ -142,6 +143,13 @@ class StartNoticeTest(unittest.TestCase):
         self.assertTrue(self.notice.close())
         self.assertEqual(self.left, [True])
 
+    def test_a_failed_start_gives_way_to_the_next_one_once(self):
+        given = []
+        self.notice.given_up = lambda: given.append(self.notice.stopped)
+        self.notice.failed()
+        self.notice.failed()
+        self.assertEqual(given, [True])
+
     def test_the_window_answers_while_the_engine_starts(self):
         ticks = []
         source = GLib.timeout_add(10, lambda: ticks.append(1) or True)
@@ -152,6 +160,102 @@ class StartNoticeTest(unittest.TestCase):
                 finish(pool.submit(fail))
         GLib.source_remove(source)
         self.assertGreater(len(ticks), 3)
+
+
+class NextStartTest(unittest.TestCase):
+    """An icon or a link never goes to a Viola that is ending or has failed."""
+    NEXT = ("import sys; from gi.repository import Gio, GLib\n"
+            "app = Gio.Application(application_id='com.example.NextStart', flags=Gio.ApplicationFlags.HANDLES_OPEN)\n"
+            "app.register(None); print('remote' if app.get_is_remote() else 'own', flush=True)\n"
+            "sys.stdin.readline()\n")
+
+    def test_the_next_start_is_its_own_and_ends_this_one(self):
+        application = Gio.Application(application_id='com.example.NextStart',
+                                      flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        application.register(None)
+        if application.get_dbus_connection() is None:
+            self.skipTest('no session bus')
+        taken = []
+        self.assertTrue(take_name(application))
+        give_back_name(application, lambda: taken.append(True))
+        process = subprocess.Popen([sys.executable, '-c', self.NEXT], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(process.stdout.readline(), 'own\n')
+            end = time.monotonic() + 10
+            while not taken and time.monotonic() < end:
+                GLib.MainContext.default().iteration(False)
+            self.assertEqual(taken, [True])
+            self.assertFalse(take_name(application))
+        finally:
+            process.communicate('\n', timeout=10)
+
+    def test_an_engine_waits_for_the_last_one_of_the_profile(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = Path(root, 'profile')
+            lock = take_profile(profile)
+            self.assertGreaterEqual(lock, 10)
+            # The engine has it, the host that started it is gone.
+            engine = subprocess.Popen(['/bin/sleep', '1'], pass_fds=(lock,))
+            os.close(lock)
+            began = time.monotonic()
+            os.close(take_profile(profile, limit=20))
+            self.assertGreater(time.monotonic() - began, .5)
+            self.assertIsNotNone(engine.wait(5))
+
+    def test_two_engines_never_have_one_profile(self):
+        with tempfile.TemporaryDirectory() as root:
+            first = take_profile(Path(root, 'profile'))
+            with self.assertRaisesRegex(TimeoutError, 'has not ended'):
+                take_profile(Path(root, 'profile'), limit=.2)
+            os.close(first)
+            os.close(take_profile(Path(root, 'profile'), limit=0))
+
+    def test_an_engine_that_does_not_start_leaves_the_profile_free(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = Path(root, 'profile')
+            with patch('engine_pipe.subprocess.Popen', side_effect=OSError('no engine')), \
+                    self.assertRaisesRegex(OSError, 'no engine'):
+                EnginePipe(Path('/bin/true'), profile, print)
+            os.close(take_profile(profile, limit=0))
+
+    def closing(self, *, fails=None, comes=False, next_start=False):
+        """The last window is closed: what the manager does, in order."""
+        did, part = [], SimpleNamespace(close=lambda *_, **__: None, dismiss=lambda: None, clear=lambda: None)
+        context = dict(closed=False, description={'window_id': 1}, client=1, dialogs=part, media=part, services=part)
+        window = SimpleNamespace(native_context=context, pip_window=None, mini=False, page_input=part, favicons=part,
+            sidebar=SimpleNamespace(reorder=part, preferences=part), address_suggestions=part, open_popover=None,
+            page=part, destroy=lambda: did.append('window'))
+        manager = SimpleNamespace(contexts={1: context}, clients=[1], shutting_down=False,
+            engine=SimpleNamespace(process=SimpleNamespace(poll=lambda: None)),
+            loop=SimpleNamespace(quit=lambda: did.append('quit')), on_ending=lambda: did.append('name given'),
+            on_staying=lambda: did.append('name asked') or not next_start)
+        def submit(work, done):
+            with patch('native_windows.application_menu', side_effect=fails or RuntimeError('Target closed')):
+                work()
+            if comes:
+                manager.contexts[2] = {}
+            done(None)
+        manager.submit = submit
+        NativeWindows.close_window(manager, window)
+        return did
+
+    def test_the_name_is_free_as_soon_as_the_last_window_is_closed(self):
+        self.assertEqual(self.closing(), ['name given', 'window', 'quit'])
+
+    def test_an_engine_that_hangs_does_not_keep_a_browser_without_windows(self):
+        self.assertEqual(self.closing(fails=EngineCommandTimeout('Runtime.evaluate', 15, [])),
+                         ['name given', 'window', 'quit'])
+
+    def test_a_window_that_comes_after_all_keeps_the_browser(self):
+        self.assertEqual(self.closing(comes=True), ['name given', 'window', 'name asked'])
+        self.assertEqual(self.closing(comes=True, next_start=True), ['name given', 'window', 'name asked', 'quit'])
+
+    def test_closing_does_not_ask_a_window_that_is_gone(self):
+        host = Path(__file__).with_name('integrated_window.py').read_text()
+        self.assertIn('services.close(local_only=args.interactive)', host)
+        ending = host[host.index('        loop.run()\n    finally:'):]
+        self.assertLess(ending.index('give_back_name(application)'), ending.index('tab_sync.close()'))
 
 
 class SignInsNoticeTest(unittest.TestCase):

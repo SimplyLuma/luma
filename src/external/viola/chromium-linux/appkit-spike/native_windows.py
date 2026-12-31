@@ -178,6 +178,7 @@ class NativeWindows:
             window.mini_presentation.expand.set_visible(False)
             window.mini_presentation.idle.close()
         self.contexts[identity] = context
+        self.opened += 1
         if description.get('visibility_control') and getattr(self, 'frame_receiver', None):
             from native_visibility import NativeVisibility
             context['visibility'] = NativeVisibility(context['window'], identity, self.frame_receiver)
@@ -306,6 +307,10 @@ class NativeWindows:
             context['visibility'].close()
         identity = (context['description'] or {}).get('window_id')
         self.contexts.pop(identity, None)
+        # The last window: from here on this browser only ends.
+        last = close_backend and not self.contexts and not self.shutting_down
+        if last:
+            self.on_ending()
         if window.pip_window:
             window.pip_window.dismiss()
         context['dialogs'].dismiss()
@@ -332,14 +337,28 @@ class NativeWindows:
             except RuntimeError as error:
                 if not any(text in str(error) for text in ('Target closed', 'Session with given id not found', 'No target with given id', 'engine pipe closed')):
                     raise
+            except TimeoutError:
+                # Without its last window nobody could end the browser any more.
+                if not last:
+                    raise
             finally:
                 context['services'].close(local_only=True)
         def finished(_):
             if context['client'] in self.clients:
                 self.clients.remove(context['client'])
-            if not self.contexts and not self.shutting_down:
+            if self.shutting_down:
+                return
+            # A window asked for just before keeps it running, unless the next
+            # start is there already and waits for this one to end.
+            if not self.contexts or (last and not self.on_staying()):
                 self.loop.quit()
         self.submit(finish_backend, finished)
+
+    # The host's part when the last window closes, and when another came after all.
+    on_ending = staticmethod(lambda: None)
+    on_staying = staticmethod(lambda: True)
+    stopped = False     # ended from outside, by signing out
+    opened = 0          # windows so far
 
     def shutdown(self):
         self.shutting_down = True

@@ -6,6 +6,7 @@ No TCP listener, production profile, downloaded engine, or sandbox bypass.
 """
 from __future__ import annotations
 import ctypes
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -164,6 +165,36 @@ def run_patiently(engine, command, *, timeout, **options):
                 raise
 
 
+def take_profile(profile, *, limit=120, clock=time.monotonic, sleep=time.sleep):
+    """One engine at a time in a profile; the lock's descriptor.
+
+    A Viola that was just closed still writes it for a moment, on a busy
+    computer for longer. The engine inherits the lock, so it also stands for an
+    engine whose window is gone. Two never write one profile: when the other
+    does not end, this start does.
+    """
+    path = profile.parent / (profile.name + '.lock')
+    opened = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        # Above the two descriptors the engine gets by number.
+        lock = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)
+    finally:
+        os.close(opened)
+    end = clock() + limit
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if clock() >= end:
+                os.close(lock)
+                raise TimeoutError('The last Viola of this profile has not ended') from None
+            sleep(.1)
+        except OSError:
+            return lock     # a file system without locks
+        else:
+            return lock
+
+
 class EnginePipe:
     patient = False
 
@@ -227,20 +258,24 @@ class EnginePipe:
             if not native_frame_probe:
                 raise ValueError('Frame transport is available only in the explicit probe')
             probe_flags.append('--viola-native-frame-socket=' + str(frame_socket))
-        self.process = subprocess.Popen(
-            ['/bin/bash', '-c', fd_setup, 'viola-native-probe',
-             str(executable)] + ([] if native_frame_probe else ['--headless=new']) + [
-             # Chromium's hidden native windows use GTK3; the visible host
-             # owns GTK4. The implicit GTK4 backend crashes during startup
-             # on Luma's patched toolkit in both released engines.
-             '--enable-gpu', '--gtk-version=3',
-             '--ozone-platform=wayland', '--remote-debugging-pipe',
-             '--no-first-run', '--disable-default-apps',
-             '--user-data-dir=' + str(profile), '--no-startup-window'] + probe_flags,
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
-            env=process_environment,
-            close_fds=True, pass_fds=(read_in, write_out),
-        )
+        lock = take_profile(profile)
+        try:
+            self.process = subprocess.Popen(
+                ['/bin/bash', '-c', fd_setup, 'viola-native-probe',
+                 str(executable)] + ([] if native_frame_probe else ['--headless=new']) + [
+                 # Chromium's hidden native windows use GTK3; the visible host
+                 # owns GTK4. The implicit GTK4 backend crashes during startup
+                 # on Luma's patched toolkit in both released engines.
+                 '--enable-gpu', '--gtk-version=3',
+                 '--ozone-platform=wayland', '--remote-debugging-pipe',
+                 '--no-first-run', '--disable-default-apps',
+                 '--user-data-dir=' + str(profile), '--no-startup-window'] + probe_flags,
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
+                env=process_environment,
+                close_fds=True, pass_fds=(read_in, write_out, lock),
+            )
+        finally:
+            os.close(lock)
         os.close(read_in); os.close(write_out)
         self.on_event = on_event
         self.on_closed = on_closed

@@ -5,7 +5,7 @@ An ordinary start is over before SHOW_AFTER and shows nothing of this. A slower
 one opens the window with one line in it. It has no deadline: it ends when the
 browser is ready, when the engine is gone or when the person closes the window.
 """
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from luma_appkit import EmptyState
 
 SHOW_AFTER = 2500           # ms
@@ -46,11 +46,49 @@ def finish(future, context=None):
     return future.result()
 
 
+def give_back_name(application, taken=None):
+    """What the person opens from now on is a start of its own.
+
+    The unique instance gets every icon and link. One that is ending or could
+    not start does nothing with them, and nobody would hear of it. `taken` is
+    called when another start has the name.
+    """
+    connection = application.get_dbus_connection()
+    if connection is None:
+        return
+    name = application.get_application_id()
+    try:
+        connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                             'ReleaseName', GLib.Variant('(s)', (name,)), None,
+                             Gio.DBusCallFlags.NONE, 5000, None)
+        if taken is not None:
+            Gio.bus_watch_name_on_connection(connection, name, Gio.BusNameWatcherFlags.NONE,
+                                             lambda *_: taken(), None)
+    except GLib.Error:
+        pass    # The bus is gone, and with it every other start.
+
+
+def take_name(application):
+    """The name again after all. False when another start has it."""
+    connection = application.get_dbus_connection()
+    if connection is None:
+        return True
+    try:
+        do_not_queue = 4
+        answer, = connection.call_sync(
+            'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+            GLib.Variant('(su)', (application.get_application_id(), do_not_queue)), None,
+            Gio.DBusCallFlags.NONE, 5000, None).unpack()
+        return answer in (1, 4)     # the owner, now or already
+    except GLib.Error:
+        return True
+
+
 class StartNotice:
     """The first window's own picture until `ready`."""
 
-    def __init__(self, window, layers, leave, *, delay=SHOW_AFTER):
-        self.window, self.layers, self.leave = window, layers, leave
+    def __init__(self, window, layers, leave, *, given_up=lambda: None, delay=SHOW_AFTER):
+        self.window, self.layers, self.leave, self.given_up = window, layers, leave, given_up
         self.cover = None
         self.over = self.stopped = self.left = False
         self.keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
@@ -93,10 +131,13 @@ class StartNotice:
         """The engine is gone. True while the window says so and waits to be closed."""
         if self.over or self.left:
             return False
+        if self.stopped:
+            return True
         self.end_timer()
         self.show()
         self.stopped = True
         self.cover.stop(STOPPED)
+        self.given_up()
         return True
 
     def close(self):
