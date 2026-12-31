@@ -21,7 +21,7 @@ mkdir -p "$rpmbuild_dir/source-repo/src" "$rpmbuild_dir/source-repo/scripts/pack
 cp -R "$repo_root/src/luma-guards" "$rpmbuild_dir/source-repo/src/"
 # The tests the Python guards were written against run the native ones too.
 mkdir -p "$rpmbuild_dir/source-repo/tests"
-cp -R "$repo_root/tests/luma-vitals" "$rpmbuild_dir/source-repo/tests/"
+cp -R "$repo_root/tests/luma-vitals" "$repo_root/tests/luma-guards" "$rpmbuild_dir/source-repo/tests/"
 install -m 0755 "$repo_root/scripts/packages/build-luma-guards-source.sh" \
   "$rpmbuild_dir/source-repo/scripts/packages/"
 install -m 0644 "$repo_root/packaging/rpm/luma-guards.spec" "$rpmbuild_dir/SPECS/"

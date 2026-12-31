@@ -115,6 +115,7 @@ for check in data/greenboot/check/required.d/*.sh; do
 done
 install -D -m 0755 data/greenboot/green.d/50-luma-update-record.sh %{buildroot}%{_prefix}/lib/greenboot/green.d/50-luma-update-record.sh
 install -D -m 0755 data/greenboot/red.d/50-luma-update-record.sh %{buildroot}%{_prefix}/lib/greenboot/red.d/50-luma-update-record.sh
+install -D -m 0755 data/greenboot/red.d/60-luma-wait-for-call.sh %{buildroot}%{_prefix}/lib/greenboot/red.d/60-luma-wait-for-call.sh
 # Boot counting for staged deployments, and making a counted-out fallback
 # permanent (data/greenboot/luma-greenboot-counter); enabled by the preset.
 # grub2-tools' boot-success timer would mark boots greenboot failed.
@@ -216,6 +217,7 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/greenboot/check/required.d/43-luma-updated.sh
 %{_prefix}/lib/greenboot/green.d/50-luma-update-record.sh
 %{_prefix}/lib/greenboot/red.d/50-luma-update-record.sh
+%{_prefix}/lib/greenboot/red.d/60-luma-wait-for-call.sh
 %{_prefix}/lib/luma-update/luma-greenboot-counter
 %{_unitdir}/luma-greenboot-arm.service
 %{_unitdir}/luma-greenboot-fallback.service
