@@ -65,11 +65,16 @@ class OwnServerService(unittest.TestCase):
     def test_connect_choose_and_route_without_a_key(self):
         with OwnServer() as server:
             self.assertEqual(self.connect(server), "Connected. 3 models available.")
+            self.assertEqual(self.daemon.set_custom_model_options("test-small", 32768, 2048), (True, ""))
+            self.assertEqual(self.connect(server), "Connected. 3 models available.")
+            saved = next(row for row in self.daemon.own_server()["models"] if row["id"] == "test-small")
+            self.assertEqual((saved["own_context_window"], saved["own_max_output_tokens"]), (32768, 2048))
             self.assertEqual(self.daemon.set_custom_model("test-small", False), (True, ""))
             self.assertTrue(self.daemon.set_brain("custom")[0])
             provider, name, where, _cutoff, profile = self.daemon._model()
             self.assertIsInstance(provider, Provider)
             self.assertEqual((provider.model, name, where, profile), ("test-small", "test-small", "through your own server", "large"))
+            self.assertEqual((provider.context_window, provider.max_output_tokens), (32768, 2048))
             self.assertEqual("".join(event.get("text", "") for event in provider.chat([])), "Hello")
         self.assertEqual({request["key"] for request in server.seen}, {None})
         self.assertEqual(self.keyring.items, {})
@@ -166,6 +171,35 @@ class OwnServerService(unittest.TestCase):
         self.assertFalse(self.daemon.own_server()["connected"])
         self.daemon.config.update(custom_endpoint_url="gopher://x", custom_models=[None, {"id": 3}])
         self.assertFalse(self.daemon.own_server()["connected"])
+
+    def test_the_persons_limits_win_until_they_are_cleared(self):
+        reports = {"data": [{"id": "m", "max_model_len": 8192, "max_tokens": 1024}]}
+        listing = lambda _r: (200, {}, json.dumps(reports).encode())
+        with OwnServer(models=listing) as server, OwnServer(models=listing) as other:
+            self.connect(server)
+            limits = lambda: (lambda model: (model.context_window, model.max_output_tokens, model.output_chosen))(self.daemon._custom_provider()[0])
+            self.assertEqual(limits(), (8192, 1024, False))
+            self.assertTrue(self.daemon.set_custom_model_options("m", 4096, 6000)[0])
+            reports["data"][0]["max_model_len"] = 16384
+            self.connect(server)
+            self.daemon = self.start()  # after a restart too
+            self.assertEqual(limits(), (4096, 6000, True))
+            self.assertTrue(self.daemon.set_custom_model_options("m", 0, 0)[0])
+            self.assertEqual(limits(), (16384, 1024, False))
+            self.daemon.set_custom_model_options("m", 4096, 6000)
+            self.connect(other)  # another server's model of that name is another model
+            self.assertEqual(limits(), (16384, 1024, False))
+
+    def test_limits_that_cannot_work_are_refused(self):
+        with OwnServer() as server:
+            self.connect(server)
+            for context, answer, said in ((1, 0, "at least 2048"), (2**32 - 1, 0, "more tokens"), (0, 2**32 - 1, "more tokens")):
+                ok, message = self.daemon.set_custom_model_options("test-chat", context, answer)
+                self.assertEqual((ok, said in message), (False, True), message)
+            self.assertFalse(self.daemon.set_custom_model_options("gone", 4096, 0)[0])
+            self.daemon.config["custom_models"][0].update(context_window="odd", own_context_window=[], own_max_output_tokens=-1)
+            row = self.daemon.own_server()["models"][0]
+            self.assertEqual((row["context_window"], row["own_context_window"], row["own_max_output_tokens"]), (0, 0, 0))
 
     def test_tools_are_as_strict_as_for_other_hosted_models(self):
         """The agent treats only "on this machine" as local, whatever the server's address."""

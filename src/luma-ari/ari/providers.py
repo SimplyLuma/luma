@@ -2,7 +2,8 @@
 """Providers behind one interface: chat(messages, tools) -> a stream of events.
 
 Events are dicts: {"type": "text", "text"}, {"type": "tool_call", "id",
-"name", "arguments"}, {"type": "usage", "tokens_per_second"}, {"type": "cost",
+"name", "arguments"}, {"type": "reasoning", "text"} (what the model thinks
+before it answers, never part of the answer), {"type": "usage", "tokens_per_second"}, {"type": "cost",
 "cost"} (dollars, when the service reports it), {"type": "error", "message"}. Tool calling is normalised here, not in the agent loop.
 Phase 1 ships the OpenAI-compatible adapter, which covers llama-server,
 Ollama, LM Studio and OpenRouter. OwnServer is the same protocol under
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -61,6 +63,11 @@ def _str(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _tokens(value) -> int:
+    """About how many tokens this takes, rather too many than too few: three bytes each."""
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace")) // 3 + 1
+
+
 class OpenAICompatible:
     status_messages = STATUS_MESSAGES
 
@@ -71,6 +78,27 @@ class OpenAICompatible:
         self.model = model
         self.extra = extra or {}
         self.headers = headers or {}
+        # What is known about the model; 0 is unknown, and then the server decides.
+        self.context_window = 0
+        self.max_output_tokens = 0
+        self.output_chosen = False  # the person set the answer length: use it, not only stay under it
+
+    def _fit(self, messages: list[dict], tools: list[dict] | None, wanted: int) -> tuple[list[dict], int]:
+        """The messages and the answer length that fit the model's context. Only earlier turns are left out:
+        Ari's instructions, the request and what its tools returned for it always go."""
+        limit = self.max_output_tokens if self.output_chosen else min(wanted, self.max_output_tokens or wanted)
+        if not self.context_window:
+            return messages, limit
+        reserve = min(limit, max(self.context_window // 4, 256))
+        room = self.context_window - _tokens(tools or [])
+        sizes = [_tokens(message) for message in messages]
+        first = 1 if messages and messages[0]["role"] == "system" else 0
+        asked = max((index for index, message in enumerate(messages) if message["role"] == "user"), default=first)
+        start, size = first, sum(sizes)
+        while start < asked and (size > room - reserve or start > first and messages[start]["role"] != "user"):
+            size -= sizes[start]
+            start += 1
+        return messages[:first] + messages[start:], min(limit, max(reserve, room - size))
 
     def _open(self, body: bytes):
         request = urllib.request.Request(
@@ -87,13 +115,15 @@ class OpenAICompatible:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, *, max_tokens: int = 800,
              temperature: float = 0.4, stop: threading.Event | None = None) -> Iterator[dict]:
+        messages, max_tokens = self._fit(messages, tools, max_tokens)
         body = {"model": self.model, "messages": messages, "stream": True,
                 "max_tokens": max_tokens, "temperature": temperature, **self.extra}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         started = time.monotonic()
-        tokens = 0
+        tokens = thoughts = 0
+        cut_short = False
         calls: dict[int, dict] = {}
         try:
             response = self._open(json.dumps(body).encode())
@@ -144,6 +174,13 @@ class OpenAICompatible:
                     yield {"type": "cost", "cost": float(usage["cost"])}
                 for choice in _dicts(chunk.get("choices")):
                     delta = _dict(choice.get("delta"))
+                    cut_short = cut_short or choice.get("finish_reason") == "length"
+                    # One thought, whatever the server calls it; some send it under two names.
+                    reasoning = next(filter(None, (_str(delta.get(field)) for field in
+                                                   ("reasoning_content", "reasoning", "thinking"))), "")
+                    if reasoning:
+                        thoughts += 1
+                        yield {"type": "reasoning", "text": reasoning}
                     if _str(delta.get("content")):
                         tokens += 1
                         yield {"type": "text", "text": delta["content"]}
@@ -171,9 +208,14 @@ class OpenAICompatible:
                 continue
             yield {"type": "tool_call", "id": call["id"] or f"call_{index}", "name": call["name"],
                    "arguments": arguments if isinstance(arguments, dict) else {}}
+        if cut_short and not tokens:
+            yield {"type": "error", "message": "The model reached its longest answer before it said anything. " + (
+                "Give it more in Ari's Models settings, under Your own server." if self.output_chosen else
+                "Try a shorter question, or a model that thinks less.")}
+            return
         elapsed = time.monotonic() - started
         if tokens and elapsed > 0:
-            yield {"type": "usage", "tokens_per_second": tokens / elapsed, "estimated": True}
+            yield {"type": "usage", "tokens_per_second": (tokens + thoughts) / elapsed, "estimated": True}
 
 
 class OwnServer(OpenAICompatible):
@@ -205,6 +247,9 @@ class OwnServer(OpenAICompatible):
                 detail = response.body(65536, 5).decode("utf-8", "replace").lower()
             except (OSError, http.client.HTTPException, custom_endpoint.EndpointError):
                 detail = ""
+            if re.search(r"context.{0,12}(length|size|window)", detail):
+                return ("This is more than the model can hold at once. Give the model a longer context on your server, "
+                        "or choose another model.")
             if "tool" in detail:
                 return "This model can't use Ari's tools. Choose another model on your server."
         return self.status_messages.get(code, f"Your server answered with an error ({code}).")

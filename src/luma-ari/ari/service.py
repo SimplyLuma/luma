@@ -111,6 +111,8 @@ INTERFACE = """
       <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetCustomModel"><arg name="model" type="s" direction="in"/><arg name="accept_remote" type="b" direction="in"/>
       <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
+    <method name="SetCustomModelOptions"><arg name="model" type="s" direction="in"/><arg name="context_window" type="u" direction="in"/><arg name="max_output_tokens" type="u" direction="in"/>
+      <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="ForgetCustomEndpoint"><arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetPermission"><arg name="tier" type="u" direction="in"/><arg name="allowed" type="b" direction="in"/>
       <arg name="ok" type="b" direction="out"/></method>
@@ -325,6 +327,7 @@ class Daemon:
 
     CUSTOM_SETTINGS = ("custom_endpoint_url", "custom_models", "custom_model", "custom_has_key", "custom_local",
                        "custom_remote_accepted")
+    LEAST_CONTEXT = 2048  # Ari's instructions alone take most of this
 
     def own_server(self) -> dict:
         """What the app shows. From the settings alone: Models answers on the main loop."""
@@ -336,7 +339,13 @@ class Daemon:
         return {"connected": bool(rows), "url": url, "host": custom_endpoint.display_host(url) if url else "",
                 "local": self.config.get("custom_local") is True, "accepted": self._custom_allowed(url),
                 "key_set": bool(url and self.config.get("custom_has_key")), "model": chosen if name else "", "name": name,
-                "models": [{"id": row["id"], "name": row.get("name") or row["id"]} for row in rows]}
+                "models": [{"id": row["id"], "name": row.get("name") or row["id"], **self._custom_limits(row)} for row in rows]}
+
+    @staticmethod
+    def _custom_limits(row: dict) -> dict:
+        """What the server reports about a model, and what the person set instead; 0 is neither."""
+        return {key: custom_endpoint.token_limit(row.get(key))
+                for key in ("context_window", "max_output_tokens", "own_context_window", "own_max_output_tokens")}
 
     def _custom_allowed(self, url: str) -> bool:
         """Whether the person agreed that chats may leave the home network for this server."""
@@ -361,6 +370,9 @@ class Daemon:
         private = state["host"] == "openrouter.ai" and bool(self.config.get("cloud_private", True))
         provider = OwnServer(state["url"], key, row["id"], allow_remote=state["accepted"],
                              extra={"provider": {"data_collection": "deny"}} if private else None)
+        provider.context_window = row["own_context_window"] or row["context_window"]
+        provider.max_output_tokens = row["own_max_output_tokens"] or row["max_output_tokens"]
+        provider.output_chosen = bool(row["own_max_output_tokens"])
         provider.hardware_summary = self.hardware.summary()
         return provider, row["name"], "through your own server", "its training date", "large"
 
@@ -380,6 +392,10 @@ class Daemon:
                 custom_endpoint.store_key(url, key)
         except custom_endpoint.EndpointError as error:
             return False, str(error)
+        # What the person set stays, for this server only.
+        before = {row["id"]: row for row in previous["models"]} if same else {}
+        for row in found.models:
+            row.update({key: value for key, value in before.get(row["id"], {}).items() if key.startswith("own_") and value})
         identities = [row["id"] for row in found.models]
         self.config.update(custom_endpoint_url=url, custom_models=found.models, custom_local=found.local,
                            custom_model=previous["model"] if same and previous["model"] in identities else identities[0],
@@ -406,6 +422,25 @@ class Daemon:
         _save_config(self.config, ("custom_model", *(("custom_remote_accepted",) if self.config.get("custom_remote_accepted") else ())))
         audit.record({"tool": "set_custom_model", "tier": 0, "arguments": {"model": model_id, "server": state["host"]},
                       "decision": "person changed", "summary": "Ari now thinks with a model on your own server"})
+        return True, ""
+
+    def set_custom_model_options(self, model_id: str, context_window: int, max_output_tokens: int) -> tuple[bool, str]:
+        """The person's own limits for a model; 0 goes back to what the server reports."""
+        if max(context_window, max_output_tokens) > custom_endpoint.MAX_TOKENS:
+            return False, "That's more tokens than any model has."
+        if 0 < context_window < self.LEAST_CONTEXT:
+            return False, f"Ari needs a context of at least {self.LEAST_CONTEXT} tokens."
+        rows = self.config.get("custom_models")
+        row = next((item for item in rows if isinstance(item, dict) and item.get("id") == model_id), None) \
+            if isinstance(rows, list) else None
+        if row is None:
+            return False, "Your server doesn't list that model."
+        row.update(own_context_window=context_window, own_max_output_tokens=max_output_tokens)
+        _save_config(self.config, ("custom_models",))
+        audit.record({"tool": "set_custom_model_options", "tier": 0,
+                      "arguments": {"model": model_id, "context_window": context_window,
+                                    "max_output_tokens": max_output_tokens},
+                      "decision": "person changed", "summary": "Changed the limits of a model on your own server"})
         return True, ""
 
     def forget_custom_endpoint(self) -> tuple[bool, str]:
@@ -750,11 +785,11 @@ class Daemon:
                 raise ValueError("This request is too large.")
             args = parameters.unpack()
             chatgpt_mutations = ("StartChatGPTSignIn", "SelectChatGPTAccount", "SetChatGPTModel", "SetChatGPTEffort", "SignOutChatGPT")
-            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "ForgetCustomEndpoint", "ChatGPT", *chatgpt_mutations):
+            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", "ChatGPT", *chatgpt_mutations):
                 self.admission.reserve()
                 reserved = True
             self.last_activity = time.monotonic()
-            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", "SetCustomEndpoint", "SetCustomModel", "ForgetCustomEndpoint", *chatgpt_mutations)
+            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *chatgpt_mutations)
             with self._model_lock:
                 if method in (*mutations, "Ask", "InstallModel") and self._model_mutation is not None:
                     raise Busy("A model change is still in progress.")
@@ -762,7 +797,7 @@ class Daemon:
                     raise Busy("Finish the current answer or download before changing its model.")
                 if method in (*mutations, "Ask", "InstallModel") and getattr(self, "chatgpt", None) and self.chatgpt.signing_in:
                     raise Busy("Finish or cancel ChatGPT sign-in before continuing.")
-                if method in ("SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "ForgetCustomEndpoint", *chatgpt_mutations):
+                if method in ("SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint", *chatgpt_mutations):
                     mutation = threading.Event()
                     self._model_mutation, self._mutation_owner = mutation, _sender
             if method in ("Ask", "InstallModel") and not self.enabled:
@@ -924,7 +959,7 @@ class Daemon:
                 reserved = False
                 self.admission.submit_reserved(work)
                 mutation_submitted = True
-            elif method in ("Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "ForgetCustomEndpoint"):
+            elif method in ("Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "SetCustomModelOptions", "ForgetCustomEndpoint"):
                 # These reach OpenRouter, the person's server or the keyring; answer from a worker so the bus stays responsive.
                 def work(method=method, args=args) -> None:
                     try:
@@ -936,6 +971,8 @@ class Daemon:
                             result = GLib.Variant("(bs)", self.set_custom_endpoint(args[0], args[1], mutation))
                         elif method == "SetCustomModel":
                             result = GLib.Variant("(bs)", self.set_custom_model(args[0], bool(args[1])))
+                        elif method == "SetCustomModelOptions":
+                            result = GLib.Variant("(bs)", self.set_custom_model_options(args[0], int(args[1]), int(args[2])))
                         elif method == "ForgetCustomEndpoint":
                             result = GLib.Variant("(bs)", self.forget_custom_endpoint())
                         else:

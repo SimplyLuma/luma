@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
+import itertools
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from ari import agent, audit, intents, models, policy  # noqa: E402
 from ari.store import Store  # noqa: E402
@@ -128,6 +131,36 @@ class Replies(unittest.TestCase):
                                        "state": "undone", "created": 0}])
         self.assertIn("Dock moved to the top (undone since)", text)
         self.assertIn("None.", agent._recent_changes([]))
+
+    def test_thinking_shows_one_short_line_and_is_kept_nowhere(self):
+        from ari.persona import RULES
+        thoughts = ["The person wants", " a sum. ", "**17** × 23\x1b is\u202e 391. ", RULES[0] + " ", "x" * 5000 + ". "]
+        provider = SimpleNamespace(model="m", chat=lambda *_args, **_options: iter(
+            [{"type": "reasoning", "text": piece} for piece in thoughts] + [{"type": "text", "text": "It is 391."},
+                                                                           {"type": "reasoning", "text": "Late. "}]))
+        with tempfile.TemporaryDirectory() as folder, patch.object(agent.time, "monotonic", side_effect=itertools.count(10, 5)):
+            store = Store(Path(folder) / "ari.db")
+            ari = agent.Agent(store, SimpleNamespace(available=[], by_name={}), policy.Policy(),
+                              model_provider=lambda: (provider, "M", "through your own server", "", "large"))
+            events = []
+            ari.answer(agent.Turn(store.new_conversation(), "What is seventeen by 23, in words?", events.append))
+            stored = Path(folder, "ari.db").read_bytes()
+            store.db.close()
+        lines = [event["label"] for event in events if event["type"] == "working" and event["label"].startswith("Thinking: ")]
+        self.assertEqual(lines[:2], ["Thinking: The person wants a sum.", "Thinking: 17 × 23 is 391."])
+        self.assertEqual([len(line) for line in lines[2:]], [len("Thinking: ") + 160])
+        self.assertEqual(next(event["text"] for event in events if event["type"] == "done"), "It is 391.")
+        self.assertNotIn(b"wants a sum", stored)
+
+    def test_thinking_changes_at_most_once_a_second(self):
+        lines = []
+        with patch.object(agent.time, "monotonic", return_value=10.0) as clock:
+            thought = agent._Thought(lines.append)
+            for piece in ("One. ", "Two. ", "Three. "):
+                thought.feed(piece)
+            clock.return_value = 11.0
+            thought.feed("Four. ")
+        self.assertEqual(lines, ["One.", "Four."])
 
     def test_ignored_instructions_are_mentioned(self):
         reply = agent._normalise("The page is about tomatoes.", self.turn(injection_seen=True))

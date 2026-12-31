@@ -30,8 +30,14 @@ def answers(request):
         return 200, {}, (bytes(piece) for piece in (stream({"content": "Your server says "})[:-len(b"data: [DONE]\n\n")],
                                                     stream({"content": "17 × 23 is 391."})))
     assert any(tool["function"]["name"] == "calculate" for tool in request["body"]["tools"])
-    return 200, {}, stream({"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "calculate", "arguments": '{"expres'}}]},
-                           {"tool_calls": [{"index": 0, "function": {"arguments": 'sion": "17 * 23"}'}}]})
+    call = stream({"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "calculate", "arguments": '{"expres'}}]},
+                  {"tool_calls": [{"index": 0, "function": {"arguments": 'sion": "17 * 23"}'}}]})
+
+    def thinks_first():
+        yield stream({"reasoning": "That is 17 times 23."}, {"reasoning": " I need"})[:-len(b"data: [DONE]\n\n")]
+        time.sleep(2)
+        yield call
+    return 200, {}, thinks_first()
 
 
 def main():
@@ -141,6 +147,11 @@ def main():
             assert "Connected. 3 models available" in labels(window), labels(window)
             assert "on this computer or your home network" in labels(window)
             capture(window, "desktop-connected")
+            click(window, "provider-limits-open")
+            settle(lambda: named(window, "provider-limit-context"), "the limits")
+            named(window, "provider-limit-context").set_text("32768")
+            named(window, "provider-limit-answer").set_text("5000")
+            capture(window, "desktop-limits")
             click(window, "provider-connect")
             settle(lambda: window.state["model"] == "own:test-chat", "the model is used")
             pause(1)
@@ -148,12 +159,21 @@ def main():
             window.new_chat() if hasattr(window, "new_chat") else None
             window.state["view"] = "chat"
             window.render()
+            seen = []
+            on_event = window.daemon.event
+            window.daemon.event = lambda request, raw: (seen.append(json.loads(raw).get("label", "")), on_event(request, raw))
             window.send("Please use your sums tool for seventeen times twenty-three")
+            settle(lambda: any(label.startswith("Thinking: ") for label in seen), "a thought")
+            capture(window, "desktop-thinking")
             settle(lambda: "17 × 23 is 391." in json.dumps(window.data["conversations"], ensure_ascii=False, default=str), "answer")
             settle(lambda: not window.state["busy"], "idle")
             pause(.6)
             capture(window, "desktop-chat")
             chats = [request for request in server.seen if request["body"]]
+            assert {request["body"]["max_tokens"] for request in chats} == {5000}, "the limits are used"
+            thoughts = [label for label in seen if label.startswith("Thinking: ")]
+            assert thoughts == ["Thinking: That is 17 times 23."], thoughts
+            assert "17 times 23" not in json.dumps(window.data["conversations"], default=str), "a thought stayed"
             assert len(chats) >= 2 and {request["key"] for request in chats} == {"Bearer " + KEY}, len(chats)
             assert stored() == KEY and KEY not in settings()
             print("PASS connect, streamed answer and tool call")
@@ -173,6 +193,10 @@ def main():
             settle(lambda: window.modal, "sheet")
             assert window.provider_state["test"] == "ok"
             capture(window, "phone-connected")
+            click(window, "provider-limits-open")
+            settle(lambda: named(window, "provider-limit-context"), "the limits")
+            assert named(window, "provider-limit-context").get_text() == "32768", "the limits stay"
+            capture(window, "phone-limits")
             window.provider_field.entry.set_text(server.address + "0")
             settle(lambda: window.provider_state["test"] is None, "a changed address starts over")
             pause(.4)

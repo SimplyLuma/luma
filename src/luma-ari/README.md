@@ -15,6 +15,12 @@ model connections, conversations, tool permissions, approvals, activity and undo
   Plain `http://` works only for this computer and private network addresses,
   decided from the connected address. Redirects and proxies are not used, and a
   server outside the home network is used only after the sheet says so.
+  Under the chosen model are its two limits: how much it holds at once (its
+  context) and its longest answer, both in tokens. Ari reads them from servers
+  that report them (vLLM, LM Studio, llama.cpp's `n_ctx`, OpenRouter); Ollama
+  doesn't. What the person enters is used instead, for that server only. With a
+  known context Ari leaves out the oldest turns of a chat that no longer fits,
+  never the request or its tool results; without one the server decides.
 
 ChatGPT does not require a local model download or an OpenAI API key. Eligible
 requests use the signed-in user's plan allowance, subject to account/workspace
@@ -45,8 +51,10 @@ invents reasoning levels. Local models explicitly marked as supporting thinking
 have a separate on/off choice. Replies record the selected setting.
 
 When the ChatGPT connection supplies a public reasoning summary, its short
-heading appears as transient progress. Raw reasoning text and encrypted
-reasoning are never displayed or stored in the activity log. Ari requests
+heading appears as transient progress. ChatGPT's raw reasoning text and encrypted
+reasoning are never displayed. A model on another server or this computer that
+streams its reasoning (`reasoning_content`, `reasoning`) shows one short line of
+it while it thinks. No reasoning is kept in the answer, history or activity log. Ari requests
 `reasoning.summary=auto` with a supported effort setting; an explicit rejection
 of that optional field continues without summaries, preserving model, effort
 and tools. Support on a particular account/model remains provider-dependent.

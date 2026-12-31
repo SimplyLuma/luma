@@ -39,7 +39,12 @@
         "x86_64": "a993df92be48fac9d59488c16acc460159b927b0e40959519563fb69f51c833f"
       },
       "source_sha256": "f02a6b3becbc14402a1d1ada0d3c34c95e2e1cf9ec866de16d77b75cf446dcad",
-      "version": "0.2.4"
+      "version": "0.2.4",
+      "pending": {
+        "reason": "The limits of a model on the person's own server; the installed app works as before with the new service; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "032b5f77304601f2f681532e36bf1866549c2a70f707aeb559578c0bc0cd0908"
+      }
     },
     "org.projectluma.Calendar": {
       "commits": {
