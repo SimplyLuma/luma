@@ -233,9 +233,12 @@ class AccountsDialog(MessagesDialog):
 
     def _open_connect(self) -> None:
         from luma_appkit.application_directory import launch
+        launch("org.projectluma.Connect.desktop", callback=lambda opened, error: None if opened else self._say_problem(error))
+
+    def _say_problem(self, problem: str) -> None:
+        """Over this dialog, or in the window if it was closed meanwhile."""
         from luma_appkit import Toast
-        launch("org.projectluma.Connect.desktop", callback=lambda opened, error:
-               None if opened else Toast.show(self.window.host, error, kind="error"))
+        Toast.show(self if self.get_root() is not None else self.window, problem, kind="error")
 
     def _show_networks(self) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -395,8 +398,7 @@ class AccountsDialog(MessagesDialog):
             try:
                 launcher.launch_finish(result)
             except GLib.Error:
-                from luma_appkit import Toast
-                Toast.show(self.window.host, f"No browser opened. The page is {url.removeprefix('https://')}.", kind="error")
+                self._say_problem(f"Open {url.split('/')[2]} in a browser.")  # one line at phone width
         Gtk.UriLauncher.new(url).launch(self.window, None, opened)
 
     def _start_login_again(self) -> None:

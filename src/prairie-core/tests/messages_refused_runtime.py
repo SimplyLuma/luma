@@ -9,14 +9,16 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault('PRAIRIE_EDS_MODE', 'disabled')
 import gi  # noqa: E402
-gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); gi.require_version('Graphene', '1.0')
+from gi.repository import Gio, GLib, Graphene, Gtk  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from messages_accounts_unit import FakeSecrets  # noqa: E402
+from luma_appkit import Toast  # noqa: E402
 from prairie_apps.messages import MessagesApplication, MessagesWindow  # noqa: E402
 from prairie_apps.messages_accounts import Accounts, network  # noqa: E402
 
@@ -62,6 +64,23 @@ def picture(window, name):
     window.get_renderer().render_texture(snap.to_node(), None).save_to_png(str(Path(folder) / f'{name}.png'))
 
 
+def said(window, dialog, text):
+    """The toast with these words, whole and on top of the dialog."""
+    pump(.5)
+    toasts = [t for t in shown(window, Toast) if t.message == text and t.get_mapped()]
+    assert len(toasts) == 1, (text, [t.message for t in shown(window, Toast)], problems)
+    toast, label = toasts[0], next(w for w in shown(toasts[0], Gtk.Label) if w.get_text() == text)
+    assert not label.get_layout().is_ellipsized(), ('cut short', text, window.get_width())
+    ok, area = toast.compute_bounds(window)
+    assert ok and area.get_x() >= 0 and area.get_x() + area.get_width() <= window.get_width(), (area.get_x(), area.get_width())
+    assert area.get_y() >= 0 and area.get_y() + area.get_height() <= window.get_height(), (area.get_y(), area.get_height())
+    ok, middle = label.compute_point(window, Graphene.Point().init(label.get_width() / 2, label.get_height() / 2))
+    there = window.pick(middle.x, middle.y, Gtk.PickFlags.INSENSITIVE | Gtk.PickFlags.NON_TARGETABLE)
+    assert there is not None and (there is toast or there.is_ancestor(toast)), ('something lies over it', there)
+    assert dialog.get_mapped(), 'the dialog is still there'
+    toast.dismiss(); pump(.4)
+
+
 class Launcher:
     """Stands for the desktop's launcher: what would open, and whether anything did."""
     asked, works = [], True
@@ -78,6 +97,15 @@ class Launcher:
             raise GLib.Error.new_literal(Gio.io_error_quark(), 'nothing opens this', Gio.IOErrorEnum.NOT_SUPPORTED)
 
 
+problems = []
+
+
+def failed(kind, value, trace):
+    problems.append((kind.__name__, str(value)))  # an error in a callback isn't a pass
+    sys.__excepthook__(kind, value, trace)
+
+
+sys.excepthook = failed
 app = MessagesApplication()
 assert app.register(None)
 for width in (920, 360):
@@ -117,10 +145,21 @@ for width in (920, 360):
                         Launcher.asked.clear()
                         buttons["Open Google's page"].emit('clicked'); pump(.1)
                         assert Launcher.asked == ['https://messages.google.com/web'], Launcher.asked
+                        if not Launcher.works:
+                            picture(window, f'no-browser-{width}')
+                            said(window, dialog, 'Open messages.google.com in a browser.')
                 finally:
                     Gtk.UriLauncher = real
             wait(lambda: not app.accounts.list(include_pending=True), 'nothing is left of the account')
             assert app.account_secrets.items == {}
             dialog.view.pop(); pump(.5)
+        # Luma Connect that doesn't open is said the same way, and in the window once the dialog is closed.
+        why = 'Luma Connect couldn’t be opened'
+        with patch('luma_appkit.application_directory.launch', lambda _app, callback: callback(False, why)):
+            dialog._open_connect(); said(window, dialog, why)
+        dialog._say_problem(why); dialog.close()
+        dialog._say_problem(why); pump(.3)
+        assert any(t.message == why and t.get_mapped() for t in shown(window, Toast)), 'said in the window'
         window.close(); pump(.3)
+assert not problems, problems
 print('PASS a refused sign-in: whose refusal, the way on, no codes; wide and phone width')
