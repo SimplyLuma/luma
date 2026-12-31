@@ -1,5 +1,26 @@
 # Viola Linux changes
 
+## 2026-12-31
+
+- A page that opens a link to an app (a meeting, a sign-in that goes back to its
+  app) asks in the action bar: which site, which app. The answer opens the link
+  through the desktop, which knows every installed app. Only the person's own
+  steps allow a page to ask again. Engine patch 0015, engines native65 (x86) and
+  native66 (ARM).
+- A start has no deadline: it waits as long as the engine lives, and after 2.5 s
+  the window opens and says that the browser is starting. An engine that ends
+  says so. A person's start no longer reads the whole engine for its checksum.
+- A link from another app is no longer lost when the computer needs more than
+  12 s to hand it to the running browser.
+- A page no longer stays empty when the computer was too slow to give it the
+  window's size within 3 s: that request now waits for its answer.
+- Closed and opened again within about 15 s, the browser did not open: the start
+  went to the process that was ending. It now gives its name back first, and an
+  engine waits for the last one of its profile. A failed start that is opened
+  again is a new try.
+- While the saved passwords are locked, the page area says that pages wait for
+  them and offers a private window. Host release native64.
+
 ## 2026-12-29
 
 - A command that fails in a running browser is one feature that did nothing: it

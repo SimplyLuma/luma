@@ -15,6 +15,11 @@
   <url type="homepage">https://github.com/nmcmil/Viola</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.10.46" date="2026-12-31">
+      <description>
+        <p>Links open their app, for example for a meeting, and signing in on a website brings you back to the app you started from. Viola asks first. It also opens on slow computers and shows that it is starting. A page no longer stays empty when the computer was busy while it opened. If you closed it and opened it again within about 15 seconds, nothing happened; now it opens. While your saved passwords are locked, it tells you why pages wait.</p>
+      </description>
+    </release>
     <release version="0.2.10.45" date="2026-12-29">
       <description>
         <p>Links open with their page instead of an empty window, and pages show in virtual machines without 3D graphics. If a command fails, your windows stay open. An open window does less work while its page stays the same.</p>

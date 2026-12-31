@@ -9,8 +9,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 }
 architecture=${LUMA_TARGET_ARCHITECTURE:?select the target CPU}
 case "$architecture" in
-  x86_64) engine_release=60; engine_sha=2cb8ddd417e3e1b1e59ba7581472ebb3be7d2719509c8d0799ab2c8eea5abe53 ;;
-  aarch64) engine_release=61; engine_sha=efb4fba7397af572161989e4a901ce58233c02ce3455e4e69ee14823c0ec8ab7 ;;
+  x86_64) engine_release=65; engine_sha=14e688ad9071b402d3d5d4f1c60e13a2c5eaadd40441eb18a060da13a07fe5ae ;;
+  aarch64) engine_release=66; engine_sha=ba5ede6db2ef0d55c3f6cac08d577163e7de9a366e5956782a6c550b82231b15 ;;
   *) exit 2 ;;
 esac
 [ "$(rpm --eval '%{_arch}')" = "$architecture" ]
