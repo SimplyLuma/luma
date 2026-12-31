@@ -72,6 +72,7 @@ install -m 0644 "$repo_root/patches/tiling-shell/0022-drag-selects-whole-zones-o
 install -m 0644 "$repo_root/patches/tiling-shell/0023-a-carried-window-is-not-tiled-where-it-lands.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0024-luma-ask-a-window-only-for-what-it-can-take.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0025-luma-super-swaps-two-windows.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/tiling-shell/0026-luma-windows-rest-while-a-monitor-comes-and-goes.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/org.projectluma.tiling.gschema.xml" \
   "$repo_root/patches/tiling-shell/50-luma-tiling.xml" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/tiling-shell/swap/model.mjs" "$rpmbuild_dir/SOURCES/swap-model.mjs"
