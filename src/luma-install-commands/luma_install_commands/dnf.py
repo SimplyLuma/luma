@@ -340,6 +340,10 @@ def install(ctx: Context, parsed: options.Parsed, args: list[str] | None = None,
     if result.text:
         ctx.say(result.text)
     if not result.ok:
+        if len(rest) == 1 and "No match for argument:" in result.text:
+            note = depot_catalog.similar_note(rest[0], "dnf")
+            if note:
+                ctx.say(note)
         return 1
     if restore:
         ctx.say("Restoring (part of Luma, removed on this computer):")
@@ -450,6 +454,11 @@ def install(ctx: Context, parsed: options.Parsed, args: list[str] | None = None,
         applied_live = code == 0
         if applied_live:
             live.refresh(before, ctx.run)
+            # Files in /opt that nothing leads to yet: not ready, so say so.
+            unlinked = live.unlinked_opt()
+            if unlinked:
+                ctx.say(f"  Couldn't set up {_join([f'/opt/{name}' for name in unlinked])} on the running system.")
+                applied_live = False
         else:
             ctx.say(f"  Couldn't apply this to the running system ({last_error(output)}).")
     vitals.log("install", record | {"result": "live" if applied_live else "staged"}, ctx.run)

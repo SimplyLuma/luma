@@ -21,7 +21,7 @@ def status(staged_base=None):
 
 
 class LiveInstall(unittest.TestCase):
-    def run_with(self, *, staged_base, apply_code=0):
+    def run_with(self, *, staged_base, apply_code=0, live_exports=None):
         calls = []
 
         def fake(argv, **kwargs):
@@ -32,7 +32,7 @@ class LiveInstall(unittest.TestCase):
                 return completed(argv, apply_code)
             return completed(argv)
         with mock.patch.object(system_helper.subprocess, "run", side_effect=fake), \
-                mock.patch.dict("sys.modules", {"luma_install_commands": None}):
+                mock.patch.dict("sys.modules", {"luma_install_commands": live_exports}):
             restart = system_helper.run_backend("rpm", system_helper.Path("/tmp/x.rpm"))
         return restart, calls
 
@@ -49,6 +49,14 @@ class LiveInstall(unittest.TestCase):
     def test_failed_live_apply_means_restart(self):
         restart, _ = self.run_with(staged_base="base1", apply_code=1)
         self.assertTrue(restart)
+
+    def test_program_in_opt_that_nothing_leads_to_means_restart(self):
+        for unlinked in ([], ["example.com"]):
+            exports = mock.Mock()
+            exports.live.unlinked_opt.return_value = unlinked
+            restart, _ = self.run_with(staged_base="base1", live_exports=exports)
+            exports.live.refresh.assert_called_once()
+            self.assertEqual(restart, bool(unlinked))
 
 
 if __name__ == "__main__":

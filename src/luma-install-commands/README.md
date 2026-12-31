@@ -43,7 +43,10 @@ question), list `--installed`/`--upgradable`, autoremove and clean are
 translated; `-y` and exit code 100 on failure behave like apt. Debian package
 names are translated (`build-essential`, `libssl-dev`, the `-dev` → `-devel`
 pattern and a table of exceptions); a name Fedora lacks is answered with the
-Fedora packages that provide or match it. `.deb` files open in Depot's
+Fedora packages that provide or match it. An application in Depot's catalogue
+is installed only when its name is the one asked for, packaging words such as
+`-stable` or `-desktop` aside; one that only resembles it is named, never
+installed. `.deb` files open in Depot's
 installer. There is no dpkg emulation.
 
 ## Flathub
@@ -56,7 +59,10 @@ and with sudo, from the first boot, with no network needed to set it up.
 ## Launchers of live changes
 
 rpm-ostree applies live changes through an overlay on `/usr` that running
-sessions do not see. After a live change the front end copies new launchers
+sessions do not see. After a live change the front end first makes the `/opt`
+links of software whose files belong there (the image keeps them in
+`/usr/lib/opt`; apply-live leaves the links to the next start, and a launcher
+whose program can't be found is not in the app list). It then copies new launchers
 and icons to `/run/luma/live-exports/share` (first in every session's
 `XDG_DATA_DIRS`, via the `61-luma-live-exports` user environment generator),
 hides removed launchers there, and reloads the session and system buses and
