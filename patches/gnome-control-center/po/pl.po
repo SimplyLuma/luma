@@ -6554,3 +6554,121 @@ msgstr "Zapisz te słowa i wybierz „Gotowe”. Do tego czasu działają stare.
 #: shell/cc-luma-view-sync.c
 msgid "The device you removed knew your old words. Save these, then choose Done. Until then the old ones still work. Luma never sees them and can’t reset them."
 msgstr "Usunięte urządzenie znało stare słowa. Zapisz te i wybierz „Gotowe”. Do tego czasu działają stare. Luma nigdy ich nie widzi i nie może ich zresetować."
+
+#: shell/cc-luma-view-tv.c:39
+msgid "What the TV shows when no one is using it."
+msgstr "Co pokazuje TV, gdy nikt go nie używa."
+
+#: shell/cc-luma-view-tv.c:45
+msgid "Show the idle view after"
+msgstr "Włączanie wygaszacza"
+
+#: shell/cc-luma-view-tv.c:46
+msgid "20 minutes"
+msgstr "20 minut"
+
+#: shell/cc-luma-view-tv.c:50
+msgid "Turn the TV off after"
+msgstr "Wyłączanie TV"
+
+#: shell/cc-luma-view-tv.c:82
+msgid "The remote and how it moves."
+msgstr "Pilot i ruch kursora."
+
+#: shell/cc-luma-view-tv.c:92
+msgid "No remote connected"
+msgstr "Brak połączonego pilota"
+
+#: shell/cc-luma-view-tv.c:92
+msgid "Pair one in Bluetooth"
+msgstr "Sparuj go w ustawieniach Bluetooth"
+
+#: shell/cc-luma-view-tv.c:97
+msgid "In Bluetooth"
+msgstr "W ustawieniach Bluetooth"
+
+#: shell/cc-luma-view-tv.c:97
+msgid "Pair a remote"
+msgstr "Sparuj pilota"
+
+#: shell/cc-luma-view-tv.c:142
+msgid "TV Mode"
+msgstr "Tryb TV"
+
+#: shell/cc-luma-view-tv.c:143
+msgid "Back to the desktop as you left it"
+msgstr "Pulpit wróci w takim stanie, w jakim był"
+
+#: shell/cc-luma-view-tv.c:143
+msgid "Turn Off"
+msgstr "Wyłącz"
+
+#: shell/cc-luma-view-tv.c:143
+msgid "Turn off TV Mode"
+msgstr "Wyłącz tryb TV"
+
+#: shell/cc-luma-view-tv.c:150
+msgctxt "TV picture"
+msgid "Fit"
+msgstr "Dopasowanie"
+
+#: shell/cc-luma-view-tv.c:151
+msgid "Shrink the picture if the TV cuts off its edges"
+msgstr "Zmniejsz obraz, jeśli TV ucina jego brzegi"
+
+#: shell/cc-luma-view-tv.c:177
+msgid "Your Luma account on this TV."
+msgstr "Twoje konto Luma na tym TV."
+
+#: shell/cc-luma-view-tv.c:180
+#, c-format
+msgid "%s · Signed in"
+msgstr "%s · Zalogowano"
+
+#: shell/cc-luma-view-tv.c:180
+msgid "Signed in"
+msgstr "Zalogowano"
+
+#: shell/cc-luma-view-tv.c:181
+msgid "Luma Account"
+msgstr "Konto Luma"
+
+#: shell/cc-luma-view-tv.c:183 shell/cc-luma-view-tv.c:184
+msgid "In Luma Connect"
+msgstr "W Luma Connect"
+
+#: shell/cc-luma-view-tv.c:183
+msgid "Syncing and devices"
+msgstr "Synchronizacja i urządzenia"
+
+#: shell/cc-luma-view-tv.c:184
+msgid "Sign out"
+msgstr "Wyloguj się"
+
+#: shell/cc-luma-view-tv.c:187
+msgid "Install it from Depot to sign in"
+msgstr "Zainstaluj je z Depot, aby się zalogować"
+
+#: shell/cc-luma-view-tv.c:191
+msgid "Account locked"
+msgstr "Konto jest zablokowane"
+
+#: shell/cc-luma-view-tv.c:191
+msgid "Not signed in"
+msgstr "Nie zalogowano"
+
+#: shell/cc-luma-view-tv.c:192
+msgid "Keep photos, contacts, calendar and notes in step"
+msgstr "Synchronizuj zdjęcia, kontakty, kalendarz i notatki"
+
+#: shell/cc-luma-view-tv.c:192
+msgid "Unlock it in Luma Connect"
+msgstr "Odblokuj je w Luma Connect"
+
+#: shell/cc-luma-view-tv.c:195
+msgid "Sign in"
+msgstr "Zaloguj się"
+
+#: shell/cc-luma-view-tv.c:195
+msgid "With Luma Connect"
+msgstr "Przez Luma Connect"
