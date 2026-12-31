@@ -369,7 +369,8 @@ def long(view):
         if not view._earlier: break
     assert len(view._message_rows) == 700 and named(view.history, 'msg-intro').get_visible()
     days = [text for text in labels(view.history) if text in {message['day'] for message in every}]
-    assert len(days) == len(set(days)) == 15, days
+    dates = {time.localtime(1_797_000_000 + m * 1800)[:3] for m in range(700)}  # 15 or 16, by the time zone
+    assert len(days) == len(set(days)) == len(dates), days
 
     where = adjustment.get_value(); view.render_thread(); settle(.5)
     assert len(view._message_rows) == 700 and adjustment.get_value() == where, 'a reader up there stays there'
