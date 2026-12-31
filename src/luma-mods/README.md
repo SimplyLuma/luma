@@ -38,7 +38,10 @@ contains:
   service manager and message bus reloads. Nothing is rebuilt while exactly the
   image's default-enabled built-in Mods are merged: the image composed its
   caches with their files. `luma-mod-caches.service` does the same at boot, so a
-  removed default Mod's types and icons stay gone after a restart; and
+  removed default Mod's types and icons stay gone after a restart. An image that
+  does not open is left out of a merge and named in the journal (systemd-sysext
+  alone would merge nothing), and images are read through the page cache, so
+  storage with 4096-byte sectors works (`data/10-luma-loop.conf`); and
 - desktop Mods (KDE Plasma, COSMIC, Hyprland): a desktop Mod's image and the
   engine's record of it (`scripts/mods/desktop/engine-manifest.py`) are
   delivered to `/var/lib/luma/mods/available/<name>.{raw,json}`. The OS
