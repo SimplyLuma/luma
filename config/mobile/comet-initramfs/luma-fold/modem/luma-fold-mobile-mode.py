@@ -41,6 +41,8 @@ CONNECTION = "Mobile data"
 REGISTER_TIMEOUT = 240  # registration took 77-83 s in every LTE run
 IMS_TIMEOUT = 180       # IMS registered 70 s after a switch on the phone
 KEEPER_INTERVAL = 30
+CALL_GUARD = "/usr/libexec/luma-call-guard"
+SILENT_FOR = 120        # a ModemManager that does not answer counts as a call this long
 MMS_HOLD = 40           # seconds of data after the last MMS window request
 
 XML = """<node><interface name="org.projectluma.MobileMode1">
@@ -109,6 +111,8 @@ class Modem:
         self.mmcli = f"{prefix}/bin/mmcli"
         self.env = dict(os.environ, LD_LIBRARY_PATH=f"{prefix}/lib64") if prefix != "/usr" else None
 
+    silent = None  # since when ModemManager does not answer
+
     def run(self, *args, timeout=60):
         try:
             done = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
@@ -119,6 +123,19 @@ class Modem:
 
     def mm(self, *args, timeout=60):
         return self.run(self.mmcli, *args, timeout=timeout)
+
+    def calling(self):
+        """Does the modem have to stay? Luma's call guard answers for all phones; an OS without it: does
+        ModemManager list a call that is not over (path, direction, state)? No answer counts as a call for a while."""
+        if os.path.exists(CALL_GUARD):
+            return self.run(CALL_GUARD, "busy", timeout=40)[0] == 0
+        rc, out = self.mm("-m", "any", "--voice-list-calls", timeout=20)
+        if rc == 0:
+            self.silent = None
+            return any("/Call/" in line and "(terminated)" not in line for line in out.splitlines())
+        if self.silent is None:
+            self.silent = time.monotonic()
+        return time.monotonic() - self.silent < SILENT_FOR
 
     def sleep(self, seconds):
         time.sleep(seconds)
@@ -234,6 +251,11 @@ class Switcher:
     def apply(self, previous, mode, window=False):
         """window: an MMS window's data, not saved and not the mode on record."""
         m = self.modem
+        # The switch turns the modem off. A picture message that arrives during a call starts one too.
+        if m.calling():
+            log("waiting for the end of a call")
+            while m.calling():
+                m.sleep(2)
         started = int(time.time())
         if not window:
             self.save(mode)

@@ -156,13 +156,13 @@ F	644	18e3ce39854c745617b1aab654bd944c7440cbff29f3e61b87ab63edbda8719e	luma-fold
 F	644	8e824a8790a2db5cb632f2dc5f701029bea34e1a996738c3829b8e53e6cccd97	luma-fold/modem/aosp-carrier-defaults.txt	branch
 F	644	80658c17db89286329ff4928edff1437d60989962a170cdd13d5d588298cba1b	luma-fold/modem/exynos-modem.service	branch
 F	644	748c0a9ef113958d3f344106ccf7cfc76d90cb311816d263bfc2bf26fa075ff0	luma-fold/modem/luma-esim-fold.conf	branch
-F	644	b713e33af8ab08be44a72ce832598d32dae907f1abb479eaa8987979bb7953e2	luma-fold/modem/luma-fold-esim-switch.service	branch
-F	755	1b27f4053ea09297758c1a47c1e81028ddf7e1f8dc0ded01be11770ac80163df	luma-fold/modem/luma-fold-esim-switch.sh	branch
+F	644	5105d1eb0ca59ac43794b2506cb3682d9685cde6dd7e74e09dabb7bbca92049a	luma-fold/modem/luma-fold-esim-switch.service	branch
+F	755	37ed38a6efb4452d612168f51639a23cebd5074a795fc5ea43cbe9cefa2f8f5f	luma-fold/modem/luma-fold-esim-switch.sh	branch
 F	644	b42db17fa9aac7a75c818cf522fd537a450c28c6856b4cdf6c067f80bebbe19d	luma-fold/modem/luma-fold-ims-bridge.py	branch
 F	644	37fc559952186a8b94463f50ac2abf360dc501993ac44d0e09fd974e0abe9e9e	luma-fold/modem/luma-fold-ims-bridge.service	branch
 F	644	528d60fff9e74577b202e0246d1602e324940879b3fbba76a4230aa2afd3cbbd	luma-fold/modem/luma-fold-mms.py	branch
 F	644	a0f6567840f6fb8a04da8f4d61a9f827e55f2e7cea1ee99685f99fef2816c767	luma-fold/modem/luma-fold-mms.service	branch
-F	755	16128979107789b52ad164aabd9f902fbac39edcc742700ee93e80edddcc6f08	luma-fold/modem/luma-fold-mobile-mode.py	branch
+F	755	3dc0835fdf8cba68f9014ee496aee06a433870fd5c913d5b107e10c6dbf1740b	luma-fold/modem/luma-fold-mobile-mode.py	branch
 F	644	9568d1efaaea36ad4e1dc4c6f48ca36262f02fc89e1b0177d3e0fa804d08fbb5	luma-fold/modem/luma-fold-mobile-mode.service	branch
 F	644	23ab97b370cb5c2ab9e817df51a7b5d48e031bc6151838cbd9406582c41d491f	luma-fold/modem/luma-fold-modem-dm.py	branch
 F	755	aba80dd805a43447897eae843a77885c99e6d5f1c71138625cfda5012c8e7808	luma-fold/modem/luma-fold-modem-imsdb.sh	branch
