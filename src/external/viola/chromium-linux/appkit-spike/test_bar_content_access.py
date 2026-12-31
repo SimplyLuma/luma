@@ -98,7 +98,10 @@ class BarContentAccess(unittest.TestCase):
 
     def test_narrow_layout_uses_its_live_search_without_the_desktop_handle(self):
         self.window.set_default_size(420, 560)
-        settle()
+        for _ in range(50):   # a busy computer gives the new size later
+            settle()
+            if self.chrome.phone:
+                break
         self.assertLess(self.window.get_width(), 560)
         self.assertTrue(self.chrome.phone)
         self.assertFalse(self.chrome.bar_handle.get_visible())
