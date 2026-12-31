@@ -109,7 +109,7 @@ class Devices(unittest.TestCase):
         from unittest import mock
         from luma_connect_sync import coedit_service as service
         pid = mock.Mock(); pid.call_sync.return_value.unpack.return_value = (4242,)
-        for group, app in (("luma-borrow", coedit.BORROW_APP), ("luma-files", coedit.FILES_APP), ("", "")):
+        for group, app in (("luma-borrow", coedit.BORROW_APP), ("luma-device-files", coedit.FILES_APP), ("", "")):
             with mock.patch.object(service.Path, "read_text", side_effect=PermissionError), \
                  mock.patch.object(service.callers, "is_borrowd", side_effect=lambda c, s, group="luma-borrow", g=group: group == g):
                 self.assertEqual(service.caller_app(pid, ":1.5"), app)

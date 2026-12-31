@@ -1603,6 +1603,11 @@ the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
 (sizes per style, SVG, broken and transparent files, a 4K monitor that comes
 and goes with a colour check all the while, a file that changes).
 
+`0496-a-drag-ends-when-the-screen-locks.patch`: an icon held with the mouse hung on
+the pointer after the unlock, because the lock took the release. Drags of
+`dnd.js` and of the Dock's folders end with the lock.
+Test: `tests/gnome-shell/drag-at-lock/`.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for

@@ -37,6 +37,15 @@ class NativeRoleCLI(unittest.TestCase):
             self.assertEqual(self.call(['--resolve',self.app]), (0,'',''))
             installed.assert_not_called()
 
+    def test_nothing_is_said_where_nothing_can_be_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(roles.may_say_so(Path(folder)))
+            self.assertFalse(roles.may_say_so(Path(folder) / 'missing'))
+        with patch.object(roles, 'may_say_so', return_value=False), \
+             patch.object(roles, 'repair_text') as window:
+            self.assertEqual(self.call(['--repair-window', 'com.rhyme.viola', 'unknown'])[:2], (0, ''))
+            window.assert_not_called()
+
     def test_exact_system_trusted_ref_is_only_success_output(self):
         installation = object()
         with patch.object(Path, 'exists', return_value=False), \

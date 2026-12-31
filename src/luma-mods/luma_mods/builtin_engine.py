@@ -1287,8 +1287,12 @@ def removal_health(manifest: dict, name: str) -> list[str]:
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
+        # luma-hold puts units of its own into the person's runtime directory, one of them under a name the
+        # Hyprland Mod has too (hyprland-session.target): that one stays, and it is not the Mod's.
         loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
-                   if state != "not-found"]
+                   if state != "not-found" and not run(
+                       "systemctl", *_user(user), "show", "-P", "FragmentPath", unit,
+                       check=False).stdout.startswith("/run/user/")]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
     names = set(manifest.get("dbus_names", [])) - {
@@ -1589,6 +1593,10 @@ def drill(booted: str) -> dict:
     the merge, roll back, prove the previous state is back exactly."""
     manifest = json.loads(DRILL_MANIFEST.read_text())
     name = manifest["name"]
+    if enabled(manifest):
+        # The computer went off in the middle of the last one, and nobody else ever links it.
+        set_link(manifest, False)
+        refresh()
     before = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
               "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
     marker = next(entry["path"] for entry in layer(manifest)["files"] if entry.get("type") == "file"
@@ -1730,6 +1738,9 @@ def recover_early() -> str:
     """At boot, before systemd-sysext merges: put the link back the way the
     snapshot had it, so the boot merges the known-good set. The rest of the
     rollback (launchers, units) runs in `recover` once the system is up."""
+    if DRILL_MANIFEST.is_file():
+        # The drill keeps no journal: what it left when the computer went off in the middle goes here.
+        set_link(json.loads(DRILL_MANIFEST.read_text()), False)
     record = read_journal()
     if not record or record.get("result") != "running" or "snapshot" not in record:
         return "none"

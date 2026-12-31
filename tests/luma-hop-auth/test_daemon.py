@@ -378,7 +378,7 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual((self.target.calls, d.connections), ([], {}))
 
     def test_each_installed_program_may_check(self):
-        found = {"luma-borrow": 901, "luma-files": 902}
+        found = {"luma-borrow": 901, "luma-device-files": 902}
         def group(name):
             return unittest.mock.Mock(gr_gid=found[name])
         with unittest.mock.patch.object(daemon.grp, "getgrnam", group):

@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import hop
 
 ZONE = "files"
-GROUP = "luma-files"
+GROUP = "luma-device-files"
 
 
 class Files(hop.Hop):

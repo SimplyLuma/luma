@@ -3,4 +3,8 @@
 [[ " $* " == *" try-restart "* ]] && exec /usr/bin/systemctl --no-block "$@"
 # Hyprland tells everybody its own address, once more when it ends: that is the controller's, which knows who is on the screen
 [[ " $* " =~ " "(un)?(set|import)-environment" " && "$LUMA_DESK" = hyprland ]] && exit 0
+# its own services read their display when they start: they come once the controller has named it, and not at all for a desktop that is given up meanwhile (40 s).
+# Nothing else waits: programs begun in Hyprland keep this shim, also when it is gone
+[[ "$LUMA_DESK" = hyprland && " $* " == *" start hyprland-session.target "* ]] && for i in $(seq 2001); do
+  [ -e "$XDG_RUNTIME_DIR/luma-hold/hyprland.told" ] && break; [ $i -gt 2000 ] && exit 1; sleep 0.02; done
 exec /usr/bin/systemctl "$@"

@@ -869,6 +869,8 @@ impl Who {
             ("XDG_RUNTIME_DIR", &self.rt),
             ("DBUS_SESSION_BUS_ADDRESS", &format!("unix:path={}/bus", self.rt)),
         ]);
+        #[cfg(test)]
+        x.env("PATH", format!("{}/bin:/usr/bin:/bin", self.rt));
         x
     }
     fn dir(&self) -> String {
@@ -1446,6 +1448,23 @@ impl Seat {
             std::thread::spawn(move || run(&mut c));
         }
     }
+    /// The person's graphical session begins with the first desktop, not before its services can be told which one that is and where its display is: many of
+    /// them read this when they start and never again. Portals that start without it offer nothing of this desktop's (saved passwords, screen sharing,
+    /// screenshots) for as long as they run. It is there before the desktop's own services, which would hold it up; one that is slow keeps nobody waiting.
+    fn session(&self) {
+        if let Err(e) = run(&mut self.as_user("timeout 4 systemctl --user start luma-session.target")) {
+            eprintln!("session: {e}")
+        }
+    }
+    /// What every service hears that starts while this desktop does; then its own are let go.
+    fn tell(&self, d: &Desk, public: &str) {
+        self.environment(d, Some(public));
+        if self.cur.is_none() {
+            self.session()
+        }
+        let _me = self.theirs();
+        let _ = fs::write(format!("{}/{}.told", self.dir(), d.name), "");
+    }
     fn environment(&self, d: &Desk, address: Option<&str>) {
         self.setenv(
             &d.name,
@@ -1501,7 +1520,7 @@ impl Seat {
         self.next = Some(Next {
             d,
             t0,
-            told: first,
+            told: false,
             ready: false,
             whole: false,
             going: false,
@@ -1564,9 +1583,7 @@ impl Seat {
             let r = self.ready(&mut n.d);
             if let (false, Some(p)) = (n.told, n.d.public.clone()) {
                 n.told = true;
-                self.environment(&n.d, Some(&p));
-                let _me = self.theirs();
-                let _ = fs::write(format!("{}/{}.told", self.dir(), n.d.name), "");
+                self.tell(&n.d, &p)
             } else if r && n.told {
                 n.ready = true
             }
@@ -1834,9 +1851,6 @@ impl Seat {
         }
         let old = self.cur.take();
         let Next { mut d, lent, mut curtain, mut camera, mut eye, keyboards, .. } = self.next.take().unwrap();
-        if old.is_none() {
-            self.environment(&d, None);
-        }
         // the desktop before stays on the screen, whole and usable, up to here; from now on this program reads the keys for the app in use
         let from = Instant::now();
         let mut keys = None;
@@ -2201,6 +2215,11 @@ impl Seat {
             }
             self.end(o);
             self.portals()
+        } else {
+            self.environment(&d, None);
+            if self.count > 1 {
+                self.portals()
+            } // the one before fell
         } // names it gave back while it waited: it gets them as soon as the one before is gone
         let step = |n: &str| desktops().join(&d.name).join(n);
         if step("shown").exists() {
@@ -2736,9 +2755,12 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         return Err("no runtime directory".into());
     }
     let login = session_of(peer(&leader).0);
-    Ok(Seat {
+    Ok(seat(login, Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt }, leader, tx))
+}
+fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
+    Seat {
         login,
-        who: Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt },
+        who,
         base: vec![],
         slots: [8, 9, 10, 11, 12, 13, 14, 15],
         cur: None,
@@ -2765,7 +2787,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         last: String::new(),
         gave: None,
         asker: None,
-    })
+    }
 }
 fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let mut s = person(uid, leader, tx)?;
@@ -2801,8 +2823,8 @@ fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
     s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter(|l| !l.contains("=$'")).map(String::from).collect();
     watch(uid, tx);
     s.offer("wayland-0", "")?;
-    run(&mut s.as_user("systemctl --user start luma-session.target luma-channel.service"))
-        .map(|_| ())
+    // the graphical session itself comes with the first desktop, see session()
+    run(&mut s.as_user("systemctl --user start luma-channel.service")).map(|_| ())
 }
 const SEAT: &str = "/run/luma-swap/seat";
 fn last_picture(uid: u32) -> String {
@@ -2871,6 +2893,18 @@ fn tell(uid: u32, name: &str) {
         eprintln!("{p}: {e}")
     }
 }
+/// Every desktop of this person but one.
+fn end_desktops(uid: u32, but: &str) {
+    for u in run(Command::new("systemctl").args(["list-units", "--plain", "--no-legend", &format!("luma-desktop-{uid}-*")]))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+    {
+        if u.trim_end_matches(".service") != but {
+            let _ = run(Command::new("systemctl").args(["stop", u]));
+        }
+    }
+}
 /// Go on with a sign-in that an earlier run of this program looked after.
 fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let t = fs::read_to_string(SEAT).map_err(|_| "nothing to go on with")?;
@@ -2911,15 +2945,7 @@ fn again(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         return Err("the desktop is gone".into());
     }
     // what was on its way when the program ended: a desktop nobody sees, or one that was closing
-    for u in run(Command::new("systemctl").args(["list-units", "--plain", "--no-legend", &format!("luma-desktop-{uid}-*")]))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_whitespace().next())
-    {
-        if u.trim_end_matches(".service") != d.unit {
-            let _ = run(Command::new("systemctl").args(["stop", u]));
-        }
-    }
+    end_desktops(uid, &d.unit);
     s.fresh = false;
     s.own_dir()?;
     s.ours = s.names.iter().filter_map(|n| fs::symlink_metadata(format!("{}/{}", s.rt, n.0)).ok()).map(|m| m.ino()).collect();
@@ -2970,6 +2996,28 @@ fn own_units(w: &Who, on: bool) {
     if let Err(e) = run(&mut w.as_user(&format!("{c}; systemctl --user daemon-reload"))) {
         eprintln!("units: {e}")
     }
+}
+/// The sign-in itself opened the passwords, outside the person's own services. A desktop's session manager tells that program to end; on the hold there is
+/// none, and as long as it runs the passwords stay open and all of the person's services go on behind the login screen.
+fn close_passwords(login: &str, uid: u32) {
+    if login.is_empty() {
+        return;
+    }
+    for p in fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok()) {
+        let Ok(e) = fs::read_link(format!("/proc/{p}/exe")) else { continue };
+        let keeps = e.to_str().is_some_and(|e| PASSWORDS.contains(&e));
+        if keeps && fs::metadata(format!("/proc/{p}")).map(|m| m.uid()).ok() == Some(uid) && session_of(p) == login {
+            eprintln!("the passwords are closed");
+            unsafe { libc::kill(p, libc::SIGTERM) };
+        }
+    }
+}
+const PASSWORDS: [&str; 3] = ["/usr/bin/gnome-keyring-daemon", "/usr/bin/ksecretd", "/usr/bin/kwalletd6"];
+/// The end of a sign-in that had come about; one that didn't goes on with the usual session and needs its passwords.
+fn sign_out(s: Seat) {
+    let (login, uid) = (s.login.clone(), s.uid);
+    close_seat(s);
+    close_passwords(&login, uid)
 }
 fn close_seat(mut s: Seat) {
     s.awake = None;
@@ -3158,7 +3206,7 @@ fn main() {
                             if r.is_err() {
                                 let mut n = seat.take().unwrap();
                                 n.over();
-                                close_seat(n)
+                                sign_out(n)
                             }
                         }
                     }
@@ -3195,10 +3243,13 @@ fn main() {
                             }
                             Err(e) => {
                                 eprintln!("can't go on: {e}");
+                                // asked before the answer: the sign-in's program ends with it, and then nobody can say which sign-in it was
+                                let n = s.try_clone().ok().and_then(|c| person(uid, c, &tx).ok());
                                 say(&mut s, &format!("error {e}"));
                                 let _ = fs::remove_file(SEAT);
-                                if let Ok(n) = person(uid, s, &tx) {
-                                    close_seat(n)
+                                if let Some(n) = n {
+                                    end_desktops(uid, ""); // nobody holds it any more, and it would go on unseen
+                                    sign_out(n)
                                 }
                             }
                         }
@@ -3322,7 +3373,7 @@ fn main() {
                         let mut n = seat.take().unwrap();
                         eprintln!("the person signs out");
                         n.over();
-                        close_seat(n)
+                        sign_out(n)
                     }
                     ("renew", Some(n)) if uid == 0 => {
                         // only if the program installed now can read what this one writes; otherwise it counts from the next sign-in
@@ -3359,7 +3410,7 @@ fn main() {
             Some(Msg::LeaderGone(id)) => {
                 if let Some(n) = seat.take_if(|n| n.leader_id == id) {
                     eprintln!("signed out");
-                    close_seat(n)
+                    sign_out(n)
                 }
             }
             Some(Msg::DesktopGone(u, how)) => {
@@ -3394,7 +3445,7 @@ fn main() {
                         if r.is_err() {
                             let mut n = seat.take().unwrap();
                             n.over();
-                            close_seat(n)
+                            sign_out(n)
                         }
                     }
                 }
@@ -3406,6 +3457,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_session_begins_when_its_services_can_be_told_the_desktop() {
+        let rt = std::env::temp_dir().join(format!("luma-swapd-{}", std::process::id()));
+        let (bin, log) = (rt.join("bin"), rt.join("log"));
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(rt.join("luma-hold")).unwrap();
+        fs::write(
+            bin.join("systemctl"),
+            format!("#!/bin/sh\nls {}/luma-hold >> {l}\necho \"$@\" >> {l}\n", rt.display(), l = log.display()),
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755)).unwrap();
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let who = Who { uid, gid, user: "ann".into(), home: "/".into(), rt: rt.display().to_string() };
+        let s = seat("1".into(), who, UnixStream::pair().unwrap().0, &std::sync::mpsc::channel().0);
+        let conf = BTreeMap::from([("names".to_string(), "KDE".to_string())]);
+        let d = Desk { name: "kde".into(), vt: 8, unit: "u".into(), session: String::new(), sock: String::new(), conf, public: None };
+        let at = |l: &str, w: &str| l.lines().position(|l| l.contains(w));
+        s.tell(&d, "wayland-kde");
+        let l = fs::read_to_string(&log).unwrap();
+        let told = at(&l, "set-environment").filter(|_| l.contains("XDG_CURRENT_DESKTOP=KDE") && l.contains("WAYLAND_DISPLAY=wayland-kde"));
+        assert!(told.is_some() && told < at(&l, "start luma-session.target"), "{l}");
+        // Plasma's and Hyprland's own services wait for this: they come after the session
+        assert!(at(&l, "kde.told").is_none() && Path::new(&format!("{}/kde.told", s.dir())).exists(), "{l}");
+        let _ = fs::remove_dir_all(&rt);
+    }
     fn p(pid: i32, parent: i32, session: i32, exe: &str) -> Proc {
         Proc { pid, parent, session, exe: exe.into() }
     }

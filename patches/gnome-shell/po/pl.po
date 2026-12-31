@@ -3380,6 +3380,10 @@ msgstr "To okno jest już pokazane na innym urządzeniu."
 msgid "Too many windows are shown there already."
 msgstr "Za dużo okien jest już tam pokazanych."
 
+#: js/ui/lumaBorrowStrings.js:69
+msgid "Showing windows on other devices is switched off here."
+msgstr "Pokazywanie okien na innych urządzeniach jest tutaj wyłączone."
+
 #: js/ui/lumaBorrowStrings.js:68
 msgid "Something went wrong. Try again."
 msgstr "Coś poszło nie tak. Spróbuj ponownie."
