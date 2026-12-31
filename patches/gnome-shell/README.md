@@ -1222,7 +1222,7 @@ before adding it, adoptToggle skips marked items, and `setModePicker` returns a
 slot adopted earlier (round look undone, slot dropped from the grid). Tested by
 `tests/gnome-shell/presentation/options-mode-picker.js`.
 A choice that comes to nothing (the state service refuses, fails, doesn't answer
-or isn't there) shows a notification with the reason; the choices no longer wait
+or isn't there) shows a notification with the reason in plain words, the service's own go to the journal; the choices no longer wait
 for the service, a choice starts it (`Presentation._choose`,
 `tests/gnome-shell/presentation/mode-choice.js`).
 A round control hides the native chevron key, which was a menu toggle's only

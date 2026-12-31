@@ -1748,13 +1748,21 @@ msgstr ""
 msgid "Tablet"
 msgstr ""
 
-#: js/ui/lumaPresentation/presentation.js:492
+#: js/ui/lumaPresentation/presentation.js:494
 #, javascript-format
 msgid "Unable to switch to %s"
 msgstr ""
 
-#: js/ui/lumaPresentation/presentation.js:496
-msgid "Luma’s mode service didn’t answer."
+#: js/ui/lumaPresentation/presentation.js:489
+msgid "Luma didn’t answer. Try again in a moment."
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:491
+msgid "Only Luma’s own desktop and Settings can change this."
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:493
+msgid "Luma didn’t accept this choice. Restart and try again."
 msgstr ""
 
 #: js/ui/lumaPresentation/presentation.js:1436

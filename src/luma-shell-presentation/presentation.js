@@ -484,13 +484,14 @@ export class Presentation {
     // that presentation. A choice that comes to nothing says so, and why.
     _choose(mode) {
         const failed = error => {
-            // The service's own words, or that it gave none.
-            const said = /^org\.(project_luma\.ShellState1\.|freedesktop\.DBus\.Error\.AccessDenied$)/.test(
-                error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) ?? '' : '');
-            if (said)
-                Gio.DBusError.strip_remote_error(error);
-            Main.notifyError(_('Unable to switch to %s').format(this._modeButtons.get(mode).label.text),
-                said ? error.message : _('Luma’s mode service didn’t answer.'));
+            // The service's own words are for the journal (_call puts them there).
+            const fault = error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) ?? '' : '';
+            let why = _('Luma didn’t answer. Try again in a moment.');
+            if (fault === 'org.freedesktop.DBus.Error.AccessDenied')
+                why = _('Only Luma’s own desktop and Settings can change this.');
+            else if (fault.startsWith('org.project_luma.ShellState1.'))
+                why = _('Luma didn’t accept this choice. Restart and try again.');
+            Main.notifyError(_('Unable to switch to %s').format(this._modeButtons.get(mode).label.text), why);
         };
         if (!this._proxy) {
             failed();

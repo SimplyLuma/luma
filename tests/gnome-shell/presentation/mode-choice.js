@@ -20,7 +20,7 @@ const method = name => {
 class DBusFault extends Error {}
 let told = [];
 const stubs = {
-    Gio: {DBusCallFlags: {NONE: 0}, DBusError: {get_remote_error: error => /^GDBus\.Error:([^ ]+): /.exec(error.message)?.[1] ?? null, strip_remote_error: error => { error.message = error.message.replace(/^GDBus\.Error:[^ ]+ /, ''); }}},
+    Gio: {DBusCallFlags: {NONE: 0}, DBusError: {get_remote_error: error => /^GDBus\.Error:([^ ]+): /.exec(error.message)?.[1] ?? null}},
     GLib: {Error: DBusFault, Variant: class { constructor(_type, value) { this.value = value; } }},
     Main: {notifyError: (title, body) => told.push([title, body])},
     _: text => text,
@@ -69,15 +69,19 @@ part._choose('tablet');
 equal(calls, ['SetPresentation tablet', 'SetPosture automatic', 'GetSnapshot'], 'another mode leaves TV');
 
 for (const [name, mode] of [['SetPresentation', 'tablet'], ['SetPosture', 'tv'], ['GetSnapshot', 'tablet']]) {
-    ({part, calls} = shell({faults: {[name]: 'GDBus.Error:org.project_luma.ShellState1.InvalidState: the reason'}}));
+    ({part, calls} = shell({faults: {[name]: 'GDBus.Error:org.project_luma.ShellState1.InvalidState: posture must be automatic or tv'}}));
     part._choose(mode);
-    equal(told, [[`Unable to switch to ${mode === 'tv' ? 'TV' : 'Tablet'}`, 'the reason']], `a fault in ${name} is told, with its reason`);
+    equal(told, [[`Unable to switch to ${mode === 'tv' ? 'TV' : 'Tablet'}`, 'Luma didn’t accept this choice. Restart and try again.']], `a fault in ${name} is told in plain words`);
 }
+
+({part, calls} = shell({faults: {SetPresentation: 'GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: SetPresentation is only for the shell and Settings'}}));
+part._choose('tablet');
+equal(told, [['Unable to switch to Tablet', 'Only Luma’s own desktop and Settings can change this.']], 'a refusal is told in plain words');
 
 for (const fault of ['GDBus.Error:org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer', 'Timeout was reached']) {
     ({part, calls} = shell({faults: {SetPresentation: fault}}));
     part._choose('tablet');
-    equal(told, [['Unable to switch to Tablet', 'Luma’s mode service didn’t answer.']], `${fault.split(' ').at(-1)}: told in plain words`);
+    equal(told, [['Unable to switch to Tablet', 'Luma didn’t answer. Try again in a moment.']], `${fault.split(' ').at(-1)}: told in plain words`);
 }
 
 ({part, calls} = shell({running: false}));
@@ -89,4 +93,4 @@ equal(calls, [], 'nothing asks by itself while the service is away');
 
 ({part, calls} = shell({proxy: false}));
 part._choose('tablet');
-equal(told, [['Unable to switch to Tablet', 'Luma’s mode service didn’t answer.']], 'no service at all is told too');
+equal(told, [['Unable to switch to Tablet', 'Luma didn’t answer. Try again in a moment.']], 'no service at all is told too');
