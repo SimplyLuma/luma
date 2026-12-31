@@ -308,7 +308,7 @@ class WaydroidEngine:
 
         changed = 0
         installed = self._installed_packages_if_available()
-        user_packages = user_installed_packages()
+        user_packages = packages_the_person_added()
         launch_pattern = re.compile(
             r"^Exec=(?:/usr/bin/)?waydroid app launch "
             r"(?P<package>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)$"
@@ -344,19 +344,20 @@ class WaydroidEngine:
             in_main_entry = False
             has_luma_marker = "X-Luma-Android=true" in original.splitlines()
             # An app the person installed reaches the TV home; the image's own
-            # apps (Calculator, Contacts, Play services) stay in the desktop's
-            # app grid. A launcher that already says either way is left alone.
+            # apps (Calculator, Contacts, Play services) never do. A launcher
+            # that already says either way is left alone.
             has_tv_marker = any(line.startswith("X-Luma-TV=") for line in original.splitlines())
-            if not has_tv_marker and package not in user_packages:
+            from_image = comes_with_image(package, user_packages)
+            if not has_tv_marker and from_image:
                 has_tv_marker = True
             has_startup_notify = any(
                 line.startswith("StartupNotify=") for line in original.splitlines()
             )
-            # Waydroid marks the image's own apps NoDisplay, and adds the key
-            # only where it is missing. Luma shows them in the app grid unless
-            # the person hid one (X-Luma-Hidden), so the key is always written.
+            # Waydroid marks some of the image's own apps NoDisplay, and adds
+            # the key only where it is missing. The key is always written here,
+            # so a launcher shown by an earlier Luma is hidden again.
             no_display = "NoDisplay=" + (
-                "true" if f"{HIDDEN_KEY}=true" in main_entry else "false")
+                "true" if _entry_hidden(main_entry, from_image) else "false")
             has_no_display = any(line.startswith("NoDisplay=") for line in main_entry)
             lines: list[str] = []
             for line in original.splitlines(keepends=True):
@@ -399,13 +400,14 @@ class WaydroidEngine:
         return changed
 
     def launcher_hidden(self, package: str) -> bool:
-        """Whether the person hid this Android app from the app grid."""
+        """Whether this Android app stays out of the app grid."""
         launcher = _launcher_path(package)
         try:
             entry = launcher.read_text(encoding="utf-8").split("\n[", 1)[0]
         except OSError:
             return False
-        return f"{HIDDEN_KEY}=true" in entry.splitlines()
+        return _entry_hidden(
+            entry.splitlines(), comes_with_image(package, packages_the_person_added()))
 
     def set_launcher_hidden(self, package: str, hidden: bool) -> None:
         """Hide an Android app from the app grid, or show it again.
@@ -422,13 +424,12 @@ class WaydroidEngine:
             body = line.rstrip("\n")
             if body.startswith("["):
                 in_main_entry = body == "[Desktop Entry]"
-            if in_main_entry and (body.startswith(HIDDEN_KEY + "=")
-                                  or body.startswith("NoDisplay=")):
+            if in_main_entry and body.startswith(
+                    (HIDDEN_KEY + "=", SHOWN_KEY + "=", "NoDisplay=")):
                 continue
             lines.append(line if line.endswith("\n") else line + "\n")
             if body == "[Desktop Entry]":
-                if hidden:
-                    lines.append(f"{HIDDEN_KEY}=true\n")
+                lines.append(f"{HIDDEN_KEY if hidden else SHOWN_KEY}=true\n")
                 lines.append(f"NoDisplay={'true' if hidden else 'false'}\n")
         _replace_launcher(launcher, "".join(lines))
 
@@ -1481,7 +1482,61 @@ def _fp6_software_viewer_arguments(local_username: str) -> list[str]:
     ]
 
 
+# The person's own choice for one launcher, made with the switch in Android's
+# settings. Without one, an app they installed is shown and an app that came
+# with the Android image is not.
 HIDDEN_KEY = "X-Luma-Hidden"
+SHOWN_KEY = "X-Luma-Shown"
+
+# Launchers the Android images can bring along. Only consulted when Android's
+# own record of installed apps cannot be read (packages_the_person_added).
+IMAGE_PACKAGES = frozenset({
+    "com.android.browser",
+    "com.android.calculator2",
+    "com.android.calendar",
+    "com.android.camera2",
+    "com.android.contacts",
+    "com.android.deskclock",
+    "com.android.dialer",
+    "com.android.documentsui",
+    "com.android.email",
+    "com.android.gallery3d",
+    "com.android.inputmethod.latin",
+    "com.android.launcher3",
+    "com.android.messaging",
+    "com.android.music",
+    "com.android.settings",
+    "com.android.stk",
+    "com.android.vending",
+    "com.google.android.gms",
+    "com.google.android.gsf",
+    "org.lineageos.aperture",
+    "org.lineageos.audiofx",
+    "org.lineageos.backgrounds",
+    "org.lineageos.eleven",
+    "org.lineageos.etar",
+    "org.lineageos.glimpse",
+    "org.lineageos.jelly",
+    "org.lineageos.recorder",
+    "org.lineageos.setupwizard",
+    "org.lineageos.twelve",
+    "org.lineageos.updater",
+})
+
+
+def _entry_hidden(main_entry: list[str], from_image: bool) -> bool:
+    if f"{HIDDEN_KEY}=true" in main_entry:
+        return True
+    return from_image and f"{SHOWN_KEY}=true" not in main_entry
+
+
+def comes_with_image(package: str, user_packages: set[str] | None) -> bool:
+    """Whether an app is the Android image's own. ``user_packages`` is None
+    when Android's record is unreadable: an app is then only the image's when
+    it is a known one, so an app the person installed is never hidden."""
+    if user_packages is None:
+        return package in IMAGE_PACKAGES
+    return package not in user_packages
 
 
 def _launcher_path(package: str) -> Path:
@@ -1507,21 +1562,32 @@ def _replace_launcher(launcher: Path, text: str) -> None:
         Path(temporary_name).unlink(missing_ok=True)
 
 
-def user_installed_packages(data_root: Path | None = None) -> set[str]:
+def packages_the_person_added(data_root: Path | None = None) -> set[str] | None:
     """Packages the person installed, as Android itself records them: each one
     lives under /data/app/<random>/<package>-<random>/ in Waydroid's data,
     while the image's own apps live in its system partition. Read without
-    privilege; empty when Android has not started yet."""
+    privilege. None when there is no such record to read: Android has not
+    started yet, or its data belongs to another host user."""
     root = (data_root or Path.home() / ".local/share/waydroid/data") / "app"
     packages = set()
     try:
-        for install in root.glob("*/*"):
-            package = install.name.split("-", 1)[0]
-            if re.fullmatch(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+", package):
-                packages.add(package)
+        for name in os.listdir(root):
+            try:
+                installs = os.listdir(root / name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # an install that just finished, or not one
+            for install in installs:
+                package = install.split("-", 1)[0]
+                if re.fullmatch(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+", package):
+                    packages.add(package)
     except OSError:
-        return set()
+        return None
     return packages
+
+
+def user_installed_packages(data_root: Path | None = None) -> set[str]:
+    """packages_the_person_added(), empty when Android keeps no record yet."""
+    return packages_the_person_added(data_root) or set()
 
 
 def prewarm_wanted(data_root: Path | None = None) -> bool:
