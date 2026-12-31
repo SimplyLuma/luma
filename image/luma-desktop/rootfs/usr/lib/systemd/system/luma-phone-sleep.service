@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Automatic sleep on a phone that wakes reliably
+Before=display-manager.service
+# /run/luma/sleep-proven comes from the device's boot image, once its kernel
+# sleeps and is woken by its clock, modem and power key without fail.
+ConditionPathExists=|/run/luma/sleep-proven
+ConditionPathExists=|/etc/dconf/db/luma.d/20-luma-phone-sleep
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-os/phone-sleep
+
+[Install]
+WantedBy=multi-user.target

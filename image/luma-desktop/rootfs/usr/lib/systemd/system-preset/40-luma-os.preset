@@ -8,3 +8,6 @@ disable rpm-ostreed-automatic.timer
 # Automatic rollback after a failed boot (greenboot 0.16).
 enable greenboot-healthcheck.service
 enable greenboot-set-rollback-trigger.service
+
+# Automatic sleep on phones whose sleep is proven (does nothing elsewhere).
+enable luma-phone-sleep.service
