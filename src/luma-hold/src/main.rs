@@ -62,7 +62,7 @@ const PROMISED: &[(&str, u32)] = &[
 ];
 /// What an app hears of only where the desktop has it: left out here, it would be gone for everybody on the hold. In a desktop that lacks one of them its
 /// requests end here (see `stub`), and an app that came before the desktop had it is told as soon as it does.
-/// Not in this list although Prairie has them: colours (a desktop ends an app that asks for what it can't do), pens, gtk_shell1, fifo.
+/// Not in this list although Prairie has them: colours (a desktop ends an app that asks for what it can't do), fifo.
 pub const OFFERED: &[(&str, u32)] = &[
     ("luma_window_capture_manager_v1", 1),
     ("luma_window_shape_manager_v1", 1),
@@ -72,6 +72,8 @@ pub const OFFERED: &[(&str, u32)] = &[
     ("xdg_toplevel_drag_manager_v1", 1),
     ("wp_pointer_warp_v1", 1),
     ("zwlr_layer_shell_v1", 5),
+    ("gtk_shell1", 7),
+    ("zwp_tablet_manager_v2", 2),
 ];
 /// The exit code that asks to be started again at once, as the program that is installed now.
 const AGAIN: i32 = 75;

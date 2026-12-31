@@ -3,7 +3,7 @@
 # half a minute after a sign-in of each kind, with that app opened, by nothing but the Shell; the held one after changes of desktop too, back in Prairie. What is known to be missing stands here with its reason: a line goes away with its cure, none is added without one.
 set -eu
 ALLOWED='wayland wl_fixes|wayland wp_drm_lease_device_v1|wayland wp_fifo_manager_v1|wayland wp_commit_timing_manager_v1' # a desktop's own affair, or worse with it: see OFFERED
-ALLOWED+='|wayland zwp_tablet_manager_v2|wayland gtk_shell1|wayland luma_borrow_manager_v1|wayland wp_color_manager_v1|wayland wp_color_representation_manager_v1|wayland xx_session_manager_v1|wayland zxdg_(ex|im)porter_v1' # TODO before it is on for everybody
+ALLOWED+='|wayland luma_borrow_manager_v1|wayland wp_color_manager_v1|wayland wp_color_representation_manager_v1|wayland xx_session_manager_v1|wayland zxdg_(ex|im)porter_v1' # TODO before it is on for everybody
 ALLOWED+='|(env|app) (GNOME_SETUP_DISPLAY|XAUTHORITY|DESKTOP_SESSION|GDMSESSION|GDM_LANG|SHLVL|PWD|USERNAME|XDG_SESSION_EXTRA_DEVICE_ACCESS)(=.*)?' # of the sign-in's own program
 ALLOWED+='|(env|app) XDG_SESSION_DESKTOP=gnome' # the hold's own names, prairie and gnome: Mods has to know them first. TODO
 ALLOWED+='|app (JOURNAL_STREAM|MANAGERPID|MANAGERPIDFDID|WAYLAND_DISPLAY=wayland-0)' # the Shell is no service of the person's here; its apps get the hold by the display's other name

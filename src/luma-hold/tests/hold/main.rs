@@ -83,6 +83,8 @@ enum Do {
     /// "Force Quit", and it says of which window, as Mutter does.
     Out(String),
     Screens(usize),
+    /// A pen comes over the window and goes down on it, with one of its buttons held.
+    Pen(String),
 }
 struct Desk {
     path: PathBuf,
@@ -173,6 +175,8 @@ const MORE: &[(&str, u32)] = &[
     ("xdg_toplevel_drag_manager_v1", 1),
     ("wp_pointer_warp_v1", 1),
     ("zwlr_layer_shell_v1", 5),
+    ("gtk_shell1", 7),
+    ("zwp_tablet_manager_v2", 2),
 ];
 fn has(rich: bool) -> impl Iterator<Item = &'static (&'static str, u32)> {
     HAS.iter().chain(if rich { MORE } else { &[] })
@@ -253,6 +257,18 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>, rich: bo
                     enter(&mut g, &t);
                     blur(&mut g);
                     focus = None
+                }
+                Ok(Do::Pen(t)) => {
+                    for x in &mut g {
+                        let w = x.titles.iter().find(|w| *w.1 == t).map(|w| *w.0);
+                        let (Some(w), Some(b), Some(p)) = (w, x.all("zwp_tablet_v2").pop(), x.all("zwp_tablet_tool_v2").pop()) else { continue };
+                        x.serial += 1;
+                        x.ev(p, "proximity_in", &[R::I(x.serial), R::Id(b), R::Id(w)]);
+                        x.ev(p, "button", &[R::I(x.serial), R::I(0x14b), R::I(1)]);
+                        x.ev(p, "down", &[R::I(x.serial)]);
+                        x.ev(p, "pressure", &[R::I(4000)]);
+                        x.ev(p, "frame", &[R::I(now())])
+                    }
                 }
                 Ok(Do::Blur) => {
                     blur(&mut g);
@@ -515,6 +531,14 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
         ("xdg_toplevel", "set_title") => {
             if let (Some(R::S(Some(t))), Some(sf)) = (a.first(), x.up.get(&id).and_then(|s| x.up.get(s))) {
                 x.titles.insert(*sf, String::from_utf8_lossy(&t[..t.len() - 1]).into());
+            }
+        }
+        ("zwp_tablet_manager_v2", "get_tablet_seat") => {
+            let k = 0xff00_0100 + 2 * id;
+            for (at, what, i) in [(k, "tablet_added", "zwp_tablet_v2"), (k + 1, "tool_added", "zwp_tablet_tool_v2")] {
+                x.ob.insert(at, (pr.get(i), id, ver));
+                x.ev(n(0), what, &[R::Id(at)]);
+                x.ev(at, "done", &[])
             }
         }
         ("zwlr_layer_shell_v1", "get_layer_surface") => {
@@ -2104,6 +2128,68 @@ fn a_window_with_a_place_of_its_own_is_there_again_after_a_change() {
     assert!(r.shows("call") && a.alive(), "{:?}", r.see().wrong);
     assert!(at(&r, "said", "set_size 300 80").unwrap() < at(&r, "wl_surface", "commit").unwrap());
     assert!(r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
+}
+/// Tablets are the desktop's: the pen goes up before the desktop does, and the next one's is another.
+#[test]
+fn a_pen_goes_up_with_its_desktop_and_there_is_one_in_the_next() {
+    let (h, pr) = (Hold::new("pen"), protos());
+    let (p, k, r) = (h.desk("rich"), h.desk("d2"), h.desk("rich2"));
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    assert!(a.alive());
+    let (seat, m) = (a.bind("wl_seat", 8), a.bind("zwp_tablet_manager_v2", 2));
+    a.make(m, "get_tablet_seat", "zwp_tablet_seat_v2", &[R::Id(seat)]);
+    window(&mut a, "drawing", 64);
+    assert!(p.shows("drawing") && a.hears("zwp_tablet_tool_v2", "done"));
+    p.say(Do::Pen("drawing".into()));
+    assert!(a.hears("zwp_tablet_tool_v2", "pressure") && a.alive());
+    let from = a.log.len();
+    h.swap(&k, "");
+    assert!(a.hears("zwp_tablet_v2", "removed") && a.alive());
+    let l: Vec<String> = a.log[from..].iter().filter(|l| l.0.starts_with("zwp_tablet")).map(|l| l.1.clone()).collect();
+    assert_eq!(l, ["button", "up", "proximity_out", "frame", "removed", "removed"], "the pen first, then its tablet");
+    for i in ["zwp_tablet_tool_v2", "zwp_tablet_v2"] {
+        let o = *a.ob.iter().find(|o| o.1.name == i).unwrap().0;
+        a.req(o, "destroy", &[]);
+        a.ob.remove(&o);
+    }
+    assert!(a.alive() && k.see().wrong.is_empty(), "{:?}", k.see().wrong);
+    let (was, n) = (a.heard("zwp_tablet_tool_v2", "down"), a.heard("zwp_tablet_seat_v2", "tool_added"));
+    h.swap(&r, "");
+    assert!(r.shows("drawing") && wait(2000, || (a.heard("zwp_tablet_seat_v2", "tool_added") > n).then_some(())).is_some());
+    r.say(Do::Pen("drawing".into()));
+    assert!(wait(2000, || (a.heard("zwp_tablet_tool_v2", "down") > was).then_some(())).is_some(), "the next desktop's pen draws");
+    assert!(a.alive() && r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
+}
+/// What GTK tells a GNOME desktop about a window goes with it; in a desktop that doesn't know it the window can still be resized and maximized.
+#[test]
+fn what_gtk_says_of_a_window_goes_with_it() {
+    let (h, pr) = (Hold::new("gtk"), protos());
+    let (p, k, r, q) = (h.desk("rich"), h.desk("d2"), h.desk("rich2"), h.desk("rich3"));
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    assert!(a.alive());
+    let (seat, g) = (a.bind("wl_seat", 8), a.bind("gtk_shell1", 7));
+    let w = window(&mut a, "dialog", 64);
+    let s = a.make(g, "get_gtk_surface", "gtk_surface1", &[R::Id(w.sf)]);
+    a.req(s, "set_modal", &[]);
+    assert!(a.alive() && at(&p, "gtk_surface1", "set_modal").is_some());
+    assert_eq!(a.heard("gtk_surface1", "configure_edges"), 0, "the desktop says that itself");
+    h.swap(&k, "");
+    assert!(k.shows("dialog") && a.hears("gtk_surface1", "configure_edges"));
+    let e = a.log.iter().rev().find(|l| l.1 == "configure_edges").unwrap().2[0].clone();
+    assert!(matches!(e, R::A(e) if e.len() == 16), "every edge can be moved");
+    a.req(s, "titlebar_gesture", &[R::I(a.serial), R::Id(seat), R::I(1)]);
+    assert!(a.alive() && at(&k, "xdg_toplevel", "set_maximized").is_some(), "a double click on the title bar does nothing");
+    h.swap(&r, "");
+    assert!(r.shows("dialog") && at(&r, "gtk_surface1", "set_modal").is_some() && !at_once(&r, "gtk_surface1", "titlebar_gesture"));
+    a.req(s, "unset_modal", &[]);
+    assert!(a.alive());
+    h.swap(&q, "");
+    assert!(q.shows("dialog") && a.alive() && !at_once(&q, "gtk_surface1", "set_modal"));
+    for d in [&p, &k, &r, &q] {
+        assert!(d.see().wrong.is_empty(), "{:?}", d.see().wrong)
+    }
 }
 /// The desktop sees this program where it looks for the app: the line says which process it is for, as the kernel said it, the same after a change.
 #[test]

@@ -85,6 +85,7 @@ pub struct Obj {
     pub loose: u8, // wl_data_source: 1 while it is dragged; wl_data_device: 1 while something is dragged over the app; xdg_popup: 1 closes on a click elsewhere, 2 no desktop watches for that click any more
     pub acks: u32, // seat: capabilities given; wl_buffer: given to the compositor; text input: commits; wl_registry: what of OFFERED it has heard of, a bit each; xdg-foreign: 1 once it was answered
     pub batch: Vec<(String, Vec<R>)>, // what an input method has said and not finished
+    pub buttons: Vec<u32>, // a pen's, that are down
     pub half: Vec<u8>, // what is being composed, as the app shows it
     pub table: Vec<u8>,
     pub remap: Vec<u16>, // dmabuf feedback: the one format table the app knows, and where the present desktop's formats are in it
@@ -266,7 +267,18 @@ const TRANSIENT: &[(&str, &[&str])] = &[
     ("xdg_toplevel_drag_v1", &["attach"]),
     ("wp_pointer_warp_v1", &["warp_pointer"]),
     (LAYER, &["ack_configure", "get_popup"]),
+    ("zwp_tablet_tool_v2", &["set_cursor"]),
+    ("zwp_tablet_pad_v2", &["set_feedback"]),
+    ("zwp_tablet_pad_ring_v2", &["set_feedback"]),
+    ("zwp_tablet_pad_strip_v2", &["set_feedback"]),
+    ("zwp_tablet_pad_dial_v2", &["set_feedback"]),
+    ("gtk_shell1", &["set_startup_id", "system_bell", "notify_launch"]),
+    ("gtk_surface1", &["present", "request_focus", "titlebar_gesture"]),
 ];
+/// A pen: over a window of this app, and its tip on it (`Obj::base`); its buttons that are down are in `Obj::buttons`.
+const NEAR: u32 = 1;
+const DOWN: u32 = 2;
+const PEN: &str = "zwp_tablet_tool_v2";
 /// A bar, a note on the desktop, a call that comes in: a window with a place of its own in front of or behind the others.
 const LAYER: &str = "zwlr_layer_surface_v1";
 pub const LAYERS: &str = "zwlr_layer_shell_v1";
@@ -295,6 +307,7 @@ fn new_obj(cid: u32, iface: &'static Iface, ver: u32, seq: u64, ctor: Ctor) -> O
         acks: 0,
         batch: vec![],
         half: vec![],
+        buttons: vec![],
         table: vec![],
         remap: vec![],
         base: 0,
@@ -495,12 +508,43 @@ impl Client {
         let held = std::mem::take(&mut self.buttons);
         let now = now();
         let keep = sh.feed.is_some(); // the window in use keeps the keyboard through a change
+        // Tablets are the desktop's, and the next one names its own: a pen goes up and away before its tablet does
+        for o in &objs {
+            let (name, was, held) = {
+                let mut b = o.borrow_mut();
+                (b.iface.name, std::mem::take(&mut b.base), if b.iface.name == PEN { std::mem::take(&mut b.buttons) } else { vec![] })
+            };
+            match name {
+                PEN => {
+                    if was & NEAR != 0 {
+                        for b in held {
+                            self.down_ev(o, "button", &[i(ser), i(b), i(0)])
+                        }
+                        if was & DOWN != 0 {
+                            self.down_ev(o, "up", &[])
+                        }
+                        self.down_ev(o, "proximity_out", &[]);
+                        self.down_ev(o, "frame", &[i(now)])
+                    }
+                    self.down_ev(o, "removed", &[])
+                }
+                "zwp_tablet_pad_v2" => {
+                    let l = o.borrow_mut().link.take();
+                    if let Some(c) = l.map(|l| l.borrow().cid).filter(|_| was & NEAR != 0) {
+                        self.down_ev(o, "leave", &[i(ser), R::Id(c)])
+                    }
+                    self.down_ev(o, "removed", &[])
+                }
+                _ => o.borrow_mut().base = was,
+            }
+        }
         for o in &objs {
             let (name, ver) = {
                 let b = o.borrow();
                 (b.iface.name, b.ver)
             };
             match name {
+                "zwp_tablet_v2" => self.down_ev(o, "removed", &[]),
                 "wl_keyboard" => {
                     if !keep {
                         self.told(o, None, ser);
@@ -1236,6 +1280,13 @@ impl Client {
             }
             "zxdg_toplevel_decoration_v1" => self.down_ev(o, "configure", &[i(1)]),
             "ext_background_effect_manager_v1" => self.down_ev(o, "capabilities", &[i(0)]),
+            // GTK keeps what it was told last, and without a word it can't be resized at any edge: in no tile, and every edge can
+            "gtk_surface1" => {
+                self.down_ev(o, "configure", &[R::A(vec![])]);
+                if o.borrow().ver >= 2 {
+                    self.down_ev(o, "configure_edges", &[R::A((1..=4u32).flat_map(|e| e.to_ne_bytes()).collect())])
+                }
+            }
             // a file dialog waits for the name of the window it belongs to: one that means nothing, and it opens by itself
             "zxdg_exported_v2" if o.borrow().acks == 0 => {
                 o.borrow_mut().acks = 1;
@@ -1545,6 +1596,19 @@ impl Client {
                         f.agreed = *s
                     }
                 }
+            }
+            // GTK leaves clicks on a title bar to a desktop that once knew them. In one that doesn't, the double click does here what it does everywhere
+            ("gtk_surface1", "titlebar_gesture") if o.borrow().sid == 0 => {
+                let top = o.borrow().link.as_ref().and_then(|l| {
+                    let l = l.borrow();
+                    let s = l.surf.as_ref()?;
+                    Some((s.top.upgrade()?, s.said.chunks_exact(4).any(|c| c == 1u32.to_ne_bytes())))
+                });
+                if let (R::I(1), Some((t, max))) = (&a[2], top.filter(|t| t.0.borrow().iface.name == "xdg_toplevel")) {
+                    let op = t.borrow().iface.rop(if max { "unset_maximized" } else { "set_maximized" });
+                    self.request(sh, &t, op, vec![])
+                }
+                return;
             }
             ("wl_display", "get_registry") => {
                 let R::Id(n) = a[0] else { return };
@@ -2407,6 +2471,41 @@ impl Client {
                     self.elsewhere(sh, *t, |_| false)
                 }
             }
+            (PEN, "type" | "hardware_serial" | "hardware_id_wacom" | "capability" | "done" | "removed") => {}
+            (PEN, "proximity_in") => o.borrow_mut().base = NEAR,
+            // over a window the app has closed, which it wasn't told of
+            (PEN, _) if o.borrow().base & NEAR == 0 => {
+                if !(name == "frame" && std::mem::take(&mut o.borrow_mut().loose) == 1) {
+                    return;
+                }
+            }
+            (PEN, "proximity_out") => {
+                let mut b = o.borrow_mut();
+                b.base = 0;
+                b.buttons.clear();
+                b.loose = 1 // the frame that ends this is the app's
+            }
+            (PEN, "down") => {
+                o.borrow_mut().base |= DOWN;
+                self.elsewhere(sh, now(), |_| false)
+            }
+            (PEN, "up") => o.borrow_mut().base &= !DOWN,
+            (PEN, "button") => {
+                if let (R::I(b), R::I(v)) = (&a[1], &a[2]) {
+                    let mut o = o.borrow_mut();
+                    o.buttons.retain(|x| x != b);
+                    if *v == 1 {
+                        o.buttons.push(*b)
+                    }
+                }
+            }
+            ("zwp_tablet_pad_v2", "enter") => {
+                let l = obj(self, &a[2]);
+                let mut b = o.borrow_mut();
+                b.base = NEAR;
+                b.link = l
+            }
+            ("zwp_tablet_pad_v2", "leave") => o.borrow_mut().base = 0,
             ("wl_data_device", "enter") => o.borrow_mut().loose = 1,
             ("wl_data_device", "leave" | "drop") => o.borrow_mut().loose = 0,
             ("wl_data_source", "cancelled" | "dnd_finished") => o.borrow_mut().loose = 0,
@@ -3377,6 +3476,7 @@ fn fold(o: &ORef, r: &Req) {
         "set_fullscreen" | "unset_fullscreen" => &["set_fullscreen", "unset_fullscreen"],
         "set_mode" | "unset_mode" => &["set_mode", "unset_mode"],
         "set_sync" | "set_desync" => &["set_sync", "set_desync"],
+        "set_modal" | "unset_modal" => &["set_modal", "unset_modal"],
         "set_aspect_ratio" | "unset_aspect_ratio" => &["set_aspect_ratio", "unset_aspect_ratio"],
         _ => &[],
     };
