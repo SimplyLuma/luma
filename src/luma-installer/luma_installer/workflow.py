@@ -116,6 +116,9 @@ def resolve_record(application_id):
         # The session needs it, whoever installed it: describe it, never adopt it.
         return _system_record(application_id, desktop, name)
     flatpak_id = desktop.get_string("X-Flatpak")
+    if flatpak_id and not _is_flatpaks_own(desktop, application_id, flatpak_id):
+        # A web app or shortcut: X-Flatpak names the browser that added it.
+        return _system_record(application_id, desktop, name, added_by=_flatpak_name(Gio, flatpak_id))
     if flatpak_id:
         # Query the owning installation; never infer ownership from a filename.
         for location in ("user", "system"):
@@ -170,12 +173,29 @@ def resolve_record(application_id):
     return record
 
 
-def _system_record(application_id, desktop, name, *, unplaced=False):
-    """A display-only record for an app Luma itself provides, or for a launcher nobody can place
-    (``unplaced``): somebody's own .desktop file, for one. It is never written."""
+def _is_flatpaks_own(desktop, application_id, flatpak_id):
+    """Whether the launcher is the Flatpak's own: Flatpak exported it, or it is named after the app (a
+    person's own copy of it). The portal writes X-Flatpak into every launcher an app adds for something else."""
+    filename = os.path.normpath(desktop.get_filename() or "")
+    return application_id == flatpak_id + ".desktop" or "/exports/share/applications/" in filename
+
+
+def _flatpak_name(Gio, flatpak_id):
+    try:
+        owner = Gio.DesktopAppInfo.new(flatpak_id + ".desktop")
+    except TypeError:  # PyGObject's word for "there is none"
+        owner = None
+    return (owner.get_display_name() if owner else "") or display_name(flatpak_id)
+
+
+def _system_record(application_id, desktop, name, *, unplaced=False, added_by=""):
+    """A display-only record for an app Luma itself provides, for one another app added (``added_by``: a
+    web app and its browser), or for a launcher nobody can place (``unplaced``): somebody's own .desktop
+    file, for one. It is never written."""
     record = {"application_id": application_id[:-len(".desktop")], "format": "system",
               "desktop_id": application_id, "name": name}
     if unplaced: record["unplaced"] = True
+    if added_by: record["added_by"] = added_by
     icon = desktop.get_icon()
     if icon: record["icon"] = icon.to_string()
     return record
@@ -241,11 +261,11 @@ def installed_report(application_id):
     record["removable"] = removable
     details = {"Metadata source": "Luma's installed application record",
                "Application ID": str(record["application_id"]),
-               "Owner": "Not known" if record.get("unplaced") else
+               "Owner": record["added_by"] if record.get("added_by") else "Not known" if record.get("unplaced") else
                         "Luma" if record.get("format") == "system" else str(record.get("format", "Unknown"))}
     kind = str(record.get("format", ""))
     if not removable:
-        details["Removal"] = ("Not possible from here" if record.get("unplaced") else
+        details["Removal"] = ("Not possible from here" if record.get("added_by") or record.get("unplaced") else
                               "Part of Luma; it can’t be uninstalled")
     elif kind == "flatpak":
         result = manager._run(["flatpak", "info", "--"+str(record.get("installation", "user")), "--show-metadata", str(record["flatpak_id"])])

@@ -67,6 +67,8 @@ def kept_reason(record, name) -> str:
     """Why an application that Valet doesn't remove stays."""
     if (record or {}).get("unplaced"):
         return "Luma can’t tell where this app came from."
+    if (record or {}).get("added_by"):
+        return f"{name} was added by {record['added_by']}. Remove it there."
     return f"{name} is part of Luma and can’t be uninstalled."
 
 

@@ -192,6 +192,59 @@ class EssentialAppTests(unittest.TestCase):
         self.assertFalse(record['removable'])
         written.assert_not_called(); ran.assert_not_called()
 
+    BROWSER = 'com.example.Browser'
+
+    def flatpak(self, desktop_id, name, filename, *others):
+        """What resolve_record makes of a launcher with the browser's X-Flatpak, and what it wrote and ran."""
+        launcher = FakeDesktop(desktop_id, name, 'icon', {'X-Flatpak': self.BROWSER})
+        launcher.get_filename = lambda: filename
+        with patch.dict(sys.modules, fake_gi([launcher, *others])), no_records(), \
+                patch.object(workflow, 'write_record') as written, \
+                patch.object(workflow.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)) as ran:
+            return workflow.resolve_record(desktop_id), written, ran
+
+    def test_a_web_app_never_stands_for_the_browser_that_added_it(self):
+        # The portal puts the browser's ID into X-Flatpak of every web app: removing by it took the browser.
+        from luma_installer.removal import removal_view
+        browser = FakeDesktop(self.BROWSER + '.desktop', 'Example Browser', 'browser', {'X-Flatpak': self.BROWSER})
+        web_app = self.BROWSER + '.flextop.chrome-abc-Default.desktop'
+        for others, by in (((browser,), 'Example Browser'), ((), 'Browser')):
+            record, written, ran = self.flatpak(web_app, 'Videos', '/home/ann/.local/share/applications/' + web_app, *others)
+            self.assertEqual((record['format'], record.get('flatpak_id')), ('system', None))
+            self.assertEqual(record['desktop_id'], web_app)
+            written.assert_not_called(); ran.assert_not_called()
+            words = f'Videos was added by {by}. Remove it there.'
+            view = removal_view(record, 'Videos')
+            self.assertEqual((view.action, view.message, view.closes), ('Close', words, True))
+            with patch.object(manager, 'remove') as removed:
+                with self.assertRaises(InstallerError) as refused:
+                    workflow.remove(record)
+            removed.assert_not_called()
+            self.assertEqual(str(refused.exception), words)
+
+    def test_the_window_shows_the_web_app_and_who_added_it(self):
+        web_app = FakeDesktop(self.BROWSER + '.flextop.abc.desktop', 'Videos', 'videos', {'X-Flatpak': self.BROWSER})
+        browser = FakeDesktop(self.BROWSER + '.desktop', 'Example Browser', 'browser', {'X-Flatpak': self.BROWSER})
+        with patch.dict(sys.modules, fake_gi([browser, web_app])), no_records(), \
+                patch.object(workflow, 'write_record') as written:
+            report, record = workflow.installed_report(web_app.desktop_id)
+        written.assert_not_called()
+        self.assertEqual((report.title, report.icon), ('Videos', 'videos'))
+        self.assertEqual((report.details['Owner'], report.details['Removal']), ('Example Browser', 'Not possible from here'))
+        self.assertFalse(record['removable'])
+
+    def test_every_launcher_of_a_flatpak_itself_still_removes_it(self):
+        for desktop_id, filename in (
+                (self.BROWSER + '.desktop', '/var/lib/flatpak/exports/share/applications/' + self.BROWSER + '.desktop'),
+                (self.BROWSER + '.mail.desktop', '/home/ann/.local/share/flatpak/exports/share/applications/'
+                 + self.BROWSER + '.mail.desktop'),
+                # The person's own copy, with a changed name or icon.
+                (self.BROWSER + '.desktop', '/home/ann/.local/share/applications/' + self.BROWSER + '.desktop')):
+            with self.subTest(filename=filename):
+                record, written, _ran = self.flatpak(desktop_id, 'Example Browser', filename)
+                self.assertEqual((record['format'], record['flatpak_id']), ('flatpak', self.BROWSER))
+                written.assert_called_once()
+
     def test_ordinary_apps_stay_removable(self):
         from luma_installer.removal import is_removable
         self.assertTrue(is_removable(KeepDataTests.RECORD))
