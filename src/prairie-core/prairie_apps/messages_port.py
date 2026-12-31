@@ -12,6 +12,7 @@ from datetime import datetime
 from html import escape
 import math
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -1914,11 +1915,35 @@ class MessagesSurface:
         return tiles
 
     def _reply_to(self, item: dict) -> None:
+        # The store keeps what is answered: sending takes it from there (MessagesWindow._send_message).
+        if not self._keep_reply(item["id"]):
+            self._notice("This message can’t be answered right now")
+            return
         self._remember_draft()
         self.reply, self.selected_message = item, None
         self._composer()
         if self.fixture:
             self.center.grow()
+        elif self.bar_entry is not None:
+            self.bar_entry.focus()
+
+    def _keep_reply(self, uid: str | None) -> bool:
+        if self.fixture:
+            return True
+        try:
+            self.current["service"].store.set_draft_reply(self.current["address"], uid)
+        except (GLib.Error, OSError, ValueError) as error:
+            print(f"messages: the reply wasn't kept: {type(error).__name__}", file=sys.stderr)
+            return False
+        return True
+
+    def restore_reply(self) -> None:
+        """What was being answered in this conversation when it was left."""
+        try:
+            quote = self.current["service"].store.draft_reply(self.current["address"])
+        except (GLib.Error, OSError, ValueError):
+            quote = None
+        self.reply = next((item for item in self._messages() if item["id"] == quote.message_uid), None) if quote else None
 
     def _format_draft(self, kind: str) -> None:
         editor = self.center.editor
@@ -1985,6 +2010,7 @@ class MessagesSurface:
         return "".join(html_parts), "".join(markup_parts)
 
     def _cancel_reply(self) -> None:
+        self._keep_reply(None)
         self._remember_draft()
         self.reply = None
         self._composer()
@@ -2023,6 +2049,9 @@ class MessagesSurface:
             self.bar_entry.clear()
         self._drafts.pop(self.current["id"], None)
         self._rich_drafts.pop(self.current["id"], None)
+        if self.reply is not None:
+            self.reply = None  # sent with the message
+            self._composer()
         self.render_thread(to_end=True)
         self.render_sidebar()
 
