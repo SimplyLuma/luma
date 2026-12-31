@@ -3,7 +3,8 @@
 
 Units are generated, never shipped by apps: the service writes them from a
 validated declaration into $XDG_RUNTIME_DIR/systemd/user, where they vanish
-with the session and are rebuilt at the next login. That is what makes the
+with the session. A copy in the state folder lets the next user manager start
+with them (luma-background-generator); the service checks it at login. That is what makes the
 limits the system's rather than the app's. A denied app has no background
 timers; a verified first-party UI can lease its native service while open.
 """
