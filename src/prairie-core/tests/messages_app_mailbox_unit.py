@@ -278,6 +278,31 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn('$preview', encoded)
 
 
+class SignInStepTest(unittest.TestCase):
+    def test_a_refusal_reaches_the_window_with_its_code(self):
+        import uuid
+        from gi.repository import Gio
+        steps, owner = {}, SimpleNamespace(start=lambda _method: None, cancel=lambda: None)
+        def account_login(_network, _accounts, *, on_step, **_options):
+            steps['say'] = on_step
+            return owner
+        said, session = [], str(uuid.uuid4())
+        connection = SimpleNamespace(emit_signal=lambda *signal: said.append(signal[-1].unpack()))
+        agent = SimpleNamespace(accounts=SimpleNamespace(list=lambda: []), secrets=None, helper_dir=Path('/nonexistent'))
+        mailbox = SimpleNamespace(agent=agent, logins={}, login_watches={})
+        mailbox.cancel_login = lambda sender: ApplicationMailbox.cancel_login(mailbox, sender)
+        from prairie_apps.messages_accounts import network
+        with patch('prairie_apps.messages_accounts.AccountLogin', account_login), \
+             patch('prairie_apps.messages_accounts.available_networks', lambda _directory: (network('gmessages'),)), \
+             patch.object(Gio, 'bus_watch_name_on_connection', lambda *_args: 0):
+            ApplicationMailbox.login(mailbox, connection, ':1.1', 'start', 'gmessages',
+                                     json.dumps({'method': 'cookies', 'account': '', 'session': session}))
+            steps['say']('login.error', {'code': 'refused_check', 'message': 'Google refused.', 'other': 'x'})
+        self.assertEqual([(said[0][0], said[0][1], json.loads(said[0][2]))],
+                         [(session, 'login.error', {'code': 'refused_check', 'message': 'Google refused.'})])
+        self.assertEqual(mailbox.logins, {})
+
+
 class ReadsTogetherTest(unittest.TestCase):
     """What the window's client does with an agent that is busy, and with one that doesn't know the batch."""
 

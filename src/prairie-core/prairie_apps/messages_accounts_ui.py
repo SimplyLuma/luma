@@ -36,6 +36,14 @@ QR_INSTRUCTIONS = {
 CODE_INSTRUCTIONS = {
     "whatsapp": "On your phone, open WhatsApp, go to Settings › Linked devices › Link a device › Link with phone number instead, and enter this code.",
 }
+# Where a person goes on when the network doesn't let Luma in: its own page, as it is.
+# Nothing is read from it, and nothing of it comes here.
+OWN_PAGE = {
+    "gmessages": ("https://messages.google.com/web", "Open Google's page",
+                  "It opens in your browser. Those conversations stay there and don't appear in Luma Messages.",
+                  "Use another Google account"),
+}
+REFUSED = {"refused_check", "refused_account"}
 FIELD_LABELS = {
     "phone": ("Your phone number", "Include the country code, like +1 555 010 0100."),
     "code": ("The code you received", "It was sent to your phone or to another device where you're signed in."),
@@ -351,7 +359,15 @@ class AccountsDialog(MessagesDialog):
             icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic"); icon.set_pixel_size(48)
             box.append(icon)
             box.append(_label(str(data.get("message") or f"{item.name} couldn't sign in."), justify=Gtk.Justification.CENTER, xalign=0.5))
-            again = Gtk.Button(label="Try again", halign=Gtk.Align.CENTER)
+            again_label = "Try again"
+            if data.get("code") in REFUSED and item.id in OWN_PAGE:
+                url, open_label, note, again_label = OWN_PAGE[item.id]
+                page = Gtk.Button(label=open_label, halign=Gtk.Align.CENTER)
+                page.add_css_class("suggested-action"); page.add_css_class("pill")
+                page.connect("clicked", lambda *_: self._open_page(url))
+                box.append(page)
+                box.append(_label(note, "dim-label", justify=Gtk.Justification.CENTER, xalign=0.5))
+            again = Gtk.Button(label=again_label, halign=Gtk.Align.CENTER)
             again.add_css_class("pill")
             again.connect("clicked", lambda *_: self._start_login_again())
             box.append(again)
@@ -373,6 +389,15 @@ class AccountsDialog(MessagesDialog):
         else:
             return
         self._set_content(self.login_page, box)
+
+    def _open_page(self, url: str) -> None:
+        def opened(launcher, result):
+            try:
+                launcher.launch_finish(result)
+            except GLib.Error:
+                from luma_appkit import Toast
+                Toast.show(self.window.host, f"No browser opened. The page is {url.removeprefix('https://')}.", kind="error")
+        Gtk.UriLauncher.new(url).launch(self.window, None, opened)
 
     def _start_login_again(self) -> None:
         self.view.pop()

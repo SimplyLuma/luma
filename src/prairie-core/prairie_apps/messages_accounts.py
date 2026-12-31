@@ -93,7 +93,7 @@ class Network:
 NETWORKS = (
     Network("gmessages", "Google Messages",
             "Texts and RCS chats from Google Messages on your Android phone. Your phone stays the one that sends them.",
-            "Google doesn't offer this officially. It signs in the way Messages for web does, and Google could change or stop it at any time.",
+            "Google doesn't offer this officially. It signs in the way Messages for web does, and Google could change or stop it at any time. Some accounts it doesn't let in.",
             ("cookies",)),
     Network("whatsapp", "WhatsApp",
             "Link Luma as one of your WhatsApp devices, like WhatsApp on a computer.",
