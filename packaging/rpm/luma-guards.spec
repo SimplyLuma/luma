@@ -34,7 +34,8 @@ battery, puts the person's choice back when power returns, and powers off
 cleanly when the battery runs flat on a charger too weak for the load.
 luma-call-guard answers whether a call is up, for everything that would restart
 the radio, the modem, its services or the phone by itself, and keeps logind from
-restarting, turning off or sleeping while one runs.
+restarting, turning off or sleeping while one runs. A person is asked by the
+Shell, and may do it all the same (org.projectluma.CallGuard1).
 
 %prep
 %autosetup -n luma-guards
@@ -48,6 +49,7 @@ install -D -m 0755 target/release/luma-guards %{buildroot}%{_libexecdir}/luma-gu
 ln -s luma-guards %{buildroot}%{_libexecdir}/luma-vitals-power-guard
 ln -s luma-guards %{buildroot}%{_libexecdir}/luma-call-guard
 install -D -m 0644 luma-call-guard.service %{buildroot}%{_unitdir}/luma-call-guard.service
+install -D -m 0644 org.projectluma.CallGuard1.conf %{buildroot}%{_datadir}/dbus-1/system.d/org.projectluma.CallGuard1.conf
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-call-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-call-guard.service
 # Licence texts of every vendored crate, by crate.
@@ -84,6 +86,7 @@ if grep -aE 'tuned-adm|com\.redhat\.tuned|/sys/firmware/acpi/platform_profile|en
 %{_libexecdir}/luma-vitals-power-guard
 %{_libexecdir}/luma-call-guard
 %{_unitdir}/luma-call-guard.service
+%{_datadir}/dbus-1/system.d/org.projectluma.CallGuard1.conf
 %{_unitdir}/multi-user.target.wants/luma-call-guard.service
 
 %changelog

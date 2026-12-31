@@ -18,6 +18,7 @@ ROOT = HERE.parents[2]
 GUARD = os.environ.get("LUMA_CALL_GUARD", str(ROOT / "src/luma-guards/target/release/luma-guards"))
 MM, IMS, LOGIN = "org.freedesktop.ModemManager1", "net.catcrafts.IMS1", "org.freedesktop.login1"
 UPOWER = "org.freedesktop.UPower"
+SELF = "org.projectluma.CallGuard1"
 
 
 def fake(role: str, plan: str) -> None:
@@ -33,7 +34,10 @@ def fake(role: str, plan: str) -> None:
 
     def objects():
         now, out = state(), {}
+        if "modem" in now and now["modem"] is None:     # started anew, the modem isn't there yet
+            return GLib.Variant("(a{oa{sa{sv}}})", (out,))
         out["/org/freedesktop/ModemManager1/Modem/0"] = {
+            MM + ".Modem": {"State": GLib.Variant("i", now.get("modem", 8))},
             MM + ".Modem.Voice": {"EmergencyOnly": GLib.Variant("b", now.get("only_emergency", False))},
             MM + ".Modem.Modem3gpp": {"RegistrationState": GLib.Variant("u", now.get("registration", 1))}}
         for n, (value, direction, number) in enumerate(now.get("calls", [])):
@@ -54,11 +58,25 @@ def fake(role: str, plan: str) -> None:
             fds = Gio.UnixFDList.new()
             index = fds.append(write)
             os.close(write)
-            held.append(read)
+            pid = bus.call_sync("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                GLib.Variant("(s)", (_sender,)), None, 0, -1, None).unpack()[0]
+            row = (*parameters.unpack(), 0, pid)
+            held.append(row)
             log("lock " + " ".join(parameters.unpack()))
-            GLib.io_add_watch(read, GLib.IO_HUP, lambda *_: log("unlock"))
+
+            def gone():
+                held.remove(row)
+                os.close(read)
+                return log("unlock")
+            # logind, too, takes note of a closed lock only later.
+            GLib.io_add_watch(read, GLib.IO_HUP, lambda *_: GLib.timeout_add(300, gone) and False)
             invocation.return_value_with_unix_fd_list(GLib.Variant("(h)", (index,)), fds)
+        elif name == "ListInhibitors":
+            invocation.return_value(GLib.Variant("(a(ssssuu))", (held,)))
         elif name == "PowerOff":
+            if held:
+                log("refused")
+                return invocation.return_dbus_error("org.freedesktop.login1.BlockedByInhibitorLock", "a lock")
             log("power off")
             invocation.return_value(None)
         elif name == "Get":
@@ -72,7 +90,7 @@ def fake(role: str, plan: str) -> None:
     name, path, xml = {
         "mm": (MM, "/org/freedesktop/ModemManager1", '<interface name="org.freedesktop.DBus.ObjectManager"><method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method></interface>'),
         "ims": (IMS, "/net/catcrafts/IMS1", '<interface name="net.catcrafts.IMS1"><method name="GetCalls"><arg type="aa{sv}" direction="out"/></method></interface>'),
-        "login": (LOGIN, "/org/freedesktop/login1", '<interface name="org.freedesktop.login1.Manager"><method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method><method name="PowerOff"><arg type="b" direction="in"/></method></interface>'),
+        "login": (LOGIN, "/org/freedesktop/login1", '<interface name="org.freedesktop.login1.Manager"><method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method><method name="ListInhibitors"><arg type="a(ssssuu)" direction="out"/></method><method name="PowerOff"><arg type="b" direction="in"/></method></interface>'),
         "upower": (UPOWER, "/org/freedesktop/UPower/devices/DisplayDevice", '<interface name="org.freedesktop.DBus.Properties"><method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method></interface>'),
     }[role]
     bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(f"<node>{xml}</node>").interfaces[0], method, None, None)
@@ -172,11 +190,13 @@ class CallGuard(unittest.TestCase):
             self.plan(calls=[[TERMINATED, OUT, "5550100"], call])
             self.assertTrue(self.busy(20), call)
         self.plan(calls=[[TERMINATED, OUT, "5550100"]])
-        self.assertFalse(self.busy(21))
+        self.assertTrue(self.busy(21))                              # it may only have moved to another network
+        self.assertFalse(self.busy(31))
         self.plan(ims=[{"uni": "a", "state": "dialing", "direction": "outgoing", "number": "5550100"}])
-        self.assertTrue(self.busy(22))
+        self.assertTrue(self.busy(32))
         self.plan(ims=[{"uni": "a", "state": "terminated", "direction": "outgoing", "number": "5550100"}])
-        self.assertFalse(self.busy(23))
+        self.assertTrue(self.busy(33))
+        self.assertFalse(self.busy(43))
 
     def test_an_emergency_call_holds_for_15_minutes(self):
         self.plan(calls=[EMERGENCY])
@@ -208,6 +228,41 @@ class CallGuard(unittest.TestCase):
         self.assertTrue(self.busy(1000))
         self.assertFalse(self.busy(1101))
 
+    def test_modemmanager_starts_anew_while_the_ims_service_answers(self):
+        self.plan(calls=[EMERGENCY])
+        self.assertTrue(self.busy(100))
+        pathlib.Path(self.env["LUMA_CALL_GUARD_STATE"]).write_text(json.dumps({"had": [True, False]}))  # an ordinary call
+        self.stop("mm")
+        self.until(lambda: not self.owned(MM))
+        self.plan(calls=[])
+        self.assertTrue(self.busy(101))
+        self.plan(modem=None)
+        self.start("mm", [sys.executable, str(HERE), "--fake", "mm", str(self.plan_file)])
+        self.until(lambda: self.owned(MM))
+        self.assertTrue(self.busy(110))
+        self.plan(modem=3)                                          # there, its calls not read yet
+        self.assertTrue(self.busy(115))
+        self.plan(calls=[[ACTIVE, OUT, "5550100"]])
+        self.assertTrue(self.busy(120))
+        self.plan(calls=[])
+        self.busy(121)
+        self.assertFalse(self.busy(132))
+
+    def test_a_forgotten_entry_is_no_call_for_ever(self):
+        self.plan(calls=[[ACTIVE, OUT, "5550100"]])
+        self.assertTrue(self.busy(100))
+        self.assertTrue(self.busy(80000))
+        self.busy(86500)
+        self.assertFalse(self.busy(86511))
+
+    def test_whoever_locks_the_file_does_not_stop_the_guard(self):
+        import fcntl
+        self.busy(10)
+        with open(self.env["LUMA_CALL_GUARD_STATE"]) as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            self.plan(calls=[EMERGENCY])
+            self.assertTrue(self.busy(20))
+
     def test_no_modem_no_wait(self):
         self.stop("mm"), self.stop("ims")
         self.until(lambda: not self.owned(MM))
@@ -220,7 +275,7 @@ class CallGuard(unittest.TestCase):
         time.sleep(3)
         self.assertIsNone(waiting.poll())
         self.plan(calls=[])
-        self.assertEqual(waiting.wait(timeout=10), 0)
+        self.assertEqual(waiting.wait(timeout=25), 0)
 
     def test_nothing_personal_is_kept(self):
         self.plan(calls=[[ACTIVE, OUT, "112"], [ACTIVE, OUT, "5550100"]])
@@ -233,16 +288,52 @@ class CallGuard(unittest.TestCase):
         self.guard("busy")
         self.start("watch", [str(pathlib.Path(self.dir.name) / "luma-call-guard"), "watch"])
 
+    def ask(self, name, to=SELF, path="/org/projectluma/CallGuard1", interface=SELF, *arguments):
+        done = subprocess.run(["dbus-send", f"--bus={self.env['DBUS_SYSTEM_BUS_ADDRESS']}", "--print-reply=literal", f"--dest={to}",
+                               path, f"{interface}.{name}", *arguments], capture_output=True, text=True, env=self.env)
+        return done.stdout.strip() if done.returncode == 0 else done.stderr.split(":")[0]
+
+    def power_off(self):
+        return self.ask("PowerOff", LOGIN, "/org/freedesktop/login1", LOGIN + ".Manager", "boolean:false")
+
+    LOCKED = "lock shutdown:sleep Luma A call is running block"
+    LOCKED_AFTER = "lock shutdown:sleep Luma An emergency call just ended, they may call back block"
+
     def test_restart_power_off_and_sleep_are_locked(self):
         self.watch()
         time.sleep(1)
-        self.assertEqual(self.log(), [])
-        self.plan(calls=[[DIALING, OUT, "112"]])
-        self.until(lambda: self.log() == ["lock shutdown:sleep Luma A call is running block"])
+        self.assertEqual((self.log(), self.ask("Reason")), ([], ""))
+        self.plan(calls=[[DIALING, OUT, "5550100"]])
+        self.until(lambda: self.log() == [self.LOCKED])
+        self.assertEqual(self.ask("Reason"), "call")
+        self.assertNotEqual(self.power_off(), "")
         self.plan(calls=[])
-        self.until(lambda: self.log()[-1] == "unlock")
-        self.assertEqual(self.guard("busy").returncode, 0)          # nobody asked while it ran: the watch noted it
-        self.assertEqual(len(self.log()), 2)
+        self.until(lambda: self.ask("Reason") == "")
+        self.until(lambda: self.log()[-1] == "unlock", 20)
+        self.assertEqual(self.log(), [self.LOCKED, "refused", "unlock"])
+        self.assertEqual(self.guard("busy").returncode, 1)
+
+    def test_after_an_emergency_call_the_phone_stays_on_and_awake(self):
+        self.watch()
+        self.plan(calls=[[DIALING, OUT, "112"]])
+        self.until(lambda: self.log() == [self.LOCKED])
+        self.plan(calls=[], battery=5)
+        self.until(lambda: self.log()[-1] == "unlock", 20)          # the new lock is there before the old one goes
+        self.assertEqual(self.log(), [self.LOCKED, self.LOCKED_AFTER, "unlock"])
+        self.assertEqual(self.ask("Reason"), "callback")
+        self.assertEqual(self.guard("busy").returncode, 0)
+
+    def test_a_person_turns_off_all_the_same(self):
+        self.watch()
+        self.plan(calls=[EMERGENCY], battery=5)
+        self.until(lambda: self.log() == [self.LOCKED])
+        self.assertEqual(self.ask("LetGo"), "")
+        self.assertEqual(self.power_off(), "")                      # at once, not when logind gets round to it
+        self.assertEqual(self.log(), [self.LOCKED, "unlock", "power off"])
+        self.plan(calls=[EMERGENCY, [RINGING_IN, IN, "5550100"]])
+        time.sleep(1)
+        self.assertEqual(self.ask("Reason"), "call")
+        self.assertEqual(len(self.log()), 3)                        # let go for a minute, whatever happens meanwhile
 
     def test_the_lock_outlives_the_modem_service(self):
         self.watch()
@@ -254,10 +345,10 @@ class CallGuard(unittest.TestCase):
 
     def test_an_empty_battery_turns_off_after_the_call(self):
         self.watch()
-        self.plan(calls=[EMERGENCY], battery=5)
+        self.plan(calls=[[ACTIVE, IN, "5550100"]], battery=5)
         self.until(lambda: len(self.log()) == 1)
         self.plan(calls=[], battery=5)
-        self.until(lambda: self.log()[-1] == "power off")
+        self.until(lambda: self.log()[-1] == "power off", 20)
 
     def test_the_restart_after_a_failed_update(self):
         script = next((p for p in (ROOT / "src/luma-update/data/greenboot/red.d/60-luma-wait-for-call.sh",) if p.exists()), None)
@@ -270,7 +361,7 @@ class CallGuard(unittest.TestCase):
         time.sleep(3)
         self.assertIsNone(greenboot.poll())
         self.plan(calls=[])
-        self.assertEqual(greenboot.wait(timeout=10), 0)
+        self.assertEqual(greenboot.wait(timeout=25), 0)
 
     def test_the_network_kinds_of_the_fairphone(self):
         source = ROOT / "src/luma-fp6-platform/root/usr/libexec/luma-fp6-cellular-link"
