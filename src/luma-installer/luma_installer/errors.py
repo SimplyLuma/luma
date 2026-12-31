@@ -37,6 +37,23 @@ def tool_message(stdout: str, stderr: str, fallback: str) -> str:
     return next((lines[-1] for lines in (failed, said, progress) if lines), fallback)
 
 
+#: dnf5's and apt's ways to say that no software source has a needed package.
+_MISSING = (re.compile(r'nothing provides (\S+?)(?:\(\)\S*)?(?: [<>=]+ \S+)? needed by'),
+            re.compile(r'Depends: (\S+)(?: \([^)]*\))? but it is not installable'))
+
+
+def missing_requirement(output: str) -> str:
+    """Valet's sentence when the package needs something no software source has,
+    else "". A maker's package often needs a second one that only the maker's
+    own software source has."""
+    names = list(dict.fromkeys(name for pattern in _MISSING for name in pattern.findall(output)))
+    if not names:
+        return ''
+    needed = ' and '.join(names) if len(names) < 3 else f'{names[0]} and {len(names) - 1} more parts'
+    return (f'This app also needs {needed}, which isn’t in the file or in the software sources Luma uses for it. '
+            'If its maker’s website has commands for Fedora, install it with those: they bring everything it needs.')
+
+
 def plain(error, name: str, action: str) -> str:
     """One sentence with the reason, for the window. ``action`` is install or remove."""
     if not isinstance(error, BackendError):
