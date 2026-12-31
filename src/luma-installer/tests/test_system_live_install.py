@@ -57,6 +57,8 @@ class LiveInstall(unittest.TestCase):
             restart, _ = self.run_with(staged_base="base1", live_exports=exports)
             exports.live.refresh.assert_called_once()
             self.assertEqual(restart, bool(unlinked))
+            # Only what this change brought: not a link that led nowhere before.
+            exports.live.unlinked_opt.assert_called_once_with(since=exports.live.snapshot.return_value)
 
 
 if __name__ == "__main__":

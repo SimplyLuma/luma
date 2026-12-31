@@ -135,7 +135,7 @@ def apply_live(*, replacement: bool) -> bool:
         try:
             live_exports.refresh(before)
             # A program in /opt that nothing leads to yet opens after a restart.
-            return not live_exports.unlinked_opt()
+            return not live_exports.unlinked_opt(since=before)
         except Exception:
             pass
     return True

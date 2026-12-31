@@ -46,13 +46,19 @@ WATCHED = {
 OPT = "usr/lib/opt"
 
 
-def unlinked_opt(root: Path | None = None) -> list[str]:
-    """Names in the image's ``/usr/lib/opt`` that ``/opt`` does not lead to."""
+def unlinked_opt(root: Path | None = None, *, since: dict[str, set[str]] | None = None) -> list[str]:
+    """Names in the image's ``/usr/lib/opt`` that ``/opt`` does not lead to.
+
+    ``since`` is an earlier snapshot(): names that led nowhere then are left
+    out. They aren't part of the change after it, and a restart wouldn't mend
+    them (a link the person made to a drive that isn't there).
+    """
     root = root or ROOT
     source = root / OPT
     if not source.is_dir():
         return []
-    return sorted(entry.name for entry in source.iterdir() if not (root / "opt" / entry.name).exists())
+    names = {entry.name for entry in source.iterdir() if not (root / "opt" / entry.name).exists()}
+    return sorted(names - (since or {}).get("opt", set()))
 
 
 def link_opt(runner=subprocess.run, root: Path | None = None) -> None:
@@ -78,7 +84,7 @@ def _listing(path: Path) -> set[str]:
 
 def snapshot(root: Path | None = None) -> dict[str, set[str]]:
     root = root or ROOT
-    return {key: _listing(root / relative) for key, relative in WATCHED.items()}
+    return {key: _listing(root / relative) for key, relative in WATCHED.items()} | {"opt": set(unlinked_opt(root))}
 
 
 def diff(before: dict[str, set[str]], after: dict[str, set[str]]) -> dict[str, tuple[set[str], set[str]]]:

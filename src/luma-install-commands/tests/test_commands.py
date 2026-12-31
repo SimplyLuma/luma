@@ -125,7 +125,7 @@ class World:
 class NoLive(unittest.TestCase):
     def setUp(self):
         self._snapshot, self._refresh, self._unlinked = live.snapshot, live.refresh, live.unlinked_opt
-        live.unlinked_opt = lambda root=None: []
+        live.unlinked_opt = lambda root=None, since=None: []
         live.snapshot = lambda root=None: {}
         live.refresh = lambda before, runner=None: {}
 
@@ -216,11 +216,26 @@ class DnfTest(NoLive):
 
     def test_program_in_opt_that_nothing_leads_to_is_not_called_ready(self):
         world = World(previews={"install htop": fixture("install-htop.txt")})
-        live.unlinked_opt = lambda root=None: ["example.com"]
+        live.unlinked_opt = lambda root=None, since=None: ["example.com"]
         self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
         self.assertNotIn("ready to use", world.out.getvalue())
         self.assertIn("/opt/example.com", world.out.getvalue())
         self.assertIn("htop will be ready after you restart", world.out.getvalue())
+
+    def test_link_that_led_nowhere_before_does_not_hold_back_another_app(self):
+        # /opt/moved is the person's: that app is on a drive that isn't there.
+        with tempfile.TemporaryDirectory() as root_dir:
+            root = Path(root_dir)
+            (root / "usr/lib/opt/moved").mkdir(parents=True)
+            (root / "opt").mkdir()
+            (root / "opt/moved").symlink_to(root / "drive/moved")
+            world = World(previews={"install htop": fixture("install-htop.txt")})
+            live.snapshot, live.unlinked_opt = self._snapshot, self._unlinked
+            with mock.patch.object(live, "ROOT", root):
+                self.assertEqual(live.unlinked_opt(), ["moved"])
+                self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertIn("ready to use", world.out.getvalue())
+        self.assertNotIn("/opt/moved", world.out.getvalue())
 
     def test_live_apply_keeps_merged_mods_merged(self):
         # A merged system extension (a built-in Mod) makes /usr read-only:
