@@ -122,9 +122,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts, the repair window stays away inside another program's sandbox; the installed app works as before; rebuild with its next release",
+        "reason": "Uninstall for every app and the parts a computer holds back are in the source; the installed Depot works with the new system as before. Its own release 0.1.26 comes before this nightly",
         "expires": "2027-01-05",
-        "source_sha256": "11269cb997809a54776f0b4ba92bf76d41205208fc6eed362592be2e24761887"
+        "source_sha256": "291651f02565a20e49f5e5ce35ee38a9738a49d205a9e231c9f675862f502bc6"
       }
     },
     "org.projectluma.Imager": {
