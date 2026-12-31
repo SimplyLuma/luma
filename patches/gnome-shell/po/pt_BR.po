@@ -3159,3 +3159,19 @@ msgstr "Não foi possível fixar no dock"
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr "Não foi possível abrir os arquivos soltos"
+
+#: js/ui/endSessionDialog.js:183
+msgid "You just made an emergency call, and they may call back. Power off anyway?"
+msgstr "Você acabou de fazer uma chamada de emergência e podem retornar a ligação. Desligar mesmo assim?"
+
+#: js/ui/endSessionDialog.js:184
+msgid "You just made an emergency call, and they may call back. Restart anyway?"
+msgstr "Você acabou de fazer uma chamada de emergência e podem retornar a ligação. Reiniciar mesmo assim?"
+
+#: js/ui/endSessionDialog.js:187
+msgid "You’re on a call. Power off anyway?"
+msgstr "Você está em uma chamada. Desligar mesmo assim?"
+
+#: js/ui/endSessionDialog.js:188
+msgid "You’re on a call. Restart anyway?"
+msgstr "Você está em uma chamada. Reiniciar mesmo assim?"

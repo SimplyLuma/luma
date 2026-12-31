@@ -3336,3 +3336,19 @@ msgstr ""
 #: js/ui/lumaBorrowStrings.js:68
 msgid "Something went wrong. Try again."
 msgstr ""
+
+#: js/ui/endSessionDialog.js:183
+msgid "You just made an emergency call, and they may call back. Power off anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:184
+msgid "You just made an emergency call, and they may call back. Restart anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:187
+msgid "You’re on a call. Power off anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:188
+msgid "You’re on a call. Restart anyway?"
+msgstr ""
