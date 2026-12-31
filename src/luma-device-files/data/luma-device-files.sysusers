@@ -1,3 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Nobody is a member: /usr/libexec/luma-device-files is setgid to it, and Connect Sync and luma-hop-auth know it by that.
-g luma-files -
+# A number of its own, as luma-borrow's: the image's file has the image's number, and a computer that was installed before
+# keeps its own list of groups, where the next free number is another one. Until luma.2 it was luma-files with a free
+# number; a group that exists keeps its number, so this one has a new name. 195 to 199 are nobody's in Fedora's uidgid.
+g luma-device-files 197

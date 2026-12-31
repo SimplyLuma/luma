@@ -78,9 +78,9 @@ def until(f, t=15):
         except OSError: pass
         time.sleep(0.1)
 T = "/tmp/two"; shutil.rmtree(T, ignore_errors=True); os.makedirs(T + "/net"); os.chmod(T, 0o755); os.chmod(T + "/net", 0o777)
-for g in ("luma-files", "luma-hop"): sh("groupadd", "-r", g)
+for g in ("luma-device-files", "luma-hop"): sh("groupadd", "-r", g)
 ME = T + "/session.py"; shutil.copy(__file__, ME); os.chmod(ME, 0o644)
-PROG = T + "/luma-device-files"; shutil.copy(BIN, PROG); os.chown(PROG, 0, grp.getgrnam("luma-files").gr_gid); os.chmod(PROG, 0o2755)
+PROG = T + "/luma-device-files"; shutil.copy(BIN, PROG); os.chown(PROG, 0, grp.getgrnam("luma-device-files").gr_gid); os.chmod(PROG, 0o2755)
 open("/etc/pam.d/luma-hop", "w").write("auth required pam_unix.so nodelay\naccount required pam_unix.so\n")
 AWAY = [x for x in os.environ.get("AWAY", "").split(",") if x]
 def nets():
@@ -167,7 +167,7 @@ sys.excepthook = logs
 maya, sam = Computer("maya", "right horse"), Computer("sam", "sams own")
 os.makedirs(maya.home + "/Documents"); open(maya.home + "/Documents/a.txt", "w").write("hello"); sh("chown", "-R", "maya:maya", maya.home)
 is_("both services start", maya.service() and sam.service(), open(maya.run + "/log").read()[-600:] if not maya.list() else "")
-is_("the group is given up", all("luma-files" not in g and str(grp.getgrnam("luma-files").gr_gid) not in open(f"/proc/{c.p.pid}/status").read().split("Gid:")[1].split("Groups:")[0] for c in (maya, sam) for g in [""]))
+is_("the group is given up", all("luma-device-files" not in g and str(grp.getgrnam("luma-device-files").gr_gid) not in open(f"/proc/{c.p.pid}/status").read().split("Gid:")[1].split("Groups:")[0] for c in (maya, sam) for g in [""]))
 is_("off: nobody sees Maya's PC, and nothing serves", sam.list()[0] == [] and maya.list()[2] is False and not sh("pgrep", "-f", "serve --feed").stdout)
 is_("turning it on needs the person", "error" in (maya.call("SetAllowed", True) or {}) and maya.list()[2] is False)
 maya.person(True); r = maya.call("SetAllowed", True)
