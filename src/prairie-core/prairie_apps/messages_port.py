@@ -39,6 +39,7 @@ from luma_appkit import (  # noqa: E402
 from luma_appkit.action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from luma_appkit.bar_items import BarSearch  # noqa: E402
 from luma_appkit.bar_panel import PanelField, PanelRow  # noqa: E402
+from luma_appkit.choice_list import ChoiceList  # noqa: E402
 from luma_appkit.action_center import make_control  # noqa: E402
 from luma_appkit import lumaui  # noqa: E402
 from luma_appkit import lumaui_tokens as tokens  # noqa: E402
@@ -218,6 +219,7 @@ class MessagesSurface:
         self._quick_hide_source = 0
         self._phone_mode = False
         self._navigated = False
+        self._new_from: str | None = None  # the account chosen in New message, while it is open
         self._new_field: PanelField | None = None
         self._new_rows: Gtk.Box | None = None
         self._columns: list[Adw.Clamp] = []
@@ -758,6 +760,7 @@ class MessagesSurface:
         if self.list_center.grown == "new":
             self.list_center.fold_panel()
             return
+        self._new_from = None
         self._new_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._new_rows.set_name("msg-new-panel")
         self._new_field = PanelField("user", "To: name, username or phone", on_change=self._fill_new_rows,
@@ -773,8 +776,11 @@ class MessagesSurface:
         while child := rows.get_first_child():
             rows.remove(child)
         rows.append(_label("New message", "label"))
-        rows.append(_label("Find Luma friends by username, with or without @. Phone numbers match your contacts or send texts.",
-                           "caption", wrap=True))
+        if self.fixture:
+            rows.append(_label("Find Luma friends by username, with or without @. Phone numbers match your contacts or send texts.",
+                               "caption", wrap=True))
+        else:
+            rows.append(self._sender_row(lambda: self._fill_new_rows(self._new_field.text)))
         self._new_candidates = self._recipients(query, limit=4 if self.fixture else 20)
         for candidate in self._new_candidates:
             row = PanelRow(candidate["name"], lead=self._face(candidate["name"], candidate["key"], 36),
@@ -782,6 +788,8 @@ class MessagesSurface:
                            on_activate=lambda chosen=candidate: self._pick_recipient(chosen))
             row.add_css_class("messages-recipient")
             rows.append(row)
+        if not self._new_candidates and not self.fixture:
+            rows.append(_label(self._new_hint(), "caption", wrap=True))
         own = PanelRow("Your Luma username", icon="scan", subtitle="Show your code or share your link",
                        on_activate=self._show_own_code)
         own.set_name("msg-own-code")
@@ -802,6 +810,9 @@ class MessagesSurface:
                               "handle": None, "subtitle": ("@" + person["handle"]) if person.get("handle")
                               else person.get("phone", "")})
             return found[:limit]
+        sender = self._new_sender()
+        if sender is not None:
+            return self._recipients_of(sender, query)[:limit]
         from . import messages_luma as luma
 
         handle = luma.handle_from(query)
@@ -825,6 +836,107 @@ class MessagesSurface:
                               "subtitle": "Phone number"})
         return found[:limit]
 
+    def _new_sender(self) -> tuple | None:
+        """The account a new message goes out from: the one chosen now, or where new ones start."""
+        if self.fixture:
+            return None
+        offered = {service.id: (service, name, whose) for service, name, whose in self.owner.send_services()}
+        return offered.get(self._new_from) or offered.get(self.owner._default_send_service().id)
+
+    def _recipients_of(self, sender: tuple, query: str) -> list[dict]:
+        """Whom that account can write to: who it already has a conversation with, the contacts, what was typed."""
+        from . import messages_luma as luma
+        from .messages_backend import normalize_address
+        service, called, _whose = sender
+        found: list[dict] = []
+        seen: set[str] = set()
+
+        def add(name: str, address: str, subtitle: str, **more: Any) -> None:
+            key = _figures(address)[-10:] if address.startswith("+") else address.casefold()
+            if key not in seen:
+                seen.add(key)
+                found.append({"name": name, "key": None, "address": address, "handle": None, "subtitle": subtitle,
+                              "service": service} | more)
+
+        by_name = service.account is not None and service.account.network == "luma"
+        handle = luma.handle_from(query) if self.owner._luma_service() is not None else None
+        if by_name and handle:
+            add("@" + handle, "@" + handle, "Luma · End-to-end encrypted", handle=handle)
+        for entry in self._entries():
+            if (entry["service"] is not service or entry.get("is_group") or
+                    not _matches(query, (entry["name"], entry["address"]), _found_by(entry)[1])):
+                continue
+            phone = next((phone for phone in entry.get("phones", ()) if phone), None)
+            add(entry["name"], phone or entry["address"], f"{phone} · {called}" if phone and phone != entry["name"] else called,
+                open=entry["id"])
+        for contact in self.owner.contacts:
+            name, organization = contact.name, contact.organization
+            if by_name:
+                if contact.handle and _matches(query, (name, organization, contact.handle)):
+                    add(name, "@" + contact.handle.lstrip("@"), "@" + contact.handle.lstrip("@"), handle=contact.handle.lstrip("@"))
+            elif contact.phone and _matches(query, (name, organization), (contact.phone,)):
+                add(name, contact.phone, " · ".join(part for part in (organization, contact.phone) if part))
+        if query and not by_name:
+            try:
+                direct = normalize_address(query)
+                add(direct, direct, f"New, from {called}")
+            except ValueError:
+                pass
+            if handle:
+                add("@" + handle, "@" + handle, "Luma · End-to-end encrypted", handle=handle, service=self.owner._luma_service())
+        return found
+
+    def _sender_row(self, changed: Any) -> Gtk.Box:
+        """Which account a new message goes out from; pressed, it becomes the choice between them."""
+        place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        place.set_name("msg-new-from")
+
+        def show(*rows: Gtk.Widget) -> None:
+            while child := place.get_first_child():
+                place.remove(child)
+            for row in rows:
+                place.append(row)
+
+        def closed() -> None:
+            sender = self._new_sender()
+            if sender is None:
+                show()
+                return
+            several = len(self.owner.send_services()) > 1
+            if self._phone_mode:
+                show(PanelRow("From " + sender[1], icon="send-horizontal", subtitle=sender[2], submenu=several,
+                              sensitive=several, closes=False, on_activate=opened))
+                return
+            # In the desktop's menu it is a row like the people below it.
+            row = NavigationRow("From " + sender[1], subtitle=sender[2], icon_widget=icons.image("send-horizontal"))
+            row.set_size_request(-1, 48)
+            row.set_activatable(several)
+            listed = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            listed.append(row)
+            listed.connect("row-activated", lambda *_args: opened())
+            show(listed)
+
+        def opened() -> None:
+            offered = self.owner.send_services()
+            place.choices = ChoiceList([(service.id, name, whose) for service, name, whose in offered],
+                                       selected=self._new_sender()[0].id, on_choose=chose)
+            show(_label("Send from", "label", margin_start=10, margin_top=4, margin_bottom=4), place.choices)
+
+        def chose(identity: str) -> None:
+            self._new_from = identity
+            closed()
+            changed()
+        closed()
+        place.open, place.choose = opened, chose
+        return place
+
+    def _new_hint(self) -> str:
+        sender = self._new_sender()
+        if sender is not None and sender[0].account is not None and sender[0].account.network == "luma":
+            return "Type a Luma username, with or without @."
+        return ("Type a name or a whole phone number." if self.owner._luma_service() is None else
+                "Type a name, a whole phone number or a Luma username.")
+
     def _pick_first_recipient(self) -> None:
         if getattr(self, "_new_candidates", None):
             self._pick_recipient(self._new_candidates[0])
@@ -841,8 +953,15 @@ class MessagesSurface:
             else:
                 self._notice("Starting a conversation with " + chosen["name"])
             return
+        service = chosen.get("service")
+        if service is not None:
+            self.owner.remember("send-service", service.id)
+        if chosen.get("open") in self._entry_by_id:
+            self._navigated = True
+            self.open(chosen["open"])
+            return
         from types import SimpleNamespace
-        row = SimpleNamespace(address=chosen["address"], display_name=chosen["name"],
+        row = SimpleNamespace(address=chosen["address"], display_name=chosen["name"], service=service,
                               luma_handle=chosen["handle"], person_key=chosen["key"],
                               luma_service=self.owner._luma_service() if chosen["handle"] else None)
         self._navigated = True
@@ -3075,7 +3194,11 @@ class MessagesSurface:
         help_text.set_margin_start(10)
         help_text.set_margin_end(10)
         help_text.set_margin_bottom(8)
-        content.append(help_text)
+        self._new_from = None
+        if self.fixture:
+            content.append(help_text)
+        else:
+            content.append(self._sender_row(lambda: (changed(search), search.grab_focus())))
         results = Gtk.ListBox()
         results.set_name("msg-new-results")
         result_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
@@ -3112,34 +3235,23 @@ class MessagesSurface:
                         continue
                     add(name, "@" + person["handle"], key, "@" + person["handle"])
                 return
-            from . import messages_luma as luma
-
-            handle = luma.handle_from(query)
-            if handle and self.owner._luma_service() is not None:
-                add("@" + handle, "Luma · End-to-end encrypted", None, "@" + handle, handle=handle)
-            candidates = tuple(contact for contact in self.owner.contacts if contact.phone and
-                               (not query or query in contact.name.casefold() or query in contact.phone or
-                                query in contact.organization.casefold()))[:20]
-            for contact in candidates:
-                detail = (contact.organization + " · " if contact.organization else "") + contact.phone
-                add(contact.name, detail, None, contact.phone)
-            if query:
-                try:
-                    from .messages_backend import normalize_address
-                    direct = normalize_address(query)
-                except ValueError:
-                    direct = None
-                if direct and not any(contact.phone == direct for contact in candidates):
-                    add(direct, "Phone number", None, direct)
+            self._new_candidates = self._recipients(query)
+            for candidate in self._new_candidates:
+                add(candidate["name"], candidate["subtitle"], None, candidate["address"], handle=candidate["handle"])
+                results.get_last_child().candidate = candidate
+            if not self._new_candidates:
+                hint = _label(self._new_hint(), "caption", wrap=True, margin_start=10, margin_end=10, margin_top=6, margin_bottom=8)
+                results.append(Gtk.ListBoxRow(child=hint, selectable=False, activatable=False))
         search.connect("changed", changed)
         def picked(_box, row):
             pop.popdown()
             if self.fixture:
                 self._notice("Starting a conversation with " + row.display_name)
                 return
-            row.luma_service = self.owner._luma_service() if row.luma_handle else None
-            self.owner._recipient_activated(results, row)
+            self._pick_recipient(row.candidate)
         results.connect("row-activated", picked)
+        search.connect("activate", lambda _entry: next(
+            (picked(results, row) for row in [results.get_row_at_index(0)] if hasattr(row, "address")), None))
         changed(search)
         divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         divider.set_margin_start(6)

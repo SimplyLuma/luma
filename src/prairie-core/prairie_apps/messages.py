@@ -1569,8 +1569,33 @@ class MessagesWindow(AppWindow):
             self._reload_threads()
     def _show_inbox(self, *_args) -> None: self.sidebar_stack.set_visible_child_name("inbox")
 
+    def send_services(self) -> list[tuple[MessageService, str, str]]:
+        """The accounts that can write to somebody new, as (service, what it is called, whose it is)."""
+        found = []
+        for service in self.services:
+            account = service.account
+            if service.native:
+                if service.capability.available:
+                    found.append((service, "This device’s number", "Text message"))
+            elif account is None:
+                if service.capability.available:
+                    found.append((service, service.label, "Text message from your phone"))
+            elif account.network == "luma":
+                handle = (getattr(self, "_luma_identity", None) or {}).get("handle") or account.handle
+                if handle:
+                    found.append((service, "Luma", "@" + handle.lstrip("@")))
+            elif (getattr(service.provider, "capabilities", None) or {}).get("create_conversations"):
+                found.append((service, network(account.network).name, account.name or account.handle or "Your account"))
+        return found
+
     def _default_send_service(self) -> MessageService:
-        """The service a new conversation uses unless the person picks another."""
+        """The service a new conversation uses unless the person picks another: the one always wanted
+        (Accounts), or the one used last."""
+        offered = [service for service, _name, _whose in self.send_services()]
+        wanted = self.recall("start-from")
+        if offered:
+            wanted = [wanted, self.recall("send-service")]
+            return next((service for name in wanted for service in offered if service.id == name), offered[0])
         remembered = self.recall("send-service")
         if isinstance(remembered, str) and (service := self._service_named(remembered)) is not None:
             return service
@@ -1649,7 +1674,8 @@ class MessagesWindow(AppWindow):
             return
         name = getattr(row, "display_name", address)
         index = self.send_service_picker.get_selected()
-        service = self.services[index] if 0 <= index < len(self.services) else self.service
+        service = getattr(row, "service", None) or (
+            self.services[index] if 0 <= index < len(self.services) else self.service)
         try:
             address = service.store.canonical_address(address)
             if name != address and service.native: service.store.set_display_name(address, name)

@@ -8,7 +8,7 @@
 import os
 import sys
 
-from messages_stand_in import ROOT, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
+from messages_stand_in import OTHER, ROOT, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
 import gi
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gdk, GdkPixbuf
@@ -216,11 +216,49 @@ def menus(view):
     view._hide_quick_soon(); settle(.6); assert view._quick_pop is None
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus)
+def new_message(view):
+    """A new message says which account it goes out from; that can be changed, and has a setting."""
+    from gi.repository import Adw, Gtk
+    other = next(s for s in view.owner.services if s.id.endswith(OTHER))
+    phone = next(s for s in view.owner.services if s.id.endswith(PHONE))
+    assert [s.id for s, *_ in view.owner.send_services()] == [phone.id, other.id]
+    view.owner.remember('start-from', ''); view.owner.remember('send-service', '')
+
+    def listed(): return [c['name'] for c in view._new_candidates]
+    view.new_message(); settle()
+    pop = view._new_pop
+    field, place = named(pop, 'msg-new-search'), named(pop, 'msg-new-from')
+    assert 'From Google Messages' in labels(place) and view._new_sender()[0] is phone
+    assert {'Sam Lee', 'Alex Roe', 'Pat Moss', 'Kim Contact'} <= set(listed()) and 'The team' not in listed()
+    field.set_text('kim'); assert listed() == ['Kim Contact']
+    field.set_text('(202) 555-0106'); assert listed() == ['Pat Moss'], 'who one writes with already, not a new one'
+    field.set_text('+1 202 555 0177'); assert [c['subtitle'] for c in view._new_candidates] == ['New, from Google Messages']
+    place.open(); settle(.1); assert {'Google Messages', 'Signal'} <= set(labels(place))
+    place.choose(other.id)
+    assert 'From Signal' in labels(place) and [c['subtitle'] for c in view._new_candidates] == ['New, from Signal']
+    field.emit('activate')
+    wait('the conversation', lambda: view.current['address'] == '+12025550177'); assert view.current['service'] is other
+    assert view.owner._default_send_service() is other, 'the one used last'
+    field = None
+    view.owner.remember('start-from', phone.id); assert view.owner._default_send_service() is phone, 'the one always wanted'
+    view.new_message(); settle()
+    named(view._new_pop, 'msg-new-search').set_text('sam lee'); named(view._new_pop, 'msg-new-search').emit('activate')
+    wait('the one there is', lambda: view.current['address'] == 'chat.sam')
+
+    view.owner._show_accounts(); settle()
+    row = named(view.owner.accounts_dialog, 'messages-start-from')
+    assert isinstance(row, Adw.ComboRow) and row.get_model().get_string(row.get_selected()).startswith('Google Messages')
+    row.set_selected(0); assert view.owner.recall('start-from') == '' and view.owner._default_send_service() is phone
+    view.owner.accounts_dialog.close(); settle()
+
+
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message)
 
 
 def main(wanted):
-    with window(seed) as view:
+    from prairie_apps.eds_backend import ContactRecord
+    contact = ContactRecord('1', 'Kim Contact', phone='+12025550109')
+    with window(seed, accounts=(PHONE, OTHER), contacts=(contact,)) as view:
         for case in CASES:
             if wanted and case.__name__ not in wanted: continue
             case(view)
