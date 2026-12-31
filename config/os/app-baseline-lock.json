@@ -51,7 +51,7 @@
       "pending": {
         "reason": "Wording for one event, and an icon without a painted date, the Messages round changed Messages' own files in the shared prairie_apps folder; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "2b5e3f2a3a49eac685dab4e00aa1b5998d1f792139d7ad5040394d79f6839f0e"
+        "source_sha256": "0a23fd455275a1e4babe4081c6c5da348a7fa323cfd8470e0fcc7a4fac4f1418"
       }
     },
     "org.projectluma.Camera": {
@@ -64,7 +64,7 @@
       "pending": {
         "reason": "Phone's emergency calls, wording fixes and the Messages round changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "44b2c02dffc40f0ecb7d13297ace5b5b8791f6f3b4ecd349fb03979084974a16"
+        "source_sha256": "f9b83f58e054700325a0f6c925fc342731cf8dba268daf97e7d1e60ec3b70ce6"
       }
     },
     "org.projectluma.Charlie": {
@@ -85,7 +85,7 @@
       "pending": {
         "reason": "Phone's emergency calls, wording fixes and the Messages round changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "32e08ca0221e196ac48d0c58dcd69649482ba82fa9d4d9b176ea5b8d494fcf2d"
+        "source_sha256": "988397d50a9dead6255d532cff9df50e0d03496831b8a94e0e86022848afd326"
       }
     },
     "org.projectluma.Connect": {
@@ -111,7 +111,7 @@
       "pending": {
         "reason": "Phone's emergency calls, wording fixes and the Messages round changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "06e5a699de62526d8f750466b57b6f2a414f2f8f841a46b6c2f10f3881ad44a5"
+        "source_sha256": "36f9672b27225f30d0a03136039a7d836ee23b78ae7beedeb76a428040615b0f"
       }
     },
     "org.projectluma.Depot": {
@@ -178,7 +178,7 @@
       "pending": {
         "reason": "Character codes, Esc and list keys while composing, and Ctrl+F, the Messages round changed Messages' own files in the shared prairie_apps folder; the installed app works as before without them; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "9a47cafb57a4f3e3c6c0a95ff82b6c794c048b416648648bad71800d6f4a8910"
+        "source_sha256": "77af77053186398cca4e4a9f4898c890ff0ef83afe7ef9f5f621757fda9f9747"
       }
     },
     "org.projectluma.Phone": {
@@ -191,7 +191,7 @@
       "pending": {
         "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus, the Messages round changed Messages' own files in the shared prairie_apps folder; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b558da743e4f73b725b583e20e70048243154b730d72b2b7f45d8f3a540d7aa6"
+        "source_sha256": "10acc152886d3df7faa7a05eb03d2fd186ab2d1ad082351c49db306b67cce454"
       }
     },
     "org.projectluma.Photos": {
@@ -204,7 +204,7 @@
       "pending": {
         "reason": "Plays videos, with sound, the Messages round changed Messages' own files in the shared prairie_apps folder; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "543a057e391672d76baa2bd0b289477511889d571de374ad1de97bd1542fc758"
+        "source_sha256": "58b727e0468d3455b5f251c9cd841e071928494e3d4c6bbb35d1044a114c9919"
       }
     },
     "org.projectluma.Tasks": {
@@ -217,7 +217,7 @@
       "pending": {
         "reason": "An empty list stays above the phone bar, and wording for one task, the Messages round changed Messages' own files in the shared prairie_apps folder; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "fd8b8d681cb4f43585f25f9ec2c9cb90072e390baec626945d821b2b85c1fef1"
+        "source_sha256": "bab5f9b1fe52a64452f6aab407a1bafe5113dc127cfed7b2bb2e9fadbe80647a"
       }
     },
     "org.projectluma.Tide": {
@@ -251,7 +251,7 @@
       "pending": {
         "reason": "Phone's emergency calls, wording fixes and the Messages round changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "0f4b8bda27aa5987bf3100c9060bcaee682ad193610420984b51101756f3f3a9"
+        "source_sha256": "9873d709e17961f436cc094291814a65293217b0d729862f880d7ded0614853c"
       }
     },
     "org.projectluma.Weather": {
@@ -264,7 +264,7 @@
       "pending": {
         "reason": "Phone's emergency calls, wording fixes and the Messages round changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b2e44d06fdc0f47063ddb1f8be9cc582c757ab6c21f434cf6a9bfd6b38d8442c"
+        "source_sha256": "d928bad34e6af977d55fcc225ef29ad2599b053092c7f06df2fc73cf56dd1952"
       }
     }
   }
