@@ -1,35 +1,42 @@
 #!/bin/bash
-# luma-hold on|off|status [PERSON [DESKTOP]]: keep this person's apps open when the desktop is changed or crashes. Mods turns it on for somebody who chooses
-# another desktop; nobody else has it. "on" and "off" count from the next sign-in; nothing that is open now is touched. DESKTOP: the one to sign in to.
+# luma-hold on|off|status [PERSON [DESKTOP]]: this person's apps stay open when the desktop is changed or crashes. Everybody has it; "off" lasts until "on", also
+# through updates. Both count from the next sign-in; nothing that is open now is touched. DESKTOP: the one to sign in to. status: one word, on or off, and what
+# the sign-in of now has.
 set -eu
-D=${LUMA_HOLD_ROOT:-}; U=${SUDO_USER:-${PKEXEC_UID:+$(id -nu "$PKEXEC_UID")}}; U=${2:-${U:-$(id -nu)}}; N=${3:-prairie}
+D=${LUMA_HOLD_ROOT:-}; U=${SUDO_USER:-${PKEXEC_UID:+$(id -nu "$PKEXEC_UID")}}; U=${2:-${U:-$(id -nu)}}; N=${3:-}
 case $U in *:*) N=${U#*:}; U=${U%%:*} ;; esac # one word for a systemd unit: PERSON:DESKTOP
 case $U in '' | *[!0-9]*) ;; *) U=$(id -nu "$U") ;; esac
-S=$D/usr/local/share/wayland-sessions/luma-hold.desktop; K=$D/var/lib/luma-hold; A=$D/var/lib/AccountsService/users/$U
-get() { sed -n 's/^Session=//p' "$A" 2>/dev/null | head -1; }
-set_session() { # NAME or nothing
-  if [ -z "$D" ] && [ -n "$1" ]; then
-    p=$(busctl --json=short call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts FindUserById x "$(id -u "$U")" | sed -n 's/.*"data":\["\([^"]*\)"\].*/\1/p')
+I=$(id -u "$U"); K=$D/var/lib/luma-hold; A=$D/var/lib/AccountsService/users; S=$D/usr/local/share/wayland-sessions/luma-hold.desktop
+get() { sed -n 's/^Session=//p' "$A/$U" 2>/dev/null | head -1; }
+set_session() {
+  [ -f "$D/usr/share/wayland-sessions/$1.desktop" ] || { echo "no session $1" >&2; return 1; }
+  if [ -z "$D" ]; then
+    p=$(busctl --json=short call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts FindUserById x "$I" | sed -n 's/.*"data":\["\([^"]*\)"\].*/\1/p')
     if [ -n "$p" ] && busctl call org.freedesktop.Accounts "$p" org.freedesktop.Accounts.User SetSession s "$1"; then return; fi
   fi
-  mkdir -p "$(dirname "$A")"; [ -f "$A" ] || printf '[User]\nSystemAccount=false\n' > "$A"
-  sed -i '/^Session=/d;/^XSession=/d' "$A"; [ -z "$1" ] || sed -i "s/^\[User\]$/[User]\nSession=$1/" "$A"; chmod 600 "$A"
+  mkdir -p "$A"; [ -f "$A/$U" ] || printf '[User]\nSystemAccount=false\n' > "$A/$U"
+  sed -i '/^Session=/d;/^XSession=/d' "$A/$U"; sed -i "s/^\[User\]$/[User]\nSession=$1/" "$A/$U"; chmod 600 "$A/$U"
   [ -n "$D" ] || systemctl try-restart accounts-daemon.service
+}
+entry() { sed -n 's/^entry //p' "$D/usr/share/luma/desktops/$1/conf" 2>/dev/null; }
+# up to 0.1.0-1.luma.6 this was a session of its own, for who had chosen another desktop: it becomes that desktop's
+old() {
+  [ "$(get)" != luma-hold ] || set_session "$(entry "$(cat "$K/$I.desktop" 2>/dev/null || echo prairie)")" || set_session gnome
+  rm -f "$K/$U.before" "$K/$U.failed" "$K/$I.desktop"; grep -qsx Session=luma-hold "$A"/* || rm -f "$S"
 }
 need_root() { [ -n "$D" ] || [ "$(id -u)" = 0 ] || exec pkexec "$0" "$@"; }
 case ${1:-status} in
- on) need_root "$@"; case $N in '' | *[!a-z-]*) echo "no desktop $N"; exit 2 ;; esac
-   id "$U" >/dev/null; mkdir -p "$K" "$(dirname "$S")"
-   [ "$(get)" = luma-hold ] || get > "$K/$U.before" # what this person used until now
-   echo "$N" > "$K/$(id -u "$U").desktop"
-   install -m644 "$D/usr/share/luma/hold/luma-hold.desktop" "$S"; rm -f "$K/$U.failed"
-   [ -n "$D" ] || systemctl enable --now luma-swapd.service
-   set_session luma-hold; echo "on from the next sign-in ($U, $N)" ;;
- off) need_root "$@"; b=$(cat "$K/$U.before" 2>/dev/null || true); [ "$(get)" != luma-hold ] || set_session "$b"; rm -f "$K/$U.before" "$K/$U.failed" "$K/$(id -u "$U").desktop"
-   # others may still use it; a session that runs keeps its controller until it ends
-   ls "$K"/*.before >/dev/null 2>&1 || { rm -f "$S"; [ -n "$D" ] || systemctl disable luma-swapd.service; }
-   echo "off from the next sign-in ($U)" ;;
- status) [ -f "$S" ] && [ -f "$K/$U.before" ] && echo on || echo off
-   [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR/luma-hold" ] || echo "in use now"; [ ! -f "${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed" ] || echo "did not start last time: the usual session ran instead" ;;
+ on) need_root "$@"; case $N in *[!a-z-]*) echo "no desktop $N"; exit 2 ;; esac
+   mkdir -p "$K"; rm -f "$K/$I.off"; : > "$K/$I.on"; old; [ -z "$N" ] || set_session "$(entry "$N")"; echo "on from the next sign-in ($U)" ;;
+ off) need_root "$@"; mkdir -p "$K"; rm -f "$K/$I.on"; : > "$K/$I.off"; old; echo "off from the next sign-in ($U)" ;;
+ status) if [ -e "$K/$I.off" ]; then echo off; else echo on; fi
+   case $(cat "${XDG_RUNTIME_DIR:-/nowhere}/luma-hold-not" 2>/dev/null) in
+     '') [ ! -d "${XDG_RUNTIME_DIR:-/nowhere}/luma-hold" ] || echo "in use now" ;;
+     off) echo "not in this sign-in: it was switched off" ;;
+     left-out) echo "not in this sign-in: it didn't start twice, and is tried again after the next update" ;;
+     elsewhere) echo "not in this sign-in: it isn't at this computer's screen" ;;
+     other*) echo "not in this sign-in: somebody else is signed in too" ;;
+     *) echo "not in this sign-in: it didn't start" ;;
+   esac ;;
  *) echo "luma-hold on|off|status"; exit 2 ;;
 esac

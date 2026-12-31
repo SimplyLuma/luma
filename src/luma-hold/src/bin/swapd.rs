@@ -7,6 +7,8 @@ mod bus;
 #[path = "../proto.rs"]
 #[allow(dead_code)]
 mod proto;
+#[path = "../signin.rs"]
+mod signin;
 #[path = "../wire.rs"]
 #[allow(dead_code)]
 mod wire;
@@ -50,6 +52,8 @@ struct Who {
     user: String,
     home: String,
     rt: String,
+    /// The sign-in's program, until its first desktop is there.
+    waits: Option<Arc<UnixStream>>,
 }
 /// A desktop that starts where nobody sees it. It becomes the one on the screen with a click, or goes again without a trace.
 struct Next {
@@ -180,6 +184,13 @@ struct Seat {
     tx: Sender<Msg>,
     leader: UnixStream,
     leader_id: u64,
+    /// Since when and how long the sign-in waits for its first desktop; nothing once that is there.
+    asked: Option<(Instant, Duration)>,
+    went: signin::Went,
+    /// Its program understands "well": one that was started before an update doesn't.
+    minute: bool,
+    /// The desktop that comes now is a way back: what the person chose stays the one to sign in to.
+    instead: bool,
     names: Vec<(String, String)>,
     ours: Vec<u64>,
     x11: bool,
@@ -698,15 +709,28 @@ fn plain(exe: &str) -> String {
 fn here(name: &str) -> bool {
     !name.contains('/') && conf(name).ok().and_then(|c| c.get("compositor").map(|p| Path::new(p).exists())).unwrap_or(false)
 }
-/// The desktop to sign in to next time.
+/// The desktop to sign in to next time: the account's own session, as if it had been chosen at the login screen. So the usual session knows it too, and a
+/// Luma without this program.
 fn note_last(uid: u32, name: &str) {
-    let d = Path::new("/var/lib/luma-hold");
-    if d.exists() {
-        let (p, n) = (d.join(format!("{uid}.desktop")), d.join(format!("{uid}.new")));
-        if fs::write(&n, format!("{name}\n")).and_then(|_| fs::rename(&n, &p)).is_err() {
-            eprintln!("the desktop used last can't be noted")
+    let name = conf(name).map(|c| entry(name, &c)).unwrap_or_default();
+    std::thread::spawn(move || {
+        if !Path::new(&format!("/usr/share/wayland-sessions/{name}.desktop")).exists() {
+            return eprintln!("the desktop used last has no sign-in of its own: {name}");
         }
-    }
+        let a = "org.freedesktop.Accounts";
+        let r = run(Command::new("busctl").args(["--json=short", "call", a, "/org/freedesktop/Accounts", a, "FindUserById", "x", &uid.to_string()]))
+            .and_then(|o| o.split('"').find(|p| p.starts_with("/org/")).map(String::from).ok_or("no account".into()))
+            .and_then(|p| run(Command::new("busctl").args(["call", a, &p, "org.freedesktop.Accounts.User", "SetSession", "s", &name])));
+        match r {
+            // up to 0.1.0-1.luma.6 it stood here
+            Ok(_) => drop(fs::remove_file(format!("/var/lib/luma-hold/{uid}.desktop"))),
+            Err(e) => eprintln!("the desktop used last can't be noted: {e}"),
+        }
+    });
+}
+/// The name of its file in wayland-sessions: what everything on this computer knows the session by (XDG_SESSION_DESKTOP).
+fn entry(name: &str, conf: &BTreeMap<String, String>) -> String {
+    conf.get("entry").cloned().unwrap_or(name.into())
 }
 fn group(name: &str) -> Option<String> {
     fs::read_to_string(desktops().join(name).join("conf")).ok()?.lines().find_map(|l| l.strip_prefix("group ").map(String::from))
@@ -857,6 +881,10 @@ impl Who {
     fn locks(&self, desk: &str) -> bool {
         let p = desktops().join(desk).join("locks");
         !p.exists() || run(&mut self.as_user(&format!("exec {}", p.display()))).is_ok()
+    }
+    /// The sign-in gave up waiting: the usual session has begun. Its Shell has the same names, services and places as one that ends here.
+    fn late(&self) -> bool {
+        self.waits.as_ref().is_some_and(|s| closed_by_the_other(s))
     }
     fn as_user(&self, c: &str) -> Command {
         let mut x = self.program("bash");
@@ -1020,6 +1048,15 @@ impl Who {
         let s = if d.session.is_empty() { self.scope(d) } else { d.session.clone() };
         let l = self.parts_of(d);
         let own = |e: &str| is_part(&l, e);
+        if self.late() {
+            let _ = run(Command::new("systemctl").args(["stop", &d.unit]));
+            if !s.is_empty() {
+                let _ = run(Command::new("loginctl").args(["terminate-session", &s]));
+            }
+            let _me = self.theirs();
+            let _ = fs::remove_file(&d.sock);
+            return;
+        }
         let stop = || {
             if let Err(e) = p.exists().then(|| run(&mut self.as_user(&format!("exec {}", p.display())))).unwrap_or(Ok(String::new())) {
                 eprintln!("end {}: {e}", d.name)
@@ -1157,7 +1194,7 @@ impl Seat {
             "WAYLAND_DISPLAY=wayland-0".into(),
             "DISPLAY=:0".into(),
             format!("XDG_CURRENT_DESKTOP={names}"),
-            format!("XDG_SESSION_DESKTOP={d}"),
+            format!("XDG_SESSION_DESKTOP={}", conf(d).map(|c| entry(d, &c)).unwrap_or(d.into())),
             "XDG_SESSION_TYPE=wayland".into(),
             "XDG_SESSION_CLASS=user".into(), // services that are not for the login screen start only with this
         ]);
@@ -1260,7 +1297,7 @@ impl Seat {
             format!("XDG_VTNR={vt}"),
             "XDG_SESSION_TYPE=wayland".into(),
             "XDG_SESSION_CLASS=user".into(),
-            format!("XDG_SESSION_DESKTOP={name}"),
+            format!("XDG_SESSION_DESKTOP={}", entry(name, conf)),
             format!("XDG_CURRENT_DESKTOP={names}"),
             format!("LUMA_DESK={name}"),
             format!("LUMA_SWAP_LIB={LIB}"),
@@ -1319,9 +1356,9 @@ impl Seat {
         });
     }
     /// The sign-in is over: the session program ends, and with it the session.
-    fn over(&mut self) {
+    fn over(&mut self, fault: bool) {
         let _ = fs::remove_file(SEAT);
-        say(&mut self.leader, "over");
+        say(&mut self.leader, self.went.over(fault));
         let _ = self.leader.shutdown(std::net::Shutdown::Both);
     }
     fn ready(&mut self, d: &mut Desk) -> bool {
@@ -1415,8 +1452,11 @@ impl Seat {
     /// The interest is over: what was started for it goes, and everything is as before.
     fn leave(&mut self, why: &str) {
         self.want = None;
-        let Some(n) = self.next.take() else { return };
+        let Some(mut n) = self.next.take() else { return };
         eprintln!("{} not used: {why}", n.d.name);
+        if self.late() {
+            n.d.session = self.scope(&n.d) // asked before its first process is gone: all that can be ended for certain
+        }
         if let Some(o) = self.cur.take() {
             if n.lent {
                 self.shell(&o.name, "Reclaim", &[]);
@@ -1871,7 +1911,12 @@ impl Seat {
             if n.whole || n.why.is_some() || self.cur.is_some() && sleeps() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(if n.d.public.is_none() { 2 } else { 8 }))
+            let pause = if n.d.public.is_none() { 2 } else { 8 };
+            if !self.waiting() {
+                self.next.as_mut().unwrap().why = Some(GAVE_UP.into());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(pause))
         }
         if self.next.as_ref().unwrap().why.is_none() && (lock() || self.cur.is_some() && sleeps()) {
             self.next.as_mut().unwrap().why = Some(LOCKED.into())
@@ -2198,7 +2243,9 @@ impl Seat {
         }
         inh.stop();
         self.cur = Some(d);
-        note_last(self.uid, name);
+        if !self.instead {
+            note_last(self.uid, name)
+        }
         let first = old.is_none();
         self.rest_at = Some((Instant::now() + if first { Duration::ZERO } else { AFTER }, old));
         if first {
@@ -2328,8 +2375,18 @@ impl Seat {
         let n = name.to_string();
         self.settle(|e| e.name == n || g.is_some() && e.group == g)
     }
+    /// Whether the sign-in still waits for its first desktop, and long enough to hear of it.
+    fn waiting(&self) -> bool {
+        self.asked.is_none_or(|(t, p)| !gone(&self.leader) && t.elapsed() + signin::LAST < p)
+    }
     /// No desktop is there: the apps wait in the hold, so giving up would close them. First the one that was there, then any other.
     fn back(&mut self, name: &str) -> Res<String> {
+        self.instead = true;
+        let r = self.back_to_one(name);
+        self.instead = false;
+        r
+    }
+    fn back_to_one(&mut self, name: &str) -> Res<String> {
         let mut e = String::new();
         for (k, n) in [name, name, "prairie", "prairie", "gnome", "kde", "prairie"].iter().enumerate() {
             if k > 0 {
@@ -2793,7 +2850,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         return Err("no runtime directory".into());
     }
     let login = session_of(peer(&leader).0);
-    Ok(seat(login, Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt }, leader, tx))
+    Ok(seat(login, Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt, waits: None }, leader, tx))
 }
 fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
     Seat {
@@ -2810,6 +2867,10 @@ fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
         tx: tx.clone(),
         leader,
         leader_id: 0,
+        asked: None,
+        went: signin::Went::new(Instant::now()),
+        minute: false,
+        instead: false,
         names: vec![],
         ours: vec![],
         x11: false,
@@ -2827,8 +2888,20 @@ fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
         asker: None,
     }
 }
-fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
+const GAVE_UP: &str = "the sign-in didn't wait";
+fn open_seat(uid: u32, leader: UnixStream, patience: Duration, tx: &Sender<Msg>) -> Res<Seat> {
     let mut s = person(uid, leader, tx)?;
+    s.asked = Some((Instant::now(), patience));
+    s.who.waits = s.leader.try_clone().ok().map(Arc::new);
+    // nothing of the person's is touched before the hold has answered: a broken one costs this sign-in no more than that
+    if let Err(e) = keeper(uid) {
+        let _ = run(Command::new("systemctl").args(["kill", "--signal=KILL", &format!("luma-hold@{uid}.service")]));
+        let _ = run(Command::new("systemctl").args(["stop", "--no-block", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
+        return Err(e);
+    }
+    if !s.waiting() {
+        return Err(GAVE_UP.into());
+    }
     // what was begun is taken back before anybody hears of the fault: the usual session comes next, and must find everything as it is without us
     match begin(&mut s, tx) {
         Ok(()) => Ok(s),
@@ -2838,16 +2911,32 @@ fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         }
     }
 }
-fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
-    let uid = s.uid;
-    s.own_dir()?;
-    let _ = fs::remove_file(SEAT);
+fn ended(s: &UnixStream, how: i16) -> bool {
+    let mut p = libc::pollfd { fd: s.as_raw_fd(), events: how, revents: 0 };
+    unsafe { libc::poll(&mut p, 1, 0) > 0 && p.revents & how != 0 }
+}
+/// Whoever is at the other end wants nothing more: a sign-in then still waits a moment for what was begun to be taken back.
+fn gone(s: &UnixStream) -> bool {
+    ended(s, libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR)
+}
+/// It doesn't do that any more either.
+fn closed_by_the_other(s: &UnixStream) -> bool {
+    ended(s, libc::POLLHUP | libc::POLLERR)
+}
+/// A new hold for this person, that answers.
+fn keeper(uid: u32) -> Res<()> {
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
     // this program may have been ended by force in the middle of a start: that desktop goes on by itself, with the names the next one needs
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-desktop-{uid}-*")]));
     // tries that went wrong before don't count against this sign-in
     let _ = run(Command::new("systemctl").args(["reset-failed", &format!("luma-hold@{uid}.socket"), &format!("luma-hold@{uid}.service")]));
     run(Command::new("systemctl").args(["start", &format!("luma-hold@{uid}.socket")]))?;
+    hold(uid, "format", None, 700).map(|_| ())
+}
+fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
+    let uid = s.uid;
+    s.own_dir()?;
+    let _ = fs::remove_file(SEAT);
     match gpu() {
         Ok(f) => {
             if let Err(e) = hold(uid, "gpu", Some(f), 1000) {
@@ -3104,52 +3193,42 @@ fn close_seat(mut s: Seat) {
         s.finish(&d)
     }
     s.settle(|_| true);
-    let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service; rm -f /tmp/.X0-lock"));
+    let late = s.late();
+    if !late {
+        let _ = run(&mut s.as_user("systemctl --user stop luma-session.target luma-x11.socket luma-x11.service; rm -f /tmp/.X0-lock"));
+    }
     let _ = run(Command::new("systemctl").args(["stop", &format!("luma-hold@{}.socket", s.uid), &format!("luma-hold@{}.service", s.uid)]));
     {
         let _me = s.theirs();
         for (n, _) in &s.names {
-            let _ = fs::remove_file(format!("{}/{n}", s.rt));
+            let p = format!("{}/{n}", s.rt);
+            // the usual session may have made its own there
+            if fs::symlink_metadata(&p).is_ok_and(|m| s.ours.contains(&m.ino())) {
+                let _ = fs::remove_file(p);
+            }
         }
     }
     let _ = fs::remove_file(last_picture(s.uid));
-    s.usual_environment();
-    own_units(&s.who, false)
+    let _ = fs::remove_file(SEAT);
+    // when the sign-in's program didn't wait for this, it has done it itself
+    if !late {
+        s.usual_environment();
+        own_units(&s.who, false)
+    }
 }
 
+const ASK: &str = "/run/luma-swap/ask";
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if !a.is_empty() {
         // the person's side: login NAME (the session program), to NAME, status
-        let mut s = UnixStream::connect("/run/luma-swap/ask").expect("luma-swapd");
+        if a[0] == "login" {
+            let wait = signin::patience(a.get(1).map(|s| s.as_str()).unwrap_or(""));
+            return signin::login(Path::new(ASK), &format!("{} minute", a[1..].join(" ")), wait, &mut std::io::stdout());
+        }
+        let mut s = UnixStream::connect(ASK).expect("luma-swapd");
         say(&mut s, &a.join(" "));
         let mut o = String::new();
-        if a[0] == "login" {
-            let mut r = BufReader::new(s);
-            let _ = r.read_line(&mut o);
-            print!("{o}");
-            let _ = std::io::stdout().flush();
-            // the controller may be started anew under a session that goes on: only its word ends this one
-            while o.starts_with("ok") {
-                o.clear();
-                let _ = r.read_line(&mut o);
-                if o.starts_with("over") {
-                    return;
-                }
-                o.clear();
-                for _ in 0..200 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    let Ok(mut s) = UnixStream::connect("/run/luma-swap/ask") else { continue };
-                    say(&mut s, &format!("{} resume", a.join(" ")));
-                    r = BufReader::new(s);
-                    let _ = r.read_line(&mut o);
-                    if !o.is_empty() {
-                        break;
-                    }
-                }
-            }
-            return;
-        }
         if a[0] == "look" {
             // as the gallery does: interested as long as this runs; more lines from the input
             let mut t = s.try_clone().unwrap();
@@ -3169,10 +3248,9 @@ fn main() {
         std::process::exit(o.starts_with("error") as i32)
     }
     fs::create_dir_all("/run/luma-swap").unwrap();
-    let p = "/run/luma-swap/ask";
-    let _ = fs::remove_file(p);
-    let l = UnixListener::bind(p).unwrap();
-    fs::set_permissions(p, fs::Permissions::from_mode(0o666)).unwrap();
+    let _ = fs::remove_file(ASK);
+    let l = UnixListener::bind(ASK).unwrap();
+    fs::set_permissions(ASK, fs::Permissions::from_mode(0o666)).unwrap();
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
     let t2 = tx.clone();
     std::thread::spawn(move || {
@@ -3244,6 +3322,9 @@ fn main() {
             if !busy {
                 s.mend()
             }
+            if s.minute && s.went.well(Instant::now()) {
+                say(&mut s.leader, "well")
+            }
         }
         match msg {
             None => {}
@@ -3263,6 +3344,7 @@ fn main() {
                     if !kept {
                         // its apps are gone with it; the desktop starts again so that everything works from here on
                         eprintln!("the hold ended by a fault: the apps are lost");
+                        n.went.fell(Instant::now(), true);
                         n.leave("the hold ended");
                         n.no_x11();
                         n.fresh = true;
@@ -3280,7 +3362,7 @@ fn main() {
                             eprintln!("again: {r:?}");
                             if r.is_err() {
                                 let mut n = seat.take().unwrap();
-                                n.over();
+                                n.over(true);
                                 sign_out(n)
                             }
                         }
@@ -3305,13 +3387,21 @@ fn main() {
             }
             Some(Msg::Ask(q, mut s, id, uid)) => {
                 let (a, b) = q.split_once(' ').unwrap_or((&q, ""));
+                let (b, how) = if a == "login" { b.split_once(' ').unwrap_or((b, "")) } else { (b, "") };
+                let how = |w: &str| how.split(' ').any(|x| x == w);
+                let (resume, minute) = (how("resume"), how("minute"));
+                if a == "login" && !resume {
+                    say(&mut s, "here")
+                }
                 match (a, &mut seat) {
                     ("login", _) if !at_the_screen(&s) => say(&mut s, "error not a sign-in at this screen"),
                     ("login", None) if seat_of().map(|u| u != uid).unwrap_or(false) => say(&mut s, "error someone is signed in"),
-                    ("login", None) if b.ends_with(" resume") => {
+                    // it waited too long in this program's queue: the usual session has begun
+                    ("login", None) if gone(&s) => {}
+                    ("login", None) if resume => {
                         match s.try_clone().map_err(|e| e.to_string()).and_then(|c| again(uid, c, &tx)) {
                             Ok(mut n) => {
-                                n.leader_id = id;
+                                (n.leader_id, n.minute) = (id, minute);
                                 eprintln!("goes on with {}", n.cur.as_ref().map(|c| c.name.as_str()).unwrap_or(""));
                                 say(&mut s, "ok");
                                 seat = Some(n)
@@ -3329,13 +3419,16 @@ fn main() {
                             }
                         }
                     }
-                    ("login", None) => match s.try_clone().map_err(|e| e.to_string()).and_then(|c| open_seat(uid, c, &tx)) {
+                    ("login", None) => match s.try_clone().map_err(|e| e.to_string()).and_then(|c| open_seat(uid, c, signin::patience(b), &tx)) {
                         Ok(mut n) => {
-                            n.leader_id = id;
-                            let r = n.swap(b);
+                            (n.leader_id, n.minute, n.instead) = (id, minute, how("instead"));
+                            // a success that comes too late is none: the usual session has begun, or is about to
+                            let r = n.swap(b).and_then(|r| if n.waiting() { Ok(r) } else { Err(GAVE_UP.into()) });
+                            n.instead = false;
                             eprintln!("login {b}: {r:?}");
                             match r {
                                 Ok(_) => {
+                                    (n.asked, n.who.waits, n.went) = (None, None, signin::Went::new(Instant::now()));
                                     say(&mut s, "ok");
                                     seat = Some(n)
                                 }
@@ -3357,7 +3450,7 @@ fn main() {
                             say(&mut s, &format!("error {e}"))
                         }
                     },
-                    ("login", Some(_)) => say(&mut s, "error someone is signed in"),
+                    ("login", Some(n)) => say(&mut s, &format!("error someone is signed in: {}", n.user)),
                     ("to", Some(n)) if uid == n.uid || uid == 0 => {
                         // "to NAME closing": a gallery that is told when the last picture is taken, and closes then; the keyboard is for the window before it
                         // "to NAME growing [APP]": one that stays on the screen. It gets the picture of the next desktop ("picture SCREEN:W:H:OFFSET .." with a file, more
@@ -3447,7 +3540,7 @@ fn main() {
                         say(&mut s, "ok");
                         let mut n = seat.take().unwrap();
                         eprintln!("the person signs out");
-                        n.over();
+                        n.over(false);
                         sign_out(n)
                     }
                     ("renew", Some(n)) if uid == 0 => {
@@ -3511,15 +3604,15 @@ fn main() {
                         n.mend();
                         n.fails.retain(|t| t.elapsed().as_secs() < 60);
                         n.fails.push(Instant::now());
-                        eprintln!("{} ended ({how:?}), sign-out {out}, locked {}", d.name, n.locked);
-                        if !out && n.fails.len() > 3 {
-                            note_last(n.uid, "prairie") // falls again and again: not the one to sign in to
+                        if !out {
+                            n.went.fell(Instant::now(), false)
                         }
+                        eprintln!("{} ended ({how:?}), sign-out {out}, locked {}", d.name, n.locked);
                         let r = if out || n.fails.len() > 3 { Err("over".into()) } else { n.back(&d.name) };
                         eprintln!("again: {r:?}");
                         if r.is_err() {
                             let mut n = seat.take().unwrap();
-                            n.over();
+                            n.over(!out); // falls again and again: counted, and then the usual session comes
                             sign_out(n)
                         }
                     }
@@ -3550,7 +3643,7 @@ mod tests {
         .unwrap();
         fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755)).unwrap();
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        let who = Who { uid, gid, user: "ann".into(), home: "/".into(), rt: rt.display().to_string() };
+        let who = Who { uid, gid, user: "ann".into(), home: "/".into(), rt: rt.display().to_string(), waits: None };
         let mut s = seat("1".into(), who, UnixStream::pair().unwrap().0, &std::sync::mpsc::channel().0);
         s.base = vec!["SECRET=hush \"a\" 'b' $c `d` \\".into(), "PATH=/home/ann/bin:/usr/bin".into(), "XMODIFIERS=@im=fcitx".into()];
         let conf = BTreeMap::from([("names".to_string(), "KDE".to_string())]);
@@ -3619,6 +3712,25 @@ mod tests {
         assert!(families(&l, &[], 1, &own).is_empty());
     }
     #[test]
+    fn a_sign_in_that_does_not_wait_any_more_is_noticed() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let who = Who { uid: 1, gid: 1, user: "x".into(), home: "/".into(), rt: "/nowhere".into(), waits: a.try_clone().ok().map(Arc::new) };
+        let mut s = seat("1".into(), who, a, &std::sync::mpsc::channel().0);
+        assert!(s.waiting() && !s.late());
+        s.asked = Some((Instant::now(), signin::LAST));
+        assert!(!s.waiting()); // the word would come too late
+        s.asked = Some((Instant::now(), Duration::from_secs(60)));
+        assert!(s.waiting());
+        // first it only wants nothing more, and waits for the way back; then it is gone
+        b.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(!s.waiting() && !s.late());
+        drop(b);
+        assert!(!s.waiting() && s.late());
+        // the desktop is there: from here on its end is a sign-out like any other
+        (s.asked, s.who.waits) = (None, None);
+        assert!(s.waiting() && !s.late());
+    }
+    #[test]
     fn one_person_cannot_take_every_place() {
         let v: Vec<Place> = std::iter::from_fn(|| Place::take(4_000_001)).take(100).collect();
         assert_eq!(v.len(), 24);
@@ -3661,7 +3773,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         std::os::unix::fs::symlink(&target, rt.join("luma-hold")).unwrap();
         std::os::unix::fs::symlink(&secret, rt.join("ask.js")).unwrap();
-        let w = Who { uid: 65534, gid: 65534, user: "x".into(), home: "/".into(), rt: rt.to_string_lossy().into() };
+        let w = Who { uid: 65534, gid: 65534, user: "x".into(), home: "/".into(), rt: rt.to_string_lossy().into(), waits: None };
         assert!(w.own_dir().is_err());
         {
             let _me = w.theirs();

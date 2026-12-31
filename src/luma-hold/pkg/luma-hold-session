@@ -1,16 +1,37 @@
 #!/bin/bash
-# The session program: the desktop this person used last, on the hold. If that does not come up, Prairie on the hold; if that does not either, the usual
-# Prairie, all in the same sign-in. With no other desktop on this computer there is nothing to change to: the usual Prairie, without the hold.
-f=${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed; usual=${LUMA_USUAL_SESSION:-/usr/bin/gnome-session}
-l=${LUMA_SWAP_LIB:-/usr/libexec/luma-swap}; k=${LUMA_HOLD_ROOT:-}/var/lib/luma-hold/$(id -u).desktop; c=${LUMA_HOLD_ROOT:-}/usr/share/luma/desktops
-here() { [ -x "$(sed -n 's/^compositor //p' "$c/$1/conf" 2>/dev/null)" ]; }
-others=; for d in "$c"/*/; do d=$(basename "$d"); [ "$d" = prairie ] || ! here "$d" || others=1; done
-[ "$k" -nt "$f" ] && rm -f "$f" # chosen again in Mods since it failed: tried again
-if [ -z "$others" ] || [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || [ "$(cat "$f" 2>/dev/null | wc -l)" -ge 2 ]; then exec "$usual"; fi # twice in a row is enough
+# luma-hold-session [NAME [USUAL..]]: the session program of every desktop. NAME (prairie, or a Mod's name) on the hold; if that does not come up, Prairie on the
+# hold; if that does not either, USUAL, the same desktop without the hold: all in the same sign-in. Why this sign-in is without it stands in one line in
+# $XDG_RUNTIME_DIR/luma-hold-not: off | left-out | failed | other PERSON | elsewhere. Without NAME: a sign-in of the time when the hold was a session of its own.
+[ -z "${LUMA_HOLD_ARGS:-}" ] || { mapfile -t v <<< "$LUMA_HOLD_ARGS"; set -- "${v[@]}"; unset LUMA_HOLD_ARGS; } # back from the login shell, below
+R=${LUMA_HOLD_ROOT:-}; K=$R/var/lib/luma-hold/$(id -u); f=${XDG_STATE_HOME:-$HOME/.local/state}/luma-hold-failed; l=${LUMA_SWAP_LIB:-/usr/libexec/luma-swap}; c=$R/usr/share/luma/desktops
+n=${1:-$(cat "$K.desktop" 2>/dev/null)}; n=${n:-prairie}; n=${n/#kde-plasma/kde}; args=("$@"); shift; usual=("$@"); [ $# -gt 0 ] || usual=("${LUMA_USUAL_SESSION:-/usr/bin/gnome-session}")
+note=${XDG_RUNTIME_DIR:-/nowhere}/luma-hold-not; rm -f "$note"
+ctl() { timeout 4 "${LUMA_SYSTEMCTL:-systemctl}" --user "$@" 2>/dev/null; }
+# What the controller has put in the person's service manager it takes back itself. When it was ended by force, or hangs, that is done here: the usual session
+# needs its own units, and the manager may be older than this sign-in (an ssh session, services that stay).
+back() {
+  local u=$R/usr/share/luma/hold/user r=${XDG_RUNTIME_DIR:-/nowhere}/systemd/user p l=()
+  [ -d "$u" ] && [ -d "$r" ] || return 0
+  while read -r p; do [ ! -e "$r/$p" ] || l+=("$r/$p"); done < <(cd "$u" && find . -type f)
+  [ ${#l[@]} -gt 0 ] || return 0
+  ctl stop luma-session.target luma-channel.service luma-x11.socket luma-x11.service; rm -f -- "${l[@]}"; ctl daemon-reload
+}
+usual() {
+  case $1 in elsewhere | "other $(id -un)") ;; *) back ;; esac # this person is at the screen too: it is all in use there
+  [ ! -d "${note%/*}" ] || echo "$1" > "$note"; exec "${usual[@]}"
+}
+[ "${XDG_SEAT:-}" = seat0 ] || usual elsewhere # over the network, or at another screen: not what the hold is for, and no fault of it
+here() { case $1 in *[!a-z-]*) return 1 ;; esac; [ -x "$(sed -n 's/^compositor //p' "$c/$1/conf" 2>/dev/null)" ]; }
+[ ! -e "$K.off" ] || usual off # switched off, until it is switched on
+[ "$K.on" -nt "$f" ] && rm -f "$f" # switched on again since it failed: tried again
+# twice with one version of Luma is enough; the next one is tried again
+now=$(sed -n "s/^OSTREE_VERSION=//p" "$R/etc/os-release" 2>/dev/null | tr -d "\"'"); now="version ${now:-unknown}"
+if [ ! -x "$l/swapd" ] || [ ! -x "$l/luma-hold" ] || ! here prairie; then usual failed; fi
+[ "$(cat "$f" 2>/dev/null | grep -cxF -- "$now")" -lt 2 ] || usual left-out
 # Apps get here what they get in the usual session, whose program does the same: what the person's login shell sets (PATH, Homebrew, own variables), and the
 # dates, numbers and paper of their region. Handed to the person's services before the controller takes note of them.
-if [ -z "${LUMA_HOLD_SHELL:-}" ] && [ -n "${SHELL:-}" ] && grep -qxF -- "$SHELL" "${LUMA_HOLD_ROOT:-}/etc/shells" 2>/dev/null; then
-  export LUMA_HOLD_SHELL=1; exec -a "-${SHELL##*/}" "$SHELL" -c "exec /bin/bash '$0'"
+if [ -z "${LUMA_HOLD_SHELL:-}" ] && [ -n "${SHELL:-}" ] && grep -qxF -- "$SHELL" "$R/etc/shells" 2>/dev/null; then
+  export LUMA_HOLD_SHELL=1 LUMA_HOLD_ARGS; LUMA_HOLD_ARGS=$(printf '%s\n' "${args[@]}"); exec -a "-${SHELL##*/}" "$SHELL" -c "exec /bin/bash '$0'"
 fi
 unset LUMA_HOLD_SHELL
 r=$(timeout 2 gsettings get org.gnome.system.locale region 2>/dev/null | tr -d "'")
@@ -20,13 +41,43 @@ mapfile -t v < <(compgen -e | grep -vE '^(_|PWD|OLDPWD|SHLVL|TERM|COLUMNS|LINES|
 i() { timeout 4 "${LUMA_SYSTEMCTL:-systemctl}" --user import-environment "$@" 2>/dev/null; }
 i "${v[@]}"; a=$? # one that isn't text would cost all the others: then one after the other, but not when nobody answered (124), which would be waited for with each
 if [ $a = 124 ]; then echo "luma-hold: the services did not answer" >&2; elif [ $a != 0 ]; then for x in "${v[@]}"; do i "$x" || echo "luma-hold: $x has a value that services can't be told" >&2; done; fi
-try() { "$l/swapd" login "$1" | { read -r a; echo "$a"; case $a in ok*) rm -f "$f"; cat >/dev/null; exit 0 ;; *"someone is signed in") : > "$f.other" ;; esac; exit 1; }; [ "${PIPESTATUS[1]}" = 0 ]; }
-n=$(cat "$k" 2>/dev/null); here "$n" || n=prairie
-mkdir -p "$(dirname "$f")"; date >> "$f" # before it is tried: a sign-in that hangs is counted too
-try "$n" && exit 0
-if [ "$n" != prairie ] && try prairie; then exit 0; fi
-if [ -e "$f.other" ]; then rm -f "$f.other"; sed -i '$d' "$f"; else echo "luma-hold did not start: the usual session" >&2; fi # beside another person: no fault, not counted
-# the controller takes back what it began; when it was ended by force in the middle, that is done here: the usual session needs its own units
-u=${LUMA_HOLD_ROOT:-}/usr/share/luma/hold/user; r=${XDG_RUNTIME_DIR:-/nowhere}/systemd/user
-if [ -d "$u" ] && [ -d "$r" ]; then (cd "$u" && find . -type f -printf '%P\0') | (cd "$r" && xargs -0r rm -f --); systemctl --user daemon-reload; fi
-exec "$usual"
+# GDM keeps what is on the screen (the login screen, the first setup, the start's picture) until somebody in this login session says that the session is there, and
+# that its display is. The Shell says both in the usual session; on the hold it has a login session of its own, and the others never do.
+gdm() {
+  local k
+  for k in 1 2 3; do
+    ! "${LUMA_BUSCTL:-busctl}" --timeout=2 call org.gnome.DisplayManager /org/gnome/DisplayManager/Manager org.gnome.DisplayManager.Manager "$1" 'a{sv}' 0 >/dev/null 2>&1 || return 0
+    [ $k = 3 ] || sleep 1
+  done
+  echo "luma-hold: GDM did not take $1: the login screen may stay behind the desktop" >&2
+}
+count() { if [ "$1" = + ]; then echo "$now" >> "$f"; elif [ -e "$f" ]; then sed -i '$d' "$f"; [ -s "$f" ] || rm -f "$f"; fi; }
+# "ok" is not yet the end of it: a desktop that falls again and again brings the login screen, and must not do so at every sign-in. So this one stays counted until
+# a minute has gone by ("well"), and is counted again if it falls later ("over fault"); a sign-in that ends well takes back those before it too. No word at
+# all: this session is ended from outside, as by turning the computer off, which is nobody's fault.
+stays() {
+  local a='' well=''; trap : TERM HUP
+  while read -r a; do
+    case $a in
+      well) [ -n "$well" ] || count -; well=1 ;;
+      "over fault") [ -z "$well" ] || count +; echo "luma-hold: the desktop fell again and again" >&2; return ;;
+      over) break ;;
+    esac
+  done
+  if [ "$a" = over ] || [ -n "$well" ]; then rm -f "$f"; else count -; fi
+}
+try() {
+  "$l/swapd" login "$@" | {
+    read -r a; echo "$a"
+    case $a in
+      ok*) rm -f "$note"; { gdm RegisterSession; gdm RegisterDisplay; } & stays; exit 0 ;;
+      *"someone is signed in"*) a=${a#*signed in}; echo "other ${a#: }" > "$f.other" ;;
+      *"not a sign-in at this screen"*) echo elsewhere > "$f.other" ;;
+    esac; exit 1
+  }; [ "${PIPESTATUS[1]}" = 0 ]
+}
+mkdir -p "$(dirname "$f")"; rm -f "$f.other"; count + # before it is tried: a sign-in that hangs is counted too
+if here "$n" && try "$n"; then exit 0; fi
+if [ "$n" != prairie ] && [ ! -e "$f.other" ] && try prairie instead; then exit 0; fi # what the person chose stays chosen
+why=failed; if [ -e "$f.other" ]; then why=$(cat "$f.other"); rm -f "$f.other"; count -; else echo "luma-hold did not start: the usual session" >&2; fi # no fault, not counted
+usual "$why"

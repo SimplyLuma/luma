@@ -170,6 +170,7 @@ class DesktopGallery(Gtk.Widget):
         self.told_grown = False
         # only the first change signs out, and not even that one when it waits for the next sign-in
         self.once = self.prepared = False
+        self.why = ""  # a sentence of its own: why the apps close here
         self.progress: float | None = None
         self.trouble = ""
         self.unsaved: list[str] = []  # apps with work that would be gone, where the next one signs out
@@ -443,7 +444,8 @@ class DesktopGallery(Gtk.Widget):
                 act = f"Use {item.title}"
             else:
                 act = "Sign out and switch"
-                line = "You sign out and in again for this one. Your apps will close, so save your work first."
+                line = f"{self.why} Save your work first." if self.why else \
+                    "You sign out and in again for this one. Your apps will close, so save your work first."
                 if self.once and not item.signs_out:
                     line = "From your next sign-in on, your apps stay open. To switch now they close: save your work first." \
                         if self.prepared else "Now, your apps close: save your work first. From your next sign-in on, they stay open."

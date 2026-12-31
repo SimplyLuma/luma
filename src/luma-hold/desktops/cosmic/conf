@@ -1,4 +1,5 @@
 names COSMIC
+entry cosmic
 compositor /usr/bin/cosmic-comp
 ready log:LUMA-READY
 shell /usr/bin/cosmic-* /usr/bin/pop-launcher !/usr/bin/cosmic-files !/usr/bin/cosmic-term !/usr/bin/cosmic-edit !/usr/bin/cosmic-settings !/usr/bin/cosmic-store !/usr/bin/cosmic-player /usr/libexec/xdg-desktop-portal-cosmic

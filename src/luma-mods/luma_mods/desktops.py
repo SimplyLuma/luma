@@ -79,6 +79,39 @@ def held_now(path: str = "/run/luma-swap/ask") -> str:
     return {"kde": "kde-plasma"}.get(words[1], words[1]) if words[:1] == ["now"] and len(words) > 1 else ""
 
 
+def why_not_held(runtime: str | None = None) -> str:
+    """Why this sign-in's apps can't stay open when the desktop changes: off, left-out, failed, elsewhere or "other NAME", as
+    its session program wrote it down; "" where they can, or nobody says."""
+    try:
+        with open(os.path.join(runtime or os.environ.get("XDG_RUNTIME_DIR", "/nowhere"), "luma-hold-not"),
+                  encoding="utf-8", errors="replace") as note:
+            return note.readline().strip()[:100]
+    except OSError:
+        return ""
+
+
+def wants_kept(state: str = "/var/lib/luma-hold") -> bool:
+    """On for everybody who has not switched it off; that lasts."""
+    return not os.path.exists(os.path.join(state, f"{os.getuid()}.off"))
+
+
+def kept_words(on: bool, live: bool, why: str) -> str:
+    """What is true now, and from when on the other."""
+    if live:
+        return "Your apps stay open when you change the desktop." if on else \
+            "Your apps stay open until you sign out. From your next sign-in on they close when you change the desktop."
+    if not on:
+        return "Your apps close when you change the desktop."
+    if why.startswith("other"):
+        name = why.partition(" ")[2] or "Somebody else"
+        return f"{name} is signed in too. Until only you are, your apps close when you change the desktop."
+    return {
+        "left-out": "This didn’t start twice, so your apps close when you change the desktop. Luma tries again after the next update.",
+        "elsewhere": "You didn’t sign in at this computer’s screen, so your apps close when you change the desktop.",
+        "failed": "This didn’t start this time, so your apps close when you change the desktop. Luma tries again when you next sign in.",
+    }.get(why, "From your next sign-in on, your apps stay open when you change the desktop.")
+
+
 @dataclass(frozen=True)
 class Transaction:
     id: str
@@ -351,6 +384,11 @@ class DesktopsClient:
                      Gio.DBusCallFlags.NONE, 10_000, self.cancellable, answered)
 
         Gio.bus_get(Gio.BusType.SESSION, self.cancellable, got)
+
+    def set_keep_apps(self, on: bool, reply: Reply) -> None:
+        """Whether apps stay open when the desktop changes, from the next sign-in on."""
+        from gi.repository import GLib
+        self._call("SetKeepApps", GLib.Variant("(b)", (on,)), reply, returns="()")
 
     def keep_apps(self, reply: Reply) -> None:
         """From the next sign-in on, desktops change under open apps. This session goes on as it is."""

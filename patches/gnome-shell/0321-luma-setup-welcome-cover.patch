@@ -47,7 +47,7 @@ window never animates in.
 +    // its last step's spinner; the rest of the Shell is not drawn until the session is
 +    // up, and then the cover lifts off the desktop: one motion from setup to desktop.
 +    async lumaWelcomeFirstFrame() {
-+        if (Main.sessionMode.currentMode !== 'user')
++        if (!['user', 'luma-swap'].includes(Main.sessionMode.currentMode)) // luma-swap: a desktop of luma-hold
 +            return;
 +        const pending = GLib.build_filenamev(['/var/lib/luma-setup/welcome', GLib.get_user_name()]);
 +        const done = GLib.build_filenamev([GLib.get_user_state_dir(), 'luma-setup', 'welcome-done']);

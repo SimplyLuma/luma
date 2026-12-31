@@ -468,7 +468,7 @@ class ModTransactionService:
 
 
 BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin", "ListDesktops",
-                   "SetDesktop", "UseDesktop", "KeepApps"}
+                   "SetDesktop", "UseDesktop", "KeepApps", "SetKeepApps"}
 BUILTIN_RUNNER = "luma-mod-builtin.service"
 
 
@@ -490,11 +490,11 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     if method_name == "UseDesktop":
         self._use_desktop(sender, parameters.unpack()[0], invocation)
         return
-    if method_name == "KeepApps":
+    if method_name in {"KeepApps", "SetKeepApps"}:
         from . import sessions
         self._authority.check(sender, "org.projectluma.mods.switch-desktop", False)
         try:
-            sessions.keep_apps(_caller(self, sender))
+            sessions.keep_apps(_caller(self, sender), method_name == "KeepApps" or parameters.unpack()[0])
         except sessions.SessionError as error:
             raise TransactionError(str(error)) from error
         invocation.return_value(None)

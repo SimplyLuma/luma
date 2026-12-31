@@ -51,5 +51,8 @@
     </method>
     <!-- From the caller's next sign-in on, desktops change under open apps. Nothing changes now. -->
     <method name="KeepApps"/>
+    <method name="SetKeepApps">
+      <arg name="on" type="b" direction="in"/>
+    </method>
   </interface>
 </node>

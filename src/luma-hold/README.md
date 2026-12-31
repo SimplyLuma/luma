@@ -2,9 +2,9 @@
 
 Keeps apps open when the desktop ends, and lets another desktop take their place on the screen.
 
-Used by a person who chose another desktop in Mods, from that sign-in on (`luma-hold on PERSON DESKTOP`; `luma-hold off` takes it back). For everybody else nothing of it runs: no unit is enabled and no session file is installed. Every app has a process of its own in the hold: a fault there ends that app only. When the keeper of these processes ends, it is started again and the apps go on.
+Every desktop's session program is `pkg/luma-hold-session NAME USUAL..`: Prairie's entry (`wayland-sessions/gnome.desktop`, Luma OS' own) and the Mods' (`session-bound`) start it. The desktop used last is the account's saved session, so a Luma without this signs in to it as well. The usual session comes instead, in the same sign-in, when the controller doesn't say within a second that it is there, when the hold doesn't answer or no desktop starts on it, beside another person, over the network, and for who switched it off (`luma-hold off`, Mods; it lasts). After two failures it isn't tried again until the next version of Luma. A failure is also a desktop that comes up and falls again and again, so that the login screen comes back, and a hold that falls twice in one sign-in; a minute without a fall, or a sign-out, is none. A desktop that hangs is given up after 60 s (Prairie) or 90 s (`src/signin.rs`). Why is in `$XDG_RUNTIME_DIR/luma-hold-not`. `tests/os/gate/apps-stay-open.sh` tries all of it. Every app has a process of its own in the hold: a fault there ends that app only. When the keeper of these processes ends, it is started again and the apps go on.
 
-A sign-in that fails goes on by itself: the desktop used last, then Prairie, then the usual Prairie without the hold.
+A sign-in that fails goes on by itself: the desktop used last, then Prairie, then the usual Prairie without the hold. Prairie as a way back is not saved: the next sign-in tries the desktop that the person chose again.
 
 ## Parts
 
@@ -32,7 +32,7 @@ If the next desktop doesn't get ready, the apps stay where they are and the chan
 
 ## A sign-in
 
-`graphical-session.target` begins as soon as the first desktop has its socket and the user manager its environment (`tell` in `src/bin/swapd.rs`), never before: services read `XDG_CURRENT_DESKTOP` and `WAYLAND_DISPLAY` once, when they start, the portals first of all. Then `luma-hold/NAME.told` appears; Plasma and Hyprland start their own services after it.
+`graphical-session.target` begins as soon as the first desktop has its socket and the user manager its environment (`tell` in `src/bin/swapd.rs`), never before: services read `XDG_CURRENT_DESKTOP` and `WAYLAND_DISPLAY` once, when they start, the portals first of all. Then `luma-hold/NAME.told` appears; Plasma and Hyprland start their own services after it. When the desktop is there the session program tells GDM so (`RegisterSession`, `RegisterDisplay`), which then ends the login screen behind it.
 
 ## Replay
 

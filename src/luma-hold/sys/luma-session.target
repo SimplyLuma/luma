@@ -1,4 +1,5 @@
 [Unit]
 Description=A person is signed in; desktops come and go inside
 BindsTo=graphical-session.target
-After=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target graphical-session.target

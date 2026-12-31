@@ -175,7 +175,11 @@ class GalleryWindow(Gtk.ApplicationWindow):
         self.view = DesktopGallery(items, current, live=self.door is not None, use=self._use, look=self._look, get=self._get, keep=self._keep)
         self.view.connect("leave", lambda _v: self.close())
         self.view.connect("grown", lambda _v: self.door and self.door.say("grown"))
-        self.view.once = self.door is None and any(not item.signs_out for item in items if item.name != "prairie")
+        # who switched it off, or isn't alone on this computer, finds nothing different at the next sign-in either
+        why = "" if self.door is not None else model.why_not_held()
+        if why.startswith(("off", "other")):
+            self.view.why = model.kept_words(why != "off", False, why)
+        self.view.once = self.door is None and not self.view.why and any(not item.signs_out for item in items if item.name != "prairie")
         self.chosen = ""
         for item in self.view.items:
             self._stored(item.name)

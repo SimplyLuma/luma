@@ -618,6 +618,9 @@ evaluate() {
     # its desktop entry over the first minutes of a session with fwupd running,
     # and a launch that puts no window on screen fails the gate (depot-opens.sh).
     gate_release_check "$domain" "$stage" depot-opens || failures=$((failures + 1))
+    # Somebody's first sign-in: a desktop from Mods, changed to and back with an
+    # app open, nobody signs in again; and a broken hold keeps nobody out.
+    gate_release_check "$domain" "$stage" apps-stay-open || failures=$((failures + 1))
   fi
   # Privilege escalation works for an administrator: sudo as a wheel member.
   if guest "$domain" "$sudo_probe" >"$gate_dir/$stage-sudo.log" 2>&1; then

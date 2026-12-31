@@ -1,0 +1,11 @@
+# Luma: Prairie, the default session, in place of gnome-session's file of the same name. The name of the file is what the
+# person's account has saved, and stays: a Luma without this file starts the same session from gnome-session's.
+[Desktop Entry]
+Name=Prairie
+Comment=Luma's own desktop.
+Exec=/usr/libexec/luma-os/prairie-session
+TryExec=/usr/bin/gnome-session
+Type=Application
+DesktopNames=GNOME
+X-GDM-SessionRegisters=true
+X-GDM-CanRunHeadless=true

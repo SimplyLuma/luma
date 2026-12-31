@@ -1,4 +1,5 @@
 names GNOME
+entry luma-gnome
 compositor /usr/lib/luma-mod-gnome/bin/gnome-shell
 ready log:GNOME Shell started
 group gnome-shell

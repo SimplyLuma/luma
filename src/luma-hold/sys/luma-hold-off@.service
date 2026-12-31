@@ -1,0 +1,5 @@
+[Unit]
+Description=The apps of %I close when the desktop changes, from the next sign-in
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/luma-hold off %I

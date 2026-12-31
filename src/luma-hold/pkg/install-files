@@ -1,13 +1,13 @@
 #!/bin/sh
-# install-files ROOT BUILT: nothing here acts before "luma-hold on"
+# install-files ROOT BUILT: the sign-in itself is Luma OS' own file, wayland-sessions/gnome.desktop
 set -eu; R=$1/usr; B=$2; cd "$(dirname "$0")/.."
 install -d "$R"/bin "$R"/libexec/luma-swap "$R"/lib/systemd/system "$R"/lib/pam.d "$R"/share/luma/hold/user "$R"/share/luma/desktops "$R"/share/gnome-shell/modes "$R"/share/gnome-shell/extensions
 install -m755 pkg/luma-hold "$R"/bin/; install -m755 "$B"/luma-hold "$B"/swapd "$B"/curtain "$B"/channel "$B"/xsettings pkg/luma-hold-session sys/mirror "$R"/libexec/luma-swap/
-install -m644 sys/luma-swapd.service sys/luma-hold@.service sys/luma-hold@.socket sys/luma-hold-on@.service "$R"/lib/systemd/system/; install -m644 sys/luma-desktop.pam "$R"/lib/pam.d/luma-desktop
-install -m644 pkg/luma-hold.desktop "$R"/share/luma/hold/
+install -m644 sys/luma-swapd.service sys/luma-hold@.service sys/luma-hold@.socket sys/luma-hold-on@.service sys/luma-hold-off@.service "$R"/lib/systemd/system/; install -m644 sys/luma-desktop.pam "$R"/lib/pam.d/luma-desktop
+install -d "$R"/lib/systemd/system/multi-user.target.wants; ln -s ../luma-swapd.service "$R"/lib/systemd/system/multi-user.target.wants/ # for everybody: a link of the system's own, which nobody's /etc can have lost
 # changes to the person's own units: put in place by the controller for the length of a session, never on disk. The empty file in gnome-session.target.wants
 # keeps the service manager's ibus out: a Shell starts its own only where that unit isn't loaded, and one that waits for it is without for good after a change
-for f in luma-session.target luma-x11.service luma-xsettings.service luma-x11-letters.service luma-x11.socket luma-x11-end.socket luma-x11-end@.service luma-channel.service gnome-session-shutdown.target graphical-session.target.d luma-borrowd.service.d gnome-session.target.wants gnome-session-manager@.service.d org.gnome.Shell@user.service.d; do cp -r sys/$f "$R"/share/luma/hold/user/; done
+for f in luma-session.target luma-x11.service luma-xsettings.service luma-x11-letters.service luma-x11.socket luma-x11-end.socket luma-x11-end@.service luma-channel.service gnome-session-shutdown.target graphical-session.target.d luma-borrowd.service.d luma-setup-cover.service.d gnome-session.target.wants gnome-session-manager@.service.d org.gnome.Shell@user.service.d; do cp -r sys/$f "$R"/share/luma/hold/user/; done
 cp -r desktops/prairie "$R"/share/luma/desktops/; install -m644 shell/luma-swap.json "$R"/share/gnome-shell/modes/; cp -r shell/luma-swap@simplyluma.com "$R"/share/gnome-shell/extensions/
 install -m755 "$B"/libluma_hidden.so sys/end-mod "$R"/libexec/luma-swap/; install -m644 sys/shell-env "$R"/libexec/luma-swap/; cp -r sys/shim "$R"/libexec/luma-swap/; for d in kde gnome hyprland cosmic; do cp -r desktops/$d "$R"/share/luma/desktops/; done
 for f in luma-mod-gnome-shell@user.service.d plasma-kwin_wayland.service.d plasma-plasmashell.service.d hyprland-session.target; do cp -r sys/$f "$R"/share/luma/hold/user/; done

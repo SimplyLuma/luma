@@ -1,4 +1,5 @@
 names KDE
+entry plasma
 compositor /usr/bin/kwin_wayland
 ready bus:org.kde.plasmashell
 shell /usr/bin/plasmashell /usr/bin/plasma_waitforname /usr/bin/krunner /usr/bin/kded6 /usr/bin/ksmserver /usr/bin/kaccess /usr/bin/xembedsniproxy /usr/bin/ksplashqml /usr/bin/spectacle /usr/libexec/org_kde_powerdevil /usr/libexec/xdg-desktop-portal-kde /usr/libexec/kscreenlocker_greet /usr/libexec/ksecretprompter /usr/libexec/kf6/polkit-kde-authentication-agent-1 /usr/libexec/baloo_file /usr/libexec/kactivitymanagerd

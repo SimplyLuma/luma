@@ -1,5 +1,5 @@
 [Unit]
-Description=From the next sign-in the apps of %I stay open when the desktop changes
+Description=The apps of %I stay open when the desktop changes, from the next sign-in
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/luma-hold on %I

@@ -61,6 +61,8 @@ sh tests/switch.sh
 %{_unitdir}/luma-hold@.service
 %{_unitdir}/luma-hold@.socket
 %{_unitdir}/luma-hold-on@.service
+%{_unitdir}/luma-hold-off@.service
+%{_unitdir}/multi-user.target.wants/luma-swapd.service
 %{_prefix}/lib/pam.d/luma-desktop
 %{_datadir}/luma/hold/
 %{_datadir}/luma/desktops/

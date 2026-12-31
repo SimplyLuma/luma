@@ -241,6 +241,8 @@ class DesktopsSection:
             if has_gallery(self.shells, self.held, self.desktops):
                 section.append(self._gallery_button())
             section.append(self._prairie())
+            if has_gallery(self.shells, self.held, self.desktops):
+                section.append(self._keeping())
         for desktop in desktops:
             section.append(self._card(desktop))
         return section
@@ -280,6 +282,26 @@ class DesktopsSection:
         card = Card(head)
         card.update_property([Gtk.AccessibleProperty.LABEL], [model.PRAIRIE])
         return card
+
+    def _keeping(self) -> Gtk.Widget:
+        """Whether apps stay open when the desktop changes: what is true now, and the switch for the next sign-in."""
+        on = model.wants_kept()
+        head, _words = self._head("Keep apps open", "", model.kept_words(on, bool(self.held), model.why_not_held()))
+        switch = Switch(active=on, label="Keep apps open when the desktop changes")
+        switch.connect("notify::active", lambda widget, _p: GLib.idle_add(lambda: self._keep(widget.get_active()) and False))
+        head.append(switch)
+        card = Card(head)
+        card.update_property([Gtk.AccessibleProperty.LABEL], ["Keep apps open"])
+        return card
+
+    def _keep(self, on: bool) -> None:
+        def answered(_value, error) -> None:
+            if not self._closed:
+                if error is not None:
+                    self.toast(error.message)
+                self.changed()
+
+        self.client.set_keep_apps(on, answered)
 
     def _use_button(self, words: Gtk.Box, name: str, title: str, label: str) -> None:
         button = Button(label, variant="fill", size="sm", icon="log-out")

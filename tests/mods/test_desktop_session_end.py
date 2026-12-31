@@ -61,6 +61,27 @@ class SessionBound(unittest.TestCase):
         self.assertEqual(calls[1:], [f'desktop {bound.pid}', 'systemctl --user stop luma-mod-session-end-7',
                                      'session-end --ended 7'])
 
+    def test_it_starts_where_apps_stay_open_and_comes_back_once(self):
+        libexec = self.bin / 'luma-mod-kde-plasma'
+        libexec.mkdir()
+        shutil.copy2(self.libexec / 'session-end', libexec)
+        hold = self.bin / 'hold'
+        hold.write_text(f'#!/bin/sh\necho "hold $1" >> {self.log}\nshift\nexec "$@"\n')
+        hold.chmod(0o755)
+        bound = libexec / 'session-bound'
+        bound.write_text((SESSION / 'session-bound').read_text().replace('/usr/libexec/luma-swap/luma-hold-session', str(hold)))
+        bound.chmod(0o755)
+        ran = subprocess.run([str(bound), 'sh', '-c', f'echo "desktop $1 ${{LUMA_MOD_USUAL-none}}" >> {self.log}', 'x', 'two words'],
+                             env={'PATH': f'{self.bin}:{os.path.dirname(sys.executable)}:/usr/bin:/bin'}, timeout=20)
+        self.assertEqual(ran.returncode, 0)
+        self.assertEqual(self.calls()[:2], ['hold kde-plasma', 'desktop two words none'])
+        # one that can't be run keeps nobody out
+        self.log.write_text('')
+        hold.chmod(0o644)
+        self.assertEqual(subprocess.run([str(bound), 'sh', '-c', f'echo desktop >> {self.log}'],
+                                        env={'PATH': f'{self.bin}:{os.path.dirname(sys.executable)}:/usr/bin:/bin'}, timeout=20).returncode, 0)
+        self.assertEqual(self.calls()[:1], ['desktop'])
+
     def test_a_signal_to_the_session_reaches_the_desktop_and_the_session_still_ends(self):
         bound = self.start_bound(f'trap "echo terminated >> {self.log}; exit 0" TERM; echo ready; '
                                  'for i in $(seq 200); do sleep 0.1; done', XDG_SESSION_ID='7')

@@ -1,0 +1,10 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Prairie's session: where luma-hold is here, on it, so that apps stay open when
+# the desktop changes; luma-hold-session goes on with gnome-session itself where
+# that isn't wanted or doesn't start. Phones and televisions have no luma-hold.
+hold=/usr/libexec/luma-swap/luma-hold-session
+usual=(/usr/bin/gnome-session)
+[ ! -x "$hold" ] || exec "$hold" prairie "${usual[@]}"
+exec "${usual[@]}"

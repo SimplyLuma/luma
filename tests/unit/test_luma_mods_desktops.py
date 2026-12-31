@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Desktops in Mods: what the service lists, the words a card says, and how the service switches one."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -180,31 +181,46 @@ class Service(unittest.TestCase):
             self.assertEqual(self.service._authority.check.call_args.args[1:],
                              ("org.projectluma.mods.switch-desktop", False))
 
-    def test_use_now_keeps_apps_open_from_then_on_where_luma_can(self):
-        self.manifests["kde-plasma"].update(on=True, desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
-        for works in (True, False):
-            with mock.patch.object(sessions, "held_name", {"kde-plasma": "kde", "prairie": "prairie"}.get), \
-                    mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0 if works else 1)) as ran:
-                _invocation, saved, _later = self.use("kde-plasma")
-            ran.assert_called_once_with("systemctl", "start", "luma-hold-on@1000:kde.service", check=False)
-            # a computer where that fails still signs in to the desktop, the way it always did
-            self.assertEqual(saved.call_count, 0 if works else 1)
-
-    def test_from_the_next_sign_in_on_without_ending_this_one(self):
-        self.manifests["kde-plasma"].update(on=True, desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
+    def test_kept_or_not_from_the_next_sign_in_on_without_ending_this_one(self):
         self.service._connection.call_sync.return_value = GLib.Variant("(u)", (1000,))
-        for saved, held in (("", "prairie"), ("gnome", "prairie"), ("plasma", "kde"), ("luma-hold", None), ("cinnamon", "")):
-            with self.subTest(saved=saved), mock.patch.object(sessions, "held_name", {"kde-plasma": "kde", "prairie": "prairie"}.get), \
-                    mock.patch("luma_mods.session_trial.saved_session", return_value=saved), \
-                    mock.patch.object(sessions, "end_session") as ended, \
-                    mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0)) as ran:
-                invocation = self.call("KeepApps", None)
-                ended.assert_not_called()
-            if held:
-                ran.assert_called_once_with("systemctl", "start", f"luma-hold-on@1000:{held}.service", check=False)
-            else:
-                ran.assert_not_called()
-            self.assertEqual(invocation.return_dbus_error.called, held == "")
+        with tempfile.TemporaryDirectory() as folder:
+            for known, works, method, value, unit in ((True, True, "KeepApps", None, "on"), (True, True, "SetKeepApps", True, "on"),
+                                                      (True, True, "SetKeepApps", False, "off"), (True, False, "KeepApps", None, "on"),
+                                                      (False, True, "KeepApps", None, "")):
+                with self.subTest(known=known, works=works, method=method, value=value), \
+                        mock.patch.object(sessions, "HOLD", Path(folder)), mock.patch.object(sessions, "end_session") as ended, \
+                        mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0 if works else 1)) as ran:
+                    if known:
+                        (Path(folder) / "prairie").mkdir(exist_ok=True)
+                        (Path(folder) / "prairie/conf").write_text("")
+                    else:
+                        (Path(folder) / "prairie/conf").unlink()
+                    invocation = self.call(method, None if value is None else GLib.Variant("(b)", (value,)))
+                    ended.assert_not_called()
+                    if unit:
+                        ran.assert_called_once_with("systemctl", "start", f"luma-hold-{unit}@1000.service", check=False)
+                    else:
+                        ran.assert_not_called()
+                    self.assertEqual(invocation.return_dbus_error.called, not (known and works))
+
+    def test_what_is_true_of_open_apps(self):
+        words = desktops.kept_words
+        self.assertIn("stay open", words(True, True, ""))
+        self.assertIn("until you sign out", words(False, True, ""))
+        self.assertIn("next sign-in", words(True, False, "off"))
+        self.assertIn("next update", words(True, False, "left-out"))
+        self.assertIn("next sign in", words(True, False, "failed"))
+        self.assertIn("this computer’s screen", words(True, False, "elsewhere"))
+        self.assertTrue(words(True, False, "other ann").startswith("ann is signed in too"))
+        for why in ("", "off", "failed"):
+            self.assertEqual(words(False, False, why), "Your apps close when you change the desktop.")
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(desktops.why_not_held(folder), "")
+            (Path(folder) / "luma-hold-not").write_text("other ann\n")
+            self.assertEqual(desktops.why_not_held(folder), "other ann")
+            self.assertTrue(desktops.wants_kept(folder))
+            (Path(folder) / f"{os.getuid()}.off").write_text("")
+            self.assertFalse(desktops.wants_kept(folder))
 
     def test_only_a_computer_with_that_desktop_known_there(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(sessions, "HOLD", Path(folder)), \

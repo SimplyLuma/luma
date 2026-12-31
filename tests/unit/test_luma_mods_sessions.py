@@ -298,6 +298,15 @@ class Trial(unittest.TestCase):
     def notice(self) -> str:
         return json.loads((self.notices / "1000.json").read_text())["text"]
 
+    def test_a_sign_in_that_went_on_with_prairie_under_open_apps_is_not_ended(self):
+        self.answers = False
+        for held in (True, False):
+            self.trials.held = lambda uid, held=held: held
+            self.trials.session_new("4", 1000, "phosh", "phosh", 0.0)
+            self.trials.tick(session_trial.ANSWER_AT_MOST + 1)
+            self.assertEqual(self.sessions_set[-1], (1000, "gnome"))
+            self.assertEqual(self.ended, [] if held else ["4"])
+
     def test_turning_it_off_leaves_no_trial_state(self):
         root = Path(self.directory.name)
         self.assertTrue((root / "untried/phosh").exists())

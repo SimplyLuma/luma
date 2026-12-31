@@ -125,9 +125,10 @@ class Trials:
 
     def __init__(self, *, set_session: Callable[[int, str], None], provider_answers: Callable[[int, str, str], bool],
                  pause: Callable[[str, str], bool], end_session: Callable[[str], None],
-                 titles: Callable[[str], str] = lambda mod: mod, loading: Callable[[], bool] = lambda: False) -> None:
+                 titles: Callable[[str], str] = lambda mod: mod, loading: Callable[[], bool] = lambda: False,
+                 held: Callable[[int], bool] = lambda uid: False) -> None:
         self.set_session, self.provider_answers, self.pause = set_session, provider_answers, pause
-        self.end_session, self.titles, self.loading = end_session, titles, loading
+        self.end_session, self.titles, self.loading, self.held = end_session, titles, loading, held
         self.sessions: dict[str, dict] = {}
 
     def _user(self, uid: int) -> dict:
@@ -163,7 +164,9 @@ class Trials:
                 self._passed(entry)
             elif not entry["answered"] and age >= ANSWER_WITHIN and (age >= ANSWER_AT_MOST or not self.loading()):
                 self._failed(entry, "its shell did not answer")
-                self.end_session(session)
+                # luma-hold went on with Prairie by itself: the person is signed in, with apps open
+                if not self.held(entry["uid"]):
+                    self.end_session(session)
 
     def session_removed(self, session: str, now: float) -> None:
         entry = self.sessions.pop(session, None)
@@ -325,11 +328,12 @@ def is_sign_in(values: dict[str, str]) -> bool:
 
 def main() -> int:
     from gi.repository import Gio, GLib
+    from . import sessions
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     loop = GLib.MainLoop()
     trials = Trials(set_session=accounts_set_session, provider_answers=provider_answers, pause=pause,
                     end_session=lambda session: run("loginctl", "terminate-session", session), titles=title,
-                    loading=disk_busy)
+                    loading=disk_busy, held=lambda uid: sessions.held_seat() == uid)
     waiting: dict[str, tuple[int, float, str]] = {}
     quick = False
 

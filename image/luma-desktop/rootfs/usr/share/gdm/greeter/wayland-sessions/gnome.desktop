@@ -1,8 +1,8 @@
 # Luma: the name the sign-in screen shows for the default session. GDM gives the greeter
 # XDG_DATA_DIRS=/usr/share/gdm/greeter:/usr/share, and a session file in an earlier
 # directory replaces the one with the same name in a later one, so this names
-# /usr/share/wayland-sessions/gnome.desktop (gnome-session) "Prairie" in the session list.
-# The session GDM starts is still read from gnome-session's file.
+# /usr/share/wayland-sessions/gnome.desktop "Prairie" in the session list, also where that
+# is still gnome-session's. The session GDM starts is read from there.
 [Desktop Entry]
 Name=Prairie
 Comment=Luma's own desktop.
