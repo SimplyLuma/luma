@@ -4,6 +4,8 @@ Description=Luma: no restart, power off or sleep while a call runs
 After=dbus.service
 
 [Service]
+# Up only once its folder is there: whoever starts after it wants to write in it.
+Type=exec
 ExecStart=/usr/libexec/luma-call-guard watch
 Restart=always
 RestartSec=5
