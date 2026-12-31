@@ -7,6 +7,11 @@ systemd) keep watching the directories underneath and never hear about it, so
 a new app would not appear until the person logged out. This module closes
 that gap without a login script or a resident process:
 
+* software with its files in ``/opt`` gets its ``/opt/NAME`` link. The image
+  keeps those files in ``/usr/lib/opt`` and systemd-tmpfiles makes the links,
+  but ``rpm-ostree apply-live`` runs it for ``/run`` and ``/var`` only, so the
+  link was missing until a restart. A launcher whose program can't be found
+  is left out of the app list, hence the links come first;
 * launchers (``.desktop`` files) and icons that appeared are exported to
   ``/run/luma/live-exports/share``, which every session has at the front of
   ``XDG_DATA_DIRS`` (``61-luma-live-exports`` user environment generator), so
@@ -36,6 +41,29 @@ WATCHED = {
     "system-units": "usr/lib/systemd/system",
     "user-units": "usr/lib/systemd/user",
 }
+
+
+OPT = "usr/lib/opt"
+
+
+def unlinked_opt(root: Path | None = None) -> list[str]:
+    """Names in the image's ``/usr/lib/opt`` that ``/opt`` does not lead to."""
+    root = root or ROOT
+    source = root / OPT
+    if not source.is_dir():
+        return []
+    return sorted(entry.name for entry in source.iterdir() if not (root / "opt" / entry.name).exists())
+
+
+def link_opt(runner=subprocess.run, root: Path | None = None) -> None:
+    """Make the ``/opt`` links of software in the image, as a restart does."""
+    if not unlinked_opt(root):
+        return
+    try:
+        runner(["/usr/bin/systemd-tmpfiles", "--create", "--prefix=/opt"], stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL, timeout=60)
+    except Exception:
+        pass    # unlinked_opt() says what is still missing
 
 
 def _listing(path: Path) -> set[str]:
@@ -149,7 +177,8 @@ def _user_name(uid: int) -> str:
 
 
 def refresh(before: dict[str, set[str]], runner=subprocess.run) -> dict[str, tuple[set[str], set[str]]]:
-    """After a live change: export launchers and icons, reload buses and units."""
+    """After a live change: link /opt, export launchers and icons, reload buses and units."""
+    link_opt(runner)
     changes = diff(before, snapshot())
     try:
         export(changes)

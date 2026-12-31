@@ -129,6 +129,12 @@ fi
 %{_presetdir}/60-luma-snapd-seeded.preset
 
 %changelog
+* Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Software with its files in /opt opens, and is in the app list, as soon as
+  dnf or Depot has installed it: rpm-ostree apply-live leaves the /opt links
+  to the next start, so they are made after it. If that fails, the person is
+  told that a restart is needed.
+
 * Mon Dec 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.8
 - dnf install/remove unmerge the system extensions around rpm-ostree
   apply-live and merge the enabled built-in Mods again after it
