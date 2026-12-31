@@ -2617,9 +2617,12 @@ class MessagesSurface:
             self.owner._send_message()
         except GLib.Error as error:
             from .messages_app_rpc import busy
-            if not busy(error):
-                raise
-            self._notice("Messages is busy. Try again.")  # the text is still in the field
+            if busy(error):
+                self._notice("Messages is busy. Try again.")  # the text is still in the field
+            else:
+                # Taken or not, nobody knows: it may stand in the conversation and go out.
+                print(f"messages: no answer to a send: {error.message}", file=sys.stderr)
+                self._notice("This may be on its way. Look before sending again.")
             return
         if self.center.state == "editor" and self.center.editor is not None:
             self.center.editor.clear()

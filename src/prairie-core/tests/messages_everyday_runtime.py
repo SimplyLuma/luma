@@ -18,7 +18,7 @@ from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, in_store, labels, name
                                wait, widgets, window)
 import gi
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import Gdk, GdkPixbuf, GLib
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib
 from prairie_apps.messages_app_rpc import BUSY
 
 ME, SAM, ALEX = '+12025550100', '+12025550101', '+12025550102'
@@ -292,6 +292,13 @@ def busy(view):
         assert not sent('too busy')
         settle(.5); write(view, 'too busy')
         assert len(said) == 1 and len(sent('too busy')) == 1
+
+    # Without an answer nobody knows whether it was taken; that is said, not kept in the journal.
+    said.clear()
+    late = GLib.Error.new_literal(Gio.io_error_quark(), 'Timeout was reached', Gio.IOErrorEnum.TIMED_OUT)
+    with patch.object(view, '_notice', said.append), patch.object(view.owner.agent, 'write', side_effect=late):
+        view.bar_entry.set_text('no answer'); view._send()
+    assert said == ['This may be on its way. Look before sending again.'] and view.bar_entry.text == 'no answer', said
 
     # It fills up just after it took the message: that is sent, and nobody is asked to send it again.
     said.clear(); requests.clear()

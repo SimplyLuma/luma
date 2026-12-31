@@ -790,8 +790,9 @@ class AgentClient:
 
     def _batch(self, mailbox: str, writes: list, reads: list) -> dict:
         from .messages_app_rpc import request
+        # A write that isn't waited for is still done: on a slow disk that is a message kept, and a window that says nothing.
         return json.loads(self._request("ApplicationStore", GLib.Variant(
-            "(sss)", (mailbox, "batch", request(writes, reads))), 10_000)[0])
+            "(sss)", (mailbox, "batch", request(writes, reads))), 30_000 if writes else 10_000)[0])
 
     def _keep_batch(self, mailbox: str, answers: list) -> None:
         for name, text, answer in answers:
