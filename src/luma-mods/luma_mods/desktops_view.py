@@ -313,7 +313,8 @@ class DesktopsSection:
     def _card(self, desktop: model.Desktop) -> Gtk.Widget:
         current = self._current(desktop)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        head, words = self._head(desktop.title, desktop.summary, model.status_words(desktop, current))
+        left_out = model.left_out(desktop.name)
+        head, words = self._head(desktop.title, desktop.summary, model.status_words(desktop, current, left_out))
         running = self.transaction if self.busy and self.transaction.mod == desktop.name else None
         shown = desktop.on and not desktop.needs_repair
         if running is not None:
@@ -327,7 +328,7 @@ class DesktopsSection:
         head.append(switch)
         body.append(head)
         if self.can_use and desktop.on and not desktop.needs_repair and not current and not self.busy:
-            self._use_button(words, desktop.name, desktop.title, "Use now")
+            self._use_button(words, desktop.name, desktop.title, "Try again" if left_out else "Use now")
         if running is not None:
             line = ProgressLine(running.progress, label=running.step or "Working")
             line.set_margin_top(8)

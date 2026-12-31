@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src/luma-mods"))
@@ -41,6 +42,9 @@ class Gallery(unittest.TestCase):
         items = change.items_of((one(), one(on=True), one(on=True, needs_repair=True)))
         self.assertEqual([(i.state, i.note) for i in items],
                          [("ready", ""), ("missing", "340 MB"), ("ready", ""), ("broken", "Needs repair · turn it on again.")])
+        with mock.patch.object(desktops, "left_out", return_value=True):
+            item = change.items_of((one(on=True),))[1]
+        self.assertEqual((item.state, item.line), ("ready", "COSMIC didn’t start twice. Try again?"))
 
     def test_the_controller_says_where_one_is(self):
         with tempfile.TemporaryDirectory() as folder:

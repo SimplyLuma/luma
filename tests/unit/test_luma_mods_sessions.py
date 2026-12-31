@@ -304,8 +304,39 @@ class Trial(unittest.TestCase):
             self.trials.held = lambda uid, held=held: held
             self.trials.session_new("4", 1000, "phosh", "phosh", 0.0)
             self.trials.tick(session_trial.ANSWER_AT_MOST + 1)
-            self.assertEqual(self.sessions_set[-1], (1000, "gnome"))
+            # nor is what the person chose taken from them, or counted: luma-hold does that
+            self.assertEqual(self.sessions_set, [] if held else [(1000, "gnome")])
             self.assertEqual(self.ended, [] if held else ["4"])
+            self.assertEqual((self.notices / "1000.json").exists(), not held)
+
+    def test_one_left_soon_under_open_apps_is_no_failure_either(self):
+        self.answers, self.trials.held = False, lambda uid: True
+        for number in range(3):
+            self.quick(str(number), "phosh", number * 20)
+        self.assertEqual((self.sessions_set, self.paused), ([], []))
+
+    def test_a_desktop_left_out_is_tried_again_when_it_is_chosen_or_turned_on(self):
+        marks = Path(self.directory.name) / "hold"
+        marks.mkdir()
+        me = os.getuid()
+        def mark():
+            for name in (f"{me}.failed-kde", "4242.failed-kde", f"{me}.failed-cosmic"):
+                (marks / name).write_text("version 1\nversion 1\n")
+        def left():
+            return sorted(path.name for path in marks.iterdir())
+        with mock.patch.object(sessions, "HOLD_MARKS", marks), mock.patch.object(session_trial, "run"), \
+                mock.patch.object(sessions, "set_session"), mock.patch.object(sessions, "session_name", return_value="plasma"):
+            mark()
+            self.assertTrue(desktops.left_out("kde-plasma", str(marks)))
+            sessions.use("kde-plasma", me)
+            self.assertEqual(left(), sorted(["4242.failed-kde", f"{me}.failed-cosmic"]))
+            self.assertFalse(desktops.left_out("kde-plasma", str(marks)))
+            for change in (session_trial.arm, session_trial.disarm):
+                mark()
+                change("kde-plasma")
+                self.assertEqual(left(), [f"{me}.failed-cosmic"])
+        (marks / f"{me}.failed-cosmic").write_text("version 1\n")
+        self.assertFalse(desktops.left_out("cosmic", str(marks)))
 
     def test_turning_it_off_leaves_no_trial_state(self):
         root = Path(self.directory.name)

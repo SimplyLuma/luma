@@ -26,6 +26,7 @@ PRAIRIE = "gnome"
 HOLD = Path(os.environ.get("LUMA_HOLD_DESKTOPS", "/usr/share/luma/desktops"))
 HOLD_CONTROLLER = "/usr/libexec/luma-swap/swapd"
 HOLD_SEAT = Path("/run/luma-swap/seat")
+HOLD_MARKS = Path(os.environ.get("LUMA_HOLD_MARKS", "/var/lib/luma-hold"))
 HELD = {"prairie": "prairie", "kde-plasma": "kde", "gnome": "gnome", "hyprland": "hyprland", "cosmic": "cosmic"}
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
@@ -152,10 +153,20 @@ def keep_apps(uid: int, on: bool = True) -> None:
                            "This desktop can't be changed with your apps open")
 
 
+def try_again(name: str, uid: int | None = None) -> None:
+    """luma-hold leaves a desktop out that didn't start at two sign-ins in a row. From here on it is tried again: this
+    person chose it anew, or (without UID) it was turned on or updated."""
+    held = HELD.get(name.casefold(), "")
+    if held:
+        for mark in HOLD_MARKS.glob(f"{'*' if uid is None else uid}.failed-{held}"):
+            mark.unlink(missing_ok=True)
+
+
 def use(name: str, uid: int) -> None:
     """From the Mods service (root), for the person who asked: their next sign-in is NAME ("prairie" or a
     turned-on desktop Mod). end_session() then ends the session they are in."""
     set_session(uid, session_name(name))
+    try_again(name, uid)
 
 
 def end_session(uid: int) -> bool:

@@ -187,6 +187,8 @@ struct Seat {
     /// Since when and how long the sign-in waits for its first desktop; nothing once that is there.
     asked: Option<(Instant, Duration)>,
     went: signin::Went,
+    /// A Mod's desktop that fell again and again: its fault, not the hold's.
+    blame: Option<String>,
     /// Its program understands "well": one that was started before an update doesn't.
     minute: bool,
     /// The desktop that comes now is a way back: what the person chose stays the one to sign in to.
@@ -203,7 +205,6 @@ struct Seat {
     /// and the desktop never got them.
     screens: Vec<fs::File>,
     count: u32,
-    fails: Vec<Instant>,
     seen: BTreeMap<String, Vec<Win>>,
     wanted: Vec<String>, // the rows of the last `place`
     last: String,
@@ -1358,7 +1359,11 @@ impl Seat {
     /// The sign-in is over: the session program ends, and with it the session.
     fn over(&mut self, fault: bool) {
         let _ = fs::remove_file(SEAT);
-        say(&mut self.leader, self.went.over(fault));
+        if let (false, Some(d)) = (fault, &self.cur) {
+            failed(self.uid, &d.name).set(0)
+        }
+        let word = self.went.over(fault);
+        say(&mut self.leader, &self.blame.take().filter(|_| fault).map(|d| format!("{word} {d}")).unwrap_or(word.into()));
         let _ = self.leader.shutdown(std::net::Shutdown::Both);
     }
     fn ready(&mut self, d: &mut Desk) -> bool {
@@ -2869,6 +2874,7 @@ fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
         leader_id: 0,
         asked: None,
         went: signin::Went::new(Instant::now()),
+        blame: None,
         minute: false,
         instead: false,
         names: vec![],
@@ -2880,7 +2886,6 @@ fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
         near: None,
         screens: vec![],
         count: 0,
-        fails: vec![],
         seen: BTreeMap::new(),
         wanted: vec![],
         last: String::new(),
@@ -3035,8 +3040,13 @@ fn remember(s: &Seat) {
         eprintln!("not written down: {e}")
     }
 }
-/// Why Prairie came instead of the desktop used last: Mods' note at the next sign-in says it.
-fn tell(uid: u32, name: &str) {
+const MARKS: &str = "/var/lib/luma-hold";
+fn failed(uid: u32, name: &str) -> signin::Failed {
+    let v = signin::version(&fs::read_to_string("/etc/os-release").unwrap_or_default());
+    signin::Failed::of(Path::new(MARKS), uid, name, &v)
+}
+/// Why Prairie came instead of the desktop used last: Mods' note says it. `twice`: from the next sign-in on Prairie comes at once.
+fn tell(uid: u32, name: &str, twice: bool) {
     let title = match name {
         "kde" => "KDE Plasma",
         "gnome" => "GNOME",
@@ -3050,6 +3060,7 @@ fn tell(uid: u32, name: &str) {
     let _ = fs::create_dir_all(d);
     let text = match name {
         "prairie" => "This time your apps can't stay open when you change desktops: that part didn't start. Everything else works as usual.".into(),
+        _ if twice => format!("{title} didn't start twice, so you now sign in to Prairie. You can try it again in Mods."),
         _ => format!("{title} didn't start, so you're in Prairie. Nothing was removed."),
     };
     let l = format!("{{\"id\": \"{id:x}\", \"mod\": \"{name}\", \"text\": \"{text}\"}}\n");
@@ -3248,6 +3259,8 @@ fn main() {
         std::process::exit(o.starts_with("error") as i32)
     }
     fs::create_dir_all("/run/luma-swap").unwrap();
+    let _ = fs::create_dir_all(MARKS);
+    signin::Failed::forget_old(Path::new(MARKS), &signin::version(&fs::read_to_string("/etc/os-release").unwrap_or_default()));
     let _ = fs::remove_file(ASK);
     let l = UnixListener::bind(ASK).unwrap();
     fs::set_permissions(ASK, fs::Permissions::from_mode(0o666)).unwrap();
@@ -3298,6 +3311,8 @@ fn main() {
         }
     });
     let mut seat: Option<Seat> = None;
+    // the desktop that didn't start just now, and what was known of it: taken back if Prairie doesn't either, for then it isn't its fault
+    let mut tried: Option<(u32, String, usize)> = None;
     loop {
         let busy = seat
             .as_ref()
@@ -3322,7 +3337,7 @@ fn main() {
             if !busy {
                 s.mend()
             }
-            if s.minute && s.went.well(Instant::now()) {
+            if s.went.well(Instant::now()) && s.minute {
                 say(&mut s.leader, "well")
             }
         }
@@ -3344,7 +3359,7 @@ fn main() {
                     if !kept {
                         // its apps are gone with it; the desktop starts again so that everything works from here on
                         eprintln!("the hold ended by a fault: the apps are lost");
-                        n.went.fell(Instant::now(), true);
+                        let enough = n.went.fell(Instant::now(), true);
                         n.leave("the hold ended");
                         n.no_x11();
                         n.fresh = true;
@@ -3358,8 +3373,9 @@ fn main() {
                         }
                         if let Some(d) = n.cur.take() {
                             n.finish(&d);
-                            let r = n.back(&d.name);
+                            let r = if enough { Err("over".into()) } else { n.back(&d.name) };
                             eprintln!("again: {r:?}");
+                            n.went.again(Instant::now());
                             if r.is_err() {
                                 let mut n = seat.take().unwrap();
                                 n.over(true);
@@ -3419,22 +3435,38 @@ fn main() {
                             }
                         }
                     }
+                    ("login", None) if !how("instead") && failed(uid, b).count() >= signin::SKIP => {
+                        eprintln!("login {b}: failed twice, left out until the person tries it again");
+                        say(&mut s, "error skipped")
+                    }
                     ("login", None) => match s.try_clone().map_err(|e| e.to_string()).and_then(|c| open_seat(uid, c, signin::patience(b), &tx)) {
                         Ok(mut n) => {
                             (n.leader_id, n.minute, n.instead) = (id, minute, how("instead"));
+                            // counted before it is tried: one that hangs is a failure too
+                            let mark = failed(uid, b);
+                            let before = mark.count();
+                            mark.set(before + 1);
                             // a success that comes too late is none: the usual session has begun, or is about to
                             let r = n.swap(b).and_then(|r| if n.waiting() { Ok(r) } else { Err(GAVE_UP.into()) });
                             n.instead = false;
                             eprintln!("login {b}: {r:?}");
                             match r {
                                 Ok(_) => {
+                                    // it is there. Those before it still count, until it was used and left in good order: it may fall again and again
+                                    mark.set(before);
                                     (n.asked, n.who.waits, n.went) = (None, None, signin::Went::new(Instant::now()));
                                     say(&mut s, "ok");
                                     seat = Some(n)
                                 }
                                 Err(e) => {
-                                    if b == "prairie" || conf(b).is_ok() {
-                                        tell(uid, b)
+                                    if b == "prairie" {
+                                        if let Some((_, d, before)) = tried.take().filter(|t| t.0 == uid && how("instead")) {
+                                            failed(uid, &d).set(before)
+                                        }
+                                        tell(uid, b, false)
+                                    } else if conf(b).is_ok() {
+                                        tell(uid, b, before + 1 >= signin::SKIP);
+                                        tried = Some((uid, b.into(), before))
                                     }
                                     close_seat(n);
                                     say(&mut s, &format!("error {e}"))
@@ -3445,7 +3477,10 @@ fn main() {
                             eprintln!("login: {e}");
                             // the last try of a sign-in: the usual session comes next
                             if b == "prairie" {
-                                tell(uid, b)
+                                if let Some((_, d, before)) = tried.take().filter(|t| t.0 == uid && how("instead")) {
+                                    failed(uid, &d).set(before)
+                                }
+                                tell(uid, b, false)
                             }
                             say(&mut s, &format!("error {e}"))
                         }
@@ -3470,6 +3505,9 @@ fn main() {
                         let r = n.swap(b);
                         n.asker = None;
                         eprintln!("to {b}: {r:?}");
+                        if r.is_ok() {
+                            failed(n.uid, b).set(0) // chosen anew, and it is there
+                        }
                         say(
                             &mut s,
                             &match r {
@@ -3578,6 +3616,9 @@ fn main() {
             Some(Msg::LeaderGone(id)) => {
                 if let Some(n) = seat.take_if(|n| n.leader_id == id) {
                     eprintln!("signed out");
+                    if let (true, Some(d)) = (n.went.was_well(), &n.cur) {
+                        failed(n.uid, &d.name).set(0)
+                    }
                     sign_out(n)
                 }
             }
@@ -3602,16 +3643,22 @@ fn main() {
                         }
                         n.finish(&d);
                         n.mend();
-                        n.fails.retain(|t| t.elapsed().as_secs() < 60);
-                        n.fails.push(Instant::now());
-                        if !out {
-                            n.went.fell(Instant::now(), false)
-                        }
+                        let enough = !out && n.went.fell(Instant::now(), false);
                         eprintln!("{} ended ({how:?}), sign-out {out}, locked {}", d.name, n.locked);
-                        let r = if out || n.fails.len() > 3 { Err("over".into()) } else { n.back(&d.name) };
+                        let r = if out || enough { Err("over".into()) } else { n.back(&d.name) };
                         eprintln!("again: {r:?}");
+                        n.went.again(Instant::now());
                         if r.is_err() {
                             let mut n = seat.take().unwrap();
+                            if out {
+                                failed(n.uid, &d.name).set(0)
+                            } else if enough && d.name != "prairie" {
+                                // (not when no desktop came back at all: that is the hold's)
+                                let mark = failed(n.uid, &d.name);
+                                mark.set(mark.count() + 1);
+                                tell(n.uid, &d.name, mark.count() >= signin::SKIP);
+                                n.blame = Some(d.name.clone())
+                            }
                             n.over(!out); // falls again and again: counted, and then the usual session comes
                             sign_out(n)
                         }

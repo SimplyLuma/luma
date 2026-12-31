@@ -37,7 +37,7 @@ cleanup() {
   loginctl disable-linger "$user" 2>/dev/null; umount /usr/share/luma/desktops/*/start 2>/dev/null
   [ ! -f "$gdm.luma-gate" ] || mv -f "$gdm.luma-gate" "$gdm"
   umount /etc/os-release 2>/dev/null
-  rm -rf "$dropin" "/var/lib/luma-hold/$uid.off" "/var/lib/luma-hold/$uid.on" "/var/lib/AccountsService/users/$user" /run/luma-gate-os-release /run/luma-gate-start
+  rm -rf "$dropin" "/var/lib/luma-hold/$uid.off" "/var/lib/luma-hold/$uid.on" "/var/lib/luma-hold/$uid".failed-* /tmp/luma-gate-tried "/var/lib/AccountsService/users/$user" /run/luma-gate-os-release /run/luma-gate-start
   systemctl daemon-reload
   loginctl terminate-user "$user" 2>/dev/null; sleep 2; userdel -r "$user" 2>/dev/null
   systemctl start gdm.service
@@ -107,13 +107,18 @@ if [ "$on" = held ]; then
     if [ "$(shown)" -ge 1 ]; then emit "app-in-$name" pass 'its window is there'; else emit "app-in-$name" fail 'its window is not there'; fi
     ran=$(runuser -u "$user" -- "$lib/swapd" to prairie 2>&1); sleep 4
     check "back-from-$name" "prairie $app $session" "$(now) $(pid) $(loginctl show-user "$user" -p Display --value)" "$ran"
-    # chosen, and then it doesn't start: Prairie comes in its place, and the choice stays the person's
+    # chosen, and then it doesn't start: Prairie comes in its place, and the choice stays the person's; after two
+    # sign-ins it isn't tried any more, until the person changes to it again
     runuser -u "$user" -- "$lib/swapd" to "$name" >/dev/null 2>&1; sleep 4
     entry=$(sed -n 's/^entry //p' "/usr/share/luma/desktops/$name/conf")
-    printf '#!/bin/sh\nexit 1\n' > /run/luma-gate-start; chmod 755 /run/luma-gate-start
+    printf '#!/bin/sh\necho >> /tmp/luma-gate-tried\nexit 1\n' > /run/luma-gate-start; rm -f /tmp/luma-gate-tried; chmod 755 /run/luma-gate-start
     mount --bind /run/luma-gate-start "/usr/share/luma/desktops/$name/start"; sign_in
     check "$name-does-not-start" "held prairie $entry" "$on $(now) $(chosen)" "$(journalctl -b -u luma-swapd --no-pager -o cat | tail -n 4)"
-    umount "/usr/share/luma/desktops/$name/start"; sign_in; check "$name-is-tried-again" "held $name $entry" "$on $(now) $(chosen)"
+    sign_in; sign_in
+    check "$name-is-left-out" "held prairie $entry 2 0" "$on $(now) $(chosen) $(grep -c '' /tmp/luma-gate-tried) $(counted)"
+    umount "/usr/share/luma/desktops/$name/start"; sign_in; check "$name-stays-left-out" "held prairie $entry" "$on $(now) $(chosen)"
+    runuser -u "$user" -- "$lib/swapd" to "$name" >/dev/null 2>&1; sleep 4
+    sign_in; check "$name-is-tried-again" "held $name $entry" "$on $(now) $(chosen)"
     runuser -u "$user" -- "$lib/swapd" to prairie >/dev/null 2>&1; sleep 4
   done
 fi

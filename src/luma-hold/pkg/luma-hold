@@ -27,7 +27,7 @@ old() {
 need_root() { [ -n "$D" ] || [ "$(id -u)" = 0 ] || exec pkexec "$0" "$@"; }
 case ${1:-status} in
  on) need_root "$@"; case $N in *[!a-z-]*) echo "no desktop $N"; exit 2 ;; esac
-   mkdir -p "$K"; rm -f "$K/$I.off"; : > "$K/$I.on"; old; [ -z "$N" ] || set_session "$(entry "$N")"; echo "on from the next sign-in ($U)" ;;
+   mkdir -p "$K"; rm -f "$K/$I.off" "$K/$I".failed-*; : > "$K/$I.on"; old; [ -z "$N" ] || set_session "$(entry "$N")"; echo "on from the next sign-in ($U)" ;;
  off) need_root "$@"; mkdir -p "$K"; rm -f "$K/$I.on"; : > "$K/$I.off"; old; echo "off from the next sign-in ($U)" ;;
  status) if [ -e "$K/$I.off" ]; then echo off; else echo on; fi
    case $(cat "${XDG_RUNTIME_DIR:-/nowhere}/luma-hold-not" 2>/dev/null) in

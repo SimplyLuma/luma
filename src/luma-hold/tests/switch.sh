@@ -18,12 +18,13 @@ sed -i 's/^Session=.*/Session=other/' "$A"; h on >/dev/null; grep -qx Session=ot
 export XDG_RUNTIME_DIR=$T/run; mkdir -p "$XDG_RUNTIME_DIR"; F=$HOME/.local/state/luma-hold-failed; not() { cat "$XDG_RUNTIME_DIR/luma-hold-not" 2>/dev/null || echo held; }
 printf '#!/bin/sh\n' > "$T/bin/prairie"; chmod +x "$T/bin/prairie"; cp "$T/bin/prairie" "$T/bin/kde"
 L=$T/lib; mkdir -p "$L"; printf '#!/bin/sh\necho usual $*\n' > "$T/usual"; printf '#!/bin/sh\nexit 0\n' > "$L/luma-hold"; chmod +x "$T/usual" "$L/luma-hold"; export LUMA_SWAP_LIB=$L LUMA_USUAL_SESSION=$T/usual; s() { bash pkg/luma-hold-session "$@" 2>/dev/null; }
-printf '#!/bin/sh\nfor a; do :; done; echo "$6" >> "%s"\n' "$T/gdm" > "$T/busctl"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/ctl" > "$T/systemctl"; chmod +x "$T/busctl" "$T/systemctl"; export LUMA_BUSCTL=$T/busctl LUMA_SYSTEMCTL=$T/systemctl
+printf '#!/bin/sh\n[ $# = 6 ] || exit 1\necho "$6" >> "%s"\n' "$T/gdm" > "$T/busctl"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/ctl" > "$T/systemctl"; chmod +x "$T/busctl" "$T/systemctl"; export LUMA_BUSCTL=$T/busctl LUMA_SYSTEMCTL=$T/systemctl
 is "$(s prairie)" usual; is "$(not)" failed; [ ! -e "$F" ]                   # not installed: nothing is tried
-says() { printf '#!/bin/sh\nshift; echo "$*" >> "%s"; set -- login "$@"\n%s\n' "$T/tried" "$1" > "$L/swapd"; chmod +x "$L/swapd"; : > "$T/tried"; }
+says() { printf '#!/bin/sh\n[ "$1" != now ] || { cat "$0.now" 2>/dev/null || echo "error nobody is signed in"; exit; }; shift; echo "$*" >> "%s"; set -- login "$@"\n%s\n' "$T/tried" "$1" > "$L/swapd"; chmod +x "$L/swapd"; : > "$T/tried"; }
 tried() { tr '\n' ' ' < "$T/tried"; }
 # over the network, or an answer that this is no sign-in at this screen: the usual session, nothing is tried or counted
 says 'echo ok'; for x in "" seat1; do is "$(XDG_SEAT=$x; s prairie)" usual; is "$(not)" elsewhere; done; is "$(tried)" ""; [ ! -e "$F" ]
+echo "now prairie kde" > "$L/swapd.now"; rm "$XDG_RUNTIME_DIR/luma-hold-not"; is "$(XDG_SEAT=; s prairie)" usual; is "$(not)" held; rm "$L/swapd.now" # the same person is at the screen, on the hold: the note is that sign-in's
 says 'echo "error not a sign-in at this screen"'; for x in 1 2 3; do is "$(s prairie | tail -1)" usual; is "$(not)" elsewhere; done; is "$(tried)" "prairie prairie prairie "; [ ! -e "$F" ]; [ ! -e "$F.other" ]
 says 'echo error no'; h off >/dev/null; is "$(s prairie)" usual; is "$(not)" off; is "$(tried)" ""; h on >/dev/null
 is "$(s prairie "$T/usual" a b | tail -1)" "usual a b"; is "$(not)" failed; is "$(s prairie | tail -1)" usual; is "$(tried)" "prairie prairie "   # does not start
@@ -34,6 +35,10 @@ says 'echo error no'; s prairie >/dev/null; s prairie >/dev/null; is "$(s prairi
 v() { printf "OSTREE_VERSION='%s'\n" "$1" > "$T/etc/os-release"; }
 v 3; says 'echo ok; echo over fault'; for x in 1 2; do is "$(s prairie)" ok; is "$(not)" held; done; is "$(s prairie)" usual; is "$(not)" left-out; is "$(tried)" "prairie prairie "
 v 4; says 'echo ok; echo well; echo over fault'; for x in 1 2; do is "$(s prairie)" ok; done; is "$(s prairie)" usual; is "$(not)" left-out
+# a Mod's desktop that does so says nothing about the hold, nor does one that is left out by itself: the controller counts those
+rm "$F"; for w in '' 'echo well;'; do v 5; says "echo ok; $w echo over fault kde"; for x in 1 2 3; do is "$(s kde-plasma)" ok; [ ! -e "$F" ]; done; is "$(tried)" "kde kde kde "; done
+says '[ "$2" = kde ] && echo error skipped || { echo ok; echo over; }'; is "$(s kde-plasma | tail -1)" ok; is "$(not)" held; is "$(tried)" "kde prairie instead "; [ ! -e "$F" ]
+: > "$K.failed-kde"; h on >/dev/null; [ ! -e "$K.failed-kde" ] # switched on: tried again
 # one that ends well takes back those before it; so does one that went well for a minute and is ended from outside. Before that minute only its own doesn't count
 n() { grep -cxF "version $1" "$F" 2>/dev/null || true; }
 for w in 'echo over' 'echo well'; do v 5; says 'echo ok; echo over fault'; s prairie >/dev/null; is "$(n 5)" 1; says "echo ok; $w"; s prairie >/dev/null; [ ! -e "$F" ]; done
@@ -44,7 +49,7 @@ is "$(n 5)" 1; sleep 0.3; kill -TERM -- -$p; wait $p 2>/dev/null || true; for x 
 # the login screen hears both words, and only when a desktop is there; three times if it doesn't take them, and then the journal has a line
 heard() { tr '\n' ' ' < "$T/gdm"; }
 : > "$T/gdm"; says 'echo error no'; s prairie >/dev/null; is "$(heard)" ""; rm "$F"; says 'echo ok; sleep 1; echo over'; s prairie >/dev/null; is "$(heard)" "RegisterSession RegisterDisplay "
-printf '#!/bin/sh\necho "$6" >> "%s"\n[ "$6" = RegisterSession ]\n' "$T/gdm" > "$T/busctl"; : > "$T/gdm"; bash pkg/luma-hold-session prairie >/dev/null 2> "$T/err"; for x in $(seq 60); do ! grep -q "did not take" "$T/err" || break; sleep 0.1; done
+printf '#!/bin/sh\n[ $# = 6 ] || exit 1 # GDM 50 takes no words with these\necho "$6" >> "%s"\n[ "$6" = RegisterSession ]\n' "$T/gdm" > "$T/busctl"; : > "$T/gdm"; bash pkg/luma-hold-session prairie >/dev/null 2> "$T/err"; for x in $(seq 60); do ! grep -q "did not take" "$T/err" || break; sleep 0.1; done
 is "$(heard)" "RegisterSession RegisterDisplay RegisterDisplay RegisterDisplay "; is "$(grep -c "GDM did not take RegisterDisplay" "$T/err")" 1
 # units of a hold that was ended by force are taken back before every usual session, only they, and not for somebody who is elsewhere
 Y=$XDG_RUNTIME_DIR/systemd/user; G=$T/usr/share/luma/hold/user; mkdir -p "$G/a.service.d"; : > "$G/a.service.d/z.conf"; left() { mkdir -p "$Y/a.service.d"; : > "$Y/a.service.d/z.conf"; : > "$Y/a.service.d/mine.conf"; : > "$T/ctl"; }

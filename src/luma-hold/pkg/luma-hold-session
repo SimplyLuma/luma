@@ -17,7 +17,8 @@ back() {
   ctl stop luma-session.target luma-channel.service luma-x11.socket luma-x11.service; rm -f -- "${l[@]}"; ctl daemon-reload
 }
 usual() {
-  case $1 in elsewhere | "other $(id -un)") ;; *) back ;; esac # this person is at the screen too: it is all in use there
+  # this person is at the screen too, on the hold: the units, and the note, are those of that sign-in
+  case $1 in elsewhere | "other $(id -un)") case $(timeout 1 "$l/swapd" now 2>/dev/null) in now*) exec "${usual[@]}" ;; esac ;; *) back ;; esac
   [ ! -d "${note%/*}" ] || echo "$1" > "$note"; exec "${usual[@]}"
 }
 [ "${XDG_SEAT:-}" = seat0 ] || usual elsewhere # over the network, or at another screen: not what the hold is for, and no fault of it
@@ -46,7 +47,7 @@ if [ $a = 124 ]; then echo "luma-hold: the services did not answer" >&2; elif [ 
 gdm() {
   local k
   for k in 1 2 3; do
-    ! "${LUMA_BUSCTL:-busctl}" --timeout=2 call org.gnome.DisplayManager /org/gnome/DisplayManager/Manager org.gnome.DisplayManager.Manager "$1" 'a{sv}' 0 >/dev/null 2>&1 || return 0
+    ! "${LUMA_BUSCTL:-busctl}" --timeout=2 call org.gnome.DisplayManager /org/gnome/DisplayManager/Manager org.gnome.DisplayManager.Manager "$1" >/dev/null 2>&1 || return 0
     [ $k = 3 ] || sleep 1
   done
   echo "luma-hold: GDM did not take $1: the login screen may stay behind the desktop" >&2
@@ -60,6 +61,7 @@ stays() {
   while read -r a; do
     case $a in
       well) [ -n "$well" ] || count -; well=1 ;;
+      "over fault "*) echo "luma-hold: ${a#over fault } fell again and again" >&2; [ -n "$well" ] || count -; return ;; # a Mod's: the controller counts it, by itself
       "over fault") [ -z "$well" ] || count +; echo "luma-hold: the desktop fell again and again" >&2; return ;;
       over) break ;;
     esac

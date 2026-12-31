@@ -80,6 +80,9 @@ class Words(unittest.TestCase):
         self.assertEqual(desktops.status_words(self.desktop(), False), "Off · 254 MB")
         self.assertEqual(desktops.status_words(self.desktop(on=True), False), "On · pick it when you sign in")
         self.assertEqual(desktops.status_words(self.desktop(on=True), True), "In use now")
+        self.assertEqual(desktops.status_words(self.desktop(on=True), True, True), "In use now")
+        self.assertTrue(desktops.status_words(self.desktop(on=True), False, True).endswith("didn’t start twice. Try again?"))
+        self.assertEqual(desktops.status_words(self.desktop(), False, True), "Off · 254 MB")
         self.assertEqual(desktops.status_words(self.desktop(on=True, in_use=True), False),
                          "In use · sign out of it to turn it off")
         self.assertEqual(desktops.status_words(self.desktop(needs_repair=True), False),

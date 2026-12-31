@@ -132,7 +132,8 @@ def items_of(found: tuple[model.Desktop, ...]) -> list[Item]:
             state, note = BROKEN, model.status_words(desktop, False) + "."
         elif not desktop.on:
             state, note = MISSING, model.size_words(desktop.size)
-        items.append(Item(desktop.name, desktop.title, desktop.summary, COLORS.get(desktop.name, ("#9aa4b2", "#ffffff")), state, note))
+        summary = model.status_words(desktop, False, True) if state == READY and model.left_out(desktop.name) else desktop.summary
+        items.append(Item(desktop.name, desktop.title, summary, COLORS.get(desktop.name, ("#9aa4b2", "#ffffff")), state, note))
     return items
 
 

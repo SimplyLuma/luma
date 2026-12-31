@@ -90,6 +90,16 @@ def why_not_held(runtime: str | None = None) -> str:
         return ""
 
 
+def left_out(name: str, state: str = "/var/lib/luma-hold") -> bool:
+    """Whether Prairie comes in this desktop's place at this person's sign-ins: it didn't start at two in a row."""
+    held = {"kde-plasma": "kde"}.get(name, name)
+    try:
+        with open(os.path.join(state, f"{os.getuid()}.failed-{held}"), encoding="utf-8", errors="replace") as marks:
+            return len(marks.read(4096).splitlines()) >= 2
+    except OSError:
+        return False
+
+
 def wants_kept(state: str = "/var/lib/luma-hold") -> bool:
     """On for everybody who has not switched it off; that lasts."""
     return not os.path.exists(os.path.join(state, f"{os.getuid()}.off"))
@@ -235,10 +245,12 @@ def size_words(value: int) -> str:
     return f"{max(1, round(value / 1_000_000))} MB"
 
 
-def status_words(desktop: Desktop, current: bool) -> str:
+def status_words(desktop: Desktop, current: bool, left_out: bool = False) -> str:
     """The card's quiet line."""
     if current:
         return "In use now"
+    if left_out and desktop.on and not desktop.needs_repair:
+        return f"{desktop.title} didn’t start twice. Try again?"
     if desktop.in_use:
         return "In use · sign out of it to turn it off"
     if desktop.needs_repair:

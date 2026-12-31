@@ -17,6 +17,8 @@ here, and exits when none is.
   person signs out that fast, which nothing here can tell apart).
 - Turning a Mod off (not a pause) drops its untried marker and failure count, and the last one off the
   per-person records too.
+- On luma-hold nothing of this counts: it goes on with Prairie by itself in the same sign-in, keeps the person's
+  choice, and leaves the desktop out after two failures until they try it again (Mods offers it).
 - A failure: the person's AccountsService session goes back to "gnome" (Prairie), a note waits for
   Prairie (NOTICES/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
   Two failures in a row pause the Mod: the engine turns it off through its usual transaction, keeps its
@@ -38,6 +40,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Callable
+
+from . import sessions
 
 STATE = Path(os.environ.get("LUMA_MODS_SESSION_TRIAL", "/var/lib/luma/mods/session-trial"))
 NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"))
@@ -78,6 +82,7 @@ def arm(mod: str) -> None:
     """The engine turned MOD on (or fetched a new build of it): its next sign-in is a trial."""
     (STATE / "untried").mkdir(mode=0o755, parents=True, exist_ok=True)
     (STATE / "untried" / mod).write_text("", encoding="utf-8")
+    sessions.try_again(mod)
     _write(STATE / "failures" / f"{mod}.json", {"count": 0})
     run("systemctl", "start", "--no-block", UNIT)
 
@@ -87,6 +92,7 @@ def disarm(mod: str) -> None:
     Mod turned on and off leaves nothing behind. A pause keeps them (the trial still writes its count)."""
     (STATE / "untried" / mod).unlink(missing_ok=True)
     (STATE / "failures" / f"{mod}.json").unlink(missing_ok=True)
+    sessions.try_again(mod)
     for notice in NOTICES.glob("*.json"):
         if _read(notice).get("mod") == mod:
             notice.unlink(missing_ok=True)
@@ -154,6 +160,7 @@ class Trials:
     def tick(self, now: float) -> None:
         for session, entry in list(self.sessions.items()):
             age = now - entry["started"]
+            entry["held"] = entry.get("held", False) or self.held(entry["uid"])
             if entry.get("done") or (not entry["trial"] and age >= ANSWER_WITHIN):
                 continue
             if not entry["answered"]:
@@ -163,14 +170,15 @@ class Trials:
             if entry["answered"] and age >= PASS_AFTER:
                 self._passed(entry)
             elif not entry["answered"] and age >= ANSWER_WITHIN and (age >= ANSWER_AT_MOST or not self.loading()):
+                if entry["held"]:
+                    entry["done"] = True  # luma-hold went on with Prairie by itself: signed in, with apps open
+                    continue
                 self._failed(entry, "its shell did not answer")
-                # luma-hold went on with Prairie by itself: the person is signed in, with apps open
-                if not self.held(entry["uid"]):
-                    self.end_session(session)
+                self.end_session(session)
 
     def session_removed(self, session: str, now: float) -> None:
         entry = self.sessions.pop(session, None)
-        if entry is None or entry.get("done"):
+        if entry is None or entry.get("done") or entry.get("held"):
             return
         mod, uid = entry["mod"], entry["uid"]
         user = self._user(uid)
@@ -328,7 +336,6 @@ def is_sign_in(values: dict[str, str]) -> bool:
 
 def main() -> int:
     from gi.repository import Gio, GLib
-    from . import sessions
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     loop = GLib.MainLoop()
     trials = Trials(set_session=accounts_set_session, provider_answers=provider_answers, pause=pause,
