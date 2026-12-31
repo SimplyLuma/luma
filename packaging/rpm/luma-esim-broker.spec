@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-esim-broker
 Version:        0.1.0
-Release:        16.luma1%{?dist}
+Release:        17.luma2%{?dist}
 Summary:        Native eSIM profile management for Luma Settings
 License:        Apache-2.0 AND GPL-2.0-or-later
 Source0:        luma-esim-broker-%{version}.tar.gz
@@ -16,7 +16,7 @@ BuildRequires:  pkgconfig(json-glib-1.0) >= 1.8
 BuildRequires:  dbus-daemon
 BuildRequires:  systemd-rpm-macros
 Requires:       polkit
-Requires:       luma-lpac >= 2.3.0-2
+Requires:       luma-lpac >= 2.3.0-3
 %{?systemd_requires}
 
 %description
@@ -59,6 +59,10 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %{_unitdir}/luma-esim.service
 
 %changelog
+* Thu Dec 31 2026 Project Luma - 0.1.0-17.luma2
+- Load plans of more than 58 KB, and give a download 15 minutes.
+- Take the modem service from a table; add the M9xx.
+
 * Thu Dec 24 2026 Project Luma - 0.1.0-@RELEASE@
 - Reach the eUICC behind a SIT (Exynos) modem through sit-proxy whenever it is
   listening, and start the device's card-reload unit after a switch.

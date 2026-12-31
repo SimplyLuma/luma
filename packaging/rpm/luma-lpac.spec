@@ -8,7 +8,7 @@
 
 Name:           luma-lpac
 Version:        2.3.0
-Release:        2.luma1%{?dist}
+Release:        3.luma1%{?dist}
 Summary:        Local profile agent for luma-esim-broker
 License:        AGPL-3.0-only AND LGPL-2.1-only AND MIT AND CC0-1.0
 URL:            https://github.com/estkme-group/lpac
@@ -91,6 +91,9 @@ python3 %{SOURCE5} . "$(find %{_vpath_builddir} -name driver_http_curl.so)" %{SO
 %{private}/
 
 %changelog
+* Thu Dec 31 2026 Project Luma - 2.3.0-3.luma1
+- Load plans of more than 58 KB, and allow 15 minutes for one.
+
 * Thu Dec 24 2026 Project Luma - 2.3.0-2.luma1
 - Check the profile server's certificate against the GSMA root.
 - Install privately for luma-esim-broker, beside any other lpac.
