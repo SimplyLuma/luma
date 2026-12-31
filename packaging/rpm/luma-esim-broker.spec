@@ -61,7 +61,6 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %changelog
 * Thu Dec 31 2026 Project Luma - 0.1.0-17.luma2
 - Load plans of more than 58 KB, and give a download 15 minutes.
-- Take the modem service from a table; add the M9xx.
 
 * Thu Dec 24 2026 Project Luma - 0.1.0-@RELEASE@
 - Reach the eUICC behind a SIT (Exynos) modem through sit-proxy whenever it is
