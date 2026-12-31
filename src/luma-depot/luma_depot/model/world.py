@@ -158,6 +158,8 @@ class SystemUpdate:
     running: str = ""
     checked: str = ""
     up_to_date: bool = False
+    held: int = 0                # parts of Luma this computer has its own older copy of
+    own: tuple[str, ...] = ()    # what to say about them, one sentence each
 
 
 @dataclass(frozen=True)

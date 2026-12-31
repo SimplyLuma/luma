@@ -66,6 +66,7 @@ class FakeDeployment:
     live_replaced: str = ""
     requested_packages: tuple = ()
     requested_local_packages: tuple = ()
+    replacements: tuple = ()
 
     @property
     def base_commit(self) -> str:

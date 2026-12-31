@@ -142,12 +142,14 @@ def _system(state) -> SystemUpdate | None:
     """Luma's own update from the agent's state (luma_installer.depot_system_update.SystemUpdate)."""
     if state is None or not getattr(state, "managed", True):
         return None
+    from luma_installer.depot_system_update import own_parts
+    own = own_parts(state)
     waiting = bool(state.available_version or state.staged_version)
     name = (state.staged_name if state.staged_version else state.available_name) if waiting else state.booted_name
     return SystemUpdate(name=name or state.booted_version, size=_size(state.download_bytes),
                         channel=state.channel.capitalize(), notes=(),
                         running=state.booted_name or state.booted_version, checked=_when(state.last_check),
-                        up_to_date=not waiting)
+                        up_to_date=not waiting, held=own.held, own=own.lines)
 
 
 #: A Flatpak commit id or its 12-character prefix (an older host labelled versionless updates so).
