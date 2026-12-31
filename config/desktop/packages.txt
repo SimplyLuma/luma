@@ -15,9 +15,9 @@
 # Shell, window manager and settings (replace Fedora base packages)
 gnome-control-center-50.4-1.luma.138.fc44.x86_64
 gnome-control-center-filesystem-50.4-1.luma.138.fc44.noarch
-gnome-shell-50.3-1.luma.274.fc44.x86_64
+gnome-shell-50.3-1.luma.275.fc44.x86_64
 gdm-1:50.3-1.luma.5.fc44.x86_64
-gnome-shell-common-50.3-1.luma.274.fc44.noarch
+gnome-shell-common-50.3-1.luma.275.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.4.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.33.fc44.noarch
@@ -106,9 +106,9 @@ luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
 luma-developer-platform-0.1.0-1.luma.185.fc44.x86_64
 luma-developer-platform-sdk-0.1.0-1.luma.185.fc44.noarch
-luma-mods-0.1.0-1.luma.37.fc44.noarch
+luma-mods-0.1.0-1.luma.38.fc44.noarch
 # Changes the desktop under open apps, for a person who chose another one in Mods; nothing of it runs for others.
-luma-hold-0.1.0-1.luma.2.fc44.x86_64
+luma-hold-0.1.0-1.luma.3.fc44.x86_64
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
 luma-quick-view-46.0-1.luma.18.lumaui20260928.fc44.x86_64
@@ -128,19 +128,19 @@ luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
 luma-continuity-0.1.0-0.75.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.58.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.59.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
 luma-portal-0.1.0-1.luma.16.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
-luma-hop-auth-0.1.0-1.luma.5.fc44.noarch
+luma-hop-auth-0.1.0-1.luma.6.fc44.noarch
 # Hop (docs/hop): serves nothing until "Allow my devices to Hop in" is on (luma-hop-auth).
 luma-hop-0.1.0-1.luma.16.fc44.x86_64
 # My devices: the files of the person's other devices, in Filer.
-luma-device-files-0.1.0-1.luma.2.fc44.x86_64
+luma-device-files-0.1.0-1.luma.3.fc44.x86_64
 # The Hop window: luma-hop runs it for each session.
 luma-hop-viewer-0.1.0-1.luma.5.fc44.x86_64
 # A window of one of the person's computers on another (docs/borrow): luma-borrowd runs only while somebody uses it.
-luma-borrow-0.1.0-1.luma.1.fc44.x86_64
+luma-borrow-0.1.0-1.luma.2.fc44.x86_64
 # RDP on a unix socket for Hop only (patches/gnome-remote-desktop 0001); unchanged otherwise.
 gnome-remote-desktop-50.2-2.luma.1.fc44.x86_64
 python3-authlib-1.7.2-0.1.luma.experiment.fc44.noarch
@@ -150,10 +150,10 @@ python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
 luma-android-runtime-0.1.0-1.luma.124.fc44.noarch
 luma-android-images-20.0-1.luma.19.fc44.x86_64
 luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
-luma-application-installer-0.1.0-1.luma.132.fc44.noarch
+luma-application-installer-0.1.0-1.luma.133.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
-luma-relay-0.1.0-1.luma.18.fc44.noarch
+luma-relay-0.1.0-1.luma.19.fc44.noarch
 wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
 # In place of Fedora's, which cannot run 32-bit .NET programs or draw WPF
 # windows (packaging/rpm/wine-mono.spec). ARM: luma-wine-mono, below.
