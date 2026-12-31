@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::future::{pending, Future};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use async_io::Timer;
@@ -15,6 +15,7 @@ use zbus::message::{Sequence, Type as MessageType};
 use zbus::zvariant::{DynamicDeserialize, DynamicType, Fd, OwnedValue, Value};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
+use crate::account::{Account, Held};
 use crate::client::{Backend, Delete, Put};
 use crate::error::{Error, ErrorKind, Result};
 use crate::signals::{Mailbox, Signals};
@@ -54,6 +55,10 @@ fn heard(message: &Message, status: &StatusInfo) {
 fn newest_status() -> Option<StatusInfo> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, status)| status.clone())
 }
+
+static HELD: LazyLock<Held> = LazyLock::new(Held::default);
+/// A well-formed token of no store: the service checks the account and gives nothing.
+const NOTHING: &str = "v1.-.0";
 
 fn cached() -> std::sync::MutexGuard<'static, Option<Connection>> {
     CONNECTION.lock().unwrap_or_else(|e| e.into_inner())
@@ -99,8 +104,8 @@ where
     reply.body().deserialize::<R>().map_err(|e| Error::new(ErrorKind::Failed, format!("unexpected answer: {e}")))
 }
 
-fn options(pairs: Vec<(&'static str, Value<'static>)>) -> HashMap<&'static str, Value<'static>> {
-    pairs.into_iter().collect()
+fn options(pairs: Vec<(&'static str, Value<'static>)>, account: Account) -> HashMap<&'static str, Value<'static>> {
+    pairs.into_iter().chain(account.map(|account| ("account", account.into()))).collect()
 }
 
 /// The real Sync portal.
@@ -140,6 +145,18 @@ impl Backend for Portal {
         Arc::new(Portal { timeout })
     }
 
+    fn held(&self) -> &Held {
+        &HELD
+    }
+
+    fn account(&self) -> Result<Account> {
+        Ok(self.status("")?.account)
+    }
+
+    fn name(&self, zone: &str, account: &str) -> Result<()> {
+        self.send(self.timeout, "FetchChanges", &(zone, NOTHING, options(vec![], Some(account.to_owned())))).map(drop)
+    }
+
     fn status(&self, zone: &str) -> Result<StatusInfo> {
         let reply = self.send(self.timeout, "GetStatus", &())?;
         let (status,): (Dict,) = parse(&reply)?;
@@ -147,16 +164,22 @@ impl Backend for Portal {
         Ok(StatusInfo::from_map(&status, Some(zone)))
     }
 
-    fn put(&self, zone: &str, records: &[Put<'_>], on_conflict: OnConflict) -> Result<Vec<WriteResult>> {
+    fn put(
+        &self,
+        zone: &str,
+        records: &[Put<'_>],
+        on_conflict: OnConflict,
+        account: Account,
+    ) -> Result<Vec<WriteResult>> {
         let wire: Vec<(&str, &[u8], &str)> = records.iter().map(|r| (r.name, r.value, r.base)).collect();
-        let opts = options(vec![("on_conflict", on_conflict.as_str().into())]);
+        let opts = options(vec![("on_conflict", on_conflict.as_str().into())], account);
         let (answer,): (Vec<Dict>,) = self.call("Save", &(zone, wire, opts))?;
         Ok(results(&answer))
     }
 
-    fn delete(&self, zone: &str, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
+    fn delete(&self, zone: &str, records: &[Delete<'_>], account: Account) -> Result<Vec<WriteResult>> {
         let wire: Vec<(&str, &str)> = records.iter().map(|r| (r.name, r.base)).collect();
-        let (answer,): (Vec<Dict>,) = self.call("Delete", &(zone, wire, options(vec![])))?;
+        let (answer,): (Vec<Dict>,) = self.call("Delete", &(zone, wire, options(vec![], account)))?;
         Ok(results(&answer))
     }
 
@@ -170,8 +193,9 @@ impl Backend for Portal {
         Ok(Page { records: records.iter().map(Record::from_map).collect(), next })
     }
 
-    fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
-        let opts = options(if limit > 0 { vec![("limit", i64::from(limit).into())] } else { vec![] });
+    fn fetch_changes(&self, zone: &str, token: &str, limit: u32, account: Account) -> Result<Changes> {
+        let limit = if limit > 0 { vec![("limit", i64::from(limit).into())] } else { vec![] };
+        let opts = options(limit, account);
         let (records, next_token, more): (Vec<Dict>, String, bool) = self.call("FetchChanges", &(zone, token, opts))?;
         Ok(Changes { records: records.iter().map(Record::from_map).collect(), next_token, more })
     }
@@ -179,13 +203,13 @@ impl Backend for Portal {
     fn put_asset(
         &self,
         zone: &str,
-        record: &str,
-        name: &str,
+        (record, name): (&str, &str),
         file: BorrowedFd<'_>,
         base: &str,
         on_demand: bool,
+        account: Account,
     ) -> Result<WriteResult> {
-        let body = (zone, record, name, Fd::from(file), base, options(vec![("on_demand", on_demand.into())]));
+        let body = (zone, record, name, Fd::from(file), base, options(vec![("on_demand", on_demand.into())], account));
         let (result,): (Dict,) = parse(&self.send(self.timeout.saturating_add(COPY_TIME), "PutAsset", &body)?)?;
         Ok(WriteResult::from_map(&result))
     }

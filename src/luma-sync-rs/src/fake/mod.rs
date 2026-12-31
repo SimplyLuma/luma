@@ -48,6 +48,7 @@ use std::os::fd::BorrowedFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use crate::account::{Account, Held};
 use crate::client::{Backend, Client, Delete, Put};
 use crate::error::{Error, Result};
 use crate::signals::{Mailbox, Signals};
@@ -111,7 +112,7 @@ impl FakeDevice {
     /// [`Event::Changed`] for what the other writes. Clone a client for more of the same copy.
     pub fn client(&self) -> Client {
         let connection = lock(&self.world).connect();
-        Client::new(Arc::new(App { world: self.world.clone(), device: self.index, connection }))
+        Client::new(Arc::new(App { world: self.world.clone(), device: self.index, connection, held: Arc::default() }))
     }
 
     /// One sync cycle of this device: it fetches what others sent, then sends what waits here.
@@ -146,11 +147,17 @@ impl FakeDevice {
     /// Another Luma account signs in on this device, named as the test likes (every device begins with `""`). It has
     /// its own data, its own writes waiting and its own devices; signing in to the first again brings its back.
     ///
-    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, until a client
-    /// asks for the status its other calls fail with [`ErrorKind::Failed`](crate::ErrorKind::Failed), and
-    /// `fetch_changes` answers no records, an empty token and `more`, and fails when it is asked from `""` again.
+    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. What a client does next answers as
+    /// on a device: [the crate](crate#when-another-luma-account-signs-in) has the rules.
     pub fn sign_in(&self, account: &str) {
         lock(&self.world).sign_in(self.index, account);
+    }
+
+    /// Nobody has signed in on this device yet, as on a new one: [`StatusInfo::account`] is `""` and writes wait
+    /// ([`Status::NoAccount`]). Whoever [signs in](FakeDevice::sign_in) first takes them over. Call it before the app
+    /// uses the device.
+    pub fn nobody_yet(&self) {
+        lock(&self.world).nobody_yet(self.index);
     }
 
     /// The Sync service stopped and came back, as with an update: subscribers get [`Event::Changed`] with `reset` and
@@ -177,6 +184,7 @@ struct App {
     world: Shared,
     device: usize,
     connection: u64,
+    held: Arc<Held>,
 }
 
 impl App {
@@ -203,6 +211,21 @@ impl App {
             world.check_account(self.device, self.connection)?;
             work(world)
         })
+    }
+
+    /// What the library asks by itself: a fault waits for the app's own call.
+    fn own<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
+        let mut world = lock(&self.world);
+        match world.devices[self.device].status {
+            Status::Unavailable => Err(Error::unavailable()),
+            _ => work(&mut world),
+        }
+    }
+
+    /// A call that says whose data it is about.
+    fn named(&self, account: Account) -> Result<()> {
+        let Some(account) = account else { return Ok(()) };
+        self.own(|w| w.name(self.device, self.connection, &account))
     }
 
     /// A call whose answer gives the app records: from then on this connection may resolve over them.
@@ -238,18 +261,35 @@ impl Backend for App {
         Arc::new(self.clone())
     }
 
-    fn status(&self, zone: &str) -> Result<StatusInfo> {
-        self.call(|w| {
-            w.told(self.device, self.connection);
-            Ok(w.status(self.device, Some(zone)))
-        })
+    fn held(&self) -> &Held {
+        &self.held
     }
 
-    fn put(&self, zone: &str, records: &[Put<'_>], on_conflict: OnConflict) -> Result<Vec<WriteResult>> {
+    fn account(&self) -> Result<Account> {
+        self.own(|w| Ok(w.status(self.device, None).account))
+    }
+
+    fn name(&self, _: &str, account: &str) -> Result<()> {
+        self.named(Some(account.to_owned()))
+    }
+
+    fn status(&self, zone: &str) -> Result<StatusInfo> {
+        self.call(|w| Ok(w.status(self.device, Some(zone))))
+    }
+
+    fn put(
+        &self,
+        zone: &str,
+        records: &[Put<'_>],
+        on_conflict: OnConflict,
+        account: Account,
+    ) -> Result<Vec<WriteResult>> {
+        self.named(account)?;
         self.results(zone, |w| w.put(self.device, self.connection, zone, records, on_conflict))
     }
 
-    fn delete(&self, zone: &str, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
+    fn delete(&self, zone: &str, records: &[Delete<'_>], account: Account) -> Result<Vec<WriteResult>> {
+        self.named(account)?;
         self.results(zone, |w| w.delete(self.device, self.connection, zone, records))
     }
 
@@ -261,13 +301,8 @@ impl Backend for App {
         self.records(zone, |w| Ok(w.list(self.device, zone, after, limit)), |page| page.records.iter().collect())
     }
 
-    fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
-        let reset = self.call(|w| w.starts_over(self.device, self.connection, token));
-        match reset {
-            Ok(true) => return Ok(Changes { more: true, ..Changes::default() }),
-            Ok(false) => {}
-            Err(error) => return Err(error),
-        }
+    fn fetch_changes(&self, zone: &str, token: &str, limit: u32, account: Account) -> Result<Changes> {
+        self.named(account)?;
         let fetch = |w: &mut World| w.fetch_changes(self.device, self.connection, zone, token, limit);
         self.records(zone, fetch, |changes| changes.records.iter().collect())
     }
@@ -275,12 +310,13 @@ impl Backend for App {
     fn put_asset(
         &self,
         zone: &str,
-        record: &str,
-        name: &str,
+        (record, name): (&str, &str),
         file: BorrowedFd<'_>,
         base: &str,
         on_demand: bool,
+        account: Account,
     ) -> Result<WriteResult> {
+        self.named(account)?;
         self.result(zone, |w| w.put_asset(self.device, self.connection, zone, (record, name), file, base, on_demand))
     }
 
@@ -325,7 +361,8 @@ impl Backend for App {
     }
 
     fn subscribe(&self, zones: &[&str]) -> Result<Signals> {
-        self.data(|w| {
+        self.call(|w| {
+            w.check_verified(self.device)?;
             let mailbox = Arc::new(Mailbox::default());
             let zones = zones.iter().map(|z| (*z).to_owned()).collect();
             w.subscribe(self.device, Subscription { connection: self.connection, zones, mailbox: mailbox.clone() });

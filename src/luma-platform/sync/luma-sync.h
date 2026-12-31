@@ -195,8 +195,8 @@ typedef enum {
  * @LUMA_SYNC_RECORD_QUEUED: this device's write is still waiting to leave.
  * @LUMA_SYNC_RECORD_HELD: a queued write would have made a fifth version and
  *   is held on the device until the app resolves the siblings.
- * @LUMA_SYNC_RECORD_DELETE_DROPPED: a queued delete was older than an edit from
- *   another device and was dropped; the edit stays current.
+ * @LUMA_SYNC_RECORD_DELETE_DROPPED: a queued delete was dropped: another device
+ *   had written a version it wasn't made over. Nothing is lost.
  * @LUMA_SYNC_RECORD_SIBLING: this is a sibling, not the current version.
  * @LUMA_SYNC_RECORD_MINE: written by this device.
  * @LUMA_SYNC_RECORD_LOCAL_ONLY: written while Luma had suspended or revoked
@@ -267,6 +267,11 @@ typedef enum /*< flags >*/ {
  *   memfd or a regular file outside FUSE, or that changed while copied.
  * @LUMA_SYNC_ERROR_TIMED_OUT: a call or a copy ran past its deadline.
  * @LUMA_SYNC_ERROR_NOT_SUPPORTED: an option this Luma doesn't keep yet.
+ * @LUMA_SYNC_ERROR_ACCOUNT_CHANGED: another Luma account is signed in than the
+ *   one whose data the app holds for the zone; nothing was written or
+ *   read. Put that
+ *   data aside, then fetch the zone from the start to the end, or ask for the
+ *   status.
  */
 typedef enum {
   LUMA_SYNC_ERROR_FAILED,
@@ -279,6 +284,7 @@ typedef enum {
   LUMA_SYNC_ERROR_BAD_DESCRIPTOR,
   LUMA_SYNC_ERROR_TIMED_OUT,
   LUMA_SYNC_ERROR_NOT_SUPPORTED,
+  LUMA_SYNC_ERROR_ACCOUNT_CHANGED,
 } LumaSyncError;
 
 #define LUMA_SYNC_ERROR (luma_sync_error_quark ())
@@ -376,6 +382,14 @@ LumaSyncRecord *luma_sync_write_result_get_record (LumaSyncWriteResult *self);
  * device's queued writes (held, delete-dropped). Deleted records carry
  * %LUMA_SYNC_RECORD_DELETED and no value. The next token is the app's to
  * keep: save it once the records are applied.
+ *
+ * Reset: a token from before another account signed in, or the zone was
+ * deleted, restored or lost on this device, can't say what went. The answer
+ * then has no records, the token "" and more. Ask for the status and look at
+ * the account first: what the app holds of another one is put aside, with its
+ * unsent changes, and never written to this one. Then fetch from the next
+ * token: that gives everything there is now. With the same account, a record
+ * the app has that doesn't come isn't in Sync any more.
  */
 #define LUMA_TYPE_SYNC_CHANGES (luma_sync_changes_get_type ())
 G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GObject)
@@ -383,6 +397,7 @@ G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GO
 GPtrArray *luma_sync_changes_get_records (LumaSyncChanges *self);
 const char *luma_sync_changes_get_token (LumaSyncChanges *self);
 gboolean luma_sync_changes_get_more (LumaSyncChanges *self);
+gboolean luma_sync_changes_get_reset (LumaSyncChanges *self);
 
 /* ------------------------------------------------------------------ lease */
 
@@ -461,7 +476,10 @@ const char *luma_sync_usage_get_limited_by (LumaSyncUsage *self);
  *   on another device, or a queued write of this device has an outcome
  *   (saved, kept-both, held, delete-dropped). The app calls
  *   luma_sync_store_fetch_changes() with its token. Never fired for a write
- *   answered while the app waited.
+ *   answered while the app waited. The detail "reset" (connect to
+ *   "changed::reset") says another account signed in, the zone was deleted or
+ *   restored, or the service restarted; luma_sync_changes_get_reset() and
+ *   luma_sync_store_get_account() tell which.
  * - #LumaSyncStore::siblings (record name): a record gained or lost siblings
  *   through a remote write or a queued write of this device; the person may
  *   want to choose. Never fired for a %LUMA_SYNC_OUTCOME_KEPT_BOTH answered
@@ -484,6 +502,11 @@ gboolean luma_sync_store_get_local_only (LumaSyncStore *self);
 /* Status: this store's last known status (the app's, or NOT_APPROVED for a
  * label Luma hasn't approved), updated by notify::status. */
 LumaSyncStatus luma_sync_store_get_status (LumaSyncStore *self);
+/* Whose data this is; NULL until known and on an older Luma, "" before anybody
+ * signed in. After another account signed in, calls for a zone fail with
+ * LUMA_SYNC_ERROR_ACCOUNT_CHANGED until the app has read the zone from the
+ * start to the end, or refreshed the status itself. */
+char *luma_sync_store_get_account (LumaSyncStore *self);
 LumaSyncDevice *luma_sync_store_get_device (LumaSyncStore *self);
 LumaSyncUsage *luma_sync_store_get_usage (LumaSyncStore *self);
 void luma_sync_store_refresh_status (LumaSyncStore *self, GCancellable *cancellable,
@@ -525,7 +548,10 @@ LumaSyncRecord *luma_sync_store_get (LumaSyncStore *self, const char *name, GCan
 GPtrArray *luma_sync_store_list (LumaSyncStore *self, const char *after, guint limit,
                                  GCancellable *cancellable, GError **error);
 
-/* Remove (Delete): a delete on a stale base never wins (§3.5). */
+/* Remove (Delete): deletes the record with its siblings. A delete on a stale
+ * base never wins, nor one of a record with a sibling this process hasn't
+ * been given (§3.5): CONFLICT, and nothing changed. Show the record that came
+ * with the answer and let the person decide again. */
 void luma_sync_store_remove (LumaSyncStore *self, const char *name, const char *base, GCancellable *cancellable,
                              GAsyncReadyCallback callback, gpointer user_data);
 LumaSyncWriteResult *luma_sync_store_remove_finish (LumaSyncStore *self, GAsyncResult *result, GError **error);
@@ -589,8 +615,11 @@ gboolean luma_sync_store_release (LumaSyncStore *self, const char *record, GCanc
  * - QUEUED: resolved here, and leaves when Sync can send it;
  * - LOCAL: resolved on this device only (the app is revoked or suspended,
  *   or there is no portal);
- * - CONFLICT: keep is no longer a live version (a new version raced it);
- * - TOO_MANY_SIBLINGS: a new version raced it and the record is full. */
+ * - CONFLICT: keep is no longer a live version, or there is one this
+ *   process hasn't been given (a new version raced it, or the service
+ *   restarted and forgot what it gave). Nothing changed; show the record
+ *   that came with the answer and let the person choose again;
+ * - TOO_MANY_SIBLINGS: the same, and the record is full. */
 LumaSyncWriteResult *luma_sync_store_resolve_siblings (LumaSyncStore *self, const char *record, const char *keep,
                                                        GCancellable *cancellable, GError **error);
 

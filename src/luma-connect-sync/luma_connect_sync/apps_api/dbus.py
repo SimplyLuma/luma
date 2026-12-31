@@ -210,8 +210,8 @@ class AppsPortal:
         except GLib.Error:
             return
         with api.lock:
-            api.told.update({str(sender): [str(value[0]), str(value[1])] for sender, value in told.items()
-                             if isinstance(value, list) and len(value) == 2 and sender in here})
+            api.told.update({str(sender): [str(item) for item in value] for sender, value in told.items()
+                             if isinstance(value, list) and len(value) in (2, 3) and sender in here})
 
     def _keep(self) -> None:
         """Hand the subscriptions to the user manager for the next start (kept.py). Called with the lock held."""
@@ -485,6 +485,9 @@ class AppsPortal:
     def _dispatch(self, api, ctx, method: str, args: list, fd: int, portal_sender: str) -> tuple[GLib.Variant | None, list[int]]:
         if ctx.store is None:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
+        options = args[-1] if method in ("Save", "Delete", "PutAsset", "FetchChanges") else {}
+        if "account" in options:
+            api.named(ctx, options.pop("account"))
         if method == "Subscribe":
             zones = [str(z) for z in args[0]][:MAX_SUBSCRIBED]
             limit = api._limits(ctx)["zones"]

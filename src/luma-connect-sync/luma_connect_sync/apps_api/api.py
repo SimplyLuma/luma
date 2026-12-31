@@ -235,6 +235,10 @@ class AppsApi(Accounts):
                 return
             self._keep_handle(scope, f"key:{fingerprint}", owner, app)
             self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app), self.device)
+            index = self._index(scope)
+            if index[name].get("nobodys"):
+                index[app_key(owner, app)]["nobodys"] = True
+                self._put_index(scope, index)
             self.forget_store(f"key:{fingerprint}", app)
 
     # ------------------------------------------------------------ status

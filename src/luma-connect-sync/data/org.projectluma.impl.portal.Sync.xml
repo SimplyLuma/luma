@@ -10,7 +10,7 @@
 
      Signals name the app connection they are for (destination); the frontend sends them to that
      connection only. Errors are org.projectluma.portal.Sync.Error.{Invalid, TooLarge, BadDescriptor,
-     TimedOut, NotFound, Refused, Quota, RateLimited, Failed, NotSupported}; Quota and RateLimited
+     TimedOut, NotFound, Refused, Quota, RateLimited, Failed, NotSupported, AccountChanged}; Quota and RateLimited
      messages start with the limit's name and a colon. -->
 <node>
   <interface name="org.projectluma.impl.portal.Sync">
