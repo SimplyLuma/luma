@@ -1,0 +1,407 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 10:15:00 -0600
+Subject: [PATCH] monitor-manager: Follow the built-in panel that is lit
+
+meta_monitor_manager_get_builtin_monitor() returned the first built-in
+monitor. A foldable has two and lights one of them, so with the second one
+in use:
+
+- turning the device changed nothing: handle_orientation_change() looks at
+  the first panel, which is off, and returns;
+- a touchscreen that matches no monitor by size or EDID was given to the
+  panel that is off, which leaves it without an output: its touches were
+  passed on without the transform of the picture;
+- the built-in display counted as off.
+
+Return the built-in monitor that is active, and the first one only when none
+is. A panel that was just lit has the transform it was configured with,
+usually the one of the other panel, and the accelerometer only tells about
+changes; so turn it to the current orientation once. Devices with one
+built-in panel behave as before.
+
+The new case in monitor-orientation-tests lights one of two panels after the
+other: each turns with the device, and a panel that is lit with another
+transform is turned to the current orientation.
+---
+ src/backends/meta-logical-monitor-private.h |   1 +
+ src/backends/meta-monitor-manager.c         |  70 ++++++++++++++++++++++++++++++++++++++++-
+ src/backends/meta-monitor-private.h         |   1 +
+ src/tests/monitor-orientation-tests.c       | 197 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 268 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/meta-logical-monitor-private.h b/src/backends/meta-logical-monitor-private.h
+index f71da63..476443c 100644
+--- a/src/backends/meta-logical-monitor-private.h
++++ b/src/backends/meta-logical-monitor-private.h
+@@ -70,6 +70,7 @@ void meta_logical_monitor_clear_primary (MetaLogicalMonitor *logical_monitor);
+ META_EXPORT_TEST
+ float meta_logical_monitor_get_scale (MetaLogicalMonitor *logical_monitor);
+ 
++META_EXPORT_TEST
+ MtkMonitorTransform meta_logical_monitor_get_transform (MetaLogicalMonitor *logical_monitor);
+ 
+ META_EXPORT_TEST
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index ba86dec..2aa9934 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -124,6 +124,9 @@ typedef struct _MetaMonitorManagerPrivate
+ 
+   gboolean power_save_inhibit_orientation_tracking;
+   gboolean orientation_unmanaged_inhibited;
++
++  char *lit_builtin_connector;
++  guint builtin_orientation_idle_id;
+ } MetaMonitorManagerPrivate;
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (MetaMonitorManager, meta_monitor_manager,
+@@ -1057,6 +1060,54 @@ orientation_changed (MetaMonitorManager *manager)
+   handle_orientation_change (orientation_manager, manager);
+ }
+ 
++static void
++builtin_orientation_idle (gpointer user_data)
++{
++  MetaMonitorManager *manager = META_MONITOR_MANAGER (user_data);
++  MetaMonitorManagerPrivate *priv =
++    meta_monitor_manager_get_instance_private (manager);
++
++  priv->builtin_orientation_idle_id = 0;
++
++  if (!manager->panel_orientation_managed)
++    return;
++
++  handle_orientation_change (meta_backend_get_orientation_manager (manager->backend),
++                             manager);
++}
++
++/*
++ * A foldable has two built-in panels and lights one of them. The one that was
++ * just lit has the transform its configuration came with, usually the one of
++ * the other panel. The accelerometer only tells about changes, so turn it to
++ * the current orientation once.
++ */
++static void
++follow_lit_builtin_monitor (MetaMonitorManager *manager)
++{
++  MetaMonitorManagerPrivate *priv =
++    meta_monitor_manager_get_instance_private (manager);
++  g_autofree char *previous = NULL;
++  MetaMonitor *monitor;
++
++  monitor = meta_monitor_manager_get_builtin_monitor (manager);
++  if (!monitor || !meta_monitor_is_active (monitor))
++    return;
++
++  if (g_strcmp0 (priv->lit_builtin_connector,
++                 meta_monitor_get_connector (monitor)) == 0)
++    return;
++
++  previous = g_steal_pointer (&priv->lit_builtin_connector);
++  priv->lit_builtin_connector = g_strdup (meta_monitor_get_connector (monitor));
++
++  if (previous && !priv->builtin_orientation_idle_id)
++    {
++      priv->builtin_orientation_idle_id =
++        g_idle_add_once (builtin_orientation_idle, manager);
++    }
++}
++
+ static gboolean
+ ensure_privacy_screen_settings (MetaMonitorManager *manager)
+ {
+@@ -1337,6 +1388,8 @@ meta_monitor_manager_notify_monitors_changed (MetaMonitorManager *manager)
+   g_signal_emit (manager, signals[MONITORS_CHANGED], 0);
+ 
+   meta_dbus_display_config_emit_monitors_changed (manager->display_config);
++
++  follow_lit_builtin_monitor (manager);
+ }
+ 
+ void
+@@ -1461,6 +1514,7 @@ meta_monitor_manager_finalize (GObject *object)
+     meta_monitor_manager_get_instance_private (manager);
+ 
+   g_list_free_full (manager->logical_monitors, g_object_unref);
++  g_free (priv->lit_builtin_connector);
+ 
+   g_warn_if_fail (!priv->virtual_monitors);
+ 
+@@ -1483,6 +1537,7 @@ meta_monitor_manager_dispose (GObject *object)
+   g_clear_handle_id (&manager->restore_config_id, g_source_remove);
+   g_clear_handle_id (&priv->switch_config_handle_id, g_source_remove);
+   g_clear_handle_id (&priv->reload_monitor_manager_id, g_source_remove);
++  g_clear_handle_id (&priv->builtin_orientation_idle_id, g_source_remove);
+ 
+   G_OBJECT_CLASS (meta_monitor_manager_parent_class)->dispose (object);
+ }
+@@ -3621,18 +3676,31 @@ meta_monitor_manager_get_primary_monitor (MetaMonitorManager *manager)
+   return find_monitor (manager, meta_monitor_is_primary);
+ }
+ 
++static gboolean
++is_active_builtin_monitor (MetaMonitor *monitor)
++{
++  return meta_monitor_is_builtin (monitor) && meta_monitor_is_active (monitor);
++}
++
+ /**
+  * meta_monitor_manager_get_builtin_monitor:
+  * @manager: A #MetaMonitorManager object
+  *
+  * Returns the #MetaMonitor that represents the built-in laptop panel (if
+- * applicable).
++ * applicable). With more than one, as in a foldable, the one that is in use:
++ * the accelerometer, the touchscreens and the backlight are about that one.
+  *
+  * Returns: (transfer none) (nullable): The laptop panel, or %NULL if none.
+  */
+ MetaMonitor *
+ meta_monitor_manager_get_builtin_monitor (MetaMonitorManager *manager)
+ {
++  MetaMonitor *monitor;
++
++  monitor = find_monitor (manager, is_active_builtin_monitor);
++  if (monitor)
++    return monitor;
++
+   return find_monitor (manager, meta_monitor_is_builtin);
+ }
+ 
+diff --git a/src/backends/meta-monitor-private.h b/src/backends/meta-monitor-private.h
+index 06497f4..ea7cf2c 100644
+--- a/src/backends/meta-monitor-private.h
++++ b/src/backends/meta-monitor-private.h
+@@ -110,6 +110,7 @@ MetaMonitorTiled * meta_monitor_tiled_new (MetaMonitorManager  *monitor_manager,
+ MetaMonitorNormal * meta_monitor_normal_new (MetaMonitorManager *monitor_manager,
+                                              MetaOutput         *output);
+ 
++META_EXPORT_TEST
+ MetaMonitorSpec * meta_monitor_get_spec (MetaMonitor *monitor);
+ 
+ MetaBackend * meta_monitor_get_backend (MetaMonitor *monitor);
+diff --git a/src/tests/monitor-orientation-tests.c b/src/tests/monitor-orientation-tests.c
+index 663fc0d..9b6bf4e 100644
+--- a/src/tests/monitor-orientation-tests.c
++++ b/src/tests/monitor-orientation-tests.c
+@@ -17,6 +17,7 @@
+ 
+ #include "config.h"
+ 
++#include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-monitor-config-manager.h"
+ #include "tests/meta-backend-test.h"
+ #include "tests/meta-sensors-proxy-mock.h"
+@@ -1812,6 +1813,200 @@ meta_test_monitor_orientation_changes_with_hotplugging (void)
+   g_signal_handlers_disconnect_by_data (orientation_manager, &n_orientation_changed);
+ }
+ 
++static MetaMonitor *
++find_panel (MetaMonitorManager *monitor_manager,
++            const char         *connector)
++{
++  GList *l;
++
++  for (l = meta_monitor_manager_get_monitors (monitor_manager); l; l = l->next)
++    {
++      if (g_str_equal (meta_monitor_get_connector (l->data), connector))
++        return l->data;
++    }
++
++  g_assert_not_reached ();
++}
++
++static void
++light_panel (MetaMonitorManager  *monitor_manager,
++             const char          *connector,
++             MtkMonitorTransform  transform)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  g_autoptr (GError) error = NULL;
++  MetaMonitor *monitor = find_panel (monitor_manager, connector);
++  MetaMonitorMode *mode = meta_monitor_get_preferred_mode (monitor);
++  MetaMonitorConfig *monitor_config;
++  MetaLogicalMonitorConfig *logical_monitor_config;
++  int width, height;
++
++  meta_monitor_mode_get_resolution (mode, &width, &height);
++
++  monitor_config = g_new0 (MetaMonitorConfig, 1);
++  monitor_config->monitor_spec =
++    meta_monitor_spec_clone (meta_monitor_get_spec (monitor));
++  monitor_config->mode_spec =
++    g_memdup2 (meta_monitor_mode_get_spec (mode), sizeof (MetaMonitorModeSpec));
++
++  logical_monitor_config = g_new0 (MetaLogicalMonitorConfig, 1);
++  logical_monitor_config->layout = mtk_monitor_transform_is_rotated (transform)
++    ? MTK_RECTANGLE_INIT (0, 0, height, width)
++    : MTK_RECTANGLE_INIT (0, 0, width, height);
++  logical_monitor_config->scale = 1.0;
++  logical_monitor_config->transform = transform;
++  logical_monitor_config->is_primary = TRUE;
++  logical_monitor_config->monitor_configs =
++    g_list_append (NULL, monitor_config);
++
++  config = meta_monitors_config_new (monitor_manager,
++                                     g_list_append (NULL, logical_monitor_config),
++                                     META_LOGICAL_MONITOR_LAYOUT_MODE_LOGICAL,
++                                     META_MONITORS_CONFIG_FLAG_NONE);
++  meta_verify_monitors_config (config, monitor_manager, &error);
++  g_assert_no_error (error);
++  meta_monitor_manager_apply_monitors_config (monitor_manager, config,
++                                              META_MONITORS_CONFIG_METHOD_TEMPORARY,
++                                              &error);
++  g_assert_no_error (error);
++}
++
++static gboolean
++on_timeout (gpointer user_data)
++{
++  gboolean *timed_out = user_data;
++
++  *timed_out = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++static void
++wait_for_panel_orientation (MetaMonitorManager *monitor_manager,
++                            const char         *connector,
++                            MetaOrientation     orientation)
++{
++  MtkMonitorTransform transform = meta_orientation_to_transform (orientation);
++  gboolean timed_out = FALSE;
++  guint timeout_id = g_timeout_add_seconds (5, on_timeout, &timed_out);
++
++  while (TRUE)
++    {
++      MetaLogicalMonitor *logical_monitor =
++        meta_monitor_get_logical_monitor (find_panel (monitor_manager,
++                                                      connector));
++
++      g_assert_nonnull (logical_monitor);
++      if (meta_logical_monitor_get_transform (logical_monitor) == transform)
++        break;
++
++      g_assert_false (timed_out);
++      g_main_context_iteration (NULL, TRUE);
++    }
++
++  g_source_remove (timeout_id);
++}
++
++static void
++meta_test_monitor_orientation_two_panels (void)
++{
++  MonitorTestCaseSetup setup = {
++    .modes = {
++      { .width = 1024, .height = 1280, .refresh_rate = 60.0f },
++      { .width = 1280, .height = 1200, .refresh_rate = 60.0f },
++    },
++    .n_modes = 2,
++    .outputs = {
++      {
++        .crtc = -1,
++        .modes = { 0 },
++        .n_modes = 1,
++        .preferred_mode = 0,
++        .possible_crtcs = { 0, 1 },
++        .n_possible_crtcs = 2,
++        .width_mm = 200,
++        .height_mm = 250,
++        .connector_type = META_CONNECTOR_TYPE_eDP,
++        .serial = "outer",
++      },
++      {
++        .crtc = -1,
++        .modes = { 1 },
++        .n_modes = 1,
++        .preferred_mode = 1,
++        .possible_crtcs = { 0, 1 },
++        .n_possible_crtcs = 2,
++        .width_mm = 250,
++        .height_mm = 235,
++        .connector_type = META_CONNECTOR_TYPE_eDP,
++        .serial = "inner",
++      },
++    },
++    .n_outputs = 2,
++    .crtcs = {
++      { .current_mode = -1 },
++      { .current_mode = -1 },
++    },
++    .n_crtcs = 2,
++  };
++  MetaMonitorTestSetup *test_setup;
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (backend);
++  g_autoptr (ClutterAutoRemoveInputDevice) touch_device = NULL;
++  g_autoptr (MetaSensorsProxyAutoResetMock) orientation_mock = NULL;
++  g_autofree char *outer = NULL;
++  g_autofree char *inner = NULL;
++  GList *monitors;
++  MetaOrientation i;
++
++  orientation_mock = meta_sensors_proxy_mock_get ();
++  touch_device =
++    meta_backend_test_add_test_device (META_BACKEND_TEST (backend),
++                                       CLUTTER_TOUCHSCREEN_DEVICE, 1);
++  test_setup = meta_create_monitor_test_setup (backend, &setup,
++                                               MONITOR_TEST_FLAG_NO_STORED);
++  meta_emulate_hotplug (test_setup);
++
++  monitors = meta_monitor_manager_get_monitors (monitor_manager);
++  g_assert_cmpuint (g_list_length (monitors), ==, 2);
++  outer = g_strdup (meta_monitor_get_connector (monitors->data));
++  inner = g_strdup (meta_monitor_get_connector (monitors->next->data));
++
++  g_test_message ("Folded: the first panel is lit and turns");
++  light_panel (monitor_manager, outer, MTK_MONITOR_TRANSFORM_NORMAL);
++  g_assert_true (meta_monitor_manager_get_builtin_monitor (monitor_manager) ==
++                 find_panel (monitor_manager, outer));
++  for (i = META_N_ORIENTATIONS - 1; i > META_ORIENTATION_UNDEFINED; i--)
++    {
++      meta_sensors_proxy_mock_set_orientation (orientation_mock, i);
++      wait_for_panel_orientation (monitor_manager, outer, i);
++    }
++
++  g_test_message ("Open: the second panel is lit and turns");
++  light_panel (monitor_manager, inner, MTK_MONITOR_TRANSFORM_NORMAL);
++  g_assert_true (meta_monitor_manager_get_builtin_monitor (monitor_manager) ==
++                 find_panel (monitor_manager, inner));
++  for (i = META_N_ORIENTATIONS - 1; i > META_ORIENTATION_UNDEFINED; i--)
++    {
++      meta_sensors_proxy_mock_set_orientation (orientation_mock, i);
++      wait_for_panel_orientation (monitor_manager, inner, i);
++      g_assert_false (meta_monitor_is_active (find_panel (monitor_manager,
++                                                          outer)));
++    }
++
++  g_test_message ("A panel lit with another transform follows the device");
++  meta_sensors_proxy_mock_set_orientation (orientation_mock,
++                                           META_ORIENTATION_RIGHT_UP);
++  wait_for_panel_orientation (monitor_manager, inner,
++                              META_ORIENTATION_RIGHT_UP);
++  light_panel (monitor_manager, outer, MTK_MONITOR_TRANSFORM_NORMAL);
++  wait_for_panel_orientation (monitor_manager, outer,
++                              META_ORIENTATION_RIGHT_UP);
++  light_panel (monitor_manager, inner, MTK_MONITOR_TRANSFORM_180);
++  wait_for_panel_orientation (monitor_manager, inner,
++                              META_ORIENTATION_RIGHT_UP);
++}
++
+ static void
+ init_orientation_tests (void)
+ {
+@@ -1833,6 +2028,8 @@ init_orientation_tests (void)
+                          meta_test_monitor_orientation_changes_for_transformed_panel);
+   meta_add_monitor_test ("/backends/monitor/orientation/changes-with-hotplugging",
+                          meta_test_monitor_orientation_changes_with_hotplugging);
++  meta_add_monitor_test ("/backends/monitor/orientation/two-panels",
++                         meta_test_monitor_orientation_two_panels);
+ }
+ 
+ int
+-- 
+2.52.0
