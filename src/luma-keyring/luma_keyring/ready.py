@@ -88,7 +88,11 @@ def decide(argv: list[str]):
             # This early the keyring daemon may not be on the bus yet: start it and give it a
             # moment, rather than read "no daemon" as "nothing to ask" and let the name go.
             _wait_for_keyring(keyring, DAEMON_WAIT_SECONDS)
-        locked = read(keyring).state is State.LOCKED
+        reading = read(keyring)
+        locked = reading.state is State.LOCKED
+        if prompter is not None and locked and reading.answered:
+            # Before an app's question can stop it: a slip from an earlier session's lock screen.
+            prompter.forgotten = keyring.forget_mistyped()
         if prompter is not None and is_automatic():
             # Also when it is open by now: something may have asked just before.
             notify_ready()  # the session does not wait for this

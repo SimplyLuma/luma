@@ -37,6 +37,7 @@ away when there is nothing to show, and never later than READY_BOUND_SECONDS.
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sys
 import threading
@@ -103,6 +104,11 @@ class KeyringService(Adw.Application):
         self._at_door = 0
         self._aside_until = 0.0
         self._logind = None                  # the lock screen is watched while locked
+        # gnome-keyring may remember a slip (secrets.forget_mistyped): True until it was heard to
+        # forget it with no lock screen up. Read and written on worker threads too.
+        self._slip = not getattr(prompter, "forgotten", False)
+        self._typed = 0                      # how often somebody may have typed one since
+        self._slip_lock = threading.Lock()
         if prompter is not None:
             self._adopt(prompter)
 
@@ -247,6 +253,16 @@ class KeyringService(Adw.Application):
         request = prompter.active if prompter is not None else None
         if request is None or not request.waiting or not asked.for_login(request) or self._look.answers():
             return None
+        if self._slip:  # looked at after answers(): stopped, it takes in no other
+            # The right answer to its question would put the keyring on that slip. So this one ends
+            # with "no", as for a sign-in, the slip is forgotten, and the usual way opens them.
+            log.info("something was typed at the lock screen; the question ends with \"no\", to have it forgotten")
+            self._aside_until = time.monotonic() + FREE_SECONDS
+            GLib.idle_add(self._decline_for_login)
+            if autounlock.wait_until_free(self._look, FREE_SECONDS):
+                self._forget()
+            self._aside_until = 0.0
+            return None
         for secret in secrets:
             taken = self._offer(request, secret)
             if taken:
@@ -270,7 +286,8 @@ class KeyringService(Adw.Application):
             if time.monotonic() < self._aside_until:
                 request.answer(None)  # somebody is signing in; it can be asked again after that
                 return
-            self._watch_the_door()
+        if request.waiting:
+            self._watch_the_door()  # also for somebody else's: gnome-keyring's own may be queued behind it
         if self._offering:
             return  # the device seal's turn; what it leaves is looked at after that
         login = asked.for_login(request)
@@ -344,18 +361,23 @@ class KeyringService(Adw.Application):
 
     def _look_at_the_door(self) -> bool:
         """A password typed at the lock screen waits, without a limit, for gnome-keyring to take it."""
-        waiting = [r for r in (self._prompter.pending() if self._prompter is not None else [])
-                   if r.waiting and asked.by_keyring(r)]
+        pending = self._prompter.pending() if self._prompter is not None else []
+        waiting = [r for r in pending if r.waiting]
         if not waiting:
             self._door_timer = 0
             return GLib.SOURCE_REMOVE
+        if not any(asked.by_keyring(r) for r in pending):
+            self._at_door = 0
+            return GLib.SOURCE_CONTINUE
         # Seen twice: a daemon that is merely busy lets everybody in within a moment.
         self._at_door = self._at_door + 1 if asked.someone_at_the_door() else 0
         if self._at_door >= 2 and not (self._window is not None and self._window.busy):
             self._at_door = 0
+            self._may_have_slipped()
             log.info("somebody is signing in; the question for the saved passwords steps aside")
             self._aside_until = time.monotonic() + ASIDE_SECONDS
-            GLib.timeout_add_seconds(ASIDE_SECONDS, self._forget_mistyped)
+            # Before another question may stop it again (a timer in seconds can come late).
+            GLib.timeout_add(ASIDE_SECONDS * 600, self._forget_mistyped)
             if self._holding_for_use and self._window is not None:
                 self._window._finish(None)  # answers what waits, and asks again at the next use
             for request in waiting:
@@ -565,8 +587,8 @@ class KeyringService(Adw.Application):
         log.info("login keyring locked; asked for when something needs a saved password")
         self._holding_for_use = True
         self._ask_on_use = True
-        self._forget_mistyped()
         self._watch_the_lock_screen()
+        self._forget_mistyped()
         for request in self._prompter.pending():
             self._on_prompt(request)
             if not self._ask_on_use:
@@ -578,9 +600,9 @@ class KeyringService(Adw.Application):
             return
 
         def changed(_bus, _sender, _path, _iface, _signal, params) -> None:
-            if self._holding_for_use and params.unpack()[1].get("LockedHint") is False:
-                self._forget_mistyped()
-                GLib.timeout_add_seconds(1, self._settled)
+            locked = params.unpack()[1].get("LockedHint")
+            if locked is not None:
+                self._screen(locked)
         try:
             self._logind = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
             self._logind.signal_subscribe("org.freedesktop.login1", "org.freedesktop.DBus.Properties",
@@ -589,15 +611,54 @@ class KeyringService(Adw.Application):
         except GLib.Error as error:
             log.info("the lock screen is not watched: %s", error.message)
 
+    def _screen(self, locked: bool) -> None:
+        if locked:
+            self._may_have_slipped()  # anything may be typed there from now on
+        elif self._holding_for_use:
+            self._forget_mistyped()
+            GLib.timeout_add_seconds(1, self._settled)
+
+    def _may_have_slipped(self) -> None:
+        with self._slip_lock:
+            self._typed += 1
+            self._slip = True
+
+    def _screen_locked(self) -> bool:
+        """Whether a session of this person's has its lock screen up. Not known counts as yes."""
+        if self._logind is None:
+            return False  # no system bus, no lock screen that says so
+
+        def call(path: str, interface: str, method: str, params, reply: str):
+            return self._logind.call_sync("org.freedesktop.login1", path, interface, method, params,
+                                          GLib.VariantType.new(reply), Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+        try:
+            sessions = call("/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListSessions",
+                            None, "(a(susso))")
+            return any(call(path, "org.freedesktop.DBus.Properties", "Get",
+                            GLib.Variant("(ss)", ("org.freedesktop.login1.Session", "LockedHint")), "(v)")
+                       for _id, uid, _user, _seat, path in sessions if uid == os.getuid())
+        except GLib.Error as error:
+            log.info("the lock screen: %s", error.message)
+            return True
+
+    def _forget(self) -> None:
+        """Have a slip forgotten, and know whether it was (on a worker thread)."""
+        typed = self._typed
+        try:
+            heard = self._look.forget_mistyped()
+        except (KeyringError, NoAnswer) as error:
+            log.info("the keyring daemon: %s", error)
+            heard = False
+        locked = self._screen_locked()
+        with self._slip_lock:
+            if locked:
+                self._slip = True
+            elif heard and typed == self._typed:
+                self._slip = False
+
     def _forget_mistyped(self) -> bool:
         """What was typed at the lock screen and did not open the keyring never becomes its password."""
-        def run() -> None:
-            try:
-                self._look.forget_mistyped()
-            except (KeyringError, NoAnswer) as error:
-                log.info("the keyring daemon: %s", error)
-
-        threading.Thread(target=run, name="luma-keyring-forget", daemon=True).start()
+        threading.Thread(target=self._forget, name="luma-keyring-forget", daemon=True).start()
         return GLib.SOURCE_REMOVE
 
     def _try_seal(self, request) -> None:
@@ -620,7 +681,7 @@ class KeyringService(Adw.Application):
             try:
                 if self._look.answers():
                     autounlock.open_with_slots(self._keyring)
-                else:
+                elif not self._slip:  # else the sheet's way, which has it forgotten first
                     for key in repair.sealed_keys():
                         if self._offer(request, key):
                             break

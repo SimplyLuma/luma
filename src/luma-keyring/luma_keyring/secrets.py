@@ -206,7 +206,7 @@ class Keyring:
         if path == LOGIN_PATH:
             self.forget_failed_login(password)
 
-    def forget_failed_login(self, password: str) -> None:
+    def forget_failed_login(self, password: str) -> bool:
         """Tell the daemon that PASSWORD, which opens the login keyring, is its password.
 
         pam_gnome_keyring gives the daemon every password typed at a sign-in or
@@ -217,7 +217,8 @@ class Keyring:
         key the keyring is no longer on. The daemon forgets it when a login
         unlock succeeds on its control socket, the one pam_gnome_keyring uses.
         Best effort: only a password that opens the keyring may be passed, as
-        the daemon makes a login keyring where there is none.
+        the daemon makes a login keyring where there is none. Whether the daemon
+        heard it.
         """
         runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         secret = password.encode("utf-8")
@@ -227,30 +228,32 @@ class Keyring:
                 control.connect(str(Path(runtime) / "keyring" / "control"))
                 peer = control.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
                 if struct.unpack("3i", peer)[1] != os.getuid():
-                    return
+                    return False
                 # gkd-control: a credentials byte; then length, operation and one string.
                 control.sendall(b"\0" + struct.pack(">III", 12 + len(secret), CONTROL_UNLOCK, len(secret))
                                 + secret)
                 reply = control.recv(8, socket.MSG_WAITALL)
         except OSError as error:
             log.info("the keyring daemon's control socket: %s", error)
-            return
+            return False
         if password and reply != struct.pack(">II", 8, 0):
             log.info("the keyring daemon did not take the login keyring's password")
+        return len(reply) == 8
 
-    def forget_mistyped(self) -> None:
+    def forget_mistyped(self) -> bool:
         """Have the daemon forget a password that did not open the login keyring.
 
         The answer to its own question re-keys the keyring to that one (see
         forget_failed_login), and it may be a slip at the lock screen: the
         saved passwords would be on a password nobody knows. An empty one
         takes its place, which the daemon leaves alone. Only for a keyring
-        that is there and locked: the daemon would make a missing one.
+        that is there, open or not: the daemon would make a missing one.
+        False: it did not hear it, and may still remember one.
         """
         login = self.collection()
-        if login is None or not login.answered or not login.locked:
-            return
-        self.forget_failed_login("")
+        if login is None:
+            return True  # nothing to re-key
+        return login.answered and self.forget_failed_login("")
 
     def lock(self, path: str = LOGIN_PATH) -> None:
         """Shut the keyring again (what a login that cannot unlock leaves)."""

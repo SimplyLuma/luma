@@ -8,6 +8,9 @@ and the sheet are stood in for, the main loop is real.
 """
 
 import os
+import shlex
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -21,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from gi.repository import GLib  # noqa: E402
 
-from luma_keyring import asked, autounlock, ready, repair, state  # noqa: E402
+from luma_keyring import asked, autounlock, cli, ready, repair, state  # noqa: E402
 from luma_keyring.secrets import Collection, KeyringError, NoAnswer  # noqa: E402
 from luma_keyring.state import State, read  # noqa: E402
 
@@ -74,6 +77,7 @@ class Daemon:
         self.stopped_at = None      # the question the loop is stopped at
         self.early = []             # what would have changed a key or a file while it was
         self.keys = [password]      # every key the keyring was ever on
+        self.slip = None            # typed at the lock screen and refused: its next question re-keys to it
         self.prompter = Prompter()
 
     # -- the Keyring's side
@@ -102,7 +106,7 @@ class Daemon:
         self.must_answer()
         if password != self.password:
             raise KeyringError("The password was invalid")
-        self.locked = False
+        self.locked, self.slip = False, None
 
     def change_password(self, old, new, path=None):
         self.must_answer()
@@ -119,7 +123,10 @@ class Daemon:
         self.keys.append(password)
 
     def forget_mistyped(self):
-        pass
+        if self.stopped_at is not None:
+            return False
+        self.slip = None
+        return True
 
     # -- an app's side
     def portal(self):
@@ -168,6 +175,9 @@ class Question:
             return False
         if secret is not None:
             self.daemon.locked = False
+            if self.by_keyring and self.daemon.slip:  # fix_login_keyring_if_unlock_failed
+                self.daemon.password, self.daemon.slip = self.daemon.slip, None
+                self.daemon.keys.append(self.daemon.password)
         self.app.got = "no" if secret is None else "secret"
         if self.stops:
             self.daemon.stopped_at = None
@@ -180,6 +190,8 @@ class Question:
 
 
 class Prompter:
+    forgotten = True  # as ready.decide leaves it, before anything could ask
+
     def __init__(self):
         self.active, self.queue, self.released = None, [], False
         self.on_request = self.on_closed = lambda _request: None
@@ -279,13 +291,14 @@ class ServiceCase(unittest.TestCase):
         self.daemon = Daemon()
         sheet = types.ModuleType("luma_keyring.sheet")
         sheet.UnlockSheet, sheet.Use = Sheet, types.SimpleNamespace(FIRST="first", PROMPT="prompt", MANAGE="manage")
-        self.door = False
+        self.door = self.locked = False
         patches = [
             mock.patch.dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"),
                             XDG_STATE_HOME=str(self.home / "state"), XDG_RUNTIME_DIR=str(self.home)),
             mock.patch.dict(sys.modules, {"luma_keyring.sheet": sheet}),
             mock.patch.object(service, "Keyring", lambda *_a, **_k: self.daemon),
             mock.patch.object(service.KeyringService, "_watch_the_lock_screen", lambda _self: None),
+            mock.patch.object(service.KeyringService, "_screen_locked", lambda _self: self.locked),
             mock.patch.object(service, "DOOR_MS", 20), mock.patch.object(service, "FREE_SECONDS", 1), mock.patch.object(service, "ASIDE_SECONDS", 1),
             mock.patch.object(service, "RELEASE_GRACE_SECONDS", 0),
             mock.patch.object(autounlock, "is_autologin", lambda *_a, **_k: self.autologin),
@@ -321,8 +334,15 @@ class ServiceCase(unittest.TestCase):
                 self.until(lambda: not thread.is_alive(), said=f"the end of {thread.name}")
 
     def start(self):
+        add, context = GLib.unix_signal_add, GLib.MainContext.default()
+
+        def add_for_this_test(*args):
+            number = add(*args)
+            self.addCleanup(lambda: context.find_source_by_id(number) and GLib.source_remove(number))
+            return number
         self.service = service.KeyringService(prompter=self.daemon.prompter)
-        self.service.do_startup()
+        with mock.patch.object(GLib, "unix_signal_add", add_for_this_test):
+            self.service.do_startup()
 
     def until(self, done, seconds=8.0, said=""):
         context, deadline = GLib.MainContext.default(), time.monotonic() + seconds
@@ -460,6 +480,163 @@ class AskedWhileStoppedTests(ServiceCase):
         self.sheet().type("old")
         self.until(lambda: again.got == "secret")
 
+    def test_the_lock_screen_goes_first_behind_somebody_elses_question(self):
+        self.start()
+        gpg = types.SimpleNamespace(password="gpg", locked=True, slip=None, prompter=self.daemon.prompter, stopped_at=None)
+        passphrase = Question(gpg, App(), stops=False)
+        passphrase.by_keyring = False
+        self.daemon.prompter.add(passphrase)
+        self.assertEqual(self.sheet().use, "prompt")
+        self.door = True
+        self.settle()
+        self.assertEqual(passphrase.given, [])  # gnome-keyring asks nothing: it takes the password itself
+        app = self.daemon.portal()  # queued behind it, and gnome-keyring is stopped
+        self.until(lambda: self.daemon.stopped_at is None, said="gnome-keyring let go")
+        self.assertEqual((passphrase.given, app.got), ([None], "no"))
+
+    def test_the_service_told_to_end_ends_in_order(self):
+        told = []
+        before = signal.signal(signal.SIGTERM, lambda *_args: told.append("by nobody"))
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        self.start()
+        app = self.daemon.portal()
+        self.sheet()
+        os.kill(os.getpid(), signal.SIGTERM)
+        self.until(lambda: self.service.over or told)
+        self.assertEqual(told, [])
+        self.service.do_shutdown()  # what the end of GTK's main loop does
+        self.until(lambda: app.got == "no")
+
+
+class SlipTests(ServiceCase):
+    """gnome-keyring re-keys to what the lock screen refused, once its own question is answered."""
+
+    def screen(self, locked):
+        self.locked = locked
+        self.service._screen(locked)
+
+    def opened_on_the_old_key(self, app):
+        self.sheet().type("old")
+        self.until(lambda: app.got == "no" and not Sheet.up)
+        self.assertEqual(self.daemon.keys, ["old"])
+        self.assertFalse(self.daemon.locked)
+
+    def test_a_slip_an_app_behind_the_lock_and_in_with_a_finger(self):
+        self.start()
+        self.settle(0.1)
+        self.screen(True)
+        self.daemon.slip = "slipped"
+        app = self.daemon.portal()  # before it could be forgotten
+        self.sheet()
+        self.screen(False)
+        self.settle()
+        self.opened_on_the_old_key(app)
+
+    def test_the_next_app_gets_its_secret_through_the_question_again(self):
+        self.start()
+        self.screen(True)
+        self.daemon.slip = "slipped"
+        self.screen(False)
+        self.until(lambda: self.daemon.slip is None and not self.service._slip, said="the slip forgotten")
+        app = self.daemon.portal()
+        self.sheet().type("old")
+        self.until(lambda: app.got == "secret")
+        self.assertEqual(self.daemon.keys, ["old"])
+
+    def test_forgotten_while_the_screen_is_still_locked_is_not_enough(self):
+        self.start()
+        self.screen(True)
+        self.service._forget()
+        self.daemon.slip = "slipped"  # the next one typed there
+        app = self.daemon.portal()
+        self.screen(False)
+        self.settle()
+        self.opened_on_the_old_key(app)
+
+    def test_locked_again_while_it_is_being_forgotten(self):
+        self.start()
+        self.settle(0.1)
+        real = self.daemon.forget_mistyped
+
+        def forget():
+            self.service._screen(True)
+            return real()
+        with mock.patch.object(self.daemon, "forget_mistyped", forget):
+            self.service._forget()
+        self.assertTrue(self.service._slip)
+
+    def test_locked_before_the_service_was_there(self):
+        self.locked = True
+        self.start()
+        self.until(lambda: self.service._slip, said="the lock screen noticed")
+
+    def test_nobody_knows_what_was_typed_before(self):
+        self.daemon.prompter.forgotten = False
+        self.daemon.slip = "slipped"
+        app = self.daemon.portal()
+        self.start()
+        self.opened_on_the_old_key(app)
+
+    def test_forgotten_at_the_first_look_of_the_session(self):
+        self.daemon.prompter.forgotten = False
+        self.daemon.slip = "slipped"
+        with mock.patch.object(ready, "_take_prompter", lambda: self.daemon.prompter), \
+                mock.patch("luma_keyring.secrets.Keyring", lambda *_a, **_k: self.daemon), \
+                mock.patch("luma_keyring.first_unlock.is_automatic", lambda *_a: False), \
+                mock.patch("luma_keyring.first_unlock.should_ask", lambda *_a: False), \
+                mock.patch.object(ready, "wait_for_display", lambda: True):
+            self.assertEqual(ready.decide(["luma-keyring", "--gapplication-service"]), (False, self.daemon.prompter))
+        self.assertIsNone(self.daemon.slip)
+        self.assertTrue(self.daemon.prompter.forgotten)
+
+    def test_the_device_seal_does_not_answer_after_a_slip(self):
+        autounlock.write_private(autounlock.credential_path(), b"sealed:old")
+        self.start()
+        self.settle(0.1)
+        self.screen(True)
+        self.daemon.slip = "slipped"
+        app = self.daemon.portal()
+        self.sheet()
+        self.assertEqual(self.daemon.keys, ["old"])
+        self.screen(False)
+        self.settle()
+        self.opened_on_the_old_key(app)
+
+    @mock.patch.object(service, "ASIDE_SECONDS", 3)
+    def test_a_slip_the_question_stepped_aside_for_is_forgotten_before_the_next_question(self):
+        self.start()
+        self.settle(0.1)
+        app = self.daemon.portal()
+        self.sheet()
+        self.door = True
+        self.until(lambda: app.got == "no")
+        self.daemon.slip = "slipped"  # it gets in, and is refused
+        self.door = False
+        self.until(lambda: self.daemon.slip is None, said="the slip forgotten")
+        self.assertLess(time.monotonic(), self.service._aside_until)
+
+
+class LockScreenTests(unittest.TestCase):
+    """Which lock screen counts: this person's, and one nobody can tell about."""
+
+    def locked(self, hints, fails=False):
+        def call_sync(_name, path, _iface, method, _params, _reply, *_rest):
+            if fails:
+                raise GLib.Error("no logind")
+            if method == "ListSessions":
+                return GLib.Variant("(a(susso))", ([(str(n), uid, "x", "seat0", f"/s/{n}")
+                                                    for n, (uid, _hint) in enumerate(hints)],))
+            return GLib.Variant("(v)", (GLib.Variant("b", hints[int(path[3:])][1]),))
+        here = types.SimpleNamespace(_logind=types.SimpleNamespace(call_sync=call_sync))
+        return service.KeyringService._screen_locked(here)
+
+    def test_only_ones_own(self):
+        me, other = os.getuid(), os.getuid() + 1
+        self.assertTrue(self.locked([(other, False), (me, False), (me, True)]))
+        self.assertFalse(self.locked([(other, True), (me, False)]))
+        self.assertTrue(self.locked([(me, False)], fails=True))
+        self.assertFalse(service.KeyringService._screen_locked(types.SimpleNamespace(_logind=None)))
+
 
 class AutomaticSignInTests(ServiceCase):
     autologin = True
@@ -571,6 +748,40 @@ class NothingIsLostTests(ServiceCase):
             autounlock.start_fresh_on_device(self.daemon)
         self.assertEqual(self.file.read_bytes(), b"GnomeKeyring\n\r\0\nold")
         self.assertTrue(autounlock.pending(autounlock.credential_path()).exists())
+
+
+class LetGoTests(unittest.TestCase):
+    """The service was killed with a question open: the unit has gnome-keyring told "no"."""
+
+    def test_each_question_is_told_no(self):
+        told = []
+
+        def call_sync(_name, path, _iface, method, params, *_rest):
+            if method == "Introspect":
+                return GLib.Variant("(s)", ('<node><node name="p1"/><node name="p2"/></node>',))
+            told.append((path, method, params.unpack()))
+            return None
+        self.assertEqual(asked.let_go(types.SimpleNamespace(call_sync=call_sync)), 2)
+        self.assertEqual(told, [(f"/org/gnome/keyring/Prompt/{name}", "PromptReady", ("no", {}, ""))
+                                for name in ("p1", "p2")])
+
+    def test_only_where_it_is_stopped_at_one(self):
+        for answers in (True, False):
+            with mock.patch("luma_keyring.secrets.Keyring", lambda **_k: types.SimpleNamespace(answers=lambda: answers)), \
+                    mock.patch.object(asked, "let_go") as let_go:
+                self.assertEqual(cli.dispatch(["luma-keyring", "--let-go"]), 0)
+            self.assertEqual(let_go.called, not answers)
+
+    def test_the_unit_does_it_after_every_end_but_its_own(self):
+        unit = Path(__file__).resolve().parents[1] / "data/systemd/luma-keyring.service"
+        line = next(line for line in unit.read_text().splitlines() if line.startswith("ExecStopPost=-"))
+        command = [word.replace("$$", "$").replace("/usr/libexec/luma-keyring", "echo") if n else "sh"
+                   for n, word in enumerate(shlex.split(line.partition("=-")[2]))]
+        for code, status, told in (("exited", "0", ""), ("exited", "1", "--let-go"), ("killed", "KILL", "--let-go"),
+                                   ("dumped", "SEGV", "--let-go")):
+            done = subprocess.run(command, env={**os.environ, "EXIT_CODE": code, "EXIT_STATUS": status},
+                                  capture_output=True, text=True, check=True)
+            self.assertEqual(done.stdout.strip(), told, (code, status))
 
 
 class DoorTests(unittest.TestCase):

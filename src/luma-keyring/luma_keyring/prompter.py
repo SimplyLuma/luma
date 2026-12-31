@@ -107,6 +107,7 @@ class LumaPrompter:
         self._registration = 0
         self._queue: list[Request] = []
         self.active: Request | None = None
+        self.forgotten = False    # the keyring daemon forgot what was typed before this session (ready.decide)
 
     # -- the name ----------------------------------------------------------
     @property

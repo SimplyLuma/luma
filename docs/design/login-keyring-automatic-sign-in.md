@@ -462,9 +462,23 @@ answered. So (`luma_keyring/asked.py`):
   left open would keep the person out. While one is open, a connection that
   waits there (`/proc/net/unix`) makes the question step aside: it is
   declined, and comes back with the next app that asks.
-- A password typed at the lock screen that did not open the keyring is
-  remembered by gnome-keyring, which re-keys to it once its question is
-  answered. It may be a slip, so the service has it forgotten.
+  That counts for any question it waits behind: gpg's, with gnome-keyring's
+  own queued after it, steps aside too.
+- **A slip at the lock screen.** gnome-keyring remembers a password typed
+  there that did not open the keyring, and re-keys to it when its own question
+  is answered with the right one
+  (`gkm-wrap-prompt.c`, `fix_login_keyring_if_unlock_failed`). The saved
+  passwords would then be on a slip nobody knows. An empty password on the
+  control socket takes its place, but only while gnome-keyring takes calls: an
+  app that asks behind the lock stops it first, and somebody who then gets in
+  with a finger answers that question. So a slip counts as possible from the
+  moment the screen locks (or somebody waits at the control socket) until
+  gnome-keyring was heard to forget it with no lock screen of this person's up,
+  and from the start of the service unless the first look of the session had it
+  forgotten (`ready.decide`). While it is possible, neither the sheet's password
+  nor the device seal is given to the question. It is told "no", the slip is
+  forgotten, and the keyring is opened over the Secret Service. That one app
+  hears "locked" and has to ask again.
 - The service answers it when it ends (a sign-out, a change of desktop). When
   it is killed or crashes, `luma-keyring --let-go` does (`ExecStopPost`):
   gnome-keyring goes on waiting for a prompter that is gone.
