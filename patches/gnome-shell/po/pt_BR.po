@@ -3161,12 +3161,12 @@ msgid "Unable to open dropped files"
 msgstr "Não foi possível abrir os arquivos soltos"
 
 #: js/ui/endSessionDialog.js:183
-msgid "You just made an emergency call, and they may call back. Power off anyway?"
-msgstr "Você acabou de fazer uma chamada de emergência e podem retornar a ligação. Desligar mesmo assim?"
+msgid "You just made a call, and they may call back. Power off anyway?"
+msgstr "Você acabou de fazer uma chamada e podem retornar a ligação. Desligar mesmo assim?"
 
 #: js/ui/endSessionDialog.js:184
-msgid "You just made an emergency call, and they may call back. Restart anyway?"
-msgstr "Você acabou de fazer uma chamada de emergência e podem retornar a ligação. Reiniciar mesmo assim?"
+msgid "You just made a call, and they may call back. Restart anyway?"
+msgstr "Você acabou de fazer uma chamada e podem retornar a ligação. Reiniciar mesmo assim?"
 
 #: js/ui/endSessionDialog.js:187
 msgid "You’re on a call. Power off anyway?"
@@ -3175,3 +3175,21 @@ msgstr "Você está em uma chamada. Desligar mesmo assim?"
 #: js/ui/endSessionDialog.js:188
 msgid "You’re on a call. Restart anyway?"
 msgstr "Você está em uma chamada. Reiniciar mesmo assim?"
+
+#: js/ui/endSessionDialog.js:212
+msgctxt "title"
+msgid "Sleep"
+msgstr "Suspender"
+
+#: js/ui/endSessionDialog.js:214
+msgid "You just made a call, and they may call back. Sleep anyway?"
+msgstr "Você acabou de fazer uma chamada e podem retornar a ligação. Suspender mesmo assim?"
+
+#: js/ui/endSessionDialog.js:215
+msgid "You’re on a call. Sleep anyway?"
+msgstr "Você está em uma chamada. Suspender mesmo assim?"
+
+#: js/ui/endSessionDialog.js:223
+msgctxt "button"
+msgid "Sleep"
+msgstr "Suspender"

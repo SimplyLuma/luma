@@ -6546,3 +6546,11 @@ msgstr "Wybierz „Pokaż na” w menu okna. Aplikacja działa dalej tutaj"
 #: shell/cc-luma-view-sync.c
 msgid "Off: windows of this computer stay here"
 msgstr "Wyłączone: okna tego komputera zostają tutaj"
+
+#: shell/cc-luma-view-sync.c
+msgid "Save these words, then choose Done. Until then your old words still work. Luma never sees them and can’t reset them."
+msgstr "Zapisz te słowa i wybierz „Gotowe”. Do tego czasu działają stare. Luma nigdy ich nie widzi i nie może ich zresetować."
+
+#: shell/cc-luma-view-sync.c
+msgid "The device you removed knew your old words. Save these, then choose Done. Until then the old ones still work. Luma never sees them and can’t reset them."
+msgstr "Usunięte urządzenie znało stare słowa. Zapisz te i wybierz „Gotowe”. Do tego czasu działają stare. Luma nigdy ich nie widzi i nie może ich zresetować."

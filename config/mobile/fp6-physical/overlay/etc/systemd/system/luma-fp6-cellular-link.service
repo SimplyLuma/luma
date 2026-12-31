@@ -1,6 +1,6 @@
 [Unit]
 Description=Project Luma FP6 cellular bearer integration
-After=ModemManager.service NetworkManager.service
+After=ModemManager.service NetworkManager.service luma-call-guard.service
 Wants=ModemManager.service NetworkManager.service
 
 [Service]
@@ -14,6 +14,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
+# What luma-call-guard, asked from here, remembers: how long nobody has answered.
+ReadWritePaths=-/run/luma-call-guard
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
