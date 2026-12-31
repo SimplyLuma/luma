@@ -93,6 +93,18 @@ class MailboxTest(unittest.TestCase):
         self.assertLess(len(payload(reply).encode()), 3 * 1024 * 1024)
         self.assertTrue(0 < sum(name == 'thread' for name, *_ in reply['reads']) < 40)
 
+    def test_a_write_is_answered_whatever_the_reads_come_to(self):
+        """A thread just within the limit is over it once it is quoted in the reply."""
+        from prairie_apps.messages_app_rpc import MAX_OUTPUT
+        long, short = '+12025550123', '+12025550124'
+        store = self.mailbox.store('native')
+        for n in range(3): store.add(long, '"' * 600_000, direction='incoming')
+        self.assertLess(len(payload(store.thread(long)).encode()), MAX_OUTPUT)
+        reply = self.batch([('set_draft', short, 'written')], [('thread', long), ('draft', short), ('thread', short)])
+        self.assertLessEqual(len(payload(reply).encode()), MAX_OUTPUT)
+        self.assertEqual((len(reply['writes']), store.draft(short)), (1, 'written'))
+        self.assertEqual([name for name, *_ in reply['reads']], ['draft', 'thread'], 'the window asks for the long one alone')
+
     def test_descriptor_import_preserves_shared_offset_and_roundtrips(self):
         source = self.root/'chosen.txt'; data = b'attachment bytes selected by the person'
         source.write_bytes(data)

@@ -253,14 +253,16 @@ class ApplicationMailbox:
         """Several requests to one mailbox as one: the writes in order, then the reads and what follows them.
 
         Each is held to the same rules as on its own. A write that fails ends the batch; a read
-        that fails is left out, so that the window asks for it alone and gets its error.
+        that fails is left out, so that the window asks for it alone and gets its error. So is
+        one the reply has no room for: the writes are done, and the window has to hear of it.
         """
         if any(name not in WRITES | {'authorize_send'} for name, _ in writes) or any(name not in READS for name, _ in reads):
             raise ValueError('Unsupported mailbox operation')
         done = [payload(self.execute(account, name, text)) for name, text in writes]
         answers, size = {}, 0
+        room = MAX_OUTPUT - len(payload({'writes': done, 'reads': []}).encode())
         def read(name, text):
-            nonlocal size
+            nonlocal size, room
             if (name, text) in answers or size > MAX_BATCH: return
             try:
                 result = self.execute(account, name, text)
@@ -268,7 +270,9 @@ class ApplicationMailbox:
             except Exception:
                 return
             if size and size + len(answer) > 2 * MAX_BATCH: return
-            answers[name, text] = answer; size += len(answer)
+            whole = len(json.dumps([name, text, answer], ensure_ascii=False).encode()) + 2  # as it is sent: quoted once more, and named
+            if whole > room: return
+            answers[name, text] = answer; size += len(answer); room -= whole
             field, following = FOLLOWS.get(name, ('', ()))
             for row in result if following else ():
                 for more in following: read(more, request(getattr(row, field)))
