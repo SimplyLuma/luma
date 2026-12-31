@@ -141,20 +141,28 @@ class ApplicationStore:
     def attachment_path(self, attachment):
         return self._descriptor_file(attachment.uid, '', attachment.size, cache_key=attachment.storage_key)
 
+    def attachment_here(self, attachment):
+        """The file if this window has it already, else None; never asks the agent."""
+        path, here = self._kept_file(attachment.uid, '', attachment.size, attachment.storage_key)
+        return path if here else None
+
+    def _kept_file(self, uid, part, size, cache_key):
+        if cache_key and not re.fullmatch('[0-9a-f]{64}', cache_key): raise ValueError('Invalid attachment revision')
+        path = self.path.parent / hashlib.sha256((uid + ':' + part + ':' + cache_key).encode()).hexdigest()
+        if not cache_key: return path, False
+        try: cached = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError: return path, False
+        try:
+            info = os.fstat(cached)
+            return path, (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
+                          0 < info.st_size <= MAX_ATTACHMENT_BYTES and (size is None or info.st_size == size))
+        finally: os.close(cached)
+
     def _descriptor_file(self, uid, part, size=None, *, cache_key=''):
         # Select an attachment by its opaque ID. The server looks up its own
         # storage key; caller-provided filenames never select host files.
-        if cache_key and not re.fullmatch('[0-9a-f]{64}', cache_key): raise ValueError('Invalid attachment revision')
-        path = self.path.parent / hashlib.sha256((uid + ':' + part + ':' + cache_key).encode()).hexdigest()
-        if cache_key:
-            try: cached = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError: cached = None
-            if cached is not None:
-                try:
-                    info = os.fstat(cached)
-                    if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and 0 < info.st_size <= MAX_ATTACHMENT_BYTES and (size is None or info.st_size == size):
-                        return path
-                finally: os.close(cached)
+        path, here = self._kept_file(uid, part, size, cache_key)
+        if here: return path
         result, fds = self.client.connection.call_with_unix_fd_list_sync(
             'org.projectluma.Messages.Agent', '/org/projectluma/Messages/Agent',
             'org.projectluma.Messages.Agent1', 'ApplicationAttachment',

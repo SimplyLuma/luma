@@ -75,6 +75,13 @@ box.messages-typing-dot {
   background: @luma_muted;
 }
 
+/* What is written under a picture or a file sits as it does in every other bubble. */
+label.messages-under-files {
+  margin: var(--lumaui-msg-padding-top) calc(var(--lumaui-msg-padding-x) - 3px) calc(var(--lumaui-msg-padding-bottom) - 3px);
+}
+/* Text in a message can be selected, never typed in: it shows no caret. */
+label.lumaui-message-text { caret-color: transparent; }
+
 /* A quoted preview is part of the sent bubble's material, and its button
    supplies activation without adding another control's padding or surface. */
 button.messages-quote-jump {

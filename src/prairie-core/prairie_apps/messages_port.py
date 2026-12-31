@@ -61,16 +61,25 @@ def _picture(source: str | Path | bytes | None) -> Gdk.Texture | None:
         return None
 
 
-def _live_photo_texture(path: Path, content_type: str = "") -> Gdk.Texture | None:
-    """Decode a stored photo near its displayed size, with EXIF orientation."""
+def _photo_pixels(path: Path, content_type: str = "") -> tuple | None:
+    """Decode a stored photo near its displayed size, with EXIF orientation; for any thread."""
     from . import messages_photos as photos
 
     width, height = photos.photo_dimensions(path, content_type)
     if not width:
         return None
-    shown = photos.display_size(width, height, max_width=600, max_height=450)
-    pixels = photos.decode(path, *shown)
+    return photos.decode(path, *photos.display_size(width, height, max_width=600, max_height=450))
+
+
+def _live_photo_texture(path: Path, content_type: str = "") -> Gdk.Texture | None:
+    from . import messages_photos as photos
+
+    pixels = _photo_pixels(path, content_type)
     return photos.texture(pixels) if pixels is not None else None
+
+
+def _is_photo(attachment: Any) -> bool:
+    return attachment.content_type.startswith("image/") and "svg" not in attachment.content_type
 
 
 def _label(text: str, role: str, **props) -> Gtk.Label:
@@ -169,6 +178,13 @@ class MessagesSurface:
         self._columns: list[Adw.Clamp] = []
         self._photos: list[Gtk.Picture] = []
         self._photo_clamps: list[Adw.Clamp] = []
+        # Stored pictures of the open conversation: (picture, its place, attachment, preview). Their
+        # pixels are there only around what is in view (_sync_photos).
+        self._photo_slots: list[tuple[Gtk.Picture, Gtk.Box, Any, Path | None]] = []
+        self._photo_pending: set[tuple] = set()
+        self._photo_failed: set[tuple] = set()
+        self._photo_sync = 0
+        self._files_asked: set[tuple] = set()
         self._links: list[Gtk.Box] = []
         self._message_rows: dict[str, Gtk.Widget] = {}
         self._message_bubbles: dict[str, Gtk.Widget] = {}
@@ -723,6 +739,8 @@ class MessagesSurface:
         self.current = entry
         self.selected_message = None
         self.reply = None
+        self._photo_failed.clear()  # what didn't come last time gets another chance
+        self._files_asked.clear()
         self.details.show(open=False, subject=entry["id"])
         if self.fixture:
             self.fixture.mark_read(entry["address"])
@@ -862,25 +880,11 @@ class MessagesSurface:
         entry = self.current
         if entry is None:
             return []
-        messages = self._messages()
         if self.fixture:
-            photos = [self._asset(message.get("photo")) for message in messages if message.get("kind") == "photo"]
+            photos = [self._asset(message.get("photo")) for message in self._messages() if message.get("kind") == "photo"]
             photos.extend(self._asset(path) for path in entry["meta"].get("gallery", ()))
             return [path for path in photos if path][:limit]
-        photos = []
-        for message in reversed(messages):
-            for attachment in message.get("attachments", ()):
-                if len(photos) >= limit:
-                    return photos
-                if not attachment.content_type.startswith("image/"):
-                    continue
-                try:
-                    path = entry["service"].store.attachment_path(attachment)
-                except (AttributeError, OSError, ValueError):
-                    continue
-                if path is not None:
-                    photos.append(path)
-        return photos
+        return self._recent_files(limit)[0]
 
     def _search_conversation(self) -> None:
         self.title_island.fold()
@@ -987,6 +991,7 @@ class MessagesSurface:
         self._columns.clear()
         self._photos.clear()
         self._photo_clamps.clear()
+        self._photo_slots.clear()
         self._links.clear()
         while child := self.history.get_first_child():
             self.history.remove(child)
@@ -1220,6 +1225,7 @@ class MessagesSurface:
         return GLib.SOURCE_REMOVE
 
     def _thread_scrolled(self, adjustment: Gtk.Adjustment) -> None:
+        self._sync_photos_soon()
         end = max(0, adjustment.get_upper() - adjustment.get_page_size())
         if end - adjustment.get_value() < 24:
             self._stick_end = True
@@ -1231,6 +1237,7 @@ class MessagesSurface:
                 self._scroll_source = 0
 
     def _thread_resized(self, *_args: object) -> None:
+        self._sync_photos_soon()
         # v70's desktop editor floats over the last message and places the thread itself.
         center = getattr(self, "center", None)
         if not self._stick_end or (not self._phone_mode and center is not None and center.state == "editor"):
@@ -1458,6 +1465,158 @@ class MessagesSurface:
         self._photo_clamps.append(photo_clamp)
         content.append(photo_clamp)
 
+    # -- Stored files. The agent hands them over one request each, and a photo takes a
+    # while to unpack: neither ever happens on the thread that draws.
+
+    @staticmethod
+    def _attachment_here(store: Any, attachment: Any) -> Path | None:
+        """The file, if it can be had without asking anybody."""
+        try:
+            here = getattr(store, "attachment_here", None)
+            path = here(attachment) if here is not None else store.attachment_path(attachment)
+            return path if path is not None and path.is_file() else None
+        except (AttributeError, OSError, ValueError):
+            return None
+
+    @staticmethod
+    def _fetch_attachment(store: Any, attachment: Any) -> Path | None:
+        """The file, asked for if need be; not for the main thread."""
+        for pause in (.1, .3, .8, None):
+            try:
+                path = store.attachment_path(attachment)
+                return path if path.is_file() else None
+            except (AttributeError, GLib.Error, KeyError, OSError, ValueError) as error:
+                if pause is None or "Error.Busy" not in str(error):
+                    print(f"messages: an attachment didn't come: {type(error).__name__}", file=sys.stderr)
+                    return None
+            time.sleep(pause)
+        return None
+
+    def _photo_key(self, attachment: Any) -> tuple:
+        return "bubble", self.current["service"].id, attachment.uid, attachment.storage_key, attachment.size
+
+    def _live_photo(self, item: dict, attachment: Any) -> Gtk.Widget:
+        """A photo's place, at its size; the photo comes when it is near what is in view."""
+        place = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        key = self._photo_key(attachment)
+        if key in self._photo_failed:
+            place.append(self._file_card(attachment))
+            return place
+        self._append_photo(place, self.owner.picture_cache.get(key) or Gdk.Paintable.new_empty(4, 3))
+        self._photos[-1].update_property([Gtk.AccessibleProperty.LABEL], [attachment.name])
+        preview = next((part.preview for part in item.get("media", ()) if part.attachment_uid == attachment.uid), None)
+        self._photo_slots.append((self._photos[-1], place, attachment, preview))
+        self._sync_photos_soon()
+        return place
+
+    def _sync_photos_soon(self) -> None:
+        if self._photo_slots and not self._photo_sync:
+            self._photo_sync = GLib.idle_add(self._sync_photos, priority=GLib.PRIORITY_LOW)  # once it is laid out
+
+    def _sync_photos(self) -> bool:
+        """Asks for the pictures near what is in view, and lets go of those far from it."""
+        self._photo_sync = 0
+        adjustment = self.scroller.get_vadjustment()
+        page, scrolled = adjustment.get_page_size(), adjustment.get_value()
+        if self.owner.closed or self.current is None or page <= 0:
+            return GLib.SOURCE_REMOVE
+        for picture, place, attachment, preview in self._photo_slots:
+            known, bounds = picture.compute_bounds(self.history)
+            if not known or not picture.get_mapped() or bounds.get_height() <= 0:
+                continue
+            top = bounds.get_y() - scrolled
+            away = max(-(top + bounds.get_height()), top - page, 0)
+            if away > 4 * page:
+                if isinstance(picture.get_paintable(), Gdk.Texture):
+                    picture.set_paintable(Gdk.Paintable.new_empty(4, 3))
+            elif away <= 1.5 * page and not isinstance(picture.get_paintable(), Gdk.Texture):
+                key = self._photo_key(attachment)
+                texture = self.owner.picture_cache.get(key)
+                if texture is not None:
+                    picture.set_paintable(texture)
+                elif key not in self._photo_pending and key not in self._photo_failed:
+                    self._photo_pending.add(key)
+                    self.owner.picture_worker.submit(self._load_photo, key, self.current["service"].store, attachment, preview)
+        return GLib.SOURCE_REMOVE
+
+    def _load_photo(self, key: tuple, store: Any, attachment: Any, preview: Path | None) -> None:
+        pixels = None
+        try:
+            path = self._fetch_attachment(store, attachment)
+            pixels = _photo_pixels(path, attachment.content_type) if path is not None else None
+            if pixels is None and preview is not None and preview.is_file():
+                pixels = _photo_pixels(preview)
+        finally:
+            GLib.idle_add(self._photo_loaded, key, pixels)
+
+    def _photo_loaded(self, key: tuple, pixels: tuple | None) -> bool:
+        from . import messages_photos as photos
+
+        self._photo_pending.discard(key)
+        if self.owner.closed:
+            return GLib.SOURCE_REMOVE
+        if pixels is not None:
+            texture = photos.texture(pixels)
+            self.owner.picture_cache.put(key, texture)
+        else:
+            self._photo_failed.add(key)
+        for picture, place, attachment, _preview in self._photo_slots if self.current else ():
+            if self._photo_key(attachment) == key:
+                if pixels is not None:
+                    picture.set_paintable(texture)
+                elif (shown := place.get_first_child()) is not None:
+                    place.remove(shown)
+                    place.append(self._file_card(attachment))
+        return GLib.SOURCE_REMOVE
+
+    def _file_card(self, attachment: Any) -> FileCard:
+        store = self.current["service"].store
+        here = self._attachment_here(store, attachment)
+        return FileCard(str(here) if here is not None else attachment.name, name=attachment.name, size=attachment.size,
+                        on_open=lambda: self._open_attachment(store, attachment))
+
+    def _open_attachment(self, store: Any, attachment: Any) -> None:
+        def came(path: Path | None) -> bool:
+            if self.owner.closed:
+                pass
+            elif path is None:
+                self._notice("Attachment is unavailable")
+            else:
+                self._open_live_file(path, attachment.content_type)
+            return GLib.SOURCE_REMOVE
+        self.owner.picture_worker.submit(lambda: GLib.idle_add(came, self._fetch_attachment(store, attachment)))
+
+    def _recent_files(self, photos: int, others: int = 0) -> tuple[list[Path], list]:
+        """The conversation's newest photos that are here, and its newest other files. A photo that isn't
+        here yet is fetched behind the window, which then draws its details again."""
+        entry, wanted, files = self.current, [], []
+        for message in reversed(self._messages()):
+            for attachment in message.get("attachments", ()):
+                if attachment.content_type.startswith("image/"):
+                    if len(wanted) < photos: wanted.append(attachment)
+                elif len(files) < others: files.append(attachment)
+            if len(wanted) >= photos and len(files) >= others:
+                break
+        store = entry["service"].store
+        here = [self._attachment_here(store, attachment) for attachment in wanted]
+        missing = [attachment for attachment, path in zip(wanted, here)
+                   if path is None and self._photo_key(attachment) not in self._files_asked]
+        self._files_asked.update(self._photo_key(attachment) for attachment in missing)
+
+        def fetch() -> None:
+            if any([self._fetch_attachment(store, attachment) is not None for attachment in missing]):
+                GLib.idle_add(came)
+
+        def came() -> bool:
+            if not self.owner.closed and self.current is not None and self.current["id"] == entry["id"]:
+                self.render_details()
+                if self.title_island.grown:
+                    self.title_island.grow_into(self._island_body())
+            return GLib.SOURCE_REMOVE
+        if missing:
+            self.owner.picture_worker.submit(fetch)
+        return [path for path in here if path is not None], files
+
     def _message_content(self, item: dict) -> Gtk.Widget | None:
         kind = item.get("kind")
         if not kind and not item.get("attachments") and not item.get("media") and not item.get("link") and not item.get("reply") and not item.get("markup"):
@@ -1580,26 +1739,10 @@ class MessagesSurface:
             content.append(link_card)
         if item.get("attachments"):
             for attachment in item["attachments"]:
-                try:
-                    file_path = self.current["service"].store.attachment_path(attachment)
-                except (AttributeError, ValueError):
-                    file_path = None
-                available = file_path is not None and file_path.is_file()
-                if available and attachment.content_type.startswith("image/") and "svg" not in attachment.content_type:
-                    texture = _live_photo_texture(file_path, attachment.content_type)
-                    if texture is None:
-                        part = next((part for part in item.get("media", ())
-                                     if part.attachment_uid == attachment.uid), None)
-                        texture = (_live_photo_texture(part.preview)
-                                   if part is not None and part.preview is not None and part.preview.is_file() else None)
-                    if texture is not None:
-                        self._append_photo(content, texture)
-                        continue
-                content.append(FileCard(str(file_path) if available else attachment.name,
-                                        name=attachment.name, size=attachment.size,
-                                        on_open=(lambda path=file_path, kind=attachment.content_type:
-                                                 self._open_live_file(path, kind))
-                                        if available else lambda: self._notice("Attachment is unavailable")))
+                if _is_photo(attachment):
+                    content.append(self._live_photo(item, attachment))
+                else:
+                    content.append(self._file_card(attachment))
         for part in item.get("media", ()):
             if part.state == "done" and part.attachment_uid and any(
                     attachment.uid == part.attachment_uid for attachment in item.get("attachments", ())):
@@ -1612,6 +1755,8 @@ class MessagesSurface:
             body.add_css_class("lumaui-message-text")
             if item.get("reply") or item.get("quote"):
                 body.set_margin_top(6)
+            elif (item.get("attachments") or item.get("media")) and not item.get("link"):
+                body.add_css_class("messages-under-files")  # the bubble leaves files no room around them
             if item.get("link"):
                 content.insert_child_after(body, link_card.get_prev_sibling())
             else:
@@ -1629,7 +1774,8 @@ class MessagesSurface:
         card.set_name("msg-media-" + str(item["id"]) + "-" + str(part.part))
         card.add_css_class("messages-media-pending")
         heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        heading.append(icons.image("image" if part.mime.startswith("image/") else "file"))
+        heading.append(icons.image({"image": "image", "video": "video-off", "audio": "volume-x"}.get(
+            part.mime.split("/")[0], "file-text")))
         heading.append(_label(part.noun.capitalize() + " unavailable", "body"))
         card.append(heading)
         card.append(_label(status, "caption", wrap=True))
@@ -2535,27 +2681,11 @@ class MessagesSurface:
             file_card.second_line.set_label("18.4 MB · Stage presentation")
             self.details.add(file_card)
         else:
-            photos = []
-            files = []
-            for message in reversed(messages):
-                for attachment in message.get("attachments", ()):
-                    try:
-                        path = entry["service"].store.attachment_path(attachment)
-                    except (AttributeError, OSError, ValueError):
-                        continue
-                    if path is None:
-                        continue
-                    if attachment.content_type.startswith("image/"):
-                        if len(photos) < 6:
-                            photos.append(path)
-                    elif len(files) < 6:
-                        files.append((path, attachment))
+            photos, files = self._recent_files(6, 6)
             if photos:
                 self.details.add_photos(photos)
-            for path, attachment in files:
-                self.details.add(FileCard(str(path), name=attachment.name, size=attachment.size,
-                                          on_open=lambda file=path, kind=attachment.content_type:
-                                                  self._open_live_file(file, kind)))
+            for attachment in files:
+                self.details.add(self._file_card(attachment))
         actions = []
         if group:
             actions.append(StackedButton("log-out", "Leave", on_click=self._leave))

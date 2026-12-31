@@ -8,7 +8,10 @@
 import os
 import sys
 
-from messages_stand_in import COST, MAIN, OTHER, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
+from messages_stand_in import ROOT, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
+import gi
+gi.require_version('GdkPixbuf', '2.0')
+from gi.repository import Gdk, GdkPixbuf
 
 ME, SAM, ALEX = '+12025550100', '+12025550101', '+12025550102'
 
@@ -24,8 +27,6 @@ def seed(stores):
         for m in range(30):
             store.add(address, f'{name} {m}', direction='incoming' if m % 2 else 'outgoing', state='read' if m % 2 else 'sent',
                       timestamp=1_798_000_000 + m * 60)
-
-
     store.remember_conversation({'id': 'chat.team', 'kind': 'group', 'participants': [
         {'id': 'p1', 'name': 'Sam Lee', 'phone': SAM}, {'id': 'p2', 'name': 'Sam Okafor', 'phone': '+12025550103'},
         {'id': 'p3', 'name': 'Alex Roe', 'phone': ALEX}, {'id': 'p4', 'name': '', 'phone': '+12025550104'},
@@ -36,6 +37,26 @@ def seed(stores):
         said = store.add('chat.team', f'from {who}', direction='incoming', state='read', timestamp=1_798_100_000 + m * 60)
         store.set_sender(said.uid, who, name)
     store._connection.commit()
+    store.remember_conversation(person('chat.photos', 'Pat Moss', '+12025550106'))
+    store.set_display_name('chat.photos', 'Pat Moss')
+    for m in range(24):
+        files = [photo(m)] if m % 2 else [ROOT / 'notes.txt'] if m == 22 else [broken()] if m == 2 else []
+        added = [store.attach_file('chat.photos', path) for path in files]
+        store.add('chat.photos', f'look {m}', direction='incoming', state='read', timestamp=1_797_900_000 + m * 60,
+                  attachment_uids=tuple(item.uid for item in added))
+
+
+def photo(number):
+    path = ROOT / f'photo{number}.png'
+    pixels = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 900, 675)
+    pixels.fill(0x2060a0ff + (number * 9 << 24)); pixels.savev(str(path), 'png', [], [])
+    (ROOT / 'notes.txt').write_text('notes')
+    return path
+
+
+def broken():
+    path = ROOT / 'broken.png'; path.write_bytes(b'\x89PNG\r\n\x1a\n' + bytes(64))
+    return path
 
 
 def texts(view): return [message['text'] for message in view._messages()]
@@ -45,7 +66,9 @@ def key(view, address): return next(k for k, entry in view._entry_by_id.items() 
 
 
 def write(view, text):
+    """Sends it and gives the message; two in one second may stand in either order, so it is found by its text."""
     view.bar_entry.set_text(text); view._send(); settle()
+    return next(message for message in view._messages() if message['text'] == text)
 
 
 def replies(view):
@@ -56,13 +79,11 @@ def replies(view):
     assert in_store(lambda s: s.draft_reply('chat.sam')).message_uid == asked['id'], 'kept with the conversation'
     view.open(key(view, 'chat.alex')); assert view.reply is None
     view.open(key(view, 'chat.sam')); assert view.reply['id'] == asked['id'], 'still there on coming back'
-    write(view, 'an answer')
-    sent = view._messages()[-1]
-    assert sent['text'] == 'an answer' and sent['reply'] == asked['id'], 'the answer carries it'
+    assert write(view, 'an answer')['reply'] == asked['id'], 'the answer carries it'
     assert view.reply is None and in_store(lambda s: s.draft_reply('chat.sam')) is None
-    write(view, 'and more'); assert view._messages()[-1]['reply'] is None, 'only once'
-    view._reply_to(asked); view._cancel_reply(); write(view, 'not an answer')
-    assert view._messages()[-1]['reply'] is None, 'given up'
+    assert write(view, 'and more')['reply'] is None, 'only once'
+    view._reply_to(asked); view._cancel_reply()
+    assert write(view, 'not an answer')['reply'] is None, 'given up'
 
 
 def reactions(view):
@@ -97,7 +118,31 @@ def names(view):
     assert [m['from'] for m in view._messages()] == ['p1', 'p2', 'p3', 'p4', 'p5', 'Somebody Else']
 
 
-CASES = (replies, reactions, names)
+def files(view):
+    """Photos and files come behind the window, and only the photos near what is in view stay unpacked."""
+    settle(1); requests.clear()
+    view.open(key(view, 'chat.photos'))
+    main = [method for on_main, method, _ in requests if on_main]
+    assert 'ApplicationAttachment' not in main and len(main) <= 1, main
+
+    def there(): return [isinstance(slot[0].get_paintable(), Gdk.Texture) for slot in view._photo_slots]
+    assert len(there()) == 13 and view._photos[0].get_size_request() == (300, 225), 'their places are there at once'
+    wait('the newest photos', lambda: there()[-2:] == [True] * 2)
+    height = view.history.get_height(); settle(1)
+    assert view.history.get_height() == height, 'nothing moved when they came'
+    assert not there()[0], 'not those far above'
+    assert not any(method == 'ApplicationAttachment' and on_main for on_main, method, _ in requests)
+    view._reader_scrolled_at = 1e18; view.scroller.get_vadjustment().set_value(0)
+    wait('the oldest photo', lambda: there()[0]); settle(.5)
+    assert not there()[-1], 'the newest were let go'
+    view._reader_scrolled_at = 0; view._scroll_to_end()
+    wait('the newest again', lambda: there()[-1])
+    def cards(root): return {card.name for card in widgets(root) if card.has_css_class('lumaui-file-card')}
+    assert cards(view.history) == {'notes.txt', 'broken.png'}, 'a file and a photo that cannot be shown are cards'
+    wait('the details', lambda: 'notes.txt' in cards(view.details))
+
+
+CASES = (replies, reactions, names, files)
 
 
 def main(wanted):
