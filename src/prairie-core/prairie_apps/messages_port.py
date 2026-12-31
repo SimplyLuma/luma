@@ -102,6 +102,21 @@ def _unique_participants(participants: tuple[dict, ...]) -> dict[str, dict]:
     return unique
 
 
+def _first_name(name: str) -> str:
+    """The first name. A number or an address has none and stays whole."""
+    name = str(name or "").strip()
+    words = name.split()
+    if not words or "@" in name or (any(c.isdigit() for c in name) and not any(c.isalpha() for c in name)):
+        return name
+    return words[0]
+
+
+def _first_names(names: dict[str, str]) -> dict[str, str]:
+    """{who: first name}, or the whole name where two would be called the same."""
+    first = {who: _first_name(name) for who, name in names.items()}
+    return {who: first[who] if list(first.values()).count(first[who]) == 1 else names[who] for who in names}
+
+
 class _PhotoClip(Gtk.Box):
     """Keep a decoded photo inside the message bubble's rounded image edge."""
 
@@ -465,9 +480,8 @@ class MessagesSurface:
     def _conversation_face(self, entry: dict, size: int) -> Gtk.Widget:
         if len(entry["group"]) < 2:
             return self._face(entry["name"], entry["person"], size, entry.get("person_data"))
-        people = [(entry["group_people"].get(key, {}).get("name", key),
-                   _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
-                  for key in entry["group"]]
+        people = [(name, _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
+                  for key, name in self._member_names(entry).items()]
         return GroupFace(people, size=size)
 
     def _sync_details_gap(self) -> None:
@@ -521,7 +535,7 @@ class MessagesSurface:
         person = entry.get("person_data") or {}
         return (*(entry.get(key) for key in ("id", "name", "preview", "when", "unread", "pinned", "muted", "request")),
                 person.get("photo_bytes"), person.get("online"),
-                tuple(entry["group_people"].get(key, {}).get("name", key) for key in entry["group"]))
+                tuple(MessagesSurface._member_names(entry).values()))
 
     def _prepare(self, row: Gtk.ListBoxRow) -> None:
         """Fetch a conversation when the pointer reaches its row, so that it is there when opened."""
@@ -532,9 +546,8 @@ class MessagesSurface:
 
     def _append_sidebar_entry(self, entry: dict) -> None:
         if len(entry["group"]) >= 2:
-            people = [(entry["group_people"].get(key, {}).get("name", key),
-                       _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
-                      for key in entry["group"]]
+            people = [(name, _picture(self._asset(entry["group_people"].get(key, {}).get("photo"))))
+                      for key, name in self._member_names(entry).items()]
             lead = RowLead.group(people)
         else:
             person = (self._person(entry["person"]) if self.fixture else
@@ -876,7 +889,7 @@ class MessagesSurface:
     def _subtitle(self, entry: dict) -> str:
         typing = entry.get("meta", {}).get("typing")
         if typing:
-            return self._person(typing).get("name", typing).split()[0] + " is typing…"
+            return _first_name(self._person(typing).get("name") or typing) + " is typing…"
         if entry["sms"]:
             return "Text message"
         if entry.get("is_group") or entry["group"]:
@@ -934,6 +947,8 @@ class MessagesSurface:
                         reactions.setdefault(reaction.emoji, []).append(
                             "me" if reaction.sender == "self" else reaction.sender)
             quote = record.quote
+            if from_name and entry["group"]:
+                from_name = self._sender_key(entry, from_name)
             result.append({"id": record.uid, "from": "me" if record.direction == "outgoing" else from_name,
                            "text": record.body, "at": datetime.fromtimestamp(record.timestamp).strftime("%-I:%M %p"),
                            "day": datetime.fromtimestamp(record.timestamp).strftime("%b %-d"),
@@ -987,7 +1002,7 @@ class MessagesSurface:
                               halign=Gtk.Align.CENTER)
             members = (*entry["group"], "me") if self.fixture else entry["group"]
             for index, key in enumerate(members):
-                name = "Nick" if key == "me" else entry["group_people"].get(key, {}).get("name", key)
+                name = "Nick" if key == "me" else self._member_names(entry)[key]
                 faces.put(self._face(name, key, 56), index * 44, 0)
             intro.append(faces)
         else:
@@ -997,8 +1012,8 @@ class MessagesSurface:
         title.set_margin_top(10)
         intro.append(title)
         person = self._person(entry["person"])
-        subtitle = ((", ".join(entry["group_people"].get(key, {}).get("name", key).split()[0]
-                                for key in entry["group"]) + (" and you" if self.fixture else "")) if entry["group"] else
+        subtitle = ((", ".join(_first_names(self._member_names(entry)).values()) +
+                     (" and you" if self.fixture else "")) if entry["group"] else
                     ("@" + person["handle"] if person.get("handle") else person.get("phone", "")))
         if subtitle:
             intro.append(_label(subtitle, "body", halign=Gtk.Align.CENTER))
@@ -1036,7 +1051,7 @@ class MessagesSurface:
             same_below = (next_item is not None and next_item.get("from") == item.get("from") and
                           not (next_item.get("day") and next_item["day"] != current_day))
             if entry["group"] and not mine and not same_above:
-                sender = _label(self._sender_name(item).split()[0], "label")
+                sender = _label(self._sender_short(item), "label")
                 sender.set_margin_start(48)
                 sender.set_margin_top(10)
                 sender.set_margin_bottom(1)
@@ -1413,6 +1428,22 @@ class MessagesSurface:
     def _sender_name(self, item: dict) -> str:
         return self._person(item.get("from")).get("name") or item.get("from") or self.current["name"]
 
+    @staticmethod
+    def _member_names(entry: dict) -> dict[str, str]:
+        people = entry.get("group_people") or {}
+        return {key: people.get(key, {}).get("name") or people.get(key, {}).get("phone") or key for key in entry["group"]}
+
+    def _sender_short(self, item: dict) -> str:
+        """What a message in the conversation says above it: first names, told apart where two share one."""
+        name = self._sender_name(item)
+        return _first_names(self._member_names(self.current)).get(item.get("from")) or _first_name(name) or name
+
+    def _sender_key(self, entry: dict, name: str) -> str:
+        """A group's member by the name a message came with; the name itself when that isn't one person."""
+        fits = [key for key in entry["group"] for person in (entry["group_people"].get(key, {}),)
+                if name in (key, person.get("name"), person.get("phone"), person.get("handle"))] if name else []
+        return fits[0] if len(fits) == 1 else name
+
     def _append_photo(self, content: Gtk.Box, texture: Gdk.Texture) -> None:
         picture = Gtk.Picture.new_for_paintable(texture)
         picture.set_content_fit(Gtk.ContentFit.COVER)
@@ -1444,7 +1475,7 @@ class MessagesSurface:
                 quote_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                         margin_top=5, margin_bottom=5, margin_start=9, margin_end=9)
                 quote_author = ("You" if quoted.get("from") == "me" else
-                                self._sender_name(quoted).split()[0])
+                                self._sender_short(quoted))
                 quote_content.append(_label(quote_author, "label"))
                 quote_excerpt = _label(quoted.get("text") or quoted.get("name") or
                                        quoted.get("kind", "Message"), "caption")
@@ -1773,7 +1804,7 @@ class MessagesSurface:
             subject = self.center.bar_row.get_first_child()
             if subject is not None and self.current["group"]:
                 subject.update_property([Gtk.AccessibleProperty.LABEL],
-                                        [f"Selected: {self._sender_name(item).split()[0]}, {description}"])
+                                        [f"Selected: {self._sender_short(item)}, {description}"])
             more = self.center.bar_row.get_last_child()
             if more is not None:
                 more.set_name("msg-more")
@@ -1785,7 +1816,7 @@ class MessagesSurface:
                 action = action.get_next_sibling()
             return
         entry = self.current
-        recipient = entry["name"] if entry["group"] or entry.get("is_group") else entry["name"].split()[0]
+        recipient = entry["name"] if entry["group"] or entry.get("is_group") else _first_name(entry["name"])
         if not self.fixture:
             if self.center.state == "editor":
                 self.center.fold()
@@ -2479,10 +2510,10 @@ class MessagesSurface:
                 row = DetailsRow(name, "@" + p["handle"] if p.get("handle") else "",
                                  lead=self._face(name, key, 32),
                                  on_activate=lambda person=name: self._open_contact(person),
-                                 actions=(("message-square", "Message " + name.split()[0],
+                                 actions=(("message-square", "Message " + _first_name(name),
                                            lambda person=key: self._message_person(person)),
-                                          ("phone", "Call " + name.split()[0], self._call),
-                                          ("bell-off", "Mute " + name.split()[0] + " here",
+                                          ("phone", "Call " + _first_name(name), self._call),
+                                          ("bell-off", "Mute " + _first_name(name) + " here",
                                            lambda person=key: self._mute_person(person))))
                 row.button.set_tooltip_text("Open in Contacts")
                 row.button.update_property([Gtk.AccessibleProperty.LABEL], ["Open in Contacts"])

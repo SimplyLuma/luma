@@ -26,6 +26,18 @@ def seed(stores):
                       timestamp=1_798_000_000 + m * 60)
 
 
+    store.remember_conversation({'id': 'chat.team', 'kind': 'group', 'participants': [
+        {'id': 'p1', 'name': 'Sam Lee', 'phone': SAM}, {'id': 'p2', 'name': 'Sam Okafor', 'phone': '+12025550103'},
+        {'id': 'p3', 'name': 'Alex Roe', 'phone': ALEX}, {'id': 'p4', 'name': '', 'phone': '+12025550104'},
+        {'id': 'p5', 'name': '+1 (202) 555-0105', 'phone': '+12025550105'}]})
+    store.set_display_name('chat.team', 'The team')
+    for m, (who, name) in enumerate((('p1', 'Sam Lee'), ('p2', 'Sam Okafor'), ('p3', 'Alex Roe'), ('p4', '+12025550104'),
+                                     ('p5', '+1 (202) 555-0105'), ('p9', 'Somebody Else'))):
+        said = store.add('chat.team', f'from {who}', direction='incoming', state='read', timestamp=1_798_100_000 + m * 60)
+        store.set_sender(said.uid, who, name)
+    store._connection.commit()
+
+
 def texts(view): return [message['text'] for message in view._messages()]
 
 
@@ -75,7 +87,17 @@ def reactions(view):
     assert [values[2] for values in reacted] == ['❤️', '']
 
 
-CASES = (replies, reactions)
+def names(view):
+    """In a group: first names, both names where two share one, a number whole, and each their own person."""
+    view.open(key(view, 'chat.team'))
+    people = labels(view.history)
+    for name in ('Sam Lee', 'Sam Okafor', 'Alex', '+12025550104', '+1 (202) 555-0105', 'Somebody'):
+        assert name in people, (name, people)
+    assert 'Sam Lee, Sam Okafor, Alex, +12025550104, +1 (202) 555-0105' in people, people
+    assert [m['from'] for m in view._messages()] == ['p1', 'p2', 'p3', 'p4', 'p5', 'Somebody Else']
+
+
+CASES = (replies, reactions, names)
 
 
 def main(wanted):
