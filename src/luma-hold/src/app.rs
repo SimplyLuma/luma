@@ -4,6 +4,7 @@
 use crate::client::*;
 use crate::keys::{Ev, Feed};
 use crate::talk::*;
+use crate::who::{self, Who};
 use crate::wire::{log, Conn, R};
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -43,8 +44,12 @@ pub enum Dial {
     Busy,
     No,
 }
-fn connect(f: &OwnedFd, path: &str) -> bool {
+/// `who`: the app this line is for, which the desktop reads from the name of the socket. Without a name it is a line of nobody knows whom.
+fn connect(f: &OwnedFd, path: &str, who: Option<&str>) -> bool {
     unsafe {
+        if who.is_some_and(|n| !who::bind(f.as_raw_fd(), n)) {
+            log(format_args!("who it is can't be said: {}", std::io::Error::last_os_error()))
+        }
         let mut a: libc::sockaddr_un = std::mem::zeroed();
         a.sun_family = libc::AF_UNIX as _;
         if path.len() >= a.sun_path.len() {
@@ -57,14 +62,14 @@ fn connect(f: &OwnedFd, path: &str) -> bool {
     }
 }
 /// Never waits: a desktop that takes nobody in is asked again later.
-pub fn dial(path: &str) -> Dial {
+pub fn dial(path: &str, who: Option<&str>) -> Dial {
     unsafe {
         let f = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0);
         if f < 0 {
             return Dial::No;
         }
         let f = OwnedFd::from_raw_fd(f);
-        if connect(&f, path) {
+        if connect(&f, path, who) {
             return Dial::Is(f);
         }
         let e = std::io::Error::last_os_error();
@@ -77,12 +82,12 @@ pub fn dial(path: &str) -> Dial {
 }
 
 /// A connection made by a process of its own, which then only waits until this one ends: a desktop that wants to end the app ends that.
-fn trip(path: &str) -> Option<(OwnedFd, OwnedFd)> {
+fn trip(path: &str, who: Option<&str>) -> Option<(OwnedFd, OwnedFd)> {
     use std::os::unix::net::UnixStream;
     let (a, b) = UnixStream::pair().ok()?;
     let f = unsafe { OwnedFd::from_raw_fd(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0)) };
     fork(&[f.as_raw_fd(), b.as_raw_fd()], || {
-        let mut c = [connect(&f, path) as u8];
+        let mut c = [connect(&f, path, who) as u8];
         let _ = std::io::Write::write_all(&mut &b, &c);
         unsafe { libc::close(f.as_raw_fd()) };
         let _ = std::io::Read::read(&mut &b, &mut c);
@@ -148,12 +153,12 @@ pub fn call_it(name: &str) {
 }
 
 /// A part of the desktop itself (panel, wallpaper): joined to its own compositor directly and gone with it.
-pub fn relay(mut k: Chan, app: OwnedFd, id: u64, pid: i32, path: &str) {
+pub fn relay(mut k: Chan, app: OwnedFd, id: u64, pid: i32, who: Option<Who>, path: &str) {
     let name = comm(pid);
     call_it(&name);
     let t = Instant::now();
     let comp = loop {
-        match dial(path) {
+        match dial(path, who.map(|w| w.name(false)).as_deref()) {
             Dial::Is(f) => break f,
             Dial::Busy if t.elapsed().as_secs() < 5 => std::thread::sleep(Duration::from_millis(10)),
             _ => return,
@@ -218,8 +223,8 @@ pub struct App {
     cut: Option<Instant>,            // when that was ended
 }
 impl App {
-    pub fn new(k: Chan, fd: OwnedFd, id: u64, pid: i32, sh: Shared, path: Option<String>) -> App {
-        App { c: Client::new(id, fd, pid, &sh), sh, k, path: path.map(|p| (p, Instant::now())), since: None, wire: None, cut: None }
+    pub fn new(k: Chan, fd: OwnedFd, id: u64, pid: i32, who: Option<Who>, sh: Shared, path: Option<String>) -> App {
+        App { c: Client::new(id, fd, pid, who, &sh), sh, k, path: path.map(|p| (p, Instant::now())), since: None, wire: None, cut: None }
     }
     pub fn run(mut self) {
         call_it(&self.c.comm);
@@ -235,16 +240,17 @@ impl App {
     }
     fn go(&mut self) {
         let Some((p, t)) = &self.path else { return };
+        let who = self.c.who.map(|w| w.name(self.c.many));
         let how = if self.c.many {
             self.wire = None;
-            trip(p).map(|(f, w)| {
+            trip(p, who.as_deref()).map(|(f, w)| {
                 self.wire = Some(w);
                 Dial::Is(f)
             })
         } else {
             None
         };
-        match how.unwrap_or_else(|| dial(p)) {
+        match how.unwrap_or_else(|| dial(p, who.as_deref())) {
             Dial::Is(f) => {
                 self.c.connect(f);
                 if self.c.t_swap.is_none() {
@@ -471,7 +477,8 @@ impl App {
             to::HELLO => {
                 let w = W::new().n(c.id).n(c.pid as u64).s(c.comm.as_bytes()).n(0).n((c.up.is_some() || self.path.is_some()) as u64);
                 let w = (0..2).fold(w, |w, k| w.n(sh.sel[k].gen).n(c.owns[k].0).l(&c.owns[k].1, |w, m| w.s(m)));
-                self.k.say(from::HELLO, w.n(std::process::id() as u64), None);
+                let who = c.who.map(|w| (w.id, w.given.is_some() as u64)).unwrap_or_default();
+                self.k.say(from::HELLO, w.n(std::process::id() as u64).n(who.0).n(who.1), None);
                 // a new keeper: what the one before had begun with the keys nobody ends; the app that has them tells the others
                 if sh.feed.is_some() {
                     c.end_feed(sh)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::client::LAYERS;
 use crate::keys::*;
 use crate::wire::{encode, R};
 use std::rc::Rc;
@@ -23,7 +24,7 @@ fn send(c: &mut Conn, id: u32, op: u16, a: &[R]) {
 fn app(sh: &mut Shared) -> (Client, Conn, Conn) {
     let (a, mut app) = pair();
     let (u, mut comp) = pair();
-    let mut c = Client::new(7, a, 1, sh);
+    let mut c = Client::new(7, a, 1, None, sh);
     c.connect(u);
     for (k, n) in ["wl_compositor", "wl_shm", "wl_seat", "xdg_wm_base", "wl_data_device_manager"].iter().enumerate() {
         send(&mut comp, 2, 0, &[R::I(k as u32 + 1), R::S(Some(text(n))), R::I(3)])
@@ -55,6 +56,42 @@ fn app(sh: &mut Shared) -> (Client, Conn, Conn) {
     assert!(!c.dead);
     assert!(c.windows().contains("A letter"), "{}", c.windows());
     (c, app, comp)
+}
+/// Is an app told of layer surfaces by a desktop that has them, when this is who it is?
+fn hears_of_layers(who: Option<who::Who>) -> bool {
+    let mut sh = shared();
+    let (a, mut app) = pair();
+    let (u, mut comp) = pair();
+    let mut c = Client::new(7, a, 1, who, &sh);
+    c.connect(u);
+    send(&mut app, 1, 1, &[R::Id(2)]);
+    c.down.read();
+    for (k, n) in ["wl_compositor", LAYERS].iter().enumerate() {
+        send(&mut comp, 2, 0, &[R::I(k as u32 + 1), R::S(Some(text(n))), R::I(3)])
+    }
+    send(&mut comp, 3, 0, &[R::I(0)]);
+    c.up.as_mut().unwrap().read();
+    c.from_comp(&mut sh);
+    c.from_app(&mut sh);
+    c.down.flush();
+    app.read();
+    let has = |n: &str| app.inb.windows(n.len()).any(|w| w == n.as_bytes());
+    assert!(c.ready && has("wl_compositor"));
+    has(LAYERS)
+}
+#[test]
+fn an_app_nobody_knows_hears_nothing_of_layers() {
+    let me = std::process::id() as i32;
+    let id = who::id_of(&who::process(me).unwrap()).unwrap();
+    assert!(hears_of_layers(Some(who::Who { pid: me, id, given: None })));
+    assert!(!hears_of_layers(None));
+    // the number is there, the process is another one
+    assert!(!hears_of_layers(Some(who::Who { pid: me, id: id + 1, given: None })));
+}
+#[test]
+fn a_flatpak_that_hangs_ends_with_all_its_windows() {
+    assert!(ends(3, true) && ends(3, false)); // a window and a file dialog of Filer: two lines, one proxy
+    assert!(!ends(0, true) && ends(0, false)); // one of several connections of an ordinary app
 }
 #[test]
 fn windows_come_back_in_the_next_desktop() {

@@ -69,6 +69,8 @@ struct Seen {
     /// Requests that break the protocol.
     wrong: Vec<String>,
     calls: Vec<(String, String)>,
+    /// What each line that came in was called, the first letter (which can't be seen) left out.
+    names: Vec<String>,
 }
 enum Do {
     Focus(String),
@@ -232,6 +234,9 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>, rich: bo
         unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, 5) };
         while let Ok((s, _)) = l.accept() {
             s.set_nonblocking(true).unwrap();
+            let n = s.peer_addr().unwrap();
+            let n = std::os::linux::net::SocketAddrExt::as_abstract_name(&n).unwrap_or_default().to_vec();
+            seen.lock().unwrap().names.push(String::from_utf8(n).unwrap());
             let mut e = libc::epoll_event { events: libc::EPOLLIN as u32, u64: s.as_raw_fd() as u64 };
             unsafe { libc::epoll_ctl(ep.as_raw_fd(), libc::EPOLL_CTL_ADD, s.as_raw_fd(), &mut e) };
             g.push(new(g.len() as u32, s.into()))
@@ -1102,7 +1107,17 @@ fn an_app_that_hangs_is_really_gone_when_the_desktop_ends_it() {
         std::thread::sleep(Duration::from_secs(60));
         return;
     }
-    let h = Hold::new("frozen");
+    // the same after the keeper has ended: the one after it learns who the apps are from their processes
+    frozen("frozen", |_| {});
+    frozen("frozen-again", |h| {
+        h.manage();
+        h.kill();
+        h.again();
+        assert!(h.say("kept").starts_with("kept"))
+    })
+}
+fn frozen(name: &str, before: impl FnOnce(&mut Hold)) {
+    let mut h = Hold::new(name);
     let d = h.desk("d1");
     h.swap(&d, "");
     let me = std::env::current_exe().unwrap();
@@ -1110,6 +1125,7 @@ fn an_app_that_hangs_is_really_gone_when_the_desktop_ends_it() {
     c.args(["--exact", "an_app_that_hangs_is_really_gone_when_the_desktop_ends_it"]).env("LUMA_TEST_APP", h.app());
     let mut p = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     assert!(d.shows("letter"));
+    before(&mut h);
     unsafe { libc::kill(d.pid("letter").unwrap(), libc::SIGKILL) };
     let r = wait(4000, || p.try_wait().unwrap());
     let _ = p.kill();
@@ -1656,6 +1672,8 @@ fn ending_one_x11_app_leaves_the_others() {
         assert!(new.is_some() && d.shows("xa") && d.shows("xb"), "the others come back: {:?}", d.see().who);
         d.say(Do::Focus("xb".into()));
     }
+    let l: Vec<String> = d.see().names.into_iter().filter(|n| !n.is_empty()).collect();
+    assert!(l.len() > 2 && l.iter().all(|n| n.starts_with(&format!("luma-hold/1 {} ", p.id())) && n.contains(" m 0 ")), "{l:?}");
     assert!(p.try_wait().unwrap().is_none(), "all X11 apps are gone");
     let _ = p.kill();
     let _ = p.wait();
@@ -2086,6 +2104,25 @@ fn a_window_with_a_place_of_its_own_is_there_again_after_a_change() {
     assert!(r.shows("call") && a.alive(), "{:?}", r.see().wrong);
     assert!(at(&r, "said", "set_size 300 80").unwrap() < at(&r, "wl_surface", "commit").unwrap());
     assert!(r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
+}
+/// The desktop sees this program where it looks for the app: the line says which process it is for, as the kernel said it, the same after a change.
+#[test]
+fn a_line_says_which_app_it_is_for() {
+    let (h, pr) = (Hold::new("who"), protos());
+    let (d, e) = (h.desk("d1"), h.desk("d2"));
+    h.swap(&d, "");
+    let mut a = App::new(&h.app(), &pr);
+    window(&mut a, "letter", 64);
+    assert!(d.shows("letter") && h.swap(&e, "").starts_with("swapped") && e.shows("letter"));
+    let mut b = App::new(&h.app(), &pr);
+    assert!(b.alive());
+    let me = std::process::id();
+    let f = unsafe { OwnedFd::from_raw_fd(libc::syscall(libc::SYS_pidfd_open, me, 0) as i32) };
+    let id = std::os::unix::fs::MetadataExt::ino(&std::fs::File::from(f).metadata().unwrap());
+    let want = format!("luma-hold/1 {me} {id} a 0 ");
+    let l: Vec<String> = [&d, &e].iter().flat_map(|d| d.see().names).filter(|n| !n.is_empty()).collect();
+    assert!(l.len() == 3 && l.iter().all(|n| n.starts_with(&want)), "wanted {want}, got {l:?}");
+    assert_eq!(l.iter().collect::<std::collections::HashSet<_>>().len(), 3, "each has a name of its own");
 }
 #[test]
 fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {

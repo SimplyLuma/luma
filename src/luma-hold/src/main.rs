@@ -13,6 +13,7 @@ mod sync;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod who;
 mod wire;
 mod x11;
 use app::{change, pf};
@@ -109,8 +110,8 @@ struct Kid {
     mapped: Option<Instant>,
     /// It said that it ends.
     bye: bool,
-    /// The app itself.
-    who: Option<OwnedFd>,
+    /// The app itself, and whether the service channel asked for this connection in its name.
+    who: Option<(OwnedFd, bool)>,
     /// The hold's process for it.
     own: i32,
     /// It had the keyboard when it last said something.
@@ -216,7 +217,7 @@ struct Keeper {
     state: Option<std::fs::File>,
     writes: u64,
     /// Apps the desktop ended, and since when.
-    ended: Vec<(OwnedFd, i32, Instant)>,
+    ended: Vec<((OwnedFd, bool), i32, Instant)>,
     pastes: Vec<i32>,
     /// Parts of a desktop that connect all the time: since when and how often, and those that wait for it.
     often: std::collections::HashMap<i32, (Instant, u32)>,
@@ -255,10 +256,21 @@ fn is_shell(pid: i32, l: &[(u64, u64)]) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(format!("/proc/{pid}/exe")).map(|m| l.contains(&(m.dev(), m.ino()))).unwrap_or(false)
 }
-/// A process as a file: it never becomes another one, as a number does.
-fn process(pid: i32) -> Option<OwnedFd> {
-    let f = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
-    (f >= 0).then(|| unsafe { OwnedFd::from_raw_fd(f) })
+/// All processes of the Flatpak this one belongs to: they have one group, which the service manager made for them.
+fn instance(pid: i32) -> Vec<OwnedFd> {
+    let group = |p: i32| {
+        let g = std::fs::read_to_string(format!("/proc/{p}/cgroup")).ok()?;
+        g.lines().find_map(|l| l.strip_prefix("0::")).map(String::from)
+    };
+    let Some(g) = group(pid).filter(|g| g.rsplit('/').next().is_some_and(|l| l.starts_with("app-flatpak-") && l.ends_with(".scope"))) else { return vec![] };
+    let all = std::fs::read_to_string(format!("/sys/fs/cgroup{g}/cgroup.procs")).unwrap_or_default();
+    let one = |p: i32| who::process(p).filter(|_| p > 1 && group(p).as_ref() == Some(&g));
+    all.lines().filter_map(|p| one(p.parse().ok()?)).collect()
+}
+/// The desktop ended a line of an app that hangs: does the app end with it? `flatpak`: how many processes were found for one that the channel spoke for.
+/// All the windows of such a one have the number of the same proxy, so another line with that number is no sign that somebody still answers there.
+fn ends(flatpak: usize, another_line: bool) -> bool {
+    flatpak > 0 || !another_line
 }
 fn listener(f: OwnedFd) -> UnixListener {
     let l = UnixListener::from(f);
@@ -586,9 +598,12 @@ impl Keeper {
             return;
         }
         let relay = is_shell(pid, &self.shell);
+        // a connection the service channel asked for belongs to the app it asked for
+        let who = who::Who::of(&s, client::unconfined);
+        let pid = who.map(|w| w.pid).unwrap_or(pid);
         let own = self.listen[l].1.clone().filter(|p| std::path::Path::new(p).exists());
         let path = if relay { own.or(self.target.clone()) } else { self.target.clone() };
-        if relay && !path.as_ref().map(|p| !matches!(app::dial(p), app::Dial::No)).unwrap_or(false) {
+        if relay && !path.as_ref().map(|p| !matches!(app::dial(p, None), app::Dial::No)).unwrap_or(false) {
             return; // its desktop is gone
         }
         let Ok((a, b)) = Chan::pair() else { return };
@@ -610,15 +625,15 @@ impl Keeper {
         let done = app::fork(&keep, || {
             early.iter_mut().for_each(|k| *k = (0, 0, 0));
             if relay {
-                app::relay(b, s.into(), id, pid, &path.unwrap_or_default())
+                app::relay(b, s.into(), id, pid, who, &path.unwrap_or_default())
             } else {
-                app::App::new(b, s.into(), id, pid, sh.take().unwrap(), path).run()
+                app::App::new(b, s.into(), id, pid, who, sh.take().unwrap(), path).run()
             }
         });
         if done.is_none() {
             return;
         }
-        let who = process(pid);
+        let who = who.and_then(|w| Some((w.process()?, w.given.is_some())));
         self.kids.insert(
             id,
             Kid {
@@ -666,7 +681,7 @@ impl Keeper {
             return None;
         }
         let mut k = self.kids.remove(&was)?;
-        (k.pid, k.comm, k.relay, k.who) = (pid, comm, relay, process(pid));
+        (k.pid, k.comm, k.relay, k.who) = (pid, comm, relay, None);
         self.kids.insert(id, k);
         self.next = self.next.max(id);
         if !joined {
@@ -682,7 +697,11 @@ impl Keeper {
             }
         }
         if let (Some(p), Some(k)) = (r.n(), self.kids.get_mut(&id)) {
-            k.own = p as i32
+            k.own = p as i32;
+            // the process of that number may be another by now
+            if let (Some(id), Some(given)) = (r.n(), r.n()) {
+                k.who = who::Who { pid, id, given: None }.process().map(|f| (f, given != 0))
+            }
         }
         self.heard(id);
         Some(())
@@ -845,8 +864,14 @@ impl Keeper {
             if t.elapsed().as_millis() < 1500 {
                 return true;
             }
-            if !kids.values().any(|k| k.pid == *pid) {
-                unsafe { libc::syscall(libc::SYS_pidfd_send_signal, f.as_raw_fd(), libc::SIGKILL, 0, 0) };
+            // who asked the channel for a connection may do so for another process of the app: a Flatpak's D-Bus proxy for the app itself
+            let all = if f.1 { instance(*pid) } else { vec![] };
+            // what was read by the number was about that process only if it still lives
+            let all = if who::id_of(&f.0).is_some() { all } else { vec![] };
+            if ends(all.len(), kids.values().any(|k| k.pid == *pid)) {
+                for f in all.iter().chain([&f.0]) {
+                    unsafe { libc::syscall(libc::SYS_pidfd_send_signal, f.as_raw_fd(), libc::SIGKILL, 0, 0) };
+                }
             }
             false
         })
@@ -911,7 +936,7 @@ impl Keeper {
         let ok = || Some("ok".to_string());
         match (w.next(), w.next()) {
             (Some("swap"), Some(path)) => {
-                if matches!(app::dial(path), app::Dial::No) {
+                if matches!(app::dial(path, None), app::Dial::No) {
                     return Some(format!("error {path}: nobody is there"));
                 }
                 self.ask(id, What::Swap(std::iter::once(path).chain(w).map(String::from).collect()));

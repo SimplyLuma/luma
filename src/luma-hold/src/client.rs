@@ -3,6 +3,7 @@ use crate::keys::*;
 use crate::proto::{Iface, Protos, K};
 use crate::record::Rec;
 use crate::talk::{from, W};
+use crate::who::Who;
 use crate::wire::{decode, encode, fds_of, log, Conn, R};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -165,6 +166,8 @@ fn passing(sh: &Shared) -> bool {
 pub struct Client {
     pub id: u64,
     pub pid: i32,
+    /// Who the app is; nothing when nobody knows for certain.
+    pub who: Option<Who>,
     pub comm: String,
     pub down: Conn,
     pub up: Option<Conn>,
@@ -266,7 +269,7 @@ const TRANSIENT: &[(&str, &[&str])] = &[
 ];
 /// A bar, a note on the desktop, a call that comes in: a window with a place of its own in front of or behind the others.
 const LAYER: &str = "zwlr_layer_surface_v1";
-const LAYERS: &str = "zwlr_layer_shell_v1";
+pub const LAYERS: &str = "zwlr_layer_shell_v1";
 const APPEND: &[&str] =
     &["wl_region", "wl_data_source", "zwp_primary_selection_source_v1", "zwp_linux_buffer_params_v1", "xdg_toplevel_icon_v1"];
 
@@ -303,11 +306,12 @@ fn i(v: u32) -> R {
 }
 
 impl Client {
-    pub fn new(id: u64, fd: OwnedFd, pid: i32, sh: &Shared) -> Client {
+    pub fn new(id: u64, fd: OwnedFd, pid: i32, who: Option<Who>, sh: &Shared) -> Client {
         let d = new_obj(1, sh.protos.get("wl_display"), 1, 0, Ctor::Display);
         let mut c = Client {
             id,
             pid,
+            who,
             comm: comm(pid),
             dismiss_at: None,
             fence: None,
@@ -1204,7 +1208,7 @@ impl Client {
                 continue;
             }
             // to a desktop every app looks like the hold: what it keeps from sandboxed ones is kept from them here
-            if *name == LAYERS && !unconfined(self.pid) {
+            if *name == LAYERS && !self.who.as_ref().is_some_and(unconfined) {
                 continue;
             }
             for r in regs.iter().filter(|r| r.borrow().acks & 1 << n == 0) {
@@ -3252,8 +3256,14 @@ impl Client {
     }
 }
 
-/// Is this process in no sandbox? Only a clear answer counts: what can't be read is in one. Flatpak, Snap and Luma's own kinds.
-fn unconfined(pid: i32) -> bool {
+/// Is this process in no sandbox? Only a clear answer counts: what can't be read is in one. Flatpak, Snap, Luma's own kinds, and whatever has another root.
+/// Mutter asks the same (meta-wayland-client-process.c); the other desktops see only this program and go by its answer.
+pub fn unconfined(w: &Who) -> bool {
+    // read between two looks at the process: a number alone may be another's by now
+    w.process().is_some() && host(w.pid) && w.process().is_some()
+}
+fn host(pid: i32) -> bool {
+    use std::os::unix::fs::MetadataExt;
     let at = |n: &str| format!("/proc/{pid}/{n}");
     let none = |p: String| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
     let Ok(label) = std::fs::read_to_string(at("attr/current")).or_else(|e| if e.raw_os_error() == Some(libc::EINVAL) { Ok(String::new()) } else { Err(e) })
@@ -3261,8 +3271,16 @@ fn unconfined(pid: i32) -> bool {
         return false;
     };
     let Ok(group) = std::fs::read_to_string(at("cgroup")) else { return false };
+    let Ok(exe) = std::fs::read_link(at("exe")) else { return false };
+    // the D-Bus proxy of an app in a box runs on the host
+    let proxy = exe.file_name().is_none_or(|n| n.to_string_lossy().contains("-dbus-proxy"));
     let boxed = label.starts_with("snap.") || label.contains(":luma_application.process:") || group.contains("/app-luma-") || group.contains("/app-flatpak-");
-    !boxed && std::fs::metadata(at("root/")).is_ok() && none(at("root/.flatpak-info"))
+    // the second look at the root: a program whose first thread has ended has none any more, and would have no .flatpak-info either
+    let ours = || match (std::fs::metadata(at("root/")), std::fs::metadata("/")) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    };
+    !boxed && !proxy && ours() && none(at("root/.flatpak-info")) && ours()
 }
 /// What a window says about itself, the last time it said it.
 fn word(b: &Obj, n: &str) -> String {

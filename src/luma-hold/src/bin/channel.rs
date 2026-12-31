@@ -1,9 +1,13 @@
 //! luma-channel: owns org.gnome.Mutter.ServiceChannel before any desktop does. Mutter hands out compositor connections there,
 //! past the hold; Filer uses it for its own windows and would be lost with the desktop. Apps get a connection to the hold instead;
 //! Mutter's own portal helper is passed on to the desktop that runs, with the rights it needs, and ends with it.
+#[path = "../who.rs"]
+#[allow(dead_code)]
+mod who;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 type P = *mut c_void;
 macro_rules! sd {
     ($l:expr, $n:literal, $t:ty) => {
@@ -21,6 +25,28 @@ fn s(p: *const c_char) -> String {
         unsafe { CStr::from_ptr(p) }.to_string_lossy().into()
     }
 }
+const PID: u64 = 1;
+const PIDFD: u64 = 1 << 34;
+/// A connection to the hold that says for whom it is. Without that it is one of nobody knows whom.
+fn line(path: &str, name: &str) -> std::io::Result<UnixStream> {
+    let s = unsafe { OwnedFd::from_raw_fd(cvt(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0))?) };
+    if !who::bind(s.as_raw_fd(), name) {
+        eprintln!("for whom it is can't be said: {}", std::io::Error::last_os_error())
+    }
+    let mut a: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    a.sun_family = libc::AF_UNIX as _;
+    if path.len() >= a.sun_path.len() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    for (d, c) in a.sun_path.iter_mut().zip(path.bytes()) {
+        *d = c as _
+    }
+    cvt(unsafe { libc::connect(s.as_raw_fd(), &a as *const _ as _, std::mem::size_of_val(&a) as _) })?;
+    Ok(s.into())
+}
+fn cvt(r: c_int) -> std::io::Result<c_int> {
+    if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(r) }
+}
 fn main() {
     unsafe {
         let l = libc::dlopen(c"libsystemd.so.0".as_ptr(), libc::RTLD_NOW);
@@ -37,6 +63,7 @@ fn main() {
         let sender = sd!(l, "sd_bus_message_get_sender", extern "C" fn(P) -> *const c_char);
         let creds = sd!(l, "sd_bus_get_name_creds", extern "C" fn(P, *const c_char, u64, *mut P) -> c_int);
         let pid_of = sd!(l, "sd_bus_creds_get_pid", extern "C" fn(P, *mut i32) -> c_int);
+        let process_of = sd!(l, "sd_bus_creds_get_pidfd_dup", extern "C" fn(P, *mut c_int) -> c_int);
         let creds_unref = sd!(l, "sd_bus_creds_unref", extern "C" fn(P) -> P);
         let call = sd!(
             l,
@@ -74,13 +101,20 @@ fn main() {
                 let mut c: P = std::ptr::null_mut();
                 let mut pid = 0;
                 let who = sender(m);
-                if creds(b, who, 1, &mut c) >= 0 {
-                    pid_of(c, &mut pid);
+                // the process, and the number that is its own: the hold and the desktop judge the app by it, not this program
+                let mut app = None;
+                if creds(b, who, PID | PIDFD, &mut c) >= 0 {
+                    let mut f = -1;
+                    if pid_of(c, &mut pid) >= 0 && process_of(c, &mut f) >= 0 {
+                        let id = |f: &OwnedFd| who::id_of(f);
+                        app = id(&OwnedFd::from_raw_fd(f)).filter(|i| who::process(pid).as_ref().and_then(id) == Some(*i)).map(|i| (pid, i))
+                    }
                     creds_unref(c);
                 }
                 let part = service
                     && file("/usr/libexec/xdg-desktop-portal-gnome").is_some()
-                    && file(&format!("/proc/{pid}/exe")) == file("/usr/libexec/xdg-desktop-portal-gnome");
+                    && file(&format!("/proc/{pid}/exe")) == file("/usr/libexec/xdg-desktop-portal-gnome")
+                    && app.is_some_and(|(pid, id)| who::Who { pid, id, given: None }.process().is_some());
                 let mut a: P = std::ptr::null_mut();
                 let mut fd: c_int = -1;
                 if part
@@ -101,7 +135,7 @@ fn main() {
                     unref(a);
                 } else {
                     let d = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
-                    match std::os::unix::net::UnixStream::connect(format!("{d}/wayland-0")) {
+                    match line(&format!("{d}/wayland-0"), &who::channel_name(app, kind)) {
                         Ok(s) => {
                             reply(m, c"h".as_ptr(), s.as_raw_fd());
                         }

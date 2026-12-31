@@ -42,7 +42,7 @@ A session on the hold has to give apps all that the usual one does. `tests/parit
 
 ## Processes
 
-- The process of an app makes the connection to the compositor, so a compositor that kills the client of a window that hangs reaches this process and no other. The keeper then ends the app, if it is still there after 1.5 s.
+- The process of an app makes the connection to the compositor, so a compositor that kills the client of a window that hangs reaches this process and no other. The keeper then ends the app, if it is still there after 1.5 s. Prairie knows the app itself (below) and ends that.
 - Keeper and apps talk over a `SOCK_SEQPACKET` pair (`src/talk.rs`). The keeper's ends are stored with the service manager (`FDSTORE`), with the listening sockets and a file with the little the keeper knows. After a fault, a watchdog timeout or `renew` the next keeper takes them up. Apps that are open go on in the program they were started with; `talk::FORMAT` changes when the two could not talk any more, and `renew` is refused then.
 - An app's process that does not answer is left out after 250 ms.
 - Limits for each app: 512 MB of memory, 1024 files that wait for their message, 16 MB that wait to be sent, 200 connections of one program. Windows hang on each other 200 deep at most.
@@ -58,6 +58,7 @@ Not covered: a half-composed text of an input method is written as it stands whe
 ## Security
 
 - The hold sees what a compositor sees: windows, input and clipboard of every app. It has no network and can't read the person's files (`sys/luma-hold@.service`).
+- For the kernel every app of a desktop is this program. So each line says for which process it is, with the number of its pidfd, in the name of its socket (`src/who.rs`); Prairie looks that process up itself and believes the name of this service's processes only (`meta-wayland-client-hold.c`). An app nobody can name for certain is a sandboxed and unknown one. A connection the service channel asked for is the app's that asked.
 - Only the root controller holds the control socket. `/run/luma-swap/ask` answers the person at the active session.
 - A change is refused while the screen is locked. "Not known" counts as locked, and a desktop that can't be locked when it has to be is never shown.
 
