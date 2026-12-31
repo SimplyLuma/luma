@@ -15,12 +15,13 @@ fine, every other failure counts. For the running boot the unit states count too
       On the machine, as root. Waits up to SECONDS for start jobs to end first;
       jobs that are still running then are a failure as well. BOOT_ID: that boot
       and every later one. run: the boots of this run of the gate, see --begin.
-  failed-units.py --begin --run FILE
+  failed-units.py --begin --run FILE --name NAME
       Before anything else in a run. A computer without FILE is fresh: all its
       boots belong to the run. One with FILE was kept from an earlier run: this
       one begins with the first boot after the last one judged there, so no boot
       falls between two runs, and a run cut off before it was judged goes on.
-      What failed before is still named, as "earlier run".
+      What failed before is still named, with the run that was red for it (NAME
+      of that run, from FILE.judged). A failure no run was red for counts here.
   failed-units.py --journal FILE
       A saved journal (journalctl's short formats or cat); no unit states.
 
@@ -115,16 +116,28 @@ def journal_boots():
     return [row['boot_id'] for row in json.loads(run('journalctl', '--list-boots', '--no-pager', '-o', 'json'))]
 
 
-def begin(path, boots):
-    """Note in PATH where a run begins on a computer with BOOTS; what is noted."""
+def begin(path, boots, name):
+    """Note in PATH where run NAME begins on a computer with BOOTS; the boot that is noted."""
     first = boots[0]
     if path.exists():
-        first, *judged = path.read_text().split()
+        first, _name, *judged = path.read_text().split()
         if judged:
             at = boots.index(judged[0])
             first = (boots[at + 1:] or boots[at:])[0]
-    path.write_text(first + '\n')
+    path.write_text(f'{first} {name}\n')
     return first
+
+
+def book(path):
+    return path.with_name(path.name + '.judged')
+
+
+def judged_before(path):
+    """{(boot, unit): (reason, run)} for every failure an earlier run was red for."""
+    if not book(path).exists():
+        return {}
+    return {(boot, unit): (why, entry['run']) for entry in map(json.loads, book(path).read_text().splitlines())
+            for boot, units in entry['failed'].items() for unit, why in units.items()}
 
 
 def split(boots, first):
@@ -134,7 +147,7 @@ def split(boots, first):
 
 
 def machine(which, settle):
-    """([(boot label, {unit: reason})] of this machine, [the same] of the boots that aren't judged)."""
+    """([(boot, its label, {unit: reason})] of this machine, [the same] of the boots of earlier runs)."""
     until = time.monotonic() + settle
     jobs = pending()
     while jobs and time.monotonic() < until:
@@ -156,7 +169,7 @@ def machine(which, settle):
                 bad.setdefault(unit, why)
             for unit in jobs:
                 bad.setdefault(unit, f'still starting after {settle} s')
-        (before if boot in earlier else result).append((f'{number} of {len(earlier + boots)}', bad))
+        (before if boot in earlier else result).append((boot, f'{number} of {len(earlier + boots)}', bad))
     return result, before
 
 
@@ -167,33 +180,42 @@ def main():
     parser.add_argument('--journal')
     parser.add_argument('--run', type=Path)
     parser.add_argument('--begin', action='store_true')
+    parser.add_argument('--name')
     args = parser.parse_args()
-    before, judged = [], ''
+    old, unjudged = [], []
     try:
         if args.begin:
-            print('failed-units: the run begins with boot', begin(args.run, journal_boots()))
+            if not re.fullmatch(r'\S+', args.name or ''):
+                raise ValueError('a run needs a name')
+            print(f'failed-units: run {args.name} begins with boot', begin(args.run, journal_boots(), args.name))
             return 0
-        if args.boots == 'run':
-            args.boots = args.run.read_text().split()[0]   # no note: can't tell
-            judged = f'{args.boots}\n{running_boot()}\n'
         if args.journal:
             with open(args.journal, errors='replace') as source:
-                result = [(boot, failures(messages)) for boot, messages in saved(source)]
+                result = [(boot, boot, failures(messages)) for boot, messages in saved(source)]
+        elif args.boots == 'run':
+            first, name = args.run.read_text().split()[:2]   # no note: can't tell
+            result, before = machine(first, args.settle)
+            known, own = judged_before(args.run), {boot for boot, _label, _bad in result}
+            labels = {boot: label for boot, label, _bad in before}
+            nobody = [(boot, label, {unit: why for unit, why in bad.items() if (boot, unit) not in known})
+                      for boot, label, bad in before]
+            unjudged = [f'{unit} ({why}, boot {label}, before this run, and no run was red for it)'
+                        for _boot, label, bad in nobody for unit, why in sorted(bad.items())]
+            old = [f'{unit} ({why}, boot {labels.get(boot, boot[:8])}) was red in run {judge}'
+                   for (boot, unit), (why, judge) in known.items() if boot not in own]
+            with book(args.run).open('a') as out:
+                out.write(json.dumps({'run': name, 'failed': {boot: bad for boot, _label, bad in nobody + result if bad}}) + '\n')
+            args.run.write_text(f'{first} {name}\n{running_boot()}\n')
         else:
             result, before = machine(args.boots, args.settle)
-            if judged:
-                args.run.write_text(judged)
         if not result:
             raise ValueError('no boot in the journal')
     except (OSError, ValueError, KeyError, IndexError, AttributeError, subprocess.CalledProcessError) as error:
         print(f'failed-units: cannot tell: {error}')
         return 2
-    rows, old = ([f'{unit} ({why}, boot {boot})' for boot, bad in some for unit, why in sorted(bad.items())]
-                 for some in (result, before))
-    for row in old if args.run else ():
-        print('earlier run, judged there:', row)
-    print('\n'.join(rows) if rows else f'no failed system unit in {len(result)} boot(s)'
-          + (f', {len(before)} of an earlier run not counted' if args.run and before else ''))
+    rows = unjudged + [f'{unit} ({why}, boot {label})' for _boot, label, bad in result for unit, why in sorted(bad.items())]
+    print('\n'.join(rows + old) if rows else
+          '\n'.join([f'no failed system unit in {len(result)} boot(s)' + (f' of run {name}' if args.boots == 'run' and not args.journal else '')] + old))
     return 1 if rows else 0
 
 
