@@ -120,6 +120,11 @@ class Modem:
     def mm(self, *args, timeout=60):
         return self.run(self.mmcli, *args, timeout=timeout)
 
+    def calling(self):
+        """Does ModemManager list a call that is not over? The list names path, direction and state."""
+        rc, out = self.mm("-m", "any", "--voice-list-calls", timeout=20)
+        return rc == 0 and any("/Call/" in line and "(terminated)" not in line for line in out.splitlines())
+
     def sleep(self, seconds):
         time.sleep(seconds)
 
@@ -234,6 +239,11 @@ class Switcher:
     def apply(self, previous, mode, window=False):
         """window: an MMS window's data, not saved and not the mode on record."""
         m = self.modem
+        # The switch turns the modem off. A picture message that arrives during a call starts one too.
+        if m.calling():
+            log("waiting for the end of a call")
+            while m.calling():
+                m.sleep(2)
         started = int(time.time())
         if not window:
             self.save(mode)

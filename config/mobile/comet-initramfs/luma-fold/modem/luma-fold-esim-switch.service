@@ -5,4 +5,5 @@ Requires=sit-proxy.service
 [Service]
 Type=oneshot
 ExecStart=/bin/sh /var/lib/luma-fold/modem/luma-fold-esim-switch.sh
-TimeoutStartSec=240
+# a call may come first
+TimeoutStartSec=infinity
