@@ -24,7 +24,7 @@ ROOT = Path(tempfile.mkdtemp(prefix='messages-stand-in-'))
 os.environ.update(HOME=str(ROOT), XDG_DATA_HOME=str(ROOT / 'data'), XDG_CONFIG_HOME=str(ROOT / 'config'),
                   XDG_CACHE_HOME=str(ROOT / 'cache'), XDG_STATE_HOME=str(ROOT / 'state'))
 
-from prairie_apps.messages_accounts import Account, AccountStore  # noqa: E402
+from prairie_apps.messages_accounts import Account, AccountProvider, AccountStore  # noqa: E402
 from prairie_apps.messages_agent import AgentClient  # noqa: E402
 from prairie_apps.messages_app_rpc import BUSY, ApplicationMailbox, payload  # noqa: E402
 from prairie_apps.messages_backend import MessagingCapability  # noqa: E402
@@ -36,7 +36,7 @@ PHONE, OTHER = 'gmessages-' + 'b' * 16, 'signal-' + 'c' * 16
 NETWORKS = {PHONE: 'gmessages', OTHER: 'signal'}
 CAN = {'reaction_emoji': ['❤️', '😂', '👍', '🏳️‍🌈'], 'create_conversations': True}
 WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='stand-in-agent')  # owns the stores, as the agent's does
-requests, stores, reacted = [], {}, []
+requests, stores, reacted, delivered = [], {}, [], []
 SLOTS, turned_away = threading.BoundedSemaphore(4), []
 
 
@@ -49,6 +49,21 @@ def on_worker(action, *args): return WORKER.submit(action, *args).result()
 def in_store(action, identity=PHONE):
     """Runs action(store) where the stores live."""
     return on_worker(lambda: action(stores[identity]))
+
+
+def deliver(store, uid, token):
+    """A message leaves, if nobody took this request for it before; `delivered` counts them."""
+    if store.claim_send(uid, token) is not None: delivered.append(store.message(uid).body)
+
+
+def connect(identity=PHONE):
+    """The account connects again: what its provider sends by itself then."""
+    provider = SimpleNamespace(_fetch_conversation=lambda _conversation: None, account=SimpleNamespace(network=NETWORKS[identity]))
+
+    def flush(store):
+        provider._db, provider._send = lambda: store, lambda uid, token: deliver(store, uid, token)
+        AccountProvider._flush_queued(provider)
+    in_store(flush, identity)
 
 
 @contextmanager
@@ -99,7 +114,9 @@ class StandInAgent(AgentClient):
         if method == 'Accounts':
             return json.dumps([{'id': identity, 'state': 'ready', 'network_state': 'connected', 'detail': '', 'capabilities': CAN}
                                for identity in stores])
-        if method == 'Send': return json.dumps({'state': 'sent'})
+        if method == 'Send':
+            deliver(stores[values[0]], *values[1:])
+            return json.dumps({'state': 'sent'})
         if method == 'React':
             reacted.append(values)
             stores[values[0]].set_own_reaction(values[1], values[2] or None, state='sent')

@@ -26,6 +26,7 @@ import sys
 import threading
 import tempfile
 import time
+import traceback
 
 import gi
 
@@ -2948,9 +2949,13 @@ class MessagesWindow(AppWindow):
                 self._render_messages(to_end=True)
                 self._reload_threads()
                 return
-        except GLib.Error as error:
+        except Exception as error:
+            if self._fixture_mode: raise
             # The message is taken: whoever asked must not hear that it wasn't. It is drawn when its state changes.
-            print(f"messages: a sent message wasn't drawn yet: {type(error).__name__}", file=sys.stderr)
+            # Whatever went wrong is named by its kind and place; its words could be the message's.
+            at = traceback.extract_tb(error.__traceback__)[-1]
+            print(f"messages: a sent message wasn't drawn yet: {type(error).__name__} in {at.name}, "
+                  f"{os.path.basename(at.filename)}:{at.lineno}", file=sys.stderr)
         threading.Thread(target=self._transmit, args=(service, record.uid, record.address, record.wire_body or record.body, user_token),
                          daemon=True).start()
 

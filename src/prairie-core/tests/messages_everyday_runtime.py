@@ -5,7 +5,8 @@
     messages_everyday_runtime.py [CASE ...]    all of them, or only those named
     PICTURES=folder ...                        keeps a picture of the window after each
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, suppress
+from io import StringIO
 from itertools import chain, repeat
 import os
 from pathlib import Path
@@ -14,8 +15,8 @@ import threading
 import time
 from unittest.mock import patch
 
-from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, in_store, labels, named, reacted, requests, settle, turned_away,
-                               wait, widgets, window)
+from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, connect, delivered, in_store, labels, named, reacted, requests,
+                               settle, turned_away, wait, widgets, window)
 import gi
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib
@@ -328,6 +329,27 @@ def busy(view):
     wait('the photos', lambda: [isinstance(slot[0].get_paintable(), Gdk.Texture) for slot in view._photo_slots][-2:] == [True] * 2)
 
 
+def undrawn(view):
+    """A fault while a sent message is drawn doesn't keep it here, nor make anybody send it twice."""
+    view.open(key(view, 'chat.sam')); settle(.5)
+    text, journal = 'nobody drew this', StringIO()
+
+    def enter():
+        with suppress(TypeError): view._send()
+        settle(.5)
+    with patch.object(view, 'render_thread', side_effect=TypeError(text)), redirect_stderr(journal):
+        view.bar_entry.set_text(text); enter()
+        at_once, field = delivered.count(text), view.bar_entry.text
+        connect(); connected = delivered.count(text)
+        enter(); connect()
+    assert (at_once, connected, delivered.count(text), field) == (1, 1, 1, ''), (at_once, connected, delivered.count(text), field)
+    assert len(in_store(lambda s: [r for r in s.thread('chat.sam') if r.body == text])) == 1
+    said = [line for line in journal.getvalue().splitlines() if "wasn't drawn yet" in line]
+    assert len(said) == 1 and 'TypeError in ' in said[0] and text not in said[0], said
+    view.render_thread(); settle()
+    assert [message['text'] for message in view._messages()].count(text) == 1
+
+
 def let_go(view):
     """What was drawn before is let go: a window that is open for days doesn't grow with every message."""
     import gc
@@ -382,7 +404,7 @@ def long(view):
     view.open(key(view, 'chat.sam')); settle()
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus, new_message, busy, let_go, long)
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message, busy, undrawn, let_go, long)
 
 
 def main(wanted):
