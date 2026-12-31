@@ -8,11 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/exhttp"
+	"go.mau.fi/util/pblite"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
@@ -21,9 +26,97 @@ import (
 )
 
 // Everything in this file is made up: no Google account, cookie, token or
-// message, and nothing leaves the test.
+// message, and nothing leaves the test (fakeGoogle answers every request).
+
+const (
+	madeUpDevice  = "11111111-2222-4333-8444-555555555555"
+	noPermission  = "The caller does not have permission"
+	tachyonError  = "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError"
+	contentPBLite = "application/json+protobuf"
+)
 
 var madeUpCookies = map[string]string{"SID": "a", "HSID": "b", "SSID": "c", "APISID": "d", "SAPISID": "e", "OSID": "f"}
+
+type fakeGoogle struct {
+	mu     sync.Mutex
+	email  string
+	signIn string // the body of its 403 to SignInGaia
+	asked  []string
+	bodies map[string]string
+}
+
+func (g *fakeGoogle) RoundTrip(req *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+	}
+	path := req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]
+	g.asked = append(g.asked, req.URL.Host+" "+path)
+	g.bodies[path] = string(body)
+	answer := &http.Response{StatusCode: 404, Header: http.Header{"Content-Type": {contentPBLite}}, Request: req}
+	text := `[5,"not here"]`
+	switch path {
+	case "config":
+		config, err := pblite.Marshal(&gmproto.Config{ClientVersion: "20261201.00_p0",
+			DeviceInfo: &gmproto.Config_DeviceInfo{Email: g.email, DeviceID: madeUpDevice}})
+		if err != nil {
+			return nil, err
+		}
+		answer.StatusCode, text = 200, string(config)
+		answer.Header.Add("Set-Cookie", "SIDCC=changed; Path=/")
+	case "SignInGaia":
+		answer.StatusCode, text = 403, g.signIn
+	}
+	answer.Body = io.NopCloser(strings.NewReader(text))
+	return answer, nil
+}
+
+// signIn runs one sign-in against a made-up Google and returns what Messages
+// was told, the journal, and what Google was asked.
+func signIn(t *testing.T, google *fakeGoogle) (said []map[string]any, journal string) {
+	t.Helper()
+	google.bodies = map[string]string{}
+	var out, log bytes.Buffer
+	settings := exhttp.SensibleClientSettings
+	settings.TransportOverride = func(exhttp.ClientSettings) http.RoundTripper { return google }
+	h := &helper{log: zerolog.New(&log), out: bufio.NewWriter(&out), events: make(chan any, 64), http: settings}
+	h.pair(madeUpCookies)
+	close(h.events)
+	h.dispatchEvents() // what libgm reported meanwhile
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		event := map[string]any{}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		said = append(said, event)
+	}
+	return said, log.String()
+}
+
+// Google's page names the computer by the identity its settings hand it. The
+// helper used to ask for them only after linking, and signed every computer in
+// under an identity of nothing but zeros.
+func TestTheSignInCarriesTheIdentityGoogleGave(t *testing.T) {
+	google := &fakeGoogle{email: "someone@example.com", signIn: `[7,"` + noPermission + `"]`}
+	signIn(t, google)
+	want := "messages-web-" + strings.ReplaceAll(madeUpDevice, "-", "")
+	if !strings.Contains(google.bodies["SignInGaia"], want) {
+		t.Fatalf("signed in without %s: %s", want, google.bodies["SignInGaia"])
+	}
+}
+
+func TestASignInThatIsNoneIsNotCalledARefusal(t *testing.T) {
+	google := &fakeGoogle{signIn: `[7,"` + noPermission + `"]`}
+	said, _ := signIn(t, google)
+	if len(said) != 1 || said[0]["data"].(map[string]any)["code"] != "bad_cookies" {
+		t.Fatalf("Messages was told %v", said)
+	}
+	if len(google.asked) != 1 {
+		t.Fatalf("asked %v", google.asked)
+	}
+}
 
 func TestChangedCookiesAreKeptOnlyForALinkedAccount(t *testing.T) {
 	for _, linked := range []bool{false, true} {

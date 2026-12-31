@@ -510,11 +510,7 @@ func (h *helper) pair(cookies map[string]string) {
 			h.log.Warn().Err(err).Msg("connect after pairing failed")
 		}
 	}()
-	name := ""
-	if err := client.FetchConfig(ctx); err == nil {
-		name = client.Config.GetDeviceInfo().GetEmail()
-	}
-	h.event("login.done", map[string]any{"account": map[string]any{"name": name, "handle": ""}})
+	h.event("login.done", map[string]any{"account": map[string]any{"name": client.Config.GetDeviceInfo().GetEmail(), "handle": ""}})
 }
 
 // pairingFailure is what the person reads, and the code Messages knows it by.
@@ -543,6 +539,14 @@ func pairingFailure(err error) (code, message string) {
 // its own page can answer (events.ErrAttestationRequired). The helper has no
 // answer to it and never makes one up: that sign-in ends here (pairing_test.go).
 func (h *helper) link(ctx context.Context, client *libgm.Client) error {
+	// As Google's page does: its settings come first. They also say whether the
+	// sign-in is one, which would otherwise read as a refusal.
+	if err := client.FetchConfig(ctx); err != nil {
+		return err
+	}
+	if client.Config.GetDeviceInfo().GetEmail() == "" {
+		return events.ErrInvalidCredentials
+	}
 	emoji, session, err := client.StartGaiaPairing(ctx, ctx, nil)
 	if err != nil {
 		return err

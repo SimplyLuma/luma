@@ -65,6 +65,7 @@ python3 tests/conformance.py bin/whatsapp whatsapp code
 %changelog
 * Thu Dec 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.12.experiment
 - Google Messages: mautrix libgm 9c9295b99c3d (22 December). It tells apart the two reasons Google refuses a sign-in for, keeps the cookies Google changes, notices a link the phone no longer accepts, and links phones whose key is short. Its way to carry an answer to Google's check of who is asking is not used, and the source guard keeps it so
+- Google Messages: signing in asks Google for its settings first, as Google's page does, and signs in under the identity they give this computer. Before, every computer signed in under one made of zeros
 * Tue Sep 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.11.experiment
 - Google Messages: a person's Try Again on a received picture that has only a thumbnail asks the phone for the full-size file (GetFullSizeImage), as approved by the owner on 2026-09-22 ("received photos only"). Only for messages someone else sent (not this account on any device, incoming status), only on media.fetch with ask_phone from a tap, one request per press, none while one is in flight; never on a retry, re-read, reconnect or restart. Each request is logged with the message id and part only. The source guard now allows the call in exactly that chain
 * Thu Sep 17 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.10.experiment
