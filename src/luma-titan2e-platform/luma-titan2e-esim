@@ -22,7 +22,7 @@ BUS = 'org.projectluma.Titan2e.Modem1'
 PATH = '/org/projectluma/Titan2e/Modem1'
 BROKER = 'org.projectluma.ESim1'
 AID = bytes.fromhex('A0000005591010FFFFFFFF8900000100')
-MAGIC, MAX_APDU, MAX_CALLS = 0x4c415031, 65538, 512
+MAGIC, MAX_APDU, MAX_CALLS = 0x4c415031, 65538, 4096
 XML = """<node><interface name="org.projectluma.Titan2e.Modem1">
 <method name="AcquireESimReservation"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
 <method name="PrepareESimProfileChange"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
@@ -652,6 +652,8 @@ class Owner:
             return b''
         if not r.get('connected'):
             raise Refused('Transport not connected')
+        if self.lease:                       # a long download is not an abandoned one
+            self.lease = self.lease[:2] + (time.monotonic()+185,)
         if op == 2:
             if data != AID or r['channel'] is not None:
                 raise Refused('Invalid logical channel request')
@@ -816,7 +818,7 @@ class Owner:
                             pass
                     else:
                         self.release(*self.lease[:2])
-            return False
+            return bool(self.lease)          # renewed by a running download: look again
 
         bus.register_object(PATH, node.interfaces[0], method, None, None)
         bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',

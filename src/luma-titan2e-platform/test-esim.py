@@ -626,6 +626,17 @@ class OwnerTests(unittest.TestCase):
         self.assertTrue(self.terminal(handle)['safe'])
         self.assertIn('AT+CCHC=7',FakeAt.calls)
         self.assertTrue(self.o.release(self.sender,self.token))
+    def test_a_plan_of_more_than_512_blocks_keeps_its_reservation(self):
+        self.acquire()
+        peer,handle=self.o.open(self.sender,self.token)
+        self.packet(peer,1,1);self.packet(peer,2,2,mod.AID)
+        self.o.lease=self.o.lease[:2]+(time.monotonic()+5,)
+        for i in range(700):
+            self.packet(peer,3+i,3,b'\x81\xe2\x11'+bytes([i & 255, 1, 0]))
+        self.assertGreater(self.o.lease[2],time.monotonic()+100)
+        self.packet(peer,703,4,b'\1');self.packet(peer,704,5)
+        self.assertTrue(self.terminal(handle)['safe']);peer.close()
+        self.assertTrue(self.o.release(self.sender,self.token))
     def test_uncertain_open_retains_exclusion(self):
         self.acquire()
         peer,handle=self.o.open(self.sender,self.token)
@@ -1260,6 +1271,11 @@ class IndicationsTests(unittest.TestCase):
         threading.Thread(target=modem, daemon=True).start()
         start_reader(self, reader, a)
         self.assertIn('+CGACT: 2,1', reader.submit(lambda r: r.at('AT+CGACT?', 2), timeout=5))
+        # A plan is hundreds of requests, one after the other: none waits for the reader's tick.
+        start = time.monotonic()
+        for _ in range(20):
+            reader.submit(lambda r: r.at('AT+CGACT?', 2), timeout=5)
+        self.assertLess(time.monotonic() - start, 2)
         with self.assertRaises(ZeroDivisionError):
             reader.submit(lambda r: 1 / 0, timeout=5)
 

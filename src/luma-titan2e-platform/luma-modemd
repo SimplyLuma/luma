@@ -1251,6 +1251,7 @@ class Indications:
         self.queue = []
         self.jobs = []
         self.jobs_lock = threading.Lock()
+        self.bell = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)     # a job is waiting: no 0.2 s pause before it
 
     def submit(self, fn, timeout=60):
         """Run fn(self) on the reader's thread (it owns the port); returns its
@@ -1259,6 +1260,10 @@ class Indications:
         box = {}
         with self.jobs_lock:
             self.jobs.append((fn, box, done))
+        try:
+            os.write(self.bell[1], b'j')
+        except BlockingIOError:
+            pass                         # it rings already
         if not done.wait(timeout):
             raise TimeoutError('modem request timed out')
         if 'error' in box:
@@ -1277,8 +1282,11 @@ class Indications:
                 box['error'] = e
             done.set()
 
-    def frame(self, timeout):
-        if not select.select([self.fd], [], [], timeout)[0]:
+    def frame(self, timeout, jobs=False):
+        ready = select.select([self.fd, self.bell[0]] if jobs else [self.fd], [], [], timeout)[0]
+        if self.bell[0] in ready:
+            os.read(self.bell[0], 4096)
+        if self.fd not in ready:
             return None
         d = os.read(self.fd, 65552)
         if len(d) < 16 or struct.unpack_from('<I', d)[0] != 0x24541984:
@@ -1333,7 +1341,7 @@ class Indications:
                              [(0x0100, struct.pack('<H', ind))])
         while True:
             self.run_jobs()
-            d = self.queue.pop(0) if self.queue else self.frame(0.2)
+            d = self.queue.pop(0) if self.queue else self.frame(0.2, jobs=True)
             now = time.monotonic()
             out = []
             msg_id = struct.unpack_from('<H', d, 10)[0] if d is not None else 0
