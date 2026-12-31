@@ -1,0 +1,2522 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 14:39:54 -0600
+Subject: [PATCH] wayland: Know the application behind luma-hold
+
+On a session whose windows outlive the compositor every application is
+connected to luma-hold, and luma-hold to Mutter. The kernel then names
+luma-hold as the peer of every client: identities (0043, 0045, 0058), the
+process of a window and what may be shown on another device (0076) were all
+luma-hold's, and applications were not told apart.
+
+luma-hold binds each socket to a name before it connects, with the process
+at its other end and the inode number of that process' pidfd, which no other
+process gets until the computer restarts. The name counts only when the
+kernel says that the peer is a living process of luma-hold's own system
+service. Mutter then looks the application's process up itself, each fact
+once, judges from what it read, and checks afterwards that it is still the
+one that was meant.
+
+What is not certain is never taken for an ordinary application: a client
+whose peer has ended, a line without a complete name, a process that has
+ended or cannot be read completely, or one that has another root than Mutter
+is a sandboxed client, without an application ID unless it is of a known
+kind. A line nobody knows, and a program whose executable cannot be read, do
+not leave the computer. Rights the kernel vouches for are not taken from the
+name: luma_borrow_host_v1 is refused to every such line.
+
+meta_window_get_pid() is the application's, except for the windows of X11
+applications, which share one process: that stays luma-hold's. To end a
+window that hangs, luma-hold's own process for it is ended, by a pidfd of the
+peer; luma-hold ends the application then. A number may be another process'
+by that time, and a client of the service channel may use another process
+than the one that asked for its connection.
+
+Without luma-hold nothing changes but for a client whose connecting process
+has ended by the time it is looked at. Tested by client-hold-test, which the
+package builds and runs.
+---
+ src/core/delete.c                         |  14 +-
+ src/meson.build                           |   6 +
+ src/tests/client-hold-test.c              | 714 ++++++++++++++++++++++
+ src/wayland/meta-borrow-asker.c           | 152 +++++
+ src/wayland/meta-borrow-asker.h           |  42 ++
+ src/wayland/meta-borrow-leave.c           | 162 ++---
+ src/wayland/meta-borrow.c                 |   7 +
+ src/wayland/meta-wayland-client-hold.c    | 202 ++++++
+ src/wayland/meta-wayland-client-hold.h    |  97 +++
+ src/wayland/meta-wayland-client-private.h |  16 +
+ src/wayland/meta-wayland-client-process.c | 306 ++++++++++
+ src/wayland/meta-wayland-client-process.h |  89 +++
+ src/wayland/meta-wayland-client-sandbox.c | 187 +++---
+ src/wayland/meta-wayland-client-sandbox.h |  13 +-
+ src/wayland/meta-wayland-client-unit.c    |  22 +
+ src/wayland/meta-wayland-client-unit.h    |   5 +
+ src/wayland/meta-wayland-client.c         |  50 ++
+ src/wayland/meta-wayland-layer-shell.c    |   9 +-
+ 18 files changed, 1860 insertions(+), 233 deletions(-)
+ create mode 100644 src/tests/client-hold-test.c
+ create mode 100644 src/wayland/meta-borrow-asker.c
+ create mode 100644 src/wayland/meta-borrow-asker.h
+ create mode 100644 src/wayland/meta-wayland-client-hold.c
+ create mode 100644 src/wayland/meta-wayland-client-hold.h
+ create mode 100644 src/wayland/meta-wayland-client-process.c
+ create mode 100644 src/wayland/meta-wayland-client-process.h
+
+diff --git a/src/core/delete.c b/src/core/delete.c
+index 9336e41..d6f3ee7 100644
+--- a/src/core/delete.c
++++ b/src/core/delete.c
+@@ -32,6 +32,8 @@
+ #include "core/util-private.h"
+ #include "core/window-private.h"
+ #include "meta/workspace.h"
++#include "wayland/meta-wayland-client-private.h"
++#include "wayland/meta-window-wayland.h"
+ 
+ static void
+ close_dialog_response_cb (MetaCloseDialog         *dialog,
+@@ -126,8 +128,18 @@ meta_window_delete (MetaWindow  *window,
+ void
+ meta_window_kill (MetaWindow *window)
+ {
+-  pid_t pid = meta_window_get_pid (window);
++  pid_t pid;
+ 
++  if (META_IS_WINDOW_WAYLAND (window) &&
++      meta_wayland_client_end_line (meta_window_wayland_get_client (META_WINDOW_WAYLAND (window))))
++    {
++      meta_topic (META_DEBUG_WINDOW_OPS,
++                  "Killing %s with luma-hold's process for it",
++                  window->desc);
++      return;
++    }
++
++  pid = meta_window_get_pid (window);
+   if (pid > 0)
+     {
+       meta_topic (META_DEBUG_WINDOW_OPS,
+diff --git a/src/meson.build b/src/meson.build
+index 9446aa0..0e1c774 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -689,6 +689,8 @@ mutter_sources += [
+   'wayland/meta-wayland-window-capture.h',
+   'wayland/meta-borrow.c',
+   'wayland/meta-borrow.h',
++  'wayland/meta-borrow-asker.c',
++  'wayland/meta-borrow-asker.h',
+   'wayland/meta-borrow-leave.c',
+   'wayland/meta-borrow-leave.h',
+   'wayland/meta-borrow-screen.c',
+@@ -705,6 +707,10 @@ mutter_sources += [
+   'wayland/meta-wayland-window-shape.h',
+   'wayland/meta-wayland-client-sandbox.c',
+   'wayland/meta-wayland-client-sandbox.h',
++  'wayland/meta-wayland-client-hold.c',
++  'wayland/meta-wayland-client-hold.h',
++  'wayland/meta-wayland-client-process.c',
++  'wayland/meta-wayland-client-process.h',
+   'wayland/meta-wayland-client-unit.c',
+   'wayland/meta-wayland-client-unit.h',
+   'wayland/meta-wayland-layer-shell.c',
+diff --git a/src/tests/client-hold-test.c b/src/tests/client-hold-test.c
+new file mode 100644
+index 0000000..ffad7b7
+--- /dev/null
++++ b/src/tests/client-hold-test.c
+@@ -0,0 +1,714 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Who is at the other end of a line of luma-hold. Built and run by the
++ * package's %check, which requires every test below to report ok.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow-asker.h"
++#include "wayland/meta-wayland-client-hold.h"
++#include "wayland/meta-wayland-client-process.h"
++
++#include <glib/gstdio.h>
++#include <pthread.h>
++#include <sched.h>
++#include <signal.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/prctl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/syscall.h>
++#include <sys/un.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++static gboolean
++parse (const char      *name,
++       MetaHoldProcess *process)
++{
++  return meta_hold_parse_name (name, strlen (name), process);
++}
++
++static void
++test_name (void)
++{
++  MetaHoldProcess process;
++
++  g_assert_true (parse ("luma-hold/1 4242 18446744073709551615 a 0 7", &process));
++  g_assert_cmpint (process.pid, ==, 4242);
++  g_assert_cmpuint (process.id, ==, G_MAXUINT64);
++  g_assert_false (process.many);
++  g_assert_false (process.given);
++
++  g_assert_true (parse ("luma-hold/1 4242 9 m 0 7", &process));
++  g_assert_true (process.many);
++
++  g_assert_true (parse ("luma-hold/1 4242 9 c 2 7", &process));
++  g_assert_true (process.given);
++  g_assert_cmpuint (process.service_type, ==, 2);
++}
++
++static void
++test_incomplete_name (void)
++{
++  static const char * const names[] = {
++    "",
++    "luma-hold/1",
++    "luma-hold/1 ",
++    "luma-hold/2 4242 9 a 0 7",
++    " luma-hold/1 4242 9 a 0 7",
++    "luma-hold/1 4242 9 a 0",
++    "luma-hold/1 4242 9 a 0 7 7",
++    "luma-hold/1 4242 9 a 0 7 ",
++    "luma-hold/1  4242 9 a 0 7",
++    "luma-hold/1 -4242 9 a 0 7",
++    "luma-hold/1 +4242 9 a 0 7",
++    "luma-hold/1 0 9 a 0 7",
++    "luma-hold/1 1 9 a 0 7",
++    "luma-hold/1 4294967298 9 a 0 7",
++    "luma-hold/1 4242 0 a 0 7",
++    "luma-hold/1 4242 18446744073709551616 a 0 7",
++    "luma-hold/1 4242 0x9 a 0 7",
++    "luma-hold/1 4242 9  0 7",
++    "luma-hold/1 4242 9 x 0 7",
++    "luma-hold/1 4242 9 am 0 7",
++    "luma-hold/1 4242 9 a 2 7",
++    "luma-hold/1 4242 9 c 4 7",
++    "luma-hold/1 4242 9 a 0 x",
++  };
++  static const char cut[] = "luma-hold/1 4242 9 a 0 7\0";
++  g_autofree char *longer = g_strnfill (200, '7');
++  g_autofree char *name = g_strconcat ("luma-hold/1 4242 9 a 0 ", longer, NULL);
++  MetaHoldProcess process = { .pid = 5 };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (names); i++)
++    if (parse (names[i], &process))
++      g_error ("\"%s\" was believed", names[i]);
++  g_assert_false (parse (name, &process));
++  g_assert_false (meta_hold_parse_name (cut, sizeof (cut) - 1, &process));
++  g_assert_cmpint (process.pid, ==, 5);
++}
++
++static void
++test_unit (void)
++{
++  static const char * const others[] = {
++    "/",
++    "luma-hold@1000.service",
++    "/luma-hold@1000.service",
++    "/system.slice",
++    "/system.slice/luma-hold@1001.service",
++    "/system.slice/luma-hold@1000.service/app",
++    "/system.slice/xluma-hold@1000.service",
++    "/../system.slice/luma-hold@1000.service",
++    "/user.slice/user-1000.slice/user@1000.service/system.slice/luma-hold@1000.service",
++    "/user.slice/user-1000.slice/user@1000.service/app.slice/luma-hold@1000.service",
++    "/system.slice/box.service/luma-hold@1000.service",
++    "/system.slice/box.scope/system.slice/luma-hold@1000.service",
++    "/system.slice//luma-hold@1000.service",
++  };
++  size_t i;
++
++  g_assert_true (meta_hold_is_unit (
++    "/system.slice/system-luma\\x2dhold.slice/luma-hold@1000.service", 1000));
++  g_assert_true (meta_hold_is_unit ("/system.slice/luma-hold@1000.service", 1000));
++  g_assert_false (meta_hold_is_unit (NULL, 1000));
++  for (i = 0; i < G_N_ELEMENTS (others); i++)
++    if (meta_hold_is_unit (others[i], 1000))
++      g_error ("\"%s\" was taken for the hold", others[i]);
++}
++
++static void
++test_process (void)
++{
++  MetaHoldProcess process = { 0 };
++  struct stat st;
++  int pidfd;
++
++  process.pid = fork ();
++  if (process.pid == 0)
++    {
++      pause ();
++      _exit (0);
++    }
++  g_assert_cmpint (process.pid, >, 0);
++  pidfd = (int) syscall (SYS_pidfd_open, process.pid, 0);
++  g_assert_cmpint (pidfd, >=, 0);
++  g_assert_no_errno (fstat (pidfd, &st));
++  close (pidfd);
++
++  process.id = st.st_ino;
++  g_assert_true (meta_hold_process_is_same (&process));
++
++  /* The number is the same, the process is another one. */
++  process.id++;
++  g_assert_false (meta_hold_process_is_same (&process));
++  process.id--;
++
++  /* Ended, and still there to be asked for; then gone. */
++  kill (process.pid, SIGKILL);
++  g_assert_no_errno (waitid (P_PID, process.pid, &(siginfo_t) { 0 }, WEXITED | WNOWAIT));
++  g_assert_false (meta_hold_process_is_same (&process));
++  g_assert_cmpint (waitpid (process.pid, NULL, 0), ==, process.pid);
++  g_assert_false (meta_hold_process_is_same (&process));
++}
++
++static uint64_t
++get_id (pid_t pid)
++{
++  int pidfd = (int) syscall (SYS_pidfd_open, pid, 0);
++  struct stat st;
++
++  g_assert_cmpint (pidfd, >=, 0);
++  g_assert_no_errno (fstat (pidfd, &st));
++  close (pidfd);
++  return st.st_ino;
++}
++
++static struct sockaddr_un listener_name;
++static socklen_t listener_length;
++
++static int
++make_listener (void)
++{
++  int l = socket (AF_UNIX, SOCK_STREAM, 0);
++
++  listener_name = (struct sockaddr_un) { .sun_family = AF_UNIX };
++  listener_length = sizeof (listener_name);
++  g_assert_no_errno (bind (l, (struct sockaddr *) &listener_name, sizeof (sa_family_t)));
++  g_assert_no_errno (getsockname (l, (struct sockaddr *) &listener_name, &listener_length));
++  g_assert_no_errno (listen (l, 1));
++  return l;
++}
++
++static int
++connect_as (const char *text)
++{
++  struct sockaddr_un name = { .sun_family = AF_UNIX };
++  int c = socket (AF_UNIX, SOCK_STREAM, 0);
++
++  if (text)
++    {
++      memcpy (name.sun_path + 1, text, strlen (text));
++      g_assert_no_errno (bind (c, (struct sockaddr *) &name,
++                               offsetof (struct sockaddr_un, sun_path) + 1 + strlen (text)));
++    }
++  g_assert_no_errno (connect (c, (struct sockaddr *) &listener_name, listener_length));
++  return c;
++}
++
++/* The name of a socket is any program's to choose. */
++static void
++test_name_alone (void)
++{
++  g_autofree char *text = g_strdup_printf ("luma-hold/1 %d %" G_GUINT64_FORMAT " a 0 7",
++                                           (int) getpid (), get_id (getpid ()));
++  MetaHoldProcess process = { .pid = 5 };
++  int l = make_listener ();
++  int c = connect_as (text);
++  int s = accept (l, NULL, NULL);
++
++  g_assert_cmpint (s, >=, 0);
++  g_assert_cmpint (meta_hold_identify (s, &process), ==, META_HOLD_NONE);
++  g_assert_cmpint (process.pid, ==, 5);
++  close (s);
++  close (c);
++  close (l);
++}
++
++static char *
++group_of_the_hold (pid_t pid)
++{
++  return g_strdup_printf ("/system.slice/system-luma\\x2dhold.slice/luma-hold@%u.service",
++                          getuid ());
++}
++
++static char *
++group_of_another (pid_t pid)
++{
++  return g_strdup ("/user.slice/user-1000.slice/session-2.scope");
++}
++
++static char *
++no_group (pid_t pid)
++{
++  return NULL;
++}
++
++static MetaHoldAnswer
++identify_as (const char      *text,
++             char          * (*read_cgroup) (pid_t pid),
++             MetaHoldProcess *process)
++{
++  MetaHoldAnswer answer;
++  int l = make_listener ();
++  int c = connect_as (text);
++  int s = accept (l, NULL, NULL);
++
++  g_assert_cmpint (s, >=, 0);
++  answer = meta_hold_identify_with (s, read_cgroup, process);
++  close (s);
++  close (c);
++  close (l);
++  return answer;
++}
++
++static void
++test_identify (void)
++{
++  uint64_t id = get_id (getpid ());
++  g_autofree char *good = g_strdup_printf ("luma-hold/1 %d %" G_GUINT64_FORMAT " a 0 7",
++                                           (int) getpid (), id);
++  g_autofree char *other_id = g_strdup_printf ("luma-hold/1 %d %" G_GUINT64_FORMAT " a 0 7",
++                                               (int) getpid (), id + 1);
++  MetaHoldProcess process = { .pid = 5 };
++
++  g_assert_cmpint (identify_as (NULL, group_of_the_hold, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_cmpint (identify_as ("luma-hold/1", group_of_the_hold, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_cmpint (identify_as (other_id, group_of_the_hold, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_cmpint (identify_as (good, no_group, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_cmpint (identify_as (good, group_of_another, &process), ==, META_HOLD_NONE);
++  g_assert_cmpint (process.pid, ==, 5);
++
++  g_assert_cmpint (identify_as (good, group_of_the_hold, &process), ==, META_HOLD_KNOWN);
++  g_assert_cmpint (process.pid, ==, getpid ());
++  g_assert_cmpuint (process.id, ==, id);
++
++  /* What nobody has filled in is not certain. */
++  g_assert_cmpint (((MetaHoldAnswer) { 0 }), ==, META_HOLD_UNKNOWN);
++}
++
++/* A peer that connects and then ends, or waits. */
++static pid_t
++start_peer (const char *text,
++            gboolean    waits)
++{
++  pid_t pid = fork ();
++
++  if (pid == 0)
++    {
++      connect_as (text);
++      if (waits)
++        pause ();
++      _exit (0);
++    }
++  g_assert_cmpint (pid, >, 0);
++  return pid;
++}
++
++static void
++test_ended_peer (void)
++{
++  g_autofree char *good = g_strdup_printf ("luma-hold/1 %d %" G_GUINT64_FORMAT " a 0 7",
++                                           (int) getpid (), get_id (getpid ()));
++  MetaHoldProcess process = { .pid = 5 };
++  int l = make_listener ();
++  pid_t pid = start_peer (good, FALSE);
++  int s = accept (l, NULL, NULL);
++
++  g_assert_cmpint (s, >=, 0);
++  g_assert_cmpint (waitpid (pid, NULL, 0), ==, pid);
++  /* It is not known to be the hold, and not known to be another. */
++  g_assert_cmpint (meta_hold_identify_with (s, group_of_the_hold, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_cmpint (meta_hold_identify_with (s, group_of_another, &process), ==, META_HOLD_UNKNOWN);
++  g_assert_false (meta_hold_end_peer (s));
++  g_assert_cmpint (process.pid, ==, 5);
++  close (s);
++  close (l);
++}
++
++static void
++test_end_peer (void)
++{
++  int l = make_listener ();
++  pid_t first = start_peer (NULL, TRUE);
++  int s = accept (l, NULL, NULL);
++  pid_t second = start_peer (NULL, TRUE);
++  int t = accept (l, NULL, NULL);
++  int status;
++
++  g_assert_cmpint (s, >=, 0);
++  g_assert_cmpint (t, >=, 0);
++  g_assert_true (meta_hold_end_peer (s));
++  g_assert_cmpint (waitpid (first, &status, 0), ==, first);
++  g_assert_true (WIFSIGNALED (status) && WTERMSIG (status) == SIGKILL);
++  g_assert_cmpint (waitpid (second, &status, WNOHANG), ==, 0);
++  g_assert_true (meta_hold_end_peer (t));
++  g_assert_cmpint (waitpid (second, NULL, 0), ==, second);
++  close (s);
++  close (t);
++  close (l);
++}
++
++static void
++test_cgroup (void)
++{
++  static const struct
++  {
++    const char *cgroup;
++    MetaProcessKind kind;
++    const char *scope;
++  } all[] = {
++    { "/", META_PROCESS_ON_THE_HOST, NULL },
++    { "/user.slice/app.slice/app-gnome-org.gnome.Text-7.scope", META_PROCESS_ON_THE_HOST, NULL },
++    { "/user.slice/xapp-luma-a-7.scope", META_PROCESS_ON_THE_HOST, NULL },
++    { "/a/app-luma-word-7.scope", META_PROCESS_IN_LUMA_SCOPE, "app-luma-word-7.scope" },
++    { "/a/app-luma-word-7.scope/inner", META_PROCESS_IN_LUMA_SCOPE, "app-luma-word-7.scope" },
++    { "/a/app-luma-word-7.scope/app-luma-other-8.scope", META_PROCESS_IN_LUMA_SCOPE, "app-luma-word-7.scope" },
++    { "/a/app-flatpak-org.a.B-7.scope", META_PROCESS_IN_A_BOX, NULL },
++    { "/a/app-flatpak-org.a.B-7.scope/app-luma-word-8.scope", META_PROCESS_IN_A_BOX, NULL },
++  };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (all); i++)
++    {
++      g_autofree char *scope = NULL;
++
++      g_test_message ("%s", all[i].cgroup);
++      g_assert_cmpint (meta_process_kind_from_cgroup (all[i].cgroup, &scope), ==, all[i].kind);
++      g_assert_cmpstr (scope, ==, all[i].scope);
++    }
++}
++
++static void *
++wait_for_ever (void *data)
++{
++  char ready = 1;
++
++  /* Until the first thread is no more. */
++  while (g_file_test ("/proc/self/root/", G_FILE_TEST_EXISTS))
++    g_usleep (1000);
++  (void) !write (GPOINTER_TO_INT (data), &ready, 1);
++  pause ();
++  return NULL;
++}
++
++typedef enum
++{
++  CHILD_ORDINARY,
++  CHILD_NOT_DUMPABLE,
++  CHILD_WITHOUT_FIRST_THREAD,
++  CHILD_WITH_ANOTHER_ROOT,
++} Child;
++
++/* Ready when this returns; its pid is 0 when that kind cannot be had here. */
++static MetaHoldProcess
++start_child (Child       kind,
++             const char *root)
++{
++  MetaHoldProcess process = { 0 };
++  int ready[2];
++  char ok = 0;
++
++  g_assert_no_errno (pipe (ready));
++  process.pid = fork ();
++  if (process.pid == 0)
++    {
++      pthread_t thread;
++
++      close (ready[0]);
++      if (kind == CHILD_NOT_DUMPABLE)
++        prctl (PR_SET_DUMPABLE, 0);
++      if (kind == CHILD_WITH_ANOTHER_ROOT &&
++          ((geteuid () != 0 && unshare (CLONE_NEWUSER) != 0) || chroot (root) != 0))
++        _exit (0);
++      if (kind == CHILD_WITHOUT_FIRST_THREAD)
++        {
++          pthread_create (&thread, NULL, wait_for_ever, GINT_TO_POINTER (ready[1]));
++          pthread_exit (NULL);
++        }
++      ok = 1;
++      (void) !write (ready[1], &ok, 1);
++      pause ();
++      _exit (0);
++    }
++  g_assert_cmpint (process.pid, >, 0);
++  close (ready[1]);
++  if (read (ready[0], &ok, 1) == 1)
++    {
++      process.id = get_id (process.pid);
++    }
++  else
++    {
++      waitpid (process.pid, NULL, 0);
++      process.pid = 0;
++    }
++  close (ready[0]);
++  return process;
++}
++
++static void
++end_child (const MetaHoldProcess *process)
++{
++  kill (process->pid, SIGKILL);
++  g_assert_cmpint (waitpid (process->pid, NULL, 0), ==, process->pid);
++}
++
++static void
++test_ordinary (void)
++{
++  MetaHoldProcess process = start_child (CHILD_ORDINARY, NULL);
++  g_auto (MetaProcessReport) report = { 0 };
++
++  meta_hold_process_inspect (&process, &report);
++  g_assert_cmpstr (report.why, ==, NULL);
++  g_assert_cmpint (report.kind, ==, META_PROCESS_ON_THE_HOST);
++  g_assert_nonnull (report.app_id);
++  g_assert_cmpint (report.start_time_us, >, 0);
++  end_child (&process);
++}
++
++static void
++assert_unknown (const MetaHoldProcess *process,
++                void                 (*before_last_look) (void))
++{
++  g_auto (MetaProcessReport) report = { 0 };
++
++  meta_hold_process_inspect_with (process, before_last_look, &report);
++  g_assert_cmpint (report.kind, ==, META_PROCESS_UNKNOWN);
++  g_assert_nonnull (report.why);
++  g_assert_null (report.app_id);
++}
++
++static void
++test_not_dumpable (void)
++{
++  MetaHoldProcess process;
++
++  if (geteuid () == 0)
++    {
++      g_test_skip ("root reads everything");
++      return;
++    }
++  process = start_child (CHILD_NOT_DUMPABLE, NULL);
++  assert_unknown (&process, NULL);
++  g_assert_true (meta_borrow_process_asks (&process));
++  end_child (&process);
++}
++
++static void
++test_without_first_thread (void)
++{
++  MetaHoldProcess process = start_child (CHILD_WITHOUT_FIRST_THREAD, NULL);
++
++  g_assert_true (meta_hold_process_is_same (&process));
++  assert_unknown (&process, NULL);
++  end_child (&process);
++}
++
++static MetaHoldProcess ending;
++
++static void
++end_it (void)
++{
++  end_child (&ending);
++}
++
++static void
++test_ends_while_read (void)
++{
++  ending = start_child (CHILD_ORDINARY, NULL);
++  assert_unknown (&ending, end_it);
++}
++
++static void
++test_root (void)
++{
++  g_autofree char *root = g_dir_make_tmp ("client-hold-XXXXXX", NULL);
++  g_autofree char *info = g_build_filename (root, ".flatpak-info", NULL);
++  g_autofree char *huge = g_strnfill (70 * 1024, '#');
++  MetaHoldProcess process;
++
++  g_assert_nonnull (root);
++  process = start_child (CHILD_WITH_ANOTHER_ROOT, root);
++  if (process.pid == 0)
++    {
++      g_rmdir (root);
++      g_test_skip ("no other root can be had here");
++      return;
++    }
++
++  {
++    g_auto (MetaProcessReport) report = { 0 };
++
++    meta_hold_process_inspect (&process, &report);
++    g_assert_cmpint (report.kind, ==, META_PROCESS_IN_A_BOX);
++    g_assert_null (report.app_id);
++  }
++  {
++    g_auto (MetaProcessReport) report = { 0 };
++
++    g_assert_true (g_file_set_contents (info, "[Application]\nname=org.example.App\n", -1, NULL));
++    meta_hold_process_inspect (&process, &report);
++    g_assert_cmpint (report.kind, ==, META_PROCESS_IN_FLATPAK);
++    g_assert_cmpstr (report.app_id, ==, "org.example.App");
++  }
++
++  g_assert_true (g_file_set_contents (info, "name=org.example.App\n", -1, NULL));
++  assert_unknown (&process, NULL);
++  g_assert_true (g_file_set_contents (info, huge, -1, NULL));
++  assert_unknown (&process, NULL);
++  g_assert_no_errno (g_unlink (info));
++  /* Nobody writes into it: whoever just opened it would wait for ever. */
++  g_assert_no_errno (mkfifo (info, 0600));
++  assert_unknown (&process, NULL);
++  g_assert_no_errno (g_unlink (info));
++  g_assert_no_errno (symlink ("/etc/hostname", info));
++  assert_unknown (&process, NULL);
++
++  g_assert_no_errno (g_unlink (info));
++  end_child (&process);
++  g_assert_no_errno (g_rmdir (root));
++}
++
++/* This program under another name, which waits. */
++static MetaHoldProcess
++start_program (const char *directory,
++               const char *name,
++               const char *argument)
++{
++  g_autofree char *path = g_build_filename (directory, name, NULL);
++  g_autofree char *contents = NULL;
++  MetaHoldProcess process = { 0 };
++  gsize length;
++  int ready[2];
++  char ok;
++
++  g_assert_true (g_file_get_contents ("/proc/self/exe", &contents, &length, NULL));
++  g_assert_true (g_file_set_contents_full (path, contents, length, G_FILE_SET_CONTENTS_NONE,
++                                           0700, NULL));
++  g_assert_no_errno (pipe (ready));
++  process.pid = fork ();
++  if (process.pid == 0)
++    {
++      g_autofree char *fd = g_strdup_printf ("%d", ready[1]);
++
++      g_setenv ("CLIENT_HOLD_TEST_WAITS", fd, TRUE);
++      execl (path, path, argument, NULL);
++      _exit (1);
++    }
++  g_assert_cmpint (process.pid, >, 0);
++  close (ready[1]);
++  g_assert_cmpint (read (ready[0], &ok, 1), ==, 1);
++  close (ready[0]);
++  g_assert_no_errno (g_unlink (path));
++  process.id = get_id (process.pid);
++  return process;
++}
++
++/* The D-Bus proxy of an application in a box runs on the host. */
++static void
++test_proxy (void)
++{
++  g_autofree char *directory = g_dir_make_tmp ("client-hold-XXXXXX", NULL);
++  MetaHoldProcess process = start_program (directory, "xdg-dbus-proxy", NULL);
++  g_auto (MetaProcessReport) report = { 0 };
++
++  meta_hold_process_inspect (&process, &report);
++  g_assert_cmpint (report.kind, ==, META_PROCESS_IN_A_BOX);
++  g_assert_null (report.app_id);
++  end_child (&process);
++  g_assert_no_errno (g_rmdir (directory));
++}
++
++static void
++test_borrow_connection (void)
++{
++  static const struct
++  {
++    const char *name;
++    MetaBorrowConnection connection;
++  } all[] = {
++    { "luma-hold/1 4242 9 a 0 7", META_BORROW_CONNECTION_OF_AN_APPLICATION },
++    { "luma-hold/1 4242 9 m 0 7", META_BORROW_CONNECTION_OF_THE_SHELL },
++    { "luma-hold/1 4242 9 c 0 7", META_BORROW_CONNECTION_GIVEN },
++    { "luma-hold/1 4242 9 c 1 7", META_BORROW_CONNECTION_OF_THE_SHELL },
++    { "luma-hold/1 4242 9 c 2 7", META_BORROW_CONNECTION_FOR_FILES },
++    { "luma-hold/1 4242 9 c 3 7", META_BORROW_CONNECTION_OF_THE_SHELL },
++  };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (all); i++)
++    {
++      MetaHoldProcess process;
++
++      g_assert_true (parse (all[i].name, &process));
++      g_assert_cmpint (meta_borrow_connection_from_hold (META_HOLD_KNOWN, &process), ==,
++                       all[i].connection);
++      g_assert_cmpint (meta_borrow_connection_from_hold (META_HOLD_UNKNOWN, &process), ==,
++                       META_BORROW_CONNECTION_OF_THE_SHELL);
++    }
++}
++
++static void
++test_borrow_askers (void)
++{
++  static const struct
++  {
++    const char *program;
++    const char *argument;
++    gboolean asks;
++  } all[] = {
++    { "gnome-text-editor", NULL, FALSE },
++    { "pinentry-gnome3", NULL, TRUE },
++    { "kwalletd6", NULL, TRUE },
++    { "hyprpolkitagent", NULL, TRUE },
++    { "xwayland-satellite", NULL, TRUE },
++    { "python3.14", "/usr/bin/cadence", FALSE },
++    { "python3.14", "/usr/libexec/luma-portal-gtk", TRUE },
++  };
++  g_autofree char *directory = g_dir_make_tmp ("client-hold-XXXXXX", NULL);
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (all); i++)
++    {
++      MetaHoldProcess process = start_program (directory, all[i].program, all[i].argument);
++
++      g_test_message ("%s %s", all[i].program, all[i].argument);
++      g_assert_cmpint (meta_borrow_process_asks (&process), ==, all[i].asks);
++      end_child (&process);
++      g_assert_true (meta_borrow_process_asks (&process));
++    }
++  g_assert_no_errno (g_rmdir (directory));
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++  const char *waits = g_getenv ("CLIENT_HOLD_TEST_WAITS");
++
++  if (waits)
++    {
++      (void) !write (atoi (waits), "1", 1);
++      pause ();
++      return 0;
++    }
++
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/client-hold/name", test_name);
++  g_test_add_func ("/client-hold/incomplete-name", test_incomplete_name);
++  g_test_add_func ("/client-hold/unit", test_unit);
++  g_test_add_func ("/client-hold/process", test_process);
++  g_test_add_func ("/client-hold/name-alone", test_name_alone);
++  g_test_add_func ("/client-hold/identify", test_identify);
++  g_test_add_func ("/client-hold/ended-peer", test_ended_peer);
++  g_test_add_func ("/client-hold/end-peer", test_end_peer);
++  g_test_add_func ("/client-hold/cgroup", test_cgroup);
++  g_test_add_func ("/client-hold/ordinary", test_ordinary);
++  g_test_add_func ("/client-hold/not-dumpable", test_not_dumpable);
++  g_test_add_func ("/client-hold/without-first-thread", test_without_first_thread);
++  g_test_add_func ("/client-hold/ends-while-read", test_ends_while_read);
++  g_test_add_func ("/client-hold/root", test_root);
++  g_test_add_func ("/client-hold/proxy", test_proxy);
++  g_test_add_func ("/client-hold/borrow-connection", test_borrow_connection);
++  g_test_add_func ("/client-hold/borrow-askers", test_borrow_askers);
++
++  return g_test_run ();
++}
+diff --git a/src/wayland/meta-borrow-asker.c b/src/wayland/meta-borrow-asker.c
+new file mode 100644
+index 0000000..22c605c
+--- /dev/null
++++ b/src/wayland/meta-borrow-asker.c
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow-asker.h"
++
++#include <string.h>
++
++#include "wayland/meta-wayland-client-process.h"
++#include "wayland/meta-wayland-client-unit.h"
++
++/* Programs that ask the person at this computer: for permissions, for
++ * passwords, for what to open. Starts of the names of their executables or user
++ * services. */
++static const char * const askers[] = {
++  "xdg-desktop-portal",
++  "luma-portal",
++  "luma-background",
++  "luma-keyring",
++  "org.projectluma.Keyring",
++  "org.freedesktop.impl.portal.",
++  "org.gnome.keyring.",
++  "gnome-keyring",
++  "gcr-prompter",
++  "gcr-ssh-",
++  "gcr4-ssh-",
++  "gnome-control-center-global-shortcuts-provider",
++  "polkit-",
++  "lxpolkit",
++  "lxqt-policykit",
++  "pinentry",
++  "ksshaskpass",
++  "ssh-askpass",
++  "gnome-ssh-askpass",
++  "x11-ssh-askpass",
++  "kwalletd",
++  "ksecretprompter",
++  "kdesu",
++  "hyprpolkitagent",
++  "xfce-polkit",
++  /* They have the windows of all X11 applications: nobody says which of them
++   * asks for a password. */
++  "xwayland-satellite",
++  "Xwayland",
++  "luma-x11",
++};
++
++/* By MetaServiceClientType. */
++MetaBorrowConnection
++meta_borrow_connection_from_service (uint32_t type)
++{
++  switch (type)
++    {
++    case 0: /* a plain connection */
++      return META_BORROW_CONNECTION_GIVEN;
++    case 2: /* the file chooser */
++      return META_BORROW_CONNECTION_FOR_FILES;
++    default: /* the other portals: questions */
++      return META_BORROW_CONNECTION_OF_THE_SHELL;
++    }
++}
++
++MetaBorrowConnection
++meta_borrow_connection_from_hold (MetaHoldAnswer         answer,
++                                  const MetaHoldProcess *process)
++{
++  /* X11 windows stay here, as they do when Mutter shows them itself: nobody
++   * says which of them asks for a password. */
++  if (answer != META_HOLD_KNOWN || process->many)
++    return META_BORROW_CONNECTION_OF_THE_SHELL;
++  return process->given ? meta_borrow_connection_from_service (process->service_type)
++                        : META_BORROW_CONNECTION_OF_AN_APPLICATION;
++}
++
++static gboolean
++is_asker (const char *name,
++          size_t      known)
++{
++  size_t i;
++
++  for (i = 0; name && i < G_N_ELEMENTS (askers); i++)
++    if (strncmp (name, askers[i], MIN (known, strlen (askers[i]))) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* A program written in Python or JavaScript runs in the interpreter's. */
++static char *
++read_script_name (pid_t       pid,
++                  const char *executable)
++{
++  static const char * const interpreters[] = { "python", "gjs", "node", "perl",
++                                               "bash", "sh" };
++  g_autofree char *path = g_strdup_printf ("/proc/%d/cmdline", pid);
++  g_autofree char *arguments = NULL;
++  gsize length, i;
++
++  for (i = 0; i < G_N_ELEMENTS (interpreters); i++)
++    if (g_str_has_prefix (executable, interpreters[i]))
++      break;
++  if (i == G_N_ELEMENTS (interpreters) ||
++      !g_file_get_contents (path, &arguments, &length, NULL))
++    return NULL;
++
++  for (i = strlen (arguments) + 1; i < length; i += strlen (arguments + i) + 1)
++    if (arguments[i] != '-')
++      return g_path_get_basename (arguments + i);
++  return NULL;
++}
++
++/* The process may have ended meanwhile: ask afterwards whether it is the same. */
++gboolean
++meta_borrow_process_asks (const MetaHoldProcess *process)
++{
++  g_autofree char *cgroup = meta_wayland_read_cgroup_path (process->pid);
++  g_autofree char *unit = meta_wayland_app_id_from_cgroup (cgroup);
++  g_autofree char *executable = meta_wayland_read_executable_name (process->pid);
++  g_autofree char *script = NULL;
++
++  if (is_asker (unit, SIZE_MAX))
++    return TRUE;
++  if (!executable)
++    {
++      g_autofree char *path = NULL;
++      g_autofree char *name = NULL;
++
++      /* Behind luma-hold what cannot be looked at stays here. */
++      if (process->id != 0)
++        return TRUE;
++      /* A process that is not dumpable tells its name only, cut to 15 letters. */
++      path = g_strdup_printf ("/proc/%d/comm", process->pid);
++      return g_file_get_contents (path, &name, NULL, NULL) &&
++             is_asker (g_strchomp (name), 15);
++    }
++  script = read_script_name (process->pid, executable);
++  return is_asker (executable, SIZE_MAX) || is_asker (script, SIZE_MAX);
++}
+diff --git a/src/wayland/meta-borrow-asker.h b/src/wayland/meta-borrow-asker.h
+new file mode 100644
+index 0000000..c968c06
+--- /dev/null
++++ b/src/wayland/meta-borrow-asker.h
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <stdint.h>
++
++#include "wayland/meta-wayland-client-hold.h"
++
++/* The part of meta-borrow-leave.c that needs no window: whose connection it
++ * is, and whether its program asks the person at this computer. */
++typedef enum
++{
++  META_BORROW_CONNECTION_OF_THE_SHELL, /* or of a process nobody can name */
++  META_BORROW_CONNECTION_OF_AN_APPLICATION,
++  META_BORROW_CONNECTION_GIVEN, /* by the service channel, to a process that asked */
++  META_BORROW_CONNECTION_FOR_FILES, /* the same, to show file dialogs for others */
++} MetaBorrowConnection;
++
++MetaBorrowConnection meta_borrow_connection_from_service (uint32_t type);
++
++MetaBorrowConnection meta_borrow_connection_from_hold (MetaHoldAnswer         answer,
++                                                       const MetaHoldProcess *process);
++
++/* A process with an ID is behind luma-hold: TRUE then also when nothing can be
++ * known about it. */
++gboolean meta_borrow_process_asks (const MetaHoldProcess *process);
+diff --git a/src/wayland/meta-borrow-leave.c b/src/wayland/meta-borrow-leave.c
+index 9da9e03..bf5866a 100644
+--- a/src/wayland/meta-borrow-leave.c
++++ b/src/wayland/meta-borrow-leave.c
+@@ -26,6 +26,7 @@
+ #include "core/meta-context-private.h"
+ #include "core/meta-service-channel.h"
+ #include "core/window-private.h"
++#include "wayland/meta-borrow-asker.h"
+ #include "wayland/meta-wayland-client-private.h"
+ #include "wayland/meta-wayland-client-sandbox.h"
+ #include "wayland/meta-wayland-client-unit.h"
+@@ -33,134 +34,43 @@
+ #include "wayland/meta-wayland-xdg-shell.h"
+ #include "wayland/meta-window-wayland.h"
+ 
+-/* Programs that ask the person at this computer: for permissions, for
+- * passwords, for what to open. Starts of the names of their executables or user
+- * services. */
+-static const char * const askers[] = {
+-  "xdg-desktop-portal",
+-  "luma-portal",
+-  "luma-background",
+-  "luma-keyring",
+-  "org.projectluma.Keyring",
+-  "org.freedesktop.impl.portal.",
+-  "org.gnome.keyring.",
+-  "gnome-keyring",
+-  "gcr-prompter",
+-  "gcr-ssh-",
+-  "gcr4-ssh-",
+-  "gnome-control-center-global-shortcuts-provider",
+-  "polkit-",
+-  "lxpolkit",
+-  "lxqt-policykit",
+-  "pinentry",
+-  "ksshaskpass",
+-  "ssh-askpass",
+-  "gnome-ssh-askpass",
+-  "x11-ssh-askpass",
+-};
++typedef MetaBorrowConnection Connection;
+ 
+-typedef enum
+-{
+-  CONNECTION_OF_THE_SHELL,
+-  CONNECTION_OF_AN_APPLICATION,
+-  CONNECTION_GIVEN, /* by the service channel, to a process that asked */
+-  CONNECTION_FOR_FILES, /* the same, to show file dialogs for others */
+-} Connection;
++G_STATIC_ASSERT (META_SERVICE_CLIENT_TYPE_NONE == 0);
++G_STATIC_ASSERT (META_SERVICE_CLIENT_TYPE_FILECHOOSER_PORTAL_BACKEND == 2);
+ 
+ /* The kernel says that the peers of the service channel are us; its clients
+  * keep the process that asked for the connection. */
+ static Connection
+ get_connection (struct wl_client *client,
+-                pid_t            *pid)
++                MetaHoldProcess  *process)
+ {
+   MetaWaylandClient *wayland_client = meta_get_wayland_client (client);
+   MetaServiceChannel *service_channel;
++  MetaHoldAnswer answer;
++
++  answer = meta_wayland_client_get_process (client, process);
++  if (answer != META_HOLD_NONE)
++    return meta_borrow_connection_from_hold (answer, process);
+ 
+-  wl_client_get_credentials (client, pid, NULL, NULL);
+   if (wayland_client &&
+       meta_wayland_client_get_kind (wayland_client) == META_WAYLAND_CLIENT_KIND_SUBPROCESS)
+-    return CONNECTION_OF_THE_SHELL;
+-  if (*pid != getpid ())
+-    return CONNECTION_OF_AN_APPLICATION;
++    return META_BORROW_CONNECTION_OF_THE_SHELL;
++  if (process->pid <= 0)
++    return META_BORROW_CONNECTION_OF_THE_SHELL;
++  if (process->pid != getpid ())
++    return META_BORROW_CONNECTION_OF_AN_APPLICATION;
+   if (!wayland_client ||
+       meta_wayland_client_get_kind (wayland_client) != META_WAYLAND_CLIENT_KIND_CREATED)
+-    return CONNECTION_OF_THE_SHELL;
++    return META_BORROW_CONNECTION_OF_THE_SHELL;
+ 
+-  *pid = meta_wayland_client_get_pid (wayland_client);
+-  if (*pid <= 0 || *pid == getpid ())
+-    return CONNECTION_OF_THE_SHELL;
++  process->pid = meta_wayland_client_get_pid (wayland_client);
++  if (process->pid <= 0 || process->pid == getpid ())
++    return META_BORROW_CONNECTION_OF_THE_SHELL;
+   service_channel =
+     meta_context_get_service_channel (meta_wayland_client_get_context (wayland_client));
+-  switch (meta_service_channel_get_client_type (service_channel, wayland_client))
+-    {
+-    case META_SERVICE_CLIENT_TYPE_NONE:
+-      return CONNECTION_GIVEN;
+-    case META_SERVICE_CLIENT_TYPE_FILECHOOSER_PORTAL_BACKEND:
+-      return CONNECTION_FOR_FILES;
+-    case META_SERVICE_CLIENT_TYPE_PORTAL_BACKEND:
+-    case META_SERVICE_CLIENT_TYPE_GLOBAL_SHORTCUTS_PORTAL_BACKEND:
+-      break;
+-    }
+-  return CONNECTION_OF_THE_SHELL;
+-}
+-
+-static gboolean
+-is_asker (const char *name,
+-          size_t      known)
+-{
+-  size_t i;
+-
+-  for (i = 0; name && i < G_N_ELEMENTS (askers); i++)
+-    if (strncmp (name, askers[i], MIN (known, strlen (askers[i]))) == 0)
+-      return TRUE;
+-  return FALSE;
+-}
+-
+-/* A program written in Python or JavaScript runs in the interpreter's. */
+-static char *
+-read_script_name (pid_t       pid,
+-                  const char *executable)
+-{
+-  static const char * const interpreters[] = { "python", "gjs", "node", "perl",
+-                                               "bash", "sh" };
+-  g_autofree char *path = g_strdup_printf ("/proc/%d/cmdline", pid);
+-  g_autofree char *arguments = NULL;
+-  gsize length, i;
+-
+-  for (i = 0; i < G_N_ELEMENTS (interpreters); i++)
+-    if (g_str_has_prefix (executable, interpreters[i]))
+-      break;
+-  if (i == G_N_ELEMENTS (interpreters) ||
+-      !g_file_get_contents (path, &arguments, &length, NULL))
+-    return NULL;
+-
+-  for (i = strlen (arguments) + 1; i < length; i += strlen (arguments + i) + 1)
+-    if (arguments[i] != '-')
+-      return g_path_get_basename (arguments + i);
+-  return NULL;
+-}
+-
+-static gboolean
+-asks_the_person_here (pid_t pid)
+-{
+-  g_autofree char *cgroup = meta_wayland_read_cgroup_path (pid);
+-  g_autofree char *unit = meta_wayland_app_id_from_cgroup (cgroup);
+-  g_autofree char *executable = meta_wayland_read_executable_name (pid);
+-  g_autofree char *script = NULL;
+-
+-  if (is_asker (unit, SIZE_MAX))
+-    return TRUE;
+-  if (!executable)
+-    {
+-      /* A process that is not dumpable tells its name only, cut to 15 letters. */
+-      g_autofree char *path = g_strdup_printf ("/proc/%d/comm", pid);
+-      g_autofree char *name = NULL;
+-
+-      return g_file_get_contents (path, &name, NULL, NULL) &&
+-             is_asker (g_strchomp (name), 15);
+-    }
+-  script = read_script_name (pid, executable);
+-  return is_asker (executable, SIZE_MAX) || is_asker (script, SIZE_MAX);
++  return meta_borrow_connection_from_service (
++    meta_service_channel_get_client_type (service_channel, wayland_client));
+ }
+ 
+ static gboolean
+@@ -212,8 +122,9 @@ gboolean
+ meta_borrow_window_may_leave (MetaWindow *window)
+ {
+   MetaWaylandSurface *surface;
++  struct wl_client *client;
+   Connection connection;
+-  pid_t pid;
++  MetaHoldProcess process;
+ 
+   if (window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND ||
+       window->is_layer_surface || window->type != META_WINDOW_NORMAL ||
+@@ -223,11 +134,14 @@ meta_borrow_window_may_leave (MetaWindow *window)
+   if (!surface || !META_IS_WAYLAND_XDG_TOPLEVEL (surface->role))
+     return FALSE;
+ 
+-  connection = get_connection (get_client (window), &pid);
+-  if (connection == CONNECTION_OF_THE_SHELL || asks_the_person_here (pid))
++  client = get_client (window);
++  connection = get_connection (client, &process);
++  if (connection == META_BORROW_CONNECTION_OF_THE_SHELL ||
++      meta_borrow_process_asks (&process))
+     return FALSE;
+-  return connection == CONNECTION_OF_AN_APPLICATION ||
+-         is_installed_application (pid, meta_window_get_wm_class (window));
++  return (connection == META_BORROW_CONNECTION_OF_AN_APPLICATION ||
++          is_installed_application (process.pid, meta_window_get_wm_class (window))) &&
++         meta_wayland_client_has_same_process (client);
+ }
+ 
+ gboolean
+@@ -238,26 +152,28 @@ meta_borrow_dialog_may_leave (MetaWindow *window,
+   struct wl_client *parent_client = get_client (parent);
+   const MetaWaylandClientIdentity *identity, *parent_identity;
+   Connection connection;
+-  pid_t pid, parent_pid;
++  MetaHoldProcess process, parent_process;
+ 
+   if (!client || !parent_client)
+     return FALSE;
+   if (client == parent_client)
+     return TRUE;
+ 
+-  connection = get_connection (client, &pid);
+-  if (connection == CONNECTION_OF_THE_SHELL || asks_the_person_here (pid))
++  connection = get_connection (client, &process);
++  if (connection == META_BORROW_CONNECTION_OF_THE_SHELL ||
++      meta_borrow_process_asks (&process) ||
++      !meta_wayland_client_has_same_process (client))
+     return FALSE;
+-  if (connection == CONNECTION_FOR_FILES)
++  if (connection == META_BORROW_CONNECTION_FOR_FILES)
+     return TRUE;
+ 
+   /* An application with more than one connection or process. */
+-  get_connection (parent_client, &parent_pid);
+-  if (pid == parent_pid)
++  get_connection (parent_client, &parent_process);
++  if (process.pid == parent_process.pid && process.id == parent_process.id)
+     return TRUE;
+   identity = meta_wayland_client_get_identity (client);
+   parent_identity = meta_wayland_client_get_identity (parent_client);
+-  return connection == CONNECTION_OF_AN_APPLICATION &&
++  return connection == META_BORROW_CONNECTION_OF_AN_APPLICATION &&
+          identity->app_id &&
+          g_strcmp0 (identity->app_id, parent_identity->app_id) == 0 &&
+          g_strcmp0 (identity->engine, parent_identity->engine) == 0;
+diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
+index 6e093a7..bcf9306 100644
+--- a/src/wayland/meta-borrow.c
++++ b/src/wayland/meta-borrow.c
+@@ -32,6 +32,7 @@
+ #include "wayland/meta-borrow-surface.h"
+ #include "wayland/meta-wayland-actor-surface.h"
+ #include "wayland/meta-wayland-buffer.h"
++#include "wayland/meta-wayland-client-private.h"
+ #include "wayland/meta-wayland-filter-manager.h"
+ #include "wayland/meta-wayland-idle-inhibit.h"
+ #include "wayland/meta-wayland-presentation-time-private.h"
+@@ -1240,6 +1241,7 @@ meta_borrow_client_allowed (MetaWaylandCompositor  *compositor,
+   g_autofree char *link = NULL;
+   g_autofree char *target = NULL;
+   struct group *group;
++  MetaHoldProcess process;
+   pid_t pid;
+   uid_t uid;
+   gid_t gid;
+@@ -1247,6 +1249,11 @@ meta_borrow_client_allowed (MetaWaylandCompositor  *compositor,
+   if (meta_context_get_unsafe_mode (compositor->context))
+     return TRUE;
+ 
++  /* The group is the kernel's word about its peer: luma-borrowd connects to us
++   * itself, never through luma-hold. */
++  if (meta_wayland_client_get_process (client, &process) != META_HOLD_NONE)
++    return FALSE;
++
+   wl_client_get_credentials (c, &pid, &uid, &gid);
+   /* Every client comes here: names are looked up, perhaps over a socket, only
+    * for one that has another group than Mutter itself. */
+diff --git a/src/wayland/meta-wayland-client-hold.c b/src/wayland/meta-wayland-client-hold.c
+new file mode 100644
+index 0000000..46f16d5
+--- /dev/null
++++ b/src/wayland/meta-wayland-client-hold.c
+@@ -0,0 +1,202 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-wayland-client-hold.h"
++
++#include <errno.h>
++#include <glib/gstdio.h>
++#include <poll.h>
++#include <signal.h>
++#include <stddef.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/syscall.h>
++#include <sys/un.h>
++#include <sys/vfs.h>
++#include <unistd.h>
++
++#include "wayland/meta-wayland-client-unit.h"
++
++#ifndef SO_PEERPIDFD
++#define SO_PEERPIDFD 77
++#endif
++
++#ifndef PID_FS_MAGIC
++#define PID_FS_MAGIC 0x50494446
++#endif
++
++#define NAME_PREFIX "luma-hold/1 "
++#define LAST_SERVICE_TYPE 3
++
++static gboolean
++read_number (const char *text,
++             uint64_t    max,
++             uint64_t   *number)
++{
++  /* Digits only: no sign, no space, no more than fits. */
++  return g_ascii_string_to_unsigned (text, 10, 0, max, number, NULL);
++}
++
++gboolean
++meta_hold_parse_name (const char      *name,
++                      size_t           length,
++                      MetaHoldProcess *process)
++{
++  g_autofree char *text = NULL;
++  g_auto (GStrv) parts = NULL;
++  uint64_t pid, id, type, number;
++  char kind;
++
++  if (length > sizeof (((struct sockaddr_un *) NULL)->sun_path) ||
++      memchr (name, '\0', length))
++    return FALSE;
++  text = g_strndup (name, length);
++  if (!g_str_has_prefix (text, NAME_PREFIX))
++    return FALSE;
++
++  parts = g_strsplit (text + strlen (NAME_PREFIX), " ", -1);
++  if (g_strv_length (parts) != 5 || strlen (parts[2]) != 1)
++    return FALSE;
++  kind = parts[2][0];
++  if (!read_number (parts[0], G_MAXINT32, &pid) || pid < 2 ||
++      !read_number (parts[1], G_MAXUINT64, &id) || id == 0 ||
++      !strchr ("amc", kind) ||
++      !read_number (parts[3], LAST_SERVICE_TYPE, &type) ||
++      (type != 0 && kind != 'c') ||
++      !read_number (parts[4], G_MAXUINT64, &number))
++    return FALSE;
++
++  *process = (MetaHoldProcess) {
++    .pid = (pid_t) pid,
++    .id = id,
++    .many = kind == 'm',
++    .given = kind == 'c',
++    .service_type = (uint32_t) type,
++  };
++  return TRUE;
++}
++
++/* "/system.slice/[....slice/]luma-hold@UID.service": a cgroup only the system's
++ * service manager makes and fills. Below a service or a scope there may be a
++ * tree that its processes fill, with any names. */
++gboolean
++meta_hold_is_unit (const char *cgroup,
++                   uid_t       uid)
++{
++  g_autofree char *unit = g_strdup_printf ("luma-hold@%u.service", uid);
++  g_auto (GStrv) parts = NULL;
++  int i;
++
++  if (!cgroup || !g_str_has_prefix (cgroup, "/system.slice/"))
++    return FALSE;
++  parts = g_strsplit (cgroup + 1, "/", -1);
++  for (i = 0; parts[i + 1]; i++)
++    if (!g_str_has_suffix (parts[i], ".slice"))
++      return FALSE;
++  return g_str_equal (parts[i], unit);
++}
++
++/* The process of a pidfd has not ended. */
++static gboolean
++is_alive (int pidfd)
++{
++  struct pollfd ended = { .fd = pidfd, .events = POLLIN };
++
++  return poll (&ended, 1, 0) == 0;
++}
++
++gboolean
++meta_hold_process_is_same (const MetaHoldProcess *process)
++{
++  g_autofd int pidfd = -1;
++  struct statfs fs;
++  struct stat st;
++
++  pidfd = (int) syscall (SYS_pidfd_open, process->pid, 0);
++  /* Only on this file system does the inode number belong to the process. */
++  return pidfd >= 0 &&
++         fstatfs (pidfd, &fs) == 0 && fs.f_type == PID_FS_MAGIC &&
++         fstat (pidfd, &st) == 0 && st.st_ino == process->id &&
++         is_alive (pidfd);
++}
++
++static int
++get_peer (int fd)
++{
++  int pidfd = -1;
++  socklen_t length = sizeof (pidfd);
++
++  if (getsockopt (fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) != 0)
++    return -1;
++  return pidfd;
++}
++
++gboolean
++meta_hold_end_peer (int fd)
++{
++  g_autofd int pidfd = get_peer (fd);
++
++  return pidfd >= 0 &&
++         syscall (SYS_pidfd_send_signal, pidfd, SIGKILL, NULL, 0) == 0;
++}
++
++MetaHoldAnswer
++meta_hold_identify (int              fd,
++                    MetaHoldProcess *process)
++{
++  return meta_hold_identify_with (fd, meta_wayland_read_cgroup_path, process);
++}
++
++MetaHoldAnswer
++meta_hold_identify_with (int              fd,
++                         char          * (*read_cgroup) (pid_t pid),
++                         MetaHoldProcess *process)
++{
++  g_autofree char *cgroup = NULL;
++  g_autofd int pidfd = get_peer (fd);
++  struct ucred peer;
++  struct sockaddr_un name = { 0 };
++  socklen_t length = sizeof (peer);
++  size_t start = offsetof (struct sockaddr_un, sun_path) + 1;
++  MetaHoldProcess found;
++
++  if (pidfd < 0 ||
++      getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
++      peer.pid <= 0)
++    return META_HOLD_UNKNOWN;
++  cgroup = read_cgroup (peer.pid);
++  /* What was read was about the peer only if that still lives. */
++  if (!cgroup || !is_alive (pidfd))
++    return META_HOLD_UNKNOWN;
++  if (!meta_hold_is_unit (cgroup, getuid ()))
++    return META_HOLD_NONE;
++
++  length = sizeof (name);
++  if (peer.uid != getuid () ||
++      getpeername (fd, (struct sockaddr *) &name, &length) != 0 ||
++      name.sun_family != AF_UNIX || length <= start || length > sizeof (name) ||
++      name.sun_path[0] != '\0' ||
++      !meta_hold_parse_name (name.sun_path + 1, length - start, &found) ||
++      !meta_hold_process_is_same (&found))
++    return META_HOLD_UNKNOWN;
++
++  *process = found;
++  return META_HOLD_KNOWN;
++}
+diff --git a/src/wayland/meta-wayland-client-hold.h b/src/wayland/meta-wayland-client-hold.h
+new file mode 100644
+index 0000000..19f8778
+--- /dev/null
++++ b/src/wayland/meta-wayland-client-hold.h
+@@ -0,0 +1,97 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <stdint.h>
++#include <sys/types.h>
++
++/*
++ * The process behind a line of luma-hold.
++ *
++ * On a session whose windows outlive the compositor (src/luma-hold), every
++ * application is connected to luma-hold, and luma-hold to the compositor. The
++ * kernel then names luma-hold as the peer of every client. luma-hold says who
++ * is at its other end in the name it binds each of its sockets to before it
++ * connects, which nobody can change afterwards:
++ *
++ *   "\0luma-hold/1 PID ID KIND TYPE NUMBER"
++ *
++ * PID        what the kernel told luma-hold about its own peer (SO_PEERCRED);
++ *            for c the process that asked the service channel;
++ * ID         the inode number of that process' pidfd, which the kernel gives
++ *            to one process only until the computer restarts, so a process
++ *            number that is used again is noticed;
++ * KIND       a: the application; m: xwayland-satellite, with the windows of
++ *            many applications; c: a connection the service channel asked for
++ *            in the name of PID;
++ * TYPE       for c, the MetaServiceClientType that was asked for; else 0;
++ * NUMBER     makes the name unique.
++ *
++ * The name counts only when the kernel says that the peer runs in luma-hold's
++ * own system service, where only the system can start something; a process
++ * there may still have been taken over by another program of the same person.
++ * So this parts applications in a sandbox from ordinary ones, not the ordinary
++ * ones from each other. In that service nothing less than a complete, living
++ * and matching process will do: everything else is META_HOLD_UNKNOWN, to be
++ * treated as a sandboxed application nobody knows. So is a peer that has ended
++ * before it could be looked at: that it is not luma-hold has to be known, too.
++ * The name says which process to look at, nothing about what it may do: rights
++ * the kernel vouches for (a group, a label) are never taken from it.
++ */
++typedef enum
++{
++  META_HOLD_UNKNOWN, /* nobody knows whose connection it is */
++  META_HOLD_NONE,    /* the peer is not luma-hold: it is the client */
++  META_HOLD_KNOWN,
++} MetaHoldAnswer;
++
++typedef struct
++{
++  pid_t pid;
++  uint64_t id;
++  gboolean many;
++  gboolean given;
++  uint32_t service_type;
++} MetaHoldProcess;
++
++/* @fd: the compositor's end of the client's socket. @process is only written
++ * for META_HOLD_KNOWN. */
++MetaHoldAnswer meta_hold_identify (int              fd,
++                                   MetaHoldProcess *process);
++
++/* Whether the process still lives and is the one that was meant. What was
++ * read from /proc/PID before a yes was about that process. */
++gboolean meta_hold_process_is_same (const MetaHoldProcess *process);
++
++/* Ends the process at the other end of @fd, whatever its number belongs to by
++ * now. FALSE when it could not be, or has ended already. */
++gboolean meta_hold_end_peer (int fd);
++
++/* The parts, for the tests. @read_cgroup: meta_wayland_read_cgroup_path(). */
++MetaHoldAnswer meta_hold_identify_with (int              fd,
++                                        char          * (*read_cgroup) (pid_t pid),
++                                        MetaHoldProcess *process);
++
++/* @name is without the leading NUL. */
++gboolean meta_hold_parse_name (const char      *name,
++                               size_t           length,
++                               MetaHoldProcess *process);
++
++gboolean meta_hold_is_unit (const char *cgroup,
++                            uid_t       uid);
+diff --git a/src/wayland/meta-wayland-client-private.h b/src/wayland/meta-wayland-client-private.h
+index fe4307d..b77d85d 100644
+--- a/src/wayland/meta-wayland-client-private.h
++++ b/src/wayland/meta-wayland-client-private.h
+@@ -23,6 +23,7 @@
+ #include "core/util-private.h"
+ 
+ #include "meta/meta-wayland-client.h"
++#include "wayland/meta-wayland-client-hold.h"
+ 
+ typedef enum _MetaWaylandClientKind
+ {
+@@ -45,6 +46,21 @@ MetaWaylandClient * meta_wayland_client_new_create (MetaContext  *context,
+                                                     pid_t         pid,
+                                                     GError      **error);
+ 
++/* Who a client is for the kernel, or for luma-hold when that is the peer.
++ * META_HOLD_NONE: the pid is the peer's. META_HOLD_UNKNOWN: it is 0. */
++MetaHoldAnswer meta_wayland_client_get_process (const struct wl_client *wl_client,
++                                                MetaHoldProcess        *process);
++
++/* Ends the process of luma-hold that has the connection, which ends the
++ * application then: a process number may be another's by now, and the one that
++ * asked for a connection may not be the one that uses it. FALSE when luma-hold
++ * is not the peer. */
++gboolean meta_wayland_client_end_line (MetaWaylandClient *client);
++
++/* After looking at /proc/PID of that process: FALSE when luma-hold is the peer
++ * and the process has ended. */
++gboolean meta_wayland_client_has_same_process (const struct wl_client *wl_client);
++
+ META_EXPORT_TEST
+ void meta_wayland_client_destroy (MetaWaylandClient *wayland_client);
+ 
+diff --git a/src/wayland/meta-wayland-client-process.c b/src/wayland/meta-wayland-client-process.c
+new file mode 100644
+index 0000000..79ce4b4
+--- /dev/null
++++ b/src/wayland/meta-wayland-client-process.c
+@@ -0,0 +1,306 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-wayland-client-process.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <glib/gstdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "wayland/meta-wayland-client-unit.h"
++
++#define FLATPAK_INFO_MAX (64 * 1024)
++
++/* The MCS level ("s0:cX,cY") of a label in the dedicated Luma application
++ * domain (user:role:luma_application.process:level), "" when it is in the
++ * domain but has no level, NULL when it is not. */
++char *
++meta_wayland_level_from_label (const char *label)
++{
++  const char *domain = strstr (label, ":luma_application.process:");
++  const char *level;
++
++  if (!domain)
++    return NULL;
++
++  level = domain + strlen (":luma_application.process:");
++  return g_strndup (level, strcspn (level, "\n"));
++}
++
++char *
++meta_wayland_read_executable_name (pid_t pid)
++{
++  g_autofree char *path = g_strdup_printf ("/proc/%d/exe", pid);
++  g_autofree char *target = g_file_read_link (path, NULL);
++
++  if (!target)
++    return NULL;
++
++  return g_path_get_basename (target);
++}
++
++int64_t
++meta_wayland_read_start_time_us (pid_t pid)
++{
++  g_autofree char *path = g_strdup_printf ("/proc/%d/stat", pid);
++  g_autofree char *contents = NULL;
++  g_auto (GStrv) fields = NULL;
++  const char *after_comm;
++  long ticks_per_second = sysconf (_SC_CLK_TCK);
++
++  if (!g_file_get_contents (path, &contents, NULL, NULL) ||
++      ticks_per_second <= 0)
++    return 0;
++
++  /* The command name may hold spaces and parentheses: fields start after
++   * the last ')'. starttime is field 22, the 20th after it. */
++  after_comm = strrchr (contents, ')');
++  if (!after_comm)
++    return 0;
++
++  fields = g_strsplit (after_comm + 2, " ", -1);
++  if (g_strv_length (fields) < 20)
++    return 0;
++
++  return g_ascii_strtoll (fields[19], NULL, 10) * G_USEC_PER_SEC /
++         ticks_per_second;
++}
++
++typedef struct
++{
++  dev_t device;
++  ino_t inode;
++} Root;
++
++static gboolean
++read_root (const char *path,
++           Root       *root)
++{
++  struct stat st;
++
++  if (stat (path, &st) != 0)
++    return FALSE;
++  *root = (Root) { .device = st.st_dev, .inode = st.st_ino };
++  return TRUE;
++}
++
++static gboolean
++is_same_root (const Root *a,
++              const Root *b)
++{
++  return a->device == b->device && a->inode == b->inode;
++}
++
++/* The label, "" when no security module gives any. */
++static char *
++read_label (pid_t pid)
++{
++  g_autofree char *path = g_strdup_printf ("/proc/%d/attr/current", pid);
++  g_autofree char *apparmor = g_strdup_printf ("/proc/%d/attr/apparmor/current", pid);
++  g_autoptr (GError) error = NULL;
++  char *label = NULL;
++
++  /* Where another module has the first file, AppArmor has one of its own. */
++  if (g_file_get_contents (apparmor, &label, NULL, NULL))
++    {
++      if (g_str_has_prefix (label, "snap."))
++        return label;
++      g_clear_pointer (&label, g_free);
++    }
++  if (g_file_get_contents (path, &label, NULL, &error))
++    return label;
++  return g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_INVAL) ? g_strdup ("")
++                                                                   : NULL;
++}
++
++/* 1: there is one, and @app_id is what it says; 0: there is none; -1: that is
++ * not known. The file is the application's root's: it may be anything. */
++static int
++read_flatpak_info (const char  *path,
++                   char       **app_id)
++{
++  g_autoptr (GKeyFile) key_file = g_key_file_new ();
++  g_autofree char *contents = NULL;
++  g_autofd int fd = -1;
++  struct stat st;
++  size_t length = 0;
++
++  fd = open (path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
++  if (fd < 0)
++    return errno == ENOENT ? 0 : -1;
++  if (fstat (fd, &st) != 0 || !S_ISREG (st.st_mode) ||
++      st.st_size > FLATPAK_INFO_MAX)
++    return -1;
++
++  contents = g_malloc (FLATPAK_INFO_MAX + 1);
++  while (length <= FLATPAK_INFO_MAX)
++    {
++      ssize_t n = read (fd, contents + length, FLATPAK_INFO_MAX + 1 - length);
++
++      if (n < 0 && errno == EINTR)
++        continue;
++      if (n < 0)
++        return -1;
++      if (n == 0)
++        break;
++      length += n;
++    }
++  if (length > FLATPAK_INFO_MAX ||
++      !g_key_file_load_from_data (key_file, contents, length, G_KEY_FILE_NONE, NULL))
++    return -1;
++
++  *app_id = g_key_file_get_string (key_file, "Application", "name", NULL);
++  return 1;
++}
++
++MetaProcessKind
++meta_process_kind_from_cgroup (const char  *cgroup,
++                               char       **scope)
++{
++  g_auto (GStrv) parts = g_strsplit (cgroup, "/", -1);
++  int i;
++
++  /* The outermost: the service manager made it, those in it may be anybody's. */
++  for (i = 0; parts[i]; i++)
++    {
++      if (g_str_has_prefix (parts[i], "app-luma-"))
++        {
++          *scope = g_strdup (parts[i]);
++          return META_PROCESS_IN_LUMA_SCOPE;
++        }
++      if (g_str_has_prefix (parts[i], "app-flatpak-"))
++        return META_PROCESS_IN_A_BOX;
++    }
++  return META_PROCESS_ON_THE_HOST;
++}
++
++static MetaProcessKind
++judge (const MetaHoldProcess *process,
++       void                 (*before_last_look) (void),
++       MetaProcessReport     *report)
++{
++  g_autofree char *root_path = g_strdup_printf ("/proc/%d/root/", process->pid);
++  g_autofree char *info_path = g_strconcat (root_path, ".flatpak-info", NULL);
++  g_autofree char *cgroup = meta_wayland_read_cgroup_path (process->pid);
++  g_autofree char *label = read_label (process->pid);
++  g_autofree char *executable = meta_wayland_read_executable_name (process->pid);
++  g_autofree char *flatpak_id = NULL;
++  MetaProcessKind kind;
++  Root root, root_after, ours;
++  int flatpak;
++
++  report->start_time_us = meta_wayland_read_start_time_us (process->pid);
++  if (!read_root (root_path, &root) || !read_root ("/", &ours))
++    report->why = "its root cannot be read";
++  else if (!cgroup)
++    report->why = "its cgroup cannot be read";
++  else if (!label)
++    report->why = "its label cannot be read";
++  else if (!executable)
++    report->why = "its executable cannot be read";
++  if (report->why)
++    return META_PROCESS_UNKNOWN;
++
++  report->level = meta_wayland_level_from_label (label);
++  kind = meta_process_kind_from_cgroup (cgroup, &report->scope);
++  if (report->level)
++    {
++      kind = META_PROCESS_IN_CAPSULE;
++    }
++  else if (kind != META_PROCESS_IN_LUMA_SCOPE)
++    {
++      flatpak = read_flatpak_info (info_path, &flatpak_id);
++      if (flatpak < 0)
++        {
++          report->why = "its .flatpak-info cannot be read";
++          return META_PROCESS_UNKNOWN;
++        }
++      if (flatpak > 0)
++        {
++          kind = META_PROCESS_IN_FLATPAK;
++          report->app_id = g_steal_pointer (&flatpak_id);
++        }
++      else if (g_str_has_prefix (label, "snap."))
++        {
++          /* "snap.NAME.APP (enforce)" */
++          kind = META_PROCESS_IN_SNAP;
++          report->app_id = g_strndup (label, strcspn (label, " \n"));
++        }
++      else if (!is_same_root (&root, &ours) ||
++               g_str_has_prefix (executable, "xdg-dbus-proxy") ||
++               g_str_has_prefix (executable, "flatpak-dbus-proxy"))
++        {
++          kind = META_PROCESS_IN_A_BOX;
++        }
++    }
++
++  if (kind == META_PROCESS_ON_THE_HOST)
++    {
++      report->app_id = meta_wayland_app_id_from_cgroup (cgroup);
++      if (!report->app_id)
++        report->app_id = g_steal_pointer (&executable);
++    }
++
++  if (before_last_look)
++    before_last_look ();
++
++  /* A program whose first thread has ended while others go on has no root any
++   * more, and is still alive. */
++  if (!read_root (root_path, &root_after) || !is_same_root (&root, &root_after) ||
++      !meta_hold_process_is_same (process))
++    {
++      report->why = "it ended or changed meanwhile";
++      return META_PROCESS_UNKNOWN;
++    }
++  return kind;
++}
++
++void
++meta_hold_process_inspect (const MetaHoldProcess *process,
++                           MetaProcessReport     *report)
++{
++  meta_hold_process_inspect_with (process, NULL, report);
++}
++
++void
++meta_hold_process_inspect_with (const MetaHoldProcess *process,
++                                void                 (*before_last_look) (void),
++                                MetaProcessReport     *report)
++{
++  *report = (MetaProcessReport) { 0 };
++  report->kind = judge (process, before_last_look, report);
++  if (report->kind == META_PROCESS_UNKNOWN)
++    {
++      g_clear_pointer (&report->app_id, g_free);
++      g_clear_pointer (&report->level, g_free);
++      g_clear_pointer (&report->scope, g_free);
++      report->start_time_us = 0;
++    }
++}
++
++void
++meta_process_report_clear (MetaProcessReport *report)
++{
++  g_clear_pointer (&report->app_id, g_free);
++  g_clear_pointer (&report->level, g_free);
++  g_clear_pointer (&report->scope, g_free);
++}
+diff --git a/src/wayland/meta-wayland-client-process.h b/src/wayland/meta-wayland-client-process.h
+new file mode 100644
+index 0000000..ea0d0ad
+--- /dev/null
++++ b/src/wayland/meta-wayland-client-process.h
+@@ -0,0 +1,89 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <stdint.h>
++#include <sys/types.h>
++
++#include "wayland/meta-wayland-client-hold.h"
++
++/*
++ * What /proc tells about the process behind a line of luma-hold.
++ *
++ * Every fact is read once and all is judged from what was read. The root is
++ * looked at again at the end, and that the process is still the one that was
++ * meant, so nothing here is about a process that had ended or about another
++ * one. What cannot be read is not taken for the answer "in no sandbox":
++ *
++ * - a level of Luma's domain, or a scope app-luma-* anywhere in the cgroup's
++ *   path: Luma's own kinds. They come first: their boxes show a root of their
++ *   own, and files in it say nothing;
++ * - .flatpak-info in its root: Flatpak;
++ * - a label "snap.NAME.APP": Snap;
++ * - another root than ours, a scope app-flatpak-* without that file, or a
++ *   D-Bus proxy, which stands for an application in a box: some sandbox, and
++ *   nobody says whose;
++ * - else it runs on the host, as we do.
++ */
++typedef enum
++{
++  META_PROCESS_UNKNOWN, /* to be treated as in a sandbox */
++  META_PROCESS_IN_A_BOX,
++  META_PROCESS_IN_FLATPAK,
++  META_PROCESS_IN_SNAP,
++  META_PROCESS_IN_CAPSULE,
++  META_PROCESS_IN_LUMA_SCOPE,
++  META_PROCESS_ON_THE_HOST,
++} MetaProcessKind;
++
++typedef struct
++{
++  MetaProcessKind kind;
++  char *app_id;   /* FLATPAK, SNAP, ON_THE_HOST */
++  char *level;    /* CAPSULE */
++  char *scope;    /* LUMA_SCOPE: the name of the unit */
++  int64_t start_time_us;
++  const char *why; /* UNKNOWN: what could not be read */
++} MetaProcessReport;
++
++void meta_hold_process_inspect (const MetaHoldProcess *process,
++                                MetaProcessReport     *report);
++
++void meta_process_report_clear (MetaProcessReport *report);
++
++G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (MetaProcessReport, meta_process_report_clear)
++
++/* For the tests. @before_last_look is called when all has been read. */
++void meta_hold_process_inspect_with (const MetaHoldProcess *process,
++                                     void                 (*before_last_look) (void),
++                                     MetaProcessReport     *report);
++
++/* LUMA_SCOPE with its name, A_BOX for a Flatpak's scope, else
++ * ON_THE_HOST. */
++MetaProcessKind meta_process_kind_from_cgroup (const char  *cgroup,
++                                               char       **scope);
++
++/* What /proc says about a process; NULL or 0 when it is gone or not
++ * readable. */
++char * meta_wayland_read_executable_name (pid_t pid);
++
++int64_t meta_wayland_read_start_time_us (pid_t pid);
++
++/* The MCS level in a label of the Luma application domain; else NULL. */
++char * meta_wayland_level_from_label (const char *label);
+diff --git a/src/wayland/meta-wayland-client-sandbox.c b/src/wayland/meta-wayland-client-sandbox.c
+index 8ef1979..b4f9d88 100644
+--- a/src/wayland/meta-wayland-client-sandbox.c
++++ b/src/wayland/meta-wayland-client-sandbox.c
+@@ -23,12 +23,14 @@
+ #include <signal.h>
+ #include <string.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ #include <sys/types.h>
+ #include <time.h>
+ #include <unistd.h>
+ 
+ #include "core/util-private.h"
+ #include "wayland/meta-wayland-client-private.h"
++#include "wayland/meta-wayland-client-process.h"
+ #include "wayland/meta-wayland-client-unit.h"
+ 
+ typedef struct
+@@ -95,29 +97,18 @@ read_snap_label (pid_t pid)
+   return NULL;
+ }
+ 
+-/* The peer's MCS level ("s0:cX,cY") when it runs in the dedicated Luma
+- * application domain (user:role:luma_application.process:level), "" when
+- * it does but the label has no level, NULL when it does not. */
+ static char *
+ peer_luma_level (struct wl_client *client)
+ {
+   char label[256] = { 0 };
+   socklen_t len = sizeof (label) - 1;
+   int fd = wl_client_get_fd (client);
+-  const char *domain;
+-  const char *level;
+ 
+   if (getsockopt (fd, SOL_SOCKET, SO_PEERSEC, label, &len) != 0)
+     return NULL;
+ 
+   label[MIN (len, sizeof (label) - 1)] = '\0';
+-
+-  domain = strstr (label, ":luma_application.process:");
+-  if (!domain)
+-    return NULL;
+-
+-  level = domain + strlen (":luma_application.process:");
+-  return g_strndup (level, strcspn (level, "\n"));
++  return meta_wayland_level_from_label (label);
+ }
+ 
+ /* luma_installer.desktop.safe_id(): the ID Luma's launchers are named by. */
+@@ -352,99 +343,18 @@ luma_application_id (const char *level,
+   return matches == 1 ? luma_desktop_app_id (found) : NULL;
+ }
+ 
+-/* The path in the unified cgroup hierarchy ("0::/.../NAME.scope"). */
+-char *
+-meta_wayland_read_cgroup_path (pid_t pid)
+-{
+-  g_autofree char *path = g_strdup_printf ("/proc/%d/cgroup", pid);
+-  g_autofree char *contents = NULL;
+-  g_auto (GStrv) lines = NULL;
+-  int i;
+-
+-  if (!g_file_get_contents (path, &contents, NULL, NULL))
+-    return NULL;
+-
+-  lines = g_strsplit (contents, "\n", -1);
+-  for (i = 0; lines[i]; i++)
+-    {
+-      if (g_str_has_prefix (lines[i], "0::"))
+-        return g_strdup (lines[i] + 3);
+-    }
+-
+-  return NULL;
+-}
+-
+-char *
+-meta_wayland_read_executable_name (pid_t pid)
+-{
+-  g_autofree char *path = g_strdup_printf ("/proc/%d/exe", pid);
+-  g_autofree char *target = g_file_read_link (path, NULL);
+-
+-  if (!target)
+-    return NULL;
+-
+-  return g_path_get_basename (target);
+-}
+-
+-static int64_t
+-read_start_time_us (pid_t pid)
+-{
+-  g_autofree char *path = g_strdup_printf ("/proc/%d/stat", pid);
+-  g_autofree char *contents = NULL;
+-  g_auto (GStrv) fields = NULL;
+-  const char *after_comm;
+-  long ticks_per_second = sysconf (_SC_CLK_TCK);
+-
+-  if (!g_file_get_contents (path, &contents, NULL, NULL) ||
+-      ticks_per_second <= 0)
+-    return 0;
+-
+-  /* The command name may hold spaces and parentheses: fields start after
+-   * the last ')'. starttime is field 22, the 20th after it. */
+-  after_comm = strrchr (contents, ')');
+-  if (!after_comm)
+-    return 0;
+-
+-  fields = g_strsplit (after_comm + 2, " ", -1);
+-  if (g_strv_length (fields) < 20)
+-    return 0;
+-
+-  return g_ascii_strtoll (fields[19], NULL, 10) * G_USEC_PER_SEC /
+-         ticks_per_second;
+-}
+-
++/* What /proc and its label tell about a process that is not the Shell's. */
+ static void
+-classify (struct wl_client          *client,
+-          MetaWaylandClientIdentity *identity)
++classify_process (pid_t                      pid,
++                  const char                *level,
++                  MetaWaylandClientIdentity *identity)
+ {
+   g_autofree char *cgroup = NULL;
+-  g_autofree char *level = NULL;
+   const char *leaf = NULL;
+-  MetaWaylandClient *wayland_client;
+-  pid_t pid = 0;
+-  uid_t uid;
+-  gid_t gid;
+   gboolean is_flatpak;
+   char *id;
+ 
+-  wl_client_get_credentials (client, &pid, &uid, &gid);
+-
+-  wayland_client = meta_get_wayland_client (client);
+-  if ((wayland_client &&
+-       meta_wayland_client_get_kind (wayland_client) != META_WAYLAND_CLIENT_KIND_PUBLIC) ||
+-      (pid > 0 && pid == getpid ()))
+-    {
+-      identity->is_shell = TRUE;
+-      return;
+-    }
+-
+-  if (pid <= 0)
+-    {
+-      identity->sandboxed = TRUE;
+-      return;
+-    }
+-
+-  identity->start_time_us = read_start_time_us (pid);
++  identity->start_time_us = meta_wayland_read_start_time_us (pid);
+ 
+   id = read_flatpak_app_id (pid, &is_flatpak);
+   if (is_flatpak)
+@@ -471,7 +381,6 @@ classify (struct wl_client          *client,
+       leaf = leaf ? leaf + 1 : cgroup;
+     }
+ 
+-  level = peer_luma_level (client);
+   if (level)
+     {
+       identity->sandboxed = TRUE;
+@@ -500,6 +409,86 @@ classify (struct wl_client          *client,
+     identity->app_id = meta_wayland_read_executable_name (pid);
+ }
+ 
++/* An application behind luma-hold, or a sandboxed one nobody knows. */
++static void
++classify_held (MetaHoldAnswer             answer,
++               const MetaHoldProcess     *process,
++               MetaWaylandClientIdentity *identity)
++{
++  g_auto (MetaProcessReport) report = { 0 };
++
++  if (answer == META_HOLD_KNOWN)
++    meta_hold_process_inspect (process, &report);
++  else
++    report.why = "nobody says for certain whose connection it is";
++
++  if (report.kind == META_PROCESS_UNKNOWN)
++    g_message ("An application is treated as one in a sandbox, "
++               "without what is kept for others (pid %d): %s",
++               answer == META_HOLD_KNOWN ? process->pid : 0, report.why);
++
++  identity->sandboxed = report.kind != META_PROCESS_ON_THE_HOST;
++  identity->start_time_us = report.start_time_us;
++  switch (report.kind)
++    {
++    case META_PROCESS_UNKNOWN:
++    case META_PROCESS_IN_A_BOX:
++      break;
++    case META_PROCESS_IN_FLATPAK:
++      identity->engine = "flatpak";
++      break;
++    case META_PROCESS_IN_SNAP:
++      identity->engine = "snap";
++      break;
++    case META_PROCESS_IN_CAPSULE:
++      identity->engine = "luma-capsule";
++      identity->app_id = luma_application_id (report.level, NULL);
++      return;
++    case META_PROCESS_IN_LUMA_SCOPE:
++      identity->engine = "luma";
++      identity->app_id = luma_application_id (NULL, report.scope);
++      return;
++    case META_PROCESS_ON_THE_HOST:
++      break;
++    }
++  identity->app_id = g_steal_pointer (&report.app_id);
++}
++
++static void
++classify (struct wl_client          *client,
++          MetaWaylandClientIdentity *identity)
++{
++  g_autofree char *level = NULL;
++  MetaWaylandClient *wayland_client;
++  MetaHoldProcess process;
++  MetaHoldAnswer answer;
++
++  answer = meta_wayland_client_get_process (client, &process);
++  if (answer != META_HOLD_NONE)
++    {
++      classify_held (answer, &process, identity);
++      return;
++    }
++
++  wayland_client = meta_get_wayland_client (client);
++  if ((wayland_client &&
++       meta_wayland_client_get_kind (wayland_client) != META_WAYLAND_CLIENT_KIND_PUBLIC) ||
++      (process.pid > 0 && process.pid == getpid ()))
++    {
++      identity->is_shell = TRUE;
++      return;
++    }
++
++  if (process.pid <= 0)
++    {
++      identity->sandboxed = TRUE;
++      return;
++    }
++
++  level = peer_luma_level (client);
++  classify_process (process.pid, level, identity);
++}
++
+ static void
+ on_client_destroyed (struct wl_listener *listener,
+                      void               *data)
+diff --git a/src/wayland/meta-wayland-client-sandbox.h b/src/wayland/meta-wayland-client-sandbox.h
+index 6f1b6a8..1aef811 100644
+--- a/src/wayland/meta-wayland-client-sandbox.h
++++ b/src/wayland/meta-wayland-client-sandbox.h
+@@ -20,6 +20,8 @@
+ #include <glib.h>
+ #include <wayland-server-core.h>
+ 
++#include "wayland/meta-wayland-client-process.h"
++
+ /*
+  * Who a Wayland client is, looked up once per client from what the kernel
+  * says about the connecting process.
+@@ -38,6 +40,12 @@
+  * SELinux, the app-luma-NAME-PID.scope the launcher started it in, when
+  * one installed application alone has that name.
+  *
++ * On a session of luma-hold the connecting process is luma-hold's; the client
++ * is then the process at its other end (meta-wayland-client-hold.h), looked at
++ * in /proc alone (meta-wayland-client-process.h). One nobody can name for
++ * certain, that has ended, that cannot be inspected completely or that has
++ * another root is sandboxed; all but the known kinds have no ID.
++ *
+  * The Shell's own: clients Mutter started (MetaWaylandClient) and the
+  * compositor process itself.
+  *
+@@ -60,8 +68,3 @@ const MetaWaylandClientIdentity * meta_wayland_client_get_identity (const struct
+ 
+ /* CLOCK_BOOTTIME, in microseconds, comparable with start_time_us. */
+ int64_t meta_wayland_client_identity_now_us (void);
+-
+-/* What /proc says about a process; NULL when it is gone or not readable. */
+-char * meta_wayland_read_cgroup_path (pid_t pid);
+-
+-char * meta_wayland_read_executable_name (pid_t pid);
+diff --git a/src/wayland/meta-wayland-client-unit.c b/src/wayland/meta-wayland-client-unit.c
+index af695ac..c7bdbd2 100644
+--- a/src/wayland/meta-wayland-client-unit.c
++++ b/src/wayland/meta-wayland-client-unit.c
+@@ -128,3 +128,25 @@ meta_wayland_app_id_from_cgroup (const char *cgroup)
+ 
+   return app_id;
+ }
++
++/* The path in the unified cgroup hierarchy ("0::/.../NAME.scope"). */
++char *
++meta_wayland_read_cgroup_path (pid_t pid)
++{
++  g_autofree char *path = g_strdup_printf ("/proc/%d/cgroup", pid);
++  g_autofree char *contents = NULL;
++  g_auto (GStrv) lines = NULL;
++  int i;
++
++  if (!g_file_get_contents (path, &contents, NULL, NULL))
++    return NULL;
++
++  lines = g_strsplit (contents, "\n", -1);
++  for (i = 0; lines[i]; i++)
++    {
++      if (g_str_has_prefix (lines[i], "0::"))
++        return g_strdup (lines[i] + 3);
++    }
++
++  return NULL;
++}
+diff --git a/src/wayland/meta-wayland-client-unit.h b/src/wayland/meta-wayland-client-unit.h
+index 48003ad..c306bc6 100644
+--- a/src/wayland/meta-wayland-client-unit.h
++++ b/src/wayland/meta-wayland-client-unit.h
+@@ -18,6 +18,7 @@
+ #pragma once
+ 
+ #include <glib.h>
++#include <sys/types.h>
+ 
+ /*
+  * A host client's application ID from its systemd unit, given the path of
+@@ -32,3 +33,7 @@
+  * a system service or a terminal's scope among them.
+  */
+ char * meta_wayland_app_id_from_cgroup (const char *cgroup);
++
++/* The path of the unified cgroup of a process; NULL when it is gone or not
++ * readable. */
++char * meta_wayland_read_cgroup_path (pid_t pid);
+diff --git a/src/wayland/meta-wayland-client.c b/src/wayland/meta-wayland-client.c
+index faa2947..d33d767 100644
+--- a/src/wayland/meta-wayland-client.c
++++ b/src/wayland/meta-wayland-client.c
+@@ -75,6 +75,9 @@ struct _MetaWaylandClient
+   char *window_tag;
+ 
+   pid_t pid;
++
++  MetaHoldAnswer hold_answer;
++  MetaHoldProcess hold_process;
+ };
+ 
+ G_DEFINE_TYPE (MetaWaylandClient, meta_wayland_client, G_TYPE_OBJECT)
+@@ -156,12 +159,57 @@ meta_wayland_client_new_from_wl (MetaContext      *context,
+   client->context = context;
+   client->kind = META_WAYLAND_CLIENT_KIND_PUBLIC;
+   wl_client_get_credentials (wayland_client, &client->pid, NULL, NULL);
++  client->hold_answer = meta_hold_identify (wl_client_get_fd (wayland_client),
++                                            &client->hold_process);
++  /* The windows of all X11 applications have one process: there it stays
++   * luma-hold's, which is that window's alone. */
++  if (client->hold_answer == META_HOLD_KNOWN && !client->hold_process.many)
++    client->pid = client->hold_process.pid;
+ 
+   set_wayland_client (client, wayland_client);
+ 
+   return client;
+ }
+ 
++MetaHoldAnswer
++meta_wayland_client_get_process (const struct wl_client *wl_client,
++                                 MetaHoldProcess        *process)
++{
++  MetaWaylandClient *client = meta_get_wayland_client (wl_client);
++  MetaHoldAnswer answer = client ? client->hold_answer : META_HOLD_UNKNOWN;
++
++  *process = (MetaHoldProcess) { 0 };
++  switch (answer)
++    {
++    case META_HOLD_NONE:
++      wl_client_get_credentials ((struct wl_client *) wl_client,
++                                 &process->pid, NULL, NULL);
++      break;
++    case META_HOLD_KNOWN:
++      *process = client->hold_process;
++      break;
++    case META_HOLD_UNKNOWN:
++      break;
++    }
++  return answer;
++}
++
++gboolean
++meta_wayland_client_end_line (MetaWaylandClient *client)
++{
++  return client->hold_answer != META_HOLD_NONE && client->wayland_client &&
++         meta_hold_end_peer (wl_client_get_fd (client->wayland_client));
++}
++
++gboolean
++meta_wayland_client_has_same_process (const struct wl_client *wl_client)
++{
++  MetaHoldProcess process;
++
++  return meta_wayland_client_get_process (wl_client, &process) != META_HOLD_KNOWN ||
++         meta_hold_process_is_same (&process);
++}
++
+ MetaWaylandClient *
+ meta_wayland_client_new_create (MetaContext  *context,
+                                 pid_t         pid,
+@@ -183,6 +231,7 @@ meta_wayland_client_new_create (MetaContext  *context,
+   client = g_object_new (META_TYPE_WAYLAND_CLIENT, NULL);
+   client->context = context;
+   client->kind = META_WAYLAND_CLIENT_KIND_CREATED;
++  client->hold_answer = META_HOLD_NONE;
+   client->created.client_fd = client_fd[1];
+   client->pid = pid;
+ 
+@@ -255,6 +304,7 @@ meta_wayland_client_new_subprocess (MetaContext          *context,
+   client = g_object_new (META_TYPE_WAYLAND_CLIENT, NULL);
+   client->context = context;
+   client->kind = META_WAYLAND_CLIENT_KIND_SUBPROCESS;
++  client->hold_answer = META_HOLD_NONE;
+   client->pid =
+     g_ascii_strtoll (g_subprocess_get_identifier (subprocess), NULL, 0);
+   client->subprocess.subprocess = g_steal_pointer (&subprocess);
+diff --git a/src/wayland/meta-wayland-layer-shell.c b/src/wayland/meta-wayland-layer-shell.c
+index 96280b3..161c791 100644
+--- a/src/wayland/meta-wayland-layer-shell.c
++++ b/src/wayland/meta-wayland-layer-shell.c
+@@ -80,6 +80,7 @@
+ #include "meta/meta-workspace-manager.h"
+ #include "compositor/meta-surface-actor.h"
+ #include "compositor/meta-window-actor-private.h"
++#include "wayland/meta-wayland-client-private.h"
+ #include "wayland/meta-wayland-client-sandbox.h"
+ #include "wayland/meta-wayland-filter-manager.h"
+ #include "wayland/meta-wayland-outputs.h"
+@@ -2646,9 +2647,7 @@ layer_shell_get_layer_surface (struct wl_client   *client,
+     meta_wayland_client_get_identity (client);
+   MetaWaylandLayerSurface *layer_surface;
+   struct wl_resource *layer_surface_resource;
+-  pid_t pid = 0;
+-  uid_t uid;
+-  gid_t gid;
++  MetaHoldProcess process;
+ 
+   if (layer > LAYER_OVERLAY)
+     {
+@@ -2683,8 +2682,8 @@ layer_shell_get_layer_surface (struct wl_client   *client,
+   layer_surface->committed = layer_surface->pending;
+   layer_surface->current = layer_surface->pending;
+ 
+-  wl_client_get_credentials (client, &pid, &uid, &gid);
+-  layer_surface->pid = pid;
++  meta_wayland_client_get_process (client, &process);
++  layer_surface->pid = process.pid;
+   layer_surface->app_id = g_strdup (identity->app_id);
+   layer_surface->is_shell = identity->is_shell;
+   layer_surface->sandboxed = identity->sandboxed;

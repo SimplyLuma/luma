@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,80 @@
+@@ -37,6 +37,81 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -87,10 +87,11 @@
 +Patch1076:     0077-place-Place-an-X11-window-that-left-its-position-open.patch
 +Patch1077:     0078-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
 +Patch1078:     0079-background-Load-images-at-the-size-the-monitors-need.patch
++Patch1079:     0080-wayland-Know-the-application-behind-luma-hold.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +244,16 @@
+@@ -170,6 +245,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -107,7 +108,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +264,52 @@
+@@ -180,6 +265,61 @@
  
  %find_lang %{name}
  
@@ -136,6 +137,15 @@
 +./wake-gesture-test --tap | tee wake-gesture-test.log
 +passed=$(grep -c "^ok " wake-gesture-test.log)
 +test "$passed" -eq 10 || { echo "wake-gesture-test: $passed of 10 passed"; exit 1; }
++# Luma: who is behind luma-hold (0080). Every test must report ok.
++gcc -o client-hold-test -D_GNU_SOURCE -I%{_vpath_builddir} -Isrc \
++  src/tests/client-hold-test.c src/wayland/meta-wayland-client-hold.c \
++  src/wayland/meta-wayland-client-process.c \
++  src/wayland/meta-wayland-client-unit.c src/wayland/meta-borrow-asker.c \
++  $(pkg-config --cflags --libs glib-2.0)
++./client-hold-test --tap | tee client-hold-test.log
++passed=$(grep -c "^ok " client-hold-test.log)
++test "$passed" -eq 17 || { echo "client-hold-test: $passed of 17 passed"; exit 1; }
 +# Luma: frames that paint nothing are dispatched at the refresh rate, not at
 +# main-loop speed (0024; the unpresented-rate case spins without it).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:frame-clock
@@ -160,7 +170,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +331,7 @@
+@@ -201,6 +341,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
