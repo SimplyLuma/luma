@@ -116,7 +116,7 @@ luma-rfkill-guard-0.1.0-1.luma.2.fc44.noarch
 luma-install-commands-0.1.0-1.luma.8.fc44.noarch
 luma-search-0.1.0-1.luma.10.fc44.noarch
 luma-home-widgets-0.1.0-1.luma.8.fc44.x86_64
-luma-shell-state-0.2.0-1.luma.49.fc44.noarch
+luma-shell-state-0.2.0-1.luma.50.fc44.noarch
 luma-os-remote-1.0.0-1.luma.46.fc44.noarch
 luma-update-1.0.0-1.luma.46.fc44.noarch
 prairie-core-apps-0.1.0-1.luma.154.fc44.noarch
