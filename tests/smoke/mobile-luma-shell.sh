@@ -314,8 +314,10 @@ grep -Fq 'PASSTHROUGH_PURPOSES' "$latinime_engine"
 grep -Fq 'SENSITIVE_HINTS' "$latinime_engine"
 grep -Fq 'org.project_luma.Keyboard1' "$latinime_engine"
 grep -Fq '<name>luma-latin</name>' "$latinime_component"
-grep -Fq "('ibus', 'luma-latin')" "$handheld_profile"
-grep -Fq 'current=uint32 0' "$handheld_profile"
+if grep -Fq 'org/gnome/desktop/input-sources' "$handheld_profile"; then
+  printf 'error: the handheld defaults name a keyboard layout\n' >&2
+  exit 1
+fi
 grep -Fq "completion-mode=['manual']" "$handheld_profile"
 grep -Fq "default='luma'" "$handheld_profile"
 grep -Fq "osk-features=['key-indicator']" "$handheld_profile"

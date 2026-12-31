@@ -71,13 +71,6 @@ apps=['org.projectluma.Camera.desktop', 'org.projectluma.Photos.desktop', 'org.p
 name='Depot'
 apps=['org.gnome.Settings.desktop', 'org.gnome.SystemMonitor.desktop', 'org.gnome.Ptyxis.desktop', 'org.gnome.Nautilus.desktop']
 
-[org/gnome/desktop/input-sources]
-# Keep the shared English layout selected under Phosh. Stevia owns composition
-# through Phoc's native input-method path; the legacy IBus entry remains only
-# as a rollback for a GNOME Shell session and must not compete for focus.
-sources=[('xkb', 'us'), ('ibus', 'luma-latin')]
-current=uint32 0
-
 [mobi/phosh/osk]
 # Stevia is the native Phosh/Phoc input surface. Keep completion manually
 # available even when a toolkit forgets its completion hint. Do not combine
