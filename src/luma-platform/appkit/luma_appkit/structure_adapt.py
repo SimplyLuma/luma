@@ -12,6 +12,9 @@ root window even when the part is hidden, measures the nearest
 back only when the answer changes. Ordinary GTK roots without a LumaUI host
 retain the completed-layout fallback.
 
+Handlers run inside `keep_focus`: what a person was typing in keeps the focus,
+cursor and selection when the new shape moves it to another parent.
+
 Parts adapt on their own. An app that decides its phone bars when it draws
 (v71 "redraw on crossing the phone width") watches the tier instead:
 
@@ -34,7 +37,7 @@ from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
 from . import icons  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
-__all__ = ["WidthWatch", "TIERS", "tier", "tier_for", "window_tier"]
+__all__ = ["WidthWatch", "TIERS", "keep_focus", "tier", "tier_for", "window_tier"]
 
 #: v71 tiers, narrowest first. Phone is under PHONE_BELOW (560), regular over REGULAR_ABOVE (900).
 TIERS = ("phone", "compact", "regular")
@@ -115,6 +118,19 @@ def tier(widget: Gtk.Widget) -> str:
     """The tier of the window `widget` is in; "regular" before it has a width."""
     width = window_width(widget)
     return tier_for(width) if width > 0 else "regular"
+
+
+def keep_focus(widget: Gtk.Widget, change: Callable[[], None]) -> None:
+    """Run `change`, which redraws part of `widget`'s window in another shape, so
+    that typing goes on through it (C `luma_ui_keep_focus`)."""
+    try:
+        gi.require_versions({"LumaUI": "1"})
+        from gi.repository import LumaUI
+        keep = LumaUI.ui_keep_focus
+    except (AttributeError, ImportError, ValueError):  # stock GTK, or a library older than this kit
+        change()
+        return
+    keep(widget, lambda *_data: change())
 
 
 class WidthWatch(GObject.Object):
@@ -260,6 +276,11 @@ class WidthWatch(GObject.Object):
                 frame_widget.add_tick_callback(tick)
             return False
         value: object = width if self.threshold is None else width <= self.threshold
+        if value != self._last or tier_for(width) != self._tier:
+            keep_focus(self.widget, lambda: self._changed(width, value))
+        return False
+
+    def _changed(self, width: int, value: object) -> None:
         if value != self._last:
             self._last = value
             if self.callback is not None:
@@ -271,7 +292,6 @@ class WidthWatch(GObject.Object):
             if self.on_tier is not None:
                 self.on_tier(now)
             self.emit("tier-changed", now)
-        return False
 
     @property
     def tier(self) -> str:

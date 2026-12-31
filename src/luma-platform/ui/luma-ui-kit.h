@@ -275,6 +275,29 @@ LumaTier luma_width_watch_get_tier(LumaWidthWatch *self);
 int luma_width_watch_get_width(LumaWidthWatch *self);
 
 /**
+ * LumaUIChange:
+ * @user_data: the data given with it
+ *
+ * Redraws part of a window in another shape.
+ */
+typedef void (*LumaUIChange)(gpointer user_data);
+
+/**
+ * luma_ui_keep_focus:
+ * @widget: a widget in the window that changes
+ * @change: (scope call) (closure user_data): moves widgets to other parents, shows and hides them
+ * @user_data: data for @change
+ *
+ * Runs @change so that typing goes on through it: the widget with the focus has
+ * it again right after, with its cursor and selection, also when @change moved
+ * it to another parent, which alone makes GTK focus the window's first control.
+ * Text an input method had half composed stays as text. A focus widget that
+ * @change removed or hid is left to GTK. #LumaWidthWatch and Python's
+ * `WidthWatch` call their handlers through this.
+ */
+void luma_ui_keep_focus(GtkWidget *widget, LumaUIChange change, gpointer user_data);
+
+/**
  * luma_ui_count_text:
  * @count: the count
  * @attention: whether it needs attention (unread)

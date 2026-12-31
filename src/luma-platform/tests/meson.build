@@ -190,8 +190,18 @@ if python3.found()
           'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
   test('first-frame-width', python3,
     args: [meson.current_source_dir() / 'test-first-frame-width.py'],
+    depends: [ui_lib, ui_gir[1]],
     env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit',
-          'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'GTK_A11Y=none'])
+          'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'GTK_A11Y=none',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('typing-through-resize', python3,
+    args: [meson.current_source_dir() / 'test-typing-through-resize.py'],
+    depends: [ui_lib, ui_gir[1]],
+    timeout: 120,
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'GSETTINGS_BACKEND=memory', 'GTK_A11Y=none',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
   test('lumaui-creative-python', python3,
     args: [meson.current_source_dir() / 'test-creative-python.py'],
     depends: [ui_lib, ui_gir[1]],

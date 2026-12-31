@@ -6,6 +6,9 @@ PartOf=graphical-session.target
 # Starting alongside Shell can otherwise prepare a context no launch can reuse.
 After=graphical-session-pre.target gnome-session-initialized.target
 ConditionEnvironment=!XDG_SESSION_CLASS=greeter
+# It holds about 120 MB from sign-in to sign-out, for the few apps that start
+# outside a sandbox. A computer sold with 4 GB needs them for what is open.
+ConditionMemory=>=5G
 StartLimitIntervalSec=60
 StartLimitBurst=2
 

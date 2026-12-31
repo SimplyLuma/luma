@@ -1,0 +1,353 @@
+From: Project Luma <devnull@projectluma.local>
+Subject: [PATCH] Keep the focus when a breakpoint changes the layout
+
+AdwBreakpointBin hid its child for a frame, so GTK took the focus from the
+widget inside it and moved it to the window's first control. The remembered
+focus was dropped by that same move, and an input method lost its half-composed
+text. Leave the child mapped behind the old frame instead, and take the focus
+back when a setter or handler gave its widget another parent.
+
+--- a/src/adw-breakpoint-bin.c
++++ b/src/adw-breakpoint-bin.c
+@@ -132,11 +132,6 @@
+  * Since: 1.4
+  */
+ 
+-typedef struct {
+-  gboolean grab_focus;
+-  GtkDirectionType direction;
+-} DelayedFocus;
+-
+ typedef struct
+ {
+   GtkWidget *child;
+@@ -158,8 +153,6 @@ typedef struct
+   int natural_width;
+   int natural_height;
+ 
+-  GtkWidget *last_focus;
+-  GArray *delayed_focus;
+ } AdwBreakpointBinPrivate;
+ 
+ static void adw_breakpoint_bin_buildable_init (GtkBuildableIface *iface);
+@@ -279,28 +272,10 @@ breakpoint_changed_tick_cb (GtkWidget        *widget,
+                             AdwBreakpointBin *self)
+ {
+   AdwBreakpointBinPrivate *priv = adw_breakpoint_bin_get_instance_private (self);
+-  int i;
+ 
+   priv->tick_cb_id = 0;
+   g_clear_pointer (&priv->old_node, gsk_render_node_unref);
+-  gtk_widget_set_child_visible (priv->child, TRUE);
+-  gtk_widget_queue_resize (GTK_WIDGET (self));
+-
+-  if (priv->last_focus) {
+-    gtk_widget_grab_focus (priv->last_focus);
+-    g_clear_weak_pointer (&priv->last_focus);
+-  }
+-
+-  for (i = 0; i < priv->delayed_focus->len; i++) {
+-    DelayedFocus *focus = &g_array_index (priv->delayed_focus, DelayedFocus, i);
+-
+-    if (focus->grab_focus)
+-      gtk_widget_grab_focus (GTK_WIDGET (widget));
+-    else
+-      adw_widget_focus_child (GTK_WIDGET (widget), focus->direction);
+-  }
+-
+-  g_array_remove_range (priv->delayed_focus, 0, priv->delayed_focus->len);
++  gtk_widget_queue_resize (priv->child);
+ 
+   return G_SOURCE_REMOVE;
+ }
+@@ -399,6 +374,29 @@ adw_breakpoint_bin_measure (GtkWidget      *widget,
+     *natural_baseline = -1;
+ }
+ 
++static void
++restore_focus (GtkRoot   *root,
++               GtkWidget *focus,
++               int        start,
++               int        end)
++{
++  int now_start, now_end;
++
++  if (gtk_root_get_focus (root) == focus)
++    gtk_root_set_focus (root, focus);
++  else
++    gtk_widget_grab_focus (focus);
++
++  if (!GTK_IS_TEXT (focus))
++    return;
++
++  /* An entry selects all its text when it takes the focus, and the next
++   * letter would replace it. */
++  gtk_editable_get_selection_bounds (GTK_EDITABLE (focus), &now_start, &now_end);
++  if (now_start != start || now_end != end)
++    gtk_editable_select_region (GTK_EDITABLE (focus), start, end);
++}
++
+ static void
+ adw_breakpoint_bin_size_allocate (GtkWidget *widget,
+                                   int        width,
+@@ -410,6 +408,9 @@ adw_breakpoint_bin_size_allocate (GtkWidget *widget,
+   GtkSnapshot *snapshot;
+   AdwBreakpoint *new_breakpoint = NULL;
+   GtkSettings *settings;
++  GtkRoot *root;
++  GtkWidget *focus = NULL;
++  int start = 0, end = 0;
+   int i;
+ 
+   if (!priv->child)
+@@ -434,19 +435,17 @@ adw_breakpoint_bin_size_allocate (GtkWidget *widget,
+     return;
+   }
+ 
+-  if (!priv->first_allocation) {
+-    GtkRoot *root = gtk_widget_get_root (widget);
+-
+-    if (root) {
+-      GtkWidget *focus = gtk_root_get_focus (root);
+-
+-      if (focus && !gtk_widget_is_ancestor (focus, widget))
+-        focus = NULL;
+-
+-      if (focus)
+-        g_object_add_weak_pointer (G_OBJECT (focus), (gpointer *) &priv->last_focus);
+-    }
++  root = gtk_widget_get_root (widget);
++  if (root)
++    focus = gtk_root_get_focus (root);
++  if (focus && gtk_widget_is_ancestor (focus, widget))
++    g_object_ref (focus);
++  else
++    focus = NULL;
++  if (GTK_IS_TEXT (focus))
++    gtk_editable_get_selection_bounds (GTK_EDITABLE (focus), &start, &end);
+ 
++  if (!priv->first_allocation) {
+     priv->block_warnings = TRUE;
+     allocate_child (self, width, height, baseline);
+     priv->block_warnings = FALSE;
+@@ -454,16 +453,31 @@ adw_breakpoint_bin_size_allocate (GtkWidget *widget,
+     snapshot = gtk_snapshot_new ();
+     adw_breakpoint_bin_snapshot (widget, snapshot);
+ 
++    g_clear_pointer (&priv->old_node, gsk_render_node_unref);
+     priv->old_node = gtk_snapshot_free_to_node (snapshot);
+ 
+-    gtk_widget_set_child_visible (priv->child, FALSE);
++    /* The child stays mapped behind the old frame: hiding it would take the
++     * focus from the widget inside it, reset its input method, and give the
++     * keys pressed until the next frame to another widget. */
+   }
+ 
+   adw_breakpoint_transition (priv->current_breakpoint, new_breakpoint);
+ 
++  /* A setter or a handler may have moved the focus widget to another parent.
++   * GTK then moves the focus on at the next frame, unless it is asked for
++   * again before that. */
++  if (focus) {
++    if (gtk_widget_get_root (focus) == root)
++      restore_focus (root, focus, start, end);
++    g_object_unref (focus);
++  }
++
+   priv->current_breakpoint = new_breakpoint;
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CURRENT_BREAKPOINT]);
+ 
++  if (priv->tick_cb_id)
++    gtk_widget_remove_tick_callback (widget, priv->tick_cb_id);
++
+   if (priv->first_allocation) {
+     priv->block_warnings = TRUE;
+     allocate_child (self, width, height, baseline);
+@@ -491,53 +505,6 @@ adw_breakpoint_bin_map (GtkWidget *widget)
+   GTK_WIDGET_CLASS (adw_breakpoint_bin_parent_class)->map (GTK_WIDGET (self));
+ }
+ 
+-static gboolean
+-adw_breakpoint_bin_focus (GtkWidget        *widget,
+-                          GtkDirectionType  direction)
+-{
+-  AdwBreakpointBin *self = ADW_BREAKPOINT_BIN (widget);
+-  AdwBreakpointBinPrivate *priv = adw_breakpoint_bin_get_instance_private (self);
+-
+-  if (priv->tick_cb_id > 0) {
+-    DelayedFocus focus;
+-
+-    focus.grab_focus = FALSE;
+-    focus.direction = direction;
+-
+-    g_array_append_val (priv->delayed_focus, focus);
+-
+-    if (priv->last_focus)
+-      g_clear_weak_pointer (&priv->last_focus);
+-
+-    return FALSE;
+-  }
+-
+-  return adw_widget_focus_child (widget, direction);
+-}
+-
+-static gboolean
+-adw_breakpoint_bin_grab_focus (GtkWidget *widget)
+-{
+-  AdwBreakpointBin *self = ADW_BREAKPOINT_BIN (widget);
+-  AdwBreakpointBinPrivate *priv = adw_breakpoint_bin_get_instance_private (self);
+-
+-  if (priv->tick_cb_id > 0) {
+-    DelayedFocus focus;
+-
+-    focus.grab_focus = TRUE;
+-    focus.direction = 0;
+-
+-    g_array_append_val (priv->delayed_focus, focus);
+-
+-    if (priv->last_focus)
+-      g_clear_weak_pointer (&priv->last_focus);
+-
+-    return FALSE;
+-  }
+-
+-  return adw_widget_grab_focus_child (widget);
+-}
+-
+ static void
+ adw_breakpoint_bin_dispose (GObject *object)
+ {
+@@ -552,7 +519,6 @@ adw_breakpoint_bin_dispose (GObject *object)
+   }
+ 
+   g_clear_pointer (&priv->breakpoints, g_ptr_array_unref);
+-  g_clear_pointer (&priv->delayed_focus, g_array_unref);
+ 
+   G_OBJECT_CLASS (adw_breakpoint_bin_parent_class)->dispose (object);
+ }
+@@ -611,8 +577,8 @@ adw_breakpoint_bin_class_init (AdwBreakpointBinClass *klass)
+   widget_class->compute_expand = adw_widget_compute_expand;
+   widget_class->snapshot = adw_breakpoint_bin_snapshot;
+   widget_class->map = adw_breakpoint_bin_map;
+-  widget_class->focus = adw_breakpoint_bin_focus;
+-  widget_class->grab_focus = adw_breakpoint_bin_grab_focus;
++  widget_class->focus = adw_widget_focus_child;
++  widget_class->grab_focus = adw_widget_grab_focus_child;
+ 
+   /**
+    * AdwBreakpointBin:child:
+@@ -652,7 +618,6 @@ adw_breakpoint_bin_init (AdwBreakpointBin *self)
+   priv->enable_min_size_warnings = TRUE;
+   priv->enable_overflow_warnings = TRUE;
+ 
+-  priv->delayed_focus = g_array_new (FALSE, FALSE, sizeof (DelayedFocus));
+ 
+   gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
+ }
+--- a/tests/test-breakpoint-bin.c
++++ b/tests/test-breakpoint-bin.c
+@@ -43,14 +43,104 @@ test_adw_breakpoint_bin_child (void)
+   g_assert_finalize_object (bin);
+ }
+ 
++static void
++focus_changed_cb (int *changes)
++{
++  (*changes)++;
++}
++
++static void
++set_true (gboolean *done)
++{
++  *done = TRUE;
++}
++
++static void
++move_entry (GtkWidget *other)
++{
++  GtkWidget *entry = g_object_get_data (G_OBJECT (other), "entry");
++
++  g_object_ref (entry);
++  gtk_box_remove (GTK_BOX (gtk_widget_get_parent (entry)), entry);
++  gtk_box_append (GTK_BOX (other), entry);
++  g_object_unref (entry);
++}
++
++static void
++run_for (guint ms)
++{
++  gboolean done = FALSE;
++
++  g_timeout_add_once (ms, (GSourceOnceFunc) set_true, &done);
++  while (!done)
++    g_main_context_iteration (NULL, TRUE);
++}
++
++/* Typing goes on through a breakpoint: the focus, the cursor and the selection
++ * stay, also when the change moves the entry to another parent. */
++static void
++test_adw_breakpoint_bin_focus (void)
++{
++  GtkWidget *window = adw_window_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *other = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *entry = gtk_entry_new ();
++  GtkWidget *text = GTK_WIDGET (gtk_editable_get_delegate (GTK_EDITABLE (entry)));
++  AdwBreakpoint *breakpoint;
++  int changes = 0, start, end;
++  int widths[] = { 800, 600, 800 };
++  guint i;
++
++  gtk_box_append (GTK_BOX (box), gtk_button_new_with_label ("First"));
++  gtk_box_append (GTK_BOX (box), entry);
++  gtk_box_append (GTK_BOX (box), other);
++  adw_window_set_content (ADW_WINDOW (window), box);
++
++  breakpoint = adw_breakpoint_new (adw_breakpoint_condition_parse ("max-width: 700px"));
++  adw_breakpoint_add_setters (breakpoint, G_OBJECT (entry), "margin-start", 12, NULL);
++  adw_window_add_breakpoint (ADW_WINDOW (window), breakpoint);
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 600, 300);
++  gtk_window_present (GTK_WINDOW (window));
++  run_for (200);
++
++  gtk_editable_set_text (GTK_EDITABLE (entry), "kept");
++  gtk_text_grab_focus_without_selecting (GTK_TEXT (text));
++  gtk_editable_select_region (GTK_EDITABLE (text), 2, 2);
++  g_signal_connect_swapped (window, "notify::focus-widget", G_CALLBACK (focus_changed_cb), &changes);
++
++  for (i = 0; i < G_N_ELEMENTS (widths); i++) {
++    gtk_window_set_default_size (GTK_WINDOW (window), widths[i], 300);
++    run_for (200);
++    g_assert_true (gtk_window_get_focus (GTK_WINDOW (window)) == text);
++    g_assert_cmpint (changes, ==, 0);
++    gtk_editable_get_selection_bounds (GTK_EDITABLE (text), &start, &end);
++    g_assert_cmpint (start, ==, 2);
++    g_assert_cmpint (end, ==, 2);
++  }
++
++  g_signal_connect_swapped (breakpoint, "apply", G_CALLBACK (move_entry), other);
++  g_object_set_data (G_OBJECT (other), "entry", entry);
++  gtk_window_set_default_size (GTK_WINDOW (window), 600, 300);
++  run_for (200);
++  g_assert_true (gtk_widget_get_parent (entry) == other);
++  g_assert_true (gtk_window_get_focus (GTK_WINDOW (window)) == text);
++
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+ {
++  /* A window is drawn: do not depend on the build machine having a GPU. */
++  g_setenv ("GSK_RENDERER", "cairo", TRUE);
++  g_setenv ("GDK_DISABLE", "vulkan", TRUE);
+   gtk_test_init (&argc, &argv, NULL);
+   adw_init ();
+ 
+   g_test_add_func ("/Adwaita/BreakpointBin/child", test_adw_breakpoint_bin_child);
++  g_test_add_func ("/Adwaita/BreakpointBin/focus", test_adw_breakpoint_bin_focus);
+ 
+   return g_test_run ();
+ }
