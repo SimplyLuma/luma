@@ -7231,3 +7231,11 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "Off: windows of this computer stay here"
 msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Save these words, then choose Done. Until then your old words still work. Luma never sees them and can’t reset them."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "The device you removed knew your old words. Save these, then choose Done. Until then the old ones still work. Luma never sees them and can’t reset them."
+msgstr ""
