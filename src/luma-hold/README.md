@@ -30,6 +30,10 @@ The hold never opens a display or an input device. Each compositor drives the ha
 
 If the next desktop doesn't get ready, the apps stay where they are and the change is given up. A desktop that crashes leaves the apps with the hold until it is back.
 
+## A sign-in
+
+`graphical-session.target` begins as soon as the first desktop has its socket and the user manager its environment (`tell` in `src/bin/swapd.rs`), never before: services read `XDG_CURRENT_DESKTOP` and `WAYLAND_DISPLAY` once, when they start, the portals first of all. Then `luma-hold/NAME.told` appears; Plasma and Hyprland start their own services after it.
+
 ## Replay
 
 Driven by the protocol XML in `proto/`. A request creates an object, sets a value that the last one wins, adds to a value, or is momentary; the few exceptions are in `src/client.rs`. Apps see one fixed list of globals whatever desktop runs (`PROMISED` in `src/main.rs`); what a compositor lacks is answered by the hold.
@@ -57,4 +61,4 @@ Not covered: a half-composed text of an input method is written as it stands whe
 
 ## Tests
 
-`cargo test`: `tests/hold` runs the program between made-up apps and compositors (killed clients, wrong messages, keys, leaks, floods, clipboard, monitors, a killed keeper). `LUMA_FUZZ=3600 cargo test --release --test hold -- --ignored fuzz` sends random messages while compositors come and go, `.. a_day` opens and closes windows by the thousand. `tests/switch.sh`: `luma-hold on|off` and the sign-in's way back.
+`cargo test`: `tests/hold` runs the program between made-up apps and compositors (killed clients, wrong messages, keys, leaks, floods, clipboard, monitors, a killed keeper). `LUMA_FUZZ=3600 cargo test --release --test hold -- --ignored fuzz` sends random messages while compositors come and go, `.. a_day` opens and closes windows by the thousand. `tests/switch.sh`: `luma-hold on|off` and the sign-in's way back, and Hyprland's services. `tests/signin.sh PERSON`: in a test computer after a sign-in, whether the portals know the desktop.

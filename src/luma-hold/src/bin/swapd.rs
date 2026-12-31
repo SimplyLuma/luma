@@ -869,6 +869,8 @@ impl Who {
             ("XDG_RUNTIME_DIR", &self.rt),
             ("DBUS_SESSION_BUS_ADDRESS", &format!("unix:path={}/bus", self.rt)),
         ]);
+        #[cfg(test)]
+        x.env("PATH", format!("{}/bin:/usr/bin:/bin", self.rt));
         x
     }
     fn dir(&self) -> String {
@@ -1446,6 +1448,23 @@ impl Seat {
             std::thread::spawn(move || run(&mut c));
         }
     }
+    /// The person's graphical session begins with the first desktop, not before its services can be told which one that is and where its display is: many of
+    /// them read this when they start and never again. Portals that start without it offer nothing of this desktop's (saved passwords, screen sharing,
+    /// screenshots) for as long as they run. It is there before the desktop's own services, which would hold it up; one that is slow keeps nobody waiting.
+    fn session(&self) {
+        if let Err(e) = run(&mut self.as_user("timeout 4 systemctl --user start luma-session.target")) {
+            eprintln!("session: {e}")
+        }
+    }
+    /// What every service hears that starts while this desktop does; then its own are let go.
+    fn tell(&self, d: &Desk, public: &str) {
+        self.environment(d, Some(public));
+        if self.cur.is_none() {
+            self.session()
+        }
+        let _me = self.theirs();
+        let _ = fs::write(format!("{}/{}.told", self.dir(), d.name), "");
+    }
     fn environment(&self, d: &Desk, address: Option<&str>) {
         self.setenv(
             &d.name,
@@ -1501,7 +1520,7 @@ impl Seat {
         self.next = Some(Next {
             d,
             t0,
-            told: first,
+            told: false,
             ready: false,
             whole: false,
             going: false,
@@ -1564,9 +1583,7 @@ impl Seat {
             let r = self.ready(&mut n.d);
             if let (false, Some(p)) = (n.told, n.d.public.clone()) {
                 n.told = true;
-                self.environment(&n.d, Some(&p));
-                let _me = self.theirs();
-                let _ = fs::write(format!("{}/{}.told", self.dir(), n.d.name), "");
+                self.tell(&n.d, &p)
             } else if r && n.told {
                 n.ready = true
             }
@@ -1834,9 +1851,6 @@ impl Seat {
         }
         let old = self.cur.take();
         let Next { mut d, lent, mut curtain, mut camera, mut eye, keyboards, .. } = self.next.take().unwrap();
-        if old.is_none() {
-            self.environment(&d, None);
-        }
         // the desktop before stays on the screen, whole and usable, up to here; from now on this program reads the keys for the app in use
         let from = Instant::now();
         let mut keys = None;
@@ -2201,6 +2215,11 @@ impl Seat {
             }
             self.end(o);
             self.portals()
+        } else {
+            self.environment(&d, None);
+            if self.count > 1 {
+                self.portals()
+            } // the one before fell
         } // names it gave back while it waited: it gets them as soon as the one before is gone
         let step = |n: &str| desktops().join(&d.name).join(n);
         if step("shown").exists() {
@@ -2736,9 +2755,12 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         return Err("no runtime directory".into());
     }
     let login = session_of(peer(&leader).0);
-    Ok(Seat {
+    Ok(seat(login, Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt }, leader, tx))
+}
+fn seat(login: String, who: Who, leader: UnixStream, tx: &Sender<Msg>) -> Seat {
+    Seat {
         login,
-        who: Who { uid, gid: f[3].parse().map_err(|_| "no group")?, user: f[0].into(), home: f[5].into(), rt },
+        who,
         base: vec![],
         slots: [8, 9, 10, 11, 12, 13, 14, 15],
         cur: None,
@@ -2765,7 +2787,7 @@ fn person(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
         last: String::new(),
         gave: None,
         asker: None,
-    })
+    }
 }
 fn open_seat(uid: u32, leader: UnixStream, tx: &Sender<Msg>) -> Res<Seat> {
     let mut s = person(uid, leader, tx)?;
@@ -2801,8 +2823,8 @@ fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
     s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter(|l| !l.contains("=$'")).map(String::from).collect();
     watch(uid, tx);
     s.offer("wayland-0", "")?;
-    run(&mut s.as_user("systemctl --user start luma-session.target luma-channel.service"))
-        .map(|_| ())
+    // the graphical session itself comes with the first desktop, see session()
+    run(&mut s.as_user("systemctl --user start luma-channel.service")).map(|_| ())
 }
 const SEAT: &str = "/run/luma-swap/seat";
 fn last_picture(uid: u32) -> String {
@@ -3435,6 +3457,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_session_begins_when_its_services_can_be_told_the_desktop() {
+        let rt = std::env::temp_dir().join(format!("luma-swapd-{}", std::process::id()));
+        let (bin, log) = (rt.join("bin"), rt.join("log"));
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(rt.join("luma-hold")).unwrap();
+        fs::write(
+            bin.join("systemctl"),
+            format!("#!/bin/sh\nls {}/luma-hold >> {l}\necho \"$@\" >> {l}\n", rt.display(), l = log.display()),
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755)).unwrap();
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let who = Who { uid, gid, user: "ann".into(), home: "/".into(), rt: rt.display().to_string() };
+        let s = seat("1".into(), who, UnixStream::pair().unwrap().0, &std::sync::mpsc::channel().0);
+        let conf = BTreeMap::from([("names".to_string(), "KDE".to_string())]);
+        let d = Desk { name: "kde".into(), vt: 8, unit: "u".into(), session: String::new(), sock: String::new(), conf, public: None };
+        let at = |l: &str, w: &str| l.lines().position(|l| l.contains(w));
+        s.tell(&d, "wayland-kde");
+        let l = fs::read_to_string(&log).unwrap();
+        let told = at(&l, "set-environment").filter(|_| l.contains("XDG_CURRENT_DESKTOP=KDE") && l.contains("WAYLAND_DISPLAY=wayland-kde"));
+        assert!(told.is_some() && told < at(&l, "start luma-session.target"), "{l}");
+        // Plasma's and Hyprland's own services wait for this: they come after the session
+        assert!(at(&l, "kde.told").is_none() && Path::new(&format!("{}/kde.told", s.dir())).exists(), "{l}");
+        let _ = fs::remove_dir_all(&rt);
+    }
     fn p(pid: i32, parent: i32, session: i32, exe: &str) -> Proc {
         Proc { pid, parent, session, exe: exe.into() }
     }
