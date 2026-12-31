@@ -20,6 +20,7 @@ SETTLE_MAX = 300        # give up waiting for quiet after this long
 CALL_WAIT_MAX = 1800    # defer behind calls at most this long, then skip
 NOTICE = 10             # seconds between the notification and the restart
 CALL_TERMINATED = 7     # MMCallState
+SILENT_FOR = 120        # a ModemManager that doesn't answer counts as a call this long
 
 
 def log(*args):
@@ -73,9 +74,9 @@ def wait_for_no_call(calls=active_calls, clock=time.time, sleep=time.sleep):
     while True:
         try:
             n = calls()
-        except Exception as e:      # no ModemManager means no call to protect
+        except Exception as e:      # no answer is no proof that there is no call
             log('call check:', e)
-            n = 0
+            n = clock() - start < SILENT_FOR
         if not n:
             return True
         if clock() - start >= CALL_WAIT_MAX:

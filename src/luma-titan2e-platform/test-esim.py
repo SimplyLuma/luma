@@ -6,7 +6,9 @@ import threading
 import pathlib
 import socket
 import struct
+import sys
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -1011,6 +1013,33 @@ class RegistrationTests(unittest.TestCase):
             channel.reply = '\r\nOK\r\n'
             self.assertEqual(r.tick(1030), [])
             self.assertTrue(r.tick(1061))
+    def test_a_silent_modem_counts_as_calling_for_a_while(self):
+        class Channel:
+            def at(self, command, ps):
+                raise OSError('no answer')
+        now = [0]
+        with patch.dict(modemd.SILENT, clear=True):
+            ask = lambda: modemd.call_up(Channel(), 2, clock=lambda: now[0])
+            self.assertTrue(ask())
+            now[0] = 119
+            self.assertTrue(ask())
+            now[0] = 121
+            self.assertFalse(ask())
+    def test_the_shared_guard_is_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            guard = pathlib.Path(d, 'guard')
+            with patch.object(modemd, 'CALL_GUARD', str(guard)):
+                self.assertFalse(modemd.guard_waits())                   # not installed
+                for code, waits in ((0, True), (1, False)):
+                    guard.write_text('#!/bin/sh\n[ "$1" = busy ] || exit 2\nexit %d\n' % code)
+                    guard.chmod(0o755)
+                    self.assertEqual(modemd.guard_waits(), waits)
+    def test_the_modem_is_not_cycled_under_a_call(self):
+        cycled = []
+        gio = types.SimpleNamespace(bus_get_sync=lambda *a: cycled.append(a), BusType=types.SimpleNamespace(SYSTEM=1))
+        with patch.dict(sys.modules, {'gi': types.SimpleNamespace(), 'gi.repository': types.SimpleNamespace(Gio=gio, GLib=None)}):
+            modemd.modem_manager_cycle('dead', calling=lambda: True)
+        self.assertEqual(cycled, [])
     def test_no_restart_while_the_euicc_is_leased(self):
         r = modemd.Registration(2)
         r.indication(0x4403, {0x0100: b'\x00'}, 0)
@@ -1424,7 +1453,9 @@ class ModemPrimeTests(unittest.TestCase):
         self.assertFalse(self.no_call(lambda: 1, lambda: now[0], lambda s: now.__setitem__(0, now[0] + s)))
         def broken():
             raise OSError('no ModemManager')
-        self.assertTrue(self.no_call(broken, lambda: 0, lambda s: None))
+        now = [0]
+        self.assertTrue(self.no_call(broken, lambda: now[0], lambda s: now.__setitem__(0, now[0] + s)))
+        self.assertEqual(now[0], prime.SILENT_FOR)                       # no answer: a call for two minutes, not for ever
 
 if __name__=='__main__':
     unittest.main()

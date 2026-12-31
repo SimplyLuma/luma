@@ -1142,12 +1142,29 @@ def ims_profile(apn=b'ims'):
     return bytes(p)
 
 
-def call_up(channel, ps):
+CALL_GUARD = '/usr/libexec/luma-call-guard'     # Luma's shared answer (luma-guards)
+SILENT_FOR = 120            # s a modem that doesn't answer counts as calling
+SILENT = {}                 # ps: since when it doesn't
+
+
+def call_up(channel, ps, clock=time.monotonic):
     """Is a call listed? An emergency call runs on any network, also while the line is registered nowhere:
     restarting the radio then would cut it. For the reader's own thread."""
     try:
-        return '+CLCC:' in channel.at('AT+CLCC', ps)
-    except (OSError, ValueError):
+        up = '+CLCC:' in channel.at('AT+CLCC', ps)
+    except (OSError, ValueError):       # no proof that there is none, but no block for ever either
+        return clock() - SILENT.setdefault(ps, clock()) < SILENT_FOR
+    SILENT.pop(ps, None)
+    return up
+
+
+def guard_waits():
+    """The answer all phones share: also for 15 minutes after an emergency call. The modem's own list above
+    stays the first word, it needs no other service. False where the system has no guard yet."""
+    import subprocess
+    try:
+        return subprocess.run([CALL_GUARD, 'busy'], stdout=subprocess.DEVNULL, timeout=40).returncode == 0
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -1442,11 +1459,14 @@ def dns_probe(interface, server, timeout=3.0):
         return False
 
 
-def modem_manager_cycle(reason, while_disabled=lambda: None):
+def modem_manager_cycle(reason, while_disabled=lambda: None, calling=lambda: False):
     """Disable and enable the modem through ModemManager (blocking). Disable
     alone leaves the radio and the dead PDN binding as they were, so
     while_disabled restarts the radio in between."""
     from gi.repository import Gio, GLib
+    if calling():                       # Disable alone would already end a call
+        log('data:', reason + ': left alone, a call has begun')
+        return
     log('data:', reason + ': cycling the modem through ModemManager')
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -1634,9 +1654,11 @@ class DataService:
 
     def calling(self):
         try:
-            return self.ind is not None and self.ind.submit(lambda ind: call_up(ind, self.data.ps))
+            if self.ind is not None and self.ind.submit(lambda ind: call_up(ind, self.data.ps)):
+                return True
         except (OSError, TimeoutError):
-            return False
+            pass
+        return guard_waits()
 
     def check_data_path(self, cid, interface, settings):
         """After a connect: ask for one radio restart if the path carries nothing.
@@ -1803,6 +1825,8 @@ def imei_watch():
     time.sleep(60)
     while True:
         if not imei_ok('settled'):
+            while guard_waits():        # the files are restored already; the modem stops after the call
+                time.sleep(5)
             try:
                 # DO_STOP_MD reads an unsigned int from user memory (0: normal stop).
                 log('DO_STOP_MD', md_ioctl(CCCI_IOC_DO_STOP_MD, struct.pack('<I', 0)))
@@ -1850,7 +1874,7 @@ def main():
                 mipc.close()
         esim_owner = esim_module.Owner(log, primary,
                                        attach=lambda mipc: attach_config(mipc, IA_PS, errors))
-        registration.busy = lambda: esim_owner.lease is not None or call_up(indications, IA_PS)
+        registration.busy = lambda: esim_owner.lease is not None or call_up(indications, IA_PS) or guard_waits()
         esim_owner.start()
         data = DataCalls(IA_PS)
         registration.on_radio_off.append(data.radio_off)
@@ -1858,7 +1882,7 @@ def main():
             service = DataService(indications, data, next_apn=ApnFallback(IA_PS).next,
                                   ready=lambda: registration.ims_registered or not registration.ims)
             service.on_dead = lambda reason: threading.Thread(
-                target=modem_manager_cycle, args=(reason, service.restart_radio), daemon=True).start()
+                target=modem_manager_cycle, args=(reason, service.restart_radio, service.calling), daemon=True).start()
             service.start()
         except Exception as e:          # calls and SMS work without packet data
             log('data service:', e)
