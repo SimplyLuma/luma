@@ -931,7 +931,8 @@ class MessagesSurface:
             if callable(read_reactions):
                 for reaction in read_reactions(record.uid):
                     if reaction.state in {"sent", "received"}:
-                        reactions.setdefault(reaction.emoji, []).append(reaction.sender)
+                        reactions.setdefault(reaction.emoji, []).append(
+                            "me" if reaction.sender == "self" else reaction.sender)
             quote = record.quote
             result.append({"id": record.uid, "from": "me" if record.direction == "outgoing" else from_name,
                            "text": record.body, "at": datetime.fromtimestamp(record.timestamp).strftime("%-I:%M %p"),
@@ -1394,7 +1395,10 @@ class MessagesSurface:
             button.add_css_class("messages-reaction")
             if "me" in people:
                 button.add_css_class("on")
-            button.update_property([Gtk.AccessibleProperty.LABEL], [emoji])
+            from_whom = ", ".join("You" if who == "me" else
+                                  self._sender_name({"from": who if self.current["group"] else None}) for who in people)
+            button.set_tooltip_text(from_whom)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [f"{emoji} {from_whom}"])
             mark = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             mark.append(_label(emoji, "body"))
             if len(people) > 1:
@@ -2251,7 +2255,9 @@ class MessagesSurface:
             return
         record = item.get("record")
         if record is not None:
-            self.owner._react(self.current["service"], record, emoji)
+            # Choosing the one that is there already takes it back.
+            chosen = "me" in item.get("reactions", {}).get(emoji, ())
+            self.owner._react(self.current["service"], record, None if chosen else emoji)
 
     def _attach(self) -> None:
         if self.center.state == "editor":

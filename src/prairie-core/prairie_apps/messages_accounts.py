@@ -205,6 +205,12 @@ def media_retry_delay(rounds: int, error: str = "") -> int:
         return MEDIA_WAITING_REASK
     return min(MEDIA_RETRY_CAP, MEDIA_RETRY_BASE * 4 ** max(0, rounds - 1))
 
+def is_reaction(text: str) -> bool:
+    """One emoji's worth of text. Families, flags and professions are several characters held together by a
+    zero-width joiner or by tag characters, which don't count as printable."""
+    return 0 < len(text) <= 16 and all(c.isprintable() or c == "\u200d" or "\U000e0020" <= c <= "\U000e007f" for c in text)
+
+
 class AccountStore(MessageStore):
     """A message store keyed by a network's conversation ids instead of phone numbers."""
 
@@ -880,7 +886,7 @@ class AccountStore(MessageStore):
                 continue
             sender, emoji = str(item.get("sender") or "")[:256], str(item.get("emoji") or "")
             # Stored as one reaction per person, as RCS shows them.
-            if sender and emoji and len(emoji) <= 16 and emoji.isprintable() and sender not in chosen:
+            if sender and is_reaction(emoji) and sender not in chosen:
                 chosen[sender] = emoji
         wanted = {(sender, emoji, "sent" if sender == "self" else "received") for sender, emoji in chosen.items()}
         current = {tuple(row) for row in self._connection.execute(
@@ -897,7 +903,7 @@ class AccountStore(MessageStore):
 
     def set_own_reaction(self, uid: str, emoji: str | None, *, state: str) -> None:
         """This account's one reaction to a message, or none; queued until the network confirms it."""
-        if state not in {"queued", "sent", "failed"} or (emoji is not None and not (0 < len(emoji) <= 16 and emoji.isprintable())):
+        if state not in {"queued", "sent", "failed"} or (emoji is not None and not is_reaction(emoji)):
             raise ValueError("That isn't a reaction.")
         with self._connection:
             self._connection.execute("DELETE FROM message_reactions WHERE message_uid=? AND sender='self'", (uid,))

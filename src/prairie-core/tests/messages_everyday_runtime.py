@@ -53,7 +53,29 @@ def replies(view):
     assert view._messages()[-1]['reply'] is None, 'given up'
 
 
-CASES = (replies,)
+def reactions(view):
+    """One's own reaction is marked as one's own, a second press takes it back, and any emoji is one."""
+    rainbow = '\U0001f3f3\ufe0f\u200d\U0001f308'
+    view.open(key(view, 'chat.alex'))
+    item = view._messages()[-1]
+    assert in_store(lambda s: s.replace_reactions(item['id'], [{'sender': ALEX, 'emoji': rainbow}])), 'an emoji of several parts'
+    view.client.forget_reads(); view.render_thread()
+
+    def shown(): return view._messages()[-1]['reactions']
+    assert shown() == {rainbow: [ALEX]}
+    reacted.clear()
+    view._react_selected(view._messages()[-1], '❤️')
+    wait('the reaction', lambda: '❤️' in shown()); settle()
+    assert shown()['❤️'] == ['me']
+    pill = named(view.history, 'msg-reactions-' + item['id'])
+    buttons = [w for w in widgets(pill) if w.has_css_class('messages-reaction')]
+    assert {b.get_tooltip_text(): b.has_css_class('on') for b in buttons} == {'Alex Roe': False, 'You': True}
+    view._react_selected(view._messages()[-1], '❤️')
+    wait('taken back', lambda: '❤️' not in shown())
+    assert [values[2] for values in reacted] == ['❤️', '']
+
+
+CASES = (replies, reactions)
 
 
 def main(wanted):
