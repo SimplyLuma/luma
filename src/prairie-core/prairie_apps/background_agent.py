@@ -42,6 +42,7 @@ import signal
 import stat
 import sys
 import time
+import traceback
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -342,7 +343,9 @@ def launch_app(app_id: str, argv: list[str], *, token: str = "") -> bool:
     if not is_sandboxed() and shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
         number = int.from_bytes(os.urandom(4), "big")
         command = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice",
-                   f"--unit=app-luma-{app_id}-{number}.scope", "--", *argv]
+                   # Without it systemd describes the scope by its command line, and the journal keeps that:
+                   # whose conversation was opened, or a number.
+                   f"--description={app_id}", f"--unit=app-luma-{app_id}-{number}.scope", "--", *argv]
     try:
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
         for name in ("XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID") if token else ():
@@ -627,7 +630,8 @@ class Notifier:
                                                  int(options["timeout"]))),
                 GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
         except GLib.Error as error:
-            LOG.warning("Notification %s was not shown: %s", posted.key, error.message)
+            # Not which: a conversation's key is an address or a number.
+            LOG.warning("A notification was not shown: %s", Gio.DBusError.get_remote_error(error) or error.message)
             return 0
         identifier = int(result.unpack()[0])
         if posted.id and posted.id != identifier:
@@ -666,8 +670,11 @@ class Notifier:
         if posted is not None and posted.on_action is not None:
             try:
                 posted.on_action(str(action))
-            except Exception:
-                LOG.exception("Notification action %s failed", action)
+            except Exception as error:
+                # Nor what the error says: it can hold an address or a number.
+                at = traceback.extract_tb(error.__traceback__)[-1]
+                LOG.warning("Notification action %s failed: %s at %s:%s", action, type(error).__name__,
+                            os.path.basename(at.filename), at.lineno)
 
     def _closed(self, _connection, _sender, _path, _interface, _signal, parameters, *_user) -> None:
         notification_id, _reason = parameters.unpack()

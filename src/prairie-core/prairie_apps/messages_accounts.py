@@ -2440,7 +2440,8 @@ def _own_scope() -> list[str]:
     manager = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "systemd/private")
     if not shutil.which("systemd-run") or not os.path.exists(manager):
         return []
-    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice",
+    # With no description systemd takes the command line, and the journal keeps it.
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice", "--description=Messages sign-in",
             f"--unit=luma-messages-signin-{uuid.uuid4().hex[:8]}.scope", "--"]
 
 
