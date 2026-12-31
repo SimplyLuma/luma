@@ -96,7 +96,8 @@ impl Desk {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let (tell, hear) = channel();
         let se = seen.clone();
-        let end = Some(std::thread::spawn(move || desktop(l, se, hear)));
+        let rich = path.file_name().unwrap().to_string_lossy().starts_with("rich");
+        let end = Some(std::thread::spawn(move || desktop(l, se, hear, rich)));
         Desk { path, seen, tell, end }
     }
     fn say(&self, d: Do) {
@@ -127,6 +128,7 @@ impl Drop for Desk {
     }
 }
 struct Guest {
+    rich: bool,
     c: Conn,
     pid: i32,
     ob: HashMap<u32, (&'static Iface, u32, u32)>, // what, parent object, version
@@ -159,6 +161,17 @@ const HAS: &[(&str, u32)] = &[
     ("zwp_linux_dmabuf_v1", 3),
     ("zxdg_output_manager_v1", 3),
 ];
+/// A desktop called "rich.." has these too, as Prairie does.
+const MORE: &[(&str, u32)] = &[
+    ("luma_window_capture_manager_v1", 1),
+    ("luma_window_shape_manager_v1", 1),
+    ("ext_background_effect_manager_v1", 1),
+    ("zxdg_exporter_v2", 1),
+    ("zxdg_importer_v2", 1),
+];
+fn has(rich: bool) -> impl Iterator<Item = &'static (&'static str, u32)> {
+    HAS.iter().chain(if rich { MORE } else { &[] })
+}
 const SCREEN: u32 = 100;
 impl Guest {
     fn ev(&mut self, id: u32, name: &str, a: &[R]) {
@@ -177,7 +190,7 @@ impl Guest {
         self.up.iter().find(|u| self.up.get(u.1) == Some(&w)).map(|u| *u.0)
     }
 }
-fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
+fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>, rich: bool) {
     let pr = Protos::load();
     let mut g: Vec<Guest> = vec![];
     let mut focus: Option<String> = None;
@@ -187,6 +200,7 @@ fn desktop(l: UnixListener, seen: Arc<Mutex<Seen>>, hear: Receiver<Do>) {
         let mut n = std::mem::size_of_val(&c) as u32;
         unsafe { libc::getsockopt(f.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut c as *mut _ as _, &mut n) };
         Guest {
+            rich,
             c: Conn::new(f),
             pid: c.pid,
             ob: [(1, (pr.get("wl_display"), 0, 1))].into(),
@@ -414,6 +428,12 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
     };
     let _ = parent;
     seen.lock().unwrap().calls.push((ifc.name.into(), m.name.into()));
+    if let ("set_visibility", Some(R::I(v))) = (m.name, a.first()) {
+        seen.lock().unwrap().calls.push(("said".into(), format!("{} {v}", m.name)))
+    }
+    if m.name == "export_toplevel" {
+        x.ev(n(0), "handle", &[s("rich-window")])
+    }
     let l = seen.lock().unwrap().calls.len();
     if l > 20000 {
         seen.lock().unwrap().calls.drain(..10000);
@@ -423,7 +443,7 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
         ("wl_surface", "frame") => x.frames.push(n(0)),
         ("wl_display", "get_registry") => {
             x.regs.push(n(0));
-            for (k, (i, v)) in HAS.iter().enumerate() {
+            for (k, (i, v)) in has(x.rich).enumerate() {
                 x.ev(n(0), "global", &[R::I(k as u32 + 1), s(i), R::I(*v)])
             }
             for k in 0..screens {
@@ -436,7 +456,7 @@ fn request(pr: &Protos, x: &mut Guest, seen: &Arc<Mutex<Seen>>, screens: usize, 
             let ok = if i == "wl_output" {
                 g >= SCREEN && g < SCREEN + screens as u32 + 9
             } else {
-                HAS.get(g as usize - 1).map(|h| h.0 == i).unwrap_or(false)
+                has(x.rich).nth(g as usize - 1).map(|h| h.0 == i).unwrap_or(false)
             };
             if !ok {
                 return bad(format!("bind {i} as {g}"));
@@ -1777,6 +1797,52 @@ fn a_password_typed_into_the_desktop_before_the_change() {
         nap(300);
         assert_eq!(a.keys(), []);
     }
+}
+/// Where in the desktop's list of calls something is.
+fn at(d: &Desk, i: &str, m: &str) -> Option<usize> {
+    wait(2000, || d.see().calls.iter().position(|c| c.0 == i && c.1 == m))
+}
+#[test]
+fn what_prairie_can_do_more_reaches_apps_and_comes_back_after_a_change() {
+    let (h, pr) = (Hold::new("offered"), protos());
+    let (p, k) = (h.desk("rich"), h.desk("d2"));
+    h.swap(&p, "");
+    let mut a = App::new(&h.app(), &pr);
+    assert!(a.alive());
+    // a window that is not to be seen in recordings, and a file dialog that wants to be tied to it
+    let m = a.bind("luma_window_capture_manager_v1", 1);
+    let e = a.bind("zxdg_exporter_v2", 1);
+    let b = a.bind("ext_background_effect_manager_v1", 1);
+    let w = window(&mut a, "secret", 64);
+    let c = a.make(m, "get_window_capture", "luma_window_capture_v1", &[R::Id(w.sf)]);
+    a.make(b, "get_background_effect", "ext_background_effect_surface_v1", &[R::Id(w.sf)]);
+    a.req(c, "set_visibility", &[R::I(1)]);
+    a.req(w.sf, "commit", &[]);
+    assert!(a.alive());
+    assert!(at(&p, "said", "set_visibility 1").is_some(), "the desktop never heard that the window is hidden");
+    let x = a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+    assert!(a.hears("zxdg_exported_v2", "handle"));
+    // a desktop without all that: nothing is asked of it that it doesn't know, and nobody waits for an answer
+    h.swap(&k, "");
+    assert!(k.shows("secret") && a.alive());
+    assert!(k.see().wrong.is_empty(), "{:?}", k.see().wrong);
+    assert!(wait(2000, || (a.heard("ext_background_effect_manager_v1", "capabilities") > 0).then_some(())).is_some());
+    a.end(x, "destroy");
+    let n = a.heard("zxdg_exported_v2", "handle");
+    a.make(e, "export_toplevel", "zxdg_exported_v2", &[R::Id(w.sf)]);
+    assert!(wait(2000, || (a.heard("zxdg_exported_v2", "handle") > n).then_some(())).is_some(), "the file dialog never opens");
+    let mut late = App::new(&h.app(), &pr);
+    assert!(late.alive() && !late.glob.iter().any(|g| g.1.starts_with("luma_")), "promised where it isn't");
+    // and back: hidden again before its first picture, and the app that came meanwhile hears what there is
+    let r = h.desk("rich2");
+    h.swap(&r, "");
+    assert!(r.shows("secret") && a.alive() && late.alive());
+    let hidden = at(&r, "said", "set_visibility 1").expect("visible in recordings after the change");
+    assert!(hidden < at(&r, "wl_surface", "attach").unwrap(), "seen for a moment");
+    assert_eq!(a.heard("zxdg_exported_v2", "handle"), n + 1, "a second name for the same window");
+    assert_eq!(late.glob.iter().filter(|g| g.1 == "luma_window_capture_manager_v1").count(), 1);
+    assert_eq!(a.glob.iter().filter(|g| g.1 == "luma_window_capture_manager_v1").count(), 1);
+    assert!(r.see().wrong.is_empty() && p.see().wrong.is_empty(), "{:?} {:?}", r.see().wrong, p.see().wrong);
 }
 #[test]
 fn apps_hear_only_of_the_picture_formats_every_desktop_takes() {

@@ -21,6 +21,11 @@ is "$(s)" ok                       # works
 printf '#!/bin/sh\necho "error someone is signed in"\n' > "$L/swapd"; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; is "$(s | tail -1)" usual; [ "$(wc -l < "$HOME/.local/state/luma-hold-failed")" = 0 ]; [ ! -e "$HOME/.local/state/luma-hold-failed.other" ] # beside another person: no fault, not counted
 printf '#!/bin/sh\necho "$2" >> "%s"\n[ "$2" = prairie ] && echo ok || echo error\n' "$T/tried" > "$L/swapd"; echo kde > "$T/var/lib/luma-hold/$(id -u).desktop"
 is "$(s | tail -1)" ok; is "$(tr '\n' ' ' < "$T/tried")" "kde prairie "       # the one used last, then Prairie, both on the hold
+# apps get what the login shell sets and the person's region, not what belongs to the sign-in's own program
+mkdir -p "$T/etc" "$T/fake"; command -v bash > "$T/etc/shells"; printf 'export PATH="$HOME/.local/bin:$PATH" MINE="two words"\n' > "$HOME/.bash_profile"
+printf '#!/bin/sh\necho "\x27de_DE.UTF-8\x27"\n' > "$T/fake/gsettings"; printf '#!/bin/bash\n[ "$2" = import-environment ] || exit 0; shift 2; for v; do echo "$v=${!v}"; done > "%s"\n' "$T/told" > "$T/fake/systemctl"; chmod +x "$T"/fake/*
+is "$(SHELL=$(command -v bash) PATH=$T/fake:$PATH XDG_SEAT=seat0 GDMSESSION=x LUMA_SYSTEMCTL=$T/fake/systemctl bash pkg/luma-hold-session 2>/dev/null | tail -1)" ok
+grep -qx "MINE=two words" "$T/told"; grep -q "^PATH=$HOME/.local/bin:" "$T/told"; grep -qx "LC_TIME=de_DE.UTF-8" "$T/told"; if grep -E '^(XDG_SEAT|GDMSESSION|SHLVL|LUMA_[A-Z_]*)=' "$T/told"; then exit 1; fi
 # Hyprland starts its services itself: not before the controller has told them their display. What a program begun in Hyprland starts never waits
 mkdir -p "$T/rt/luma-hold"; sed 's#exec /usr/bin/systemctl#exec echo#' sys/shim/systemctl > "$T/shim"; w() { XDG_RUNTIME_DIR=$T/rt LUMA_DESK=$1 timeout 0.5 bash "$T/shim" --user start "$2" || true; }
 t=hyprland-session.target; is "$(w hyprland $t)" ""; is "$(w hyprland x)" "--user start x"; is "$(w cosmic $t)" "--user start $t"; : > "$T/rt/luma-hold/hyprland.told"; is "$(w hyprland $t)" "--user start $t"

@@ -1126,6 +1126,7 @@ impl Seat {
             format!("XDG_CURRENT_DESKTOP={names}"),
             format!("XDG_SESSION_DESKTOP={d}"),
             "XDG_SESSION_TYPE=wayland".into(),
+            "XDG_SESSION_CLASS=user".into(), // services that are not for the login screen start only with this
         ]);
         for e in extra {
             let k = format!("{}=", e.split('=').next().unwrap());
@@ -2820,11 +2821,27 @@ fn begin(s: &mut Seat, tx: &Sender<Msg>) -> Res<()> {
     }
     own_units(&s.who, true);
     s.no_x11();
-    s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter(|l| !l.contains("=$'")).map(String::from).collect();
+    s.base = run(&mut s.as_user("systemctl --user show-environment"))?.lines().filter_map(plain_line).collect();
     watch(uid, tx);
     s.offer("wayland-0", "")?;
     // the graphical session itself comes with the first desktop, see session()
     run(&mut s.as_user("systemctl --user start luma-channel.service")).map(|_| ())
+}
+/// One line of the service manager's surroundings, without the marks it puts around values that a shell would take apart.
+fn plain_line(l: &str) -> Option<String> {
+    let Some((k, v)) = l.split_once("=$'") else { return Some(l.into()) };
+    let (mut o, mut c) = (format!("{k}="), v.strip_suffix('\'')?.chars());
+    while let Some(x) = c.next() {
+        o.push(match x {
+            '\\' => match c.next()? {
+                't' => '\t',
+                e @ ('\\' | '\'' | '"' | '$' | '`') => e,
+                _ => return None, // more than one line, or a sign nobody types
+            },
+            x => x,
+        })
+    }
+    Some(o)
 }
 const SEAT: &str = "/run/luma-swap/seat";
 fn last_picture(uid: u32) -> String {
@@ -3477,11 +3494,17 @@ mod tests {
         let at = |l: &str, w: &str| l.lines().position(|l| l.contains(w));
         s.tell(&d, "wayland-kde");
         let l = fs::read_to_string(&log).unwrap();
-        let told = at(&l, "set-environment").filter(|_| l.contains("XDG_CURRENT_DESKTOP=KDE") && l.contains("WAYLAND_DISPLAY=wayland-kde"));
+        let told = at(&l, "set-environment").filter(|_| l.contains("XDG_CURRENT_DESKTOP=KDE") && l.contains("XDG_SESSION_CLASS=user") && l.contains("WAYLAND_DISPLAY=wayland-kde"));
         assert!(told.is_some() && told < at(&l, "start luma-session.target"), "{l}");
         // Plasma's and Hyprland's own services wait for this: they come after the session
         assert!(at(&l, "kde.told").is_none() && Path::new(&format!("{}/kde.told", s.dir())).exists(), "{l}");
         let _ = fs::remove_dir_all(&rt);
+    }
+    #[test]
+    fn values_with_spaces_reach_the_apps_too() {
+        assert_eq!(plain_line("A=b").as_deref(), Some("A=b"));
+        assert_eq!(plain_line("OPTS=$'--one two\\'s \\\\ ;'").as_deref(), Some("OPTS=--one two's \\ ;"));
+        assert_eq!(plain_line("A=$'b\\nc'"), None);
     }
     fn p(pid: i32, parent: i32, session: i32, exe: &str) -> Proc {
         Proc { pid, parent, session, exe: exe.into() }

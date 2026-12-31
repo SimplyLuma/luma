@@ -225,6 +225,7 @@ pub struct Client {
     fmts: Vec<(u32, u32, u32)>,
     fmt_sid: u32,
     fmt_ready: bool, // a desktop with an older dmabuf protocol: its formats, told the app the new way
+    offered: Vec<(u64, usize)>, // what each registry of the app has heard of besides the promised
 }
 
 pub struct Saving {
@@ -260,6 +261,8 @@ const TRANSIENT: &[(&str, &[&str])] = &[
     ("xdg_activation_token_v1", &["commit"]),
     ("wl_subsurface", &["place_above", "place_below"]),
     ("xdg_system_bell_v1", &["ring"]),
+    ("xdg_toplevel_drag_v1", &["attach"]),
+    ("wp_pointer_warp_v1", &["warp_pointer"]),
 ];
 const APPEND: &[&str] =
     &["wl_region", "wl_data_source", "zwp_primary_selection_source_v1", "zwp_linux_buffer_params_v1", "xdg_toplevel_icon_v1"];
@@ -310,6 +313,7 @@ impl Client {
             fmts: vec![],
             fmt_sid: 0,
             fmt_ready: false,
+            offered: vec![],
             rec: sh.record.as_ref().and_then(|d| Rec::new(d, id, &comm(pid))),
             down: Conn::new(fd),
             up: None,
@@ -1006,6 +1010,7 @@ impl Client {
         }
         self.drop_ghosts();
         self.ready = true;
+        self.offer(sh);
         if self.unmapped == 0 {
             self.t_mapped = Some(Instant::now())
         }
@@ -1162,6 +1167,23 @@ impl Client {
         }
     }
     /// Answers for things this compositor does not have.
+    /// Tells every registry what this desktop has besides the promised, once.
+    fn offer(&mut self, sh: &Shared) {
+        let regs: Vec<ORef> = self.live.values().filter(|o| o.borrow().iface.name == "wl_registry").cloned().collect();
+        for (k, g) in sh.globals.iter().enumerate() {
+            if !crate::OFFERED.iter().any(|o| o.0 == g.iface) || !self.upglob.iter().any(|u| u.1 == g.iface) {
+                continue;
+            }
+            for r in &regs {
+                let seq = r.borrow().seq;
+                if !self.offered.contains(&(seq, k)) {
+                    self.offered.push((seq, k));
+                    let s = [g.iface.as_bytes(), b"\0"].concat();
+                    self.down_ev(r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(g.ver)])
+                }
+            }
+        }
+    }
     fn stub(&mut self, o: &ORef) {
         let (n, sid, dead) = {
             let b = o.borrow();
@@ -1178,6 +1200,13 @@ impl Client {
                 }
             }
             "zxdg_toplevel_decoration_v1" => self.down_ev(o, "configure", &[i(1)]),
+            "ext_background_effect_manager_v1" => self.down_ev(o, "capabilities", &[i(0)]),
+            // a file dialog waits for the name of the window it belongs to: one that means nothing, and it opens by itself
+            "zxdg_exported_v2" if o.borrow().acks == 0 => {
+                o.borrow_mut().acks = 1;
+                self.down_ev(o, "handle", &[R::S(Some(b"none\0".to_vec()))])
+            }
+            "zxdg_imported_v2" => self.down_ev(o, "destroyed", &[]),
             "wp_presentation_feedback" => {
                 self.down_ev(o, "discarded", &[]);
                 self.finish(o)
@@ -1484,10 +1513,14 @@ impl Client {
                 self.screens(sh);
                 let r = self.add(new_obj(n, sh.protos.get("wl_registry"), 1, 0, Ctor::Server));
                 for (k, g) in sh.globals.iter().enumerate().filter(|g| !g.1.gone) {
+                    if crate::OFFERED.iter().any(|o| o.0 == g.iface) {
+                        continue; // by offer()
+                    }
                     let mut s = g.iface.as_bytes().to_vec();
                     s.push(0);
                     self.down_ev(&r, "global", &[i(k as u32 + 1), R::S(Some(s)), i(g.ver)])
                 }
+                self.offer(sh);
                 return;
             }
             ("wl_registry", "bind") => {
@@ -2115,6 +2148,13 @@ impl Client {
             // An app chooses once, and its pictures have to be good in every desktop: COSMIC takes ABGR8888, KWin ends an app that
             // comes with it. So apps hear only of the two that every desktop must take: ARGB8888 and XRGB8888.
             ("wl_shm", "format") if !matches!(a[0], R::I(0 | 1)) => return,
+            // each desktop has a name of its own for the window; apps expect one, once
+            ("zxdg_exported_v2", "handle") => {
+                if o.borrow().acks != 0 {
+                    return;
+                }
+                o.borrow_mut().acks = 1
+            }
             ("zwp_linux_dmabuf_v1", _) if o.borrow().upver < 4 => {
                 // an app of version 4 hears about formats through its feedback object only
                 if let (R::I(f), h, l) = (&a[0], a.get(1), a.get(2)) {
@@ -3237,6 +3277,7 @@ fn fold(o: &ORef, r: &Req) {
         "set_fullscreen" | "unset_fullscreen" => &["set_fullscreen", "unset_fullscreen"],
         "set_mode" | "unset_mode" => &["set_mode", "unset_mode"],
         "set_sync" | "set_desync" => &["set_sync", "set_desync"],
+        "set_aspect_ratio" | "unset_aspect_ratio" => &["set_aspect_ratio", "unset_aspect_ratio"],
         _ => &[],
     };
     if !APPEND.contains(&ifc.name) {
