@@ -11,7 +11,7 @@ import sys
 from messages_stand_in import OTHER, ROOT, PHONE, in_store, labels, named, reacted, requests, settle, wait, widgets, window
 import gi
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import Gdk, GdkPixbuf
+from gi.repository import Gdk, GdkPixbuf, GLib
 
 ME, SAM, ALEX = '+12025550100', '+12025550101', '+12025550102'
 
@@ -44,6 +44,13 @@ def seed(stores):
         added = [store.attach_file('chat.photos', path) for path in files]
         store.add('chat.photos', f'look {m}', direction='incoming', state='read', timestamp=1_797_900_000 + m * 60,
                   attachment_uids=tuple(item.uid for item in added))
+
+
+    store.remember_conversation(person('chat.long', 'Lou Long', '+12025550108'))
+    store.set_display_name('chat.long', 'Lou Long')
+    for m in range(700):
+        store.add('chat.long', f'long {m} ' + 'and more ' * (m % 17), direction='incoming' if m % 3 else 'outgoing',
+                  state='read' if m % 3 else 'sent', timestamp=1_797_000_000 + m * 1800)
 
 
 def photo(number):
@@ -229,7 +236,7 @@ def new_message(view):
     pop = view._new_pop
     field, place = named(pop, 'msg-new-search'), named(pop, 'msg-new-from')
     assert 'From Google Messages' in labels(place) and view._new_sender()[0] is phone
-    assert {'Sam Lee', 'Alex Roe', 'Pat Moss', 'Kim Contact'} <= set(listed()) and 'The team' not in listed()
+    assert {'Sam Lee', 'Alex Roe', 'Pat Moss', 'Lou Long', 'Kim Contact'} <= set(listed()) and 'The team' not in listed()
     field.set_text('kim'); assert listed() == ['Kim Contact']
     field.set_text('(202) 555-0106'); assert listed() == ['Pat Moss'], 'who one writes with already, not a new one'
     field.set_text('+1 202 555 0177'); assert [c['subtitle'] for c in view._new_candidates] == ['New, from Google Messages']
@@ -267,7 +274,45 @@ def let_go(view):
         assert kept() <= before, (address, before, kept())
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus, new_message, let_go)
+def long(view):
+    """A long conversation is drawn from its end; earlier messages come as one gets there, and nothing moves."""
+    view.open(key(view, 'chat.long')); settle(.6)
+    adjustment, every = view.scroller.get_vadjustment(), view._messages()
+    assert len(every) == 700 and 120 <= len(view._message_rows) <= 160, len(view._message_rows)
+    assert every[-1]['id'] in view._message_rows and named(view.history, 'msg-intro').get_visible() is False
+
+    def top(message):
+        return round(view._message_rows[message['id']].compute_bounds(view.owner)[1].get_y())
+    view._reader_scrolled_at = 1e18
+    for part in range(2, 8):
+        asked = []
+        view._draw_earlier = lambda: asked.append(1)  # to look at it before
+        adjustment.set_value(50); wait('the reader there', lambda: asked); settle(.1)
+        del view._draw_earlier; view._earlier_source = 0
+        drawn = [message for message in every if message['id'] in view._message_rows]
+        seen = next(message for message in drawn if top(message) > 200)
+        before, places, clock = len(drawn), [], view.history.get_frame_clock()
+        start = top(seen)
+        watch = clock.connect('after-paint', lambda _clock: places.append(top(seen)))
+        GLib.idle_add(view._draw_earlier)
+        wait('earlier ones', lambda: len(view._message_rows) > before); settle(.5); clock.disconnect(watch)
+        assert set(places) == {start}, (part, start, places)
+        if not view._earlier: break
+    assert len(view._message_rows) == 700 and named(view.history, 'msg-intro').get_visible()
+    days = [text for text in labels(view.history) if text in {message['day'] for message in every}]
+    assert len(days) == len(set(days)) == 15, days
+
+    where = adjustment.get_value(); view.render_thread(); settle(.5)
+    assert len(view._message_rows) == 700 and adjustment.get_value() == where, 'a reader up there stays there'
+    view._reader_scrolled_at = 0; view._scroll_to_end(); view.render_thread(); settle(.5)
+    assert len(view._message_rows) <= 160, 'and back at the end it is short again'
+    view._jump_to_message(every[100]['id'])
+    wait('the quoted one', lambda: every[100]['id'] in view._message_rows and 0 < top(every[100]) < view.owner.get_height())
+    settle(.5); assert 0 < top(every[100]) < view.owner.get_height(), top(every[100])
+    view.open(key(view, 'chat.sam')); settle()
+
+
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message, let_go, long)
 
 
 def main(wanted):

@@ -231,6 +231,13 @@ class MessagesSurface:
         self._photo_pending: set[tuple] = set()
         self._photo_failed: set[tuple] = set()
         self._photo_sync = 0
+        self._records_by_id: dict[str, Any] = {}
+        self._first_drawn: str | None = None  # the earliest message drawn, and how many there are before it
+        self._jump_next: str | None = None
+        self._first_day: tuple[str, Gtk.Widget] | tuple[None, None] = (None, None)
+        self._earlier = 0
+        self._earlier_source = 0
+        self._keep_below: float | None = None  # what is below the top of the view, until earlier ones have their size
         self._files_asked: set[tuple] = set()
         self._links: list[Gtk.Box] = []
         self._message_rows: dict[str, Gtk.Widget] = {}
@@ -1164,7 +1171,21 @@ class MessagesSurface:
         pill.who_button = button
         return pill
 
-    def _messages(self) -> list[dict]:
+    #: A conversation is drawn from its end, this many messages at a time; earlier ones as the reader gets there.
+    PART = 120
+
+    def _records(self) -> tuple:
+        return self.owner._thread_messages(self.current["address"], self.current["service"])
+
+    def _message(self, uid: str) -> dict | None:
+        """One message of the open conversation, drawn or not."""
+        if self.fixture:
+            return next((message for message in self._messages() if message["id"] == uid), None)
+        record = self._records_by_id.get(uid) or next((record for record in self._records() if record.uid == uid), None)
+        return next(iter(self._messages([record])), None) if record is not None else None
+
+    def _messages(self, records: Any = None) -> list[dict]:
+        """The open conversation's messages, or those of these records, with all that is shown of them."""
         if not self.current:
             return []
         entry = self.current
@@ -1176,7 +1197,7 @@ class MessagesSurface:
             pinned_messages = self.preferences.pinned_messages(entry["id"])
         except (OSError, ValueError):
             pinned_messages = set()
-        for record in self.owner._thread_messages(entry["address"], service):
+        for record in self._records() if records is None else records:
             sender = getattr(service.provider, "sender", None)
             from_name = sender(record.uid) if record.direction == "incoming" and callable(sender) else ""
             reactions: dict[str, list[str]] = {}
@@ -1229,6 +1250,11 @@ class MessagesSurface:
         self._photo_clamps.clear()
         self._photo_slots.clear()
         self._links.clear()
+        self._keep_below = self._jump_next = None
+        self._first_day = None, None
+        if self._earlier_source:
+            GLib.source_remove(self._earlier_source)
+            self._earlier_source = 0
         while child := self.history.get_first_child():
             self.history.remove(child)
         if not self.current:
@@ -1275,7 +1301,76 @@ class MessagesSurface:
             security.append(_label(encryption_note, "small", wrap=True, max_width_chars=72))
         intro.append(security)
         self.history.append(intro)
-        messages = self._messages()
+        if self.fixture:
+            self._draw_messages(self._messages(), self.history)
+        else:
+            records = self._records()
+            self._records_by_id = {record.uid: record for record in records}
+            start = max(0, len(records) - self.PART)
+            if retained_scroll is not None:  # what the reader looks at stays where it is
+                start = min(start, next((n for n, record in enumerate(records) if record.uid == self._first_drawn), start))
+            self._draw_part(records, start, len(records), self.history)
+        intro.set_visible(self.fixture or not self._earlier)
+        typing = entry.get("meta", {}).get("typing")
+        if typing:
+            dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            dots.add_css_class("messages-typing")
+            dots.set_name("msg-typing")
+            for _ in range(3):
+                dot = Gtk.Box()
+                dot.add_css_class("messages-typing-dot")
+                dots.append(dot)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.START)
+            if entry["group"]:
+                row.append(self._face(self._person(typing).get("name", typing), typing, 28))
+            row.append(MessageBubble(child=dots))
+            self.history.append(row)
+        self._rendered_thread_id = thread_id
+        if retained_scroll is not None:
+            # Rebuilt rows do not have their final bounds until the next
+            # allocation; restoring on idle can be undone by that allocation.
+            self._scroll_source = GLib.timeout_add(100, self._finish_restore_scroll, retained_scroll)
+        else:
+            self._stick_end = True
+            GLib.idle_add(self._scroll_if_following)
+            # The phone drawer and rich cards can finish allocating after the
+            # first idle. Follow the end only on a new thread or when the
+            # reader was already at the bottom before the redraw.
+            self._scroll_source = GLib.timeout_add(100, self._finish_scroll_to_end)
+            self._end_pending = True
+
+    def _draw_part(self, records: tuple, start: int, end: int, into: Gtk.Box) -> None:
+        """Draws records[start:end], and a little before them: a run of one side's messages isn't cut."""
+        least = max(0, start - 40)
+        while start > least and records[start - 1].direction == records[start].direction:
+            start -= 1
+        self._earlier = start
+        self._first_drawn = records[start].uid if records else None
+        self._draw_messages(self._messages(records[start:end]), into)
+
+    def _draw_earlier(self, start: int | None = None) -> bool:
+        """Draws the part before what is drawn (from `start`, if given); what is in view stays where it is."""
+        self._earlier_source = 0
+        if self.current is None or self.fixture or not self._earlier or self.owner.closed:
+            return GLib.SOURCE_REMOVE
+        records = self._records()
+        end = next((n for n, record in enumerate(records) if record.uid == self._first_drawn), None)
+        if not end:
+            return GLib.SOURCE_REMOVE  # the conversation changed: it is about to be drawn again
+        part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        day, separator = self._first_day
+        if day == datetime.fromtimestamp(records[end - 1].timestamp).strftime("%b %-d"):
+            separator.get_parent().remove(separator)  # that day begins earlier
+        self._draw_part(records, max(0, end - self.PART if start is None else min(start, end - 1)), end, part)
+        intro = self.history.get_first_child()
+        adjustment = self.scroller.get_vadjustment()
+        self._keep_below = adjustment.get_upper() - adjustment.get_value()
+        self.history.insert_child_after(part, intro)
+        intro.set_visible(not self._earlier)
+        return GLib.SOURCE_REMOVE
+
+    def _draw_messages(self, messages: list[dict], into: Gtk.Box) -> None:
+        entry = self.current
         previous = None
         current_day = None
         run: MessageRun | None = None
@@ -1284,8 +1379,10 @@ class MessagesSurface:
             day_changed = bool(day and day != current_day)
             if day_changed:
                 separator = _label(day, "caption", halign=Gtk.Align.CENTER)
-                self.history.append(separator)
+                into.append(separator)
                 current_day = day
+                if not index:
+                    self._first_day = day, separator
             mine = item.get("from") == "me"
             same_above = previous is not None and previous.get("from") == item.get("from") and not day_changed
             next_item = messages[index + 1] if index + 1 < len(messages) else None
@@ -1297,14 +1394,14 @@ class MessagesSurface:
                 sender.set_margin_top(10)
                 sender.set_margin_bottom(1)
                 lumaui.hue_tint(sender, self._person(item["from"]).get("hue"))
-                self.history.append(sender)
+                into.append(sender)
             if run is None or not same_above:
                 # v71: one sender's consecutive messages are one block (MessageRun shapes the corners).
                 run = MessageRun(mine=mine)
                 if mine or not entry["group"]:
                     run.set_margin_top(10)
                 run.set_name("msg-run-" + str(item["id"]))
-                self.history.append(run)
+                into.append(run)
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
                           halign=Gtk.Align.END if mine else Gtk.Align.START,
                           spacing=8 if entry["group"] and not mine else 0)
@@ -1395,36 +1492,8 @@ class MessagesSurface:
                     lumaui.hue_tint(mark, entry.get("hue"))
                     receipt.append(mark)
                 receipt.append(_label(item["status"].capitalize() + " " + item.get("at", ""), "small"))
-                self.history.append(receipt)
+                into.append(receipt)
             previous = item
-        typing = entry.get("meta", {}).get("typing")
-        if typing:
-            dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            dots.add_css_class("messages-typing")
-            dots.set_name("msg-typing")
-            for _ in range(3):
-                dot = Gtk.Box()
-                dot.add_css_class("messages-typing-dot")
-                dots.append(dot)
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, halign=Gtk.Align.START)
-            if entry["group"]:
-                row.append(self._face(self._person(typing).get("name", typing), typing, 28))
-            row.append(MessageBubble(child=dots))
-            self.history.append(row)
-        self._rendered_thread_id = thread_id
-        if retained_scroll is not None:
-            # Rebuilt rows do not have their final bounds until the next
-            # allocation; restoring on idle can be undone by that allocation.
-            self._scroll_source = GLib.timeout_add(100, self._finish_restore_scroll, retained_scroll)
-        else:
-            self._stick_end = True
-            GLib.idle_add(self._scroll_if_following)
-            # The phone drawer and rich cards can finish allocating after the
-            # first idle. Follow the end only on a new thread or when the
-            # reader was already at the bottom before the redraw.
-            self._scroll_source = GLib.timeout_add(100, self._finish_scroll_to_end)
-            self._end_pending = True
-
     def _finish_restore_scroll(self, value: float) -> bool:
         self._scroll_source = 0
         self._stick_end = False
@@ -1475,9 +1544,25 @@ class MessagesSurface:
             if self._scroll_source:
                 GLib.source_remove(self._scroll_source)
                 self._scroll_source = 0
+        if self._earlier and self._keep_below is None and not self._stick_end:
+            # Once the reader rests near the top of what is drawn, or as soon as they are there.
+            value = adjustment.get_value()
+            if value < 3 * adjustment.get_page_size():
+                if self._earlier_source:
+                    GLib.source_remove(self._earlier_source)
+                self._earlier_source = GLib.timeout_add(120 if value > 60 else 0, self._draw_earlier)
 
     def _thread_resized(self, *_args: object) -> None:
         self._sync_photos_soon()
+        if self._keep_below is not None:
+            adjustment = self.scroller.get_vadjustment()
+            value, self._keep_below = adjustment.get_upper() - self._keep_below, None
+            adjustment.set_value(value)
+            self._lay_out_again = True
+            if self._jump_next is not None:
+                GLib.timeout_add(0, lambda message: (self._jump_to_message(message), False)[1], self._jump_next)
+                self._jump_next = None
+            return
         # v70's desktop editor floats over the last message and places the thread itself.
         center = getattr(self, "center", None)
         if (not (self._stick_end or self._end_pending) or
@@ -1870,8 +1955,8 @@ class MessagesSurface:
         """The conversation's newest photos that are here, and its newest other files. A photo that isn't
         here yet is fetched behind the window, which then draws its details again."""
         entry, wanted, files = self.current, [], []
-        for message in reversed(self._messages()):
-            for attachment in message.get("attachments", ()):
+        for record in reversed(self._records()):
+            for attachment in record.attachments:
                 if attachment.content_type.startswith("image/"):
                     if len(wanted) < photos: wanted.append(attachment)
                 elif len(files) < others: files.append(attachment)
@@ -1903,7 +1988,7 @@ class MessagesSurface:
             return None
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         if item.get("reply") or item.get("quote"):
-            quoted = next((message for message in self._messages() if message["id"] == item["reply"]), None)
+            quoted = self._message(item["reply"])
             quoted = quoted or item.get("quote")
             if quoted is not None:
                 quote = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -2117,6 +2202,12 @@ class MessagesSurface:
 
     def _jump_to_message(self, message_id: str | int | None) -> None:
         row = self._message_rows.get(str(message_id))
+        if row is None and message_id in self._records_by_id and self._earlier:
+            self._stick_end = self._end_pending = False
+            self._draw_earlier(max(0, list(self._records_by_id).index(message_id) - 20))
+            if str(message_id) in self._message_rows:
+                self._jump_next = message_id  # once it has its place
+                return
         if row is None:
             self._notice("Quoted message is no longer in this conversation")
             return
@@ -2408,7 +2499,7 @@ class MessagesSurface:
             quote = self.current["service"].store.draft_reply(self.current["address"])
         except (GLib.Error, OSError, ValueError):
             quote = None
-        self.reply = next((item for item in self._messages() if item["id"] == quote.message_uid), None) if quote else None
+        self.reply = self._message(quote.message_uid) if quote else None
 
     def _format_draft(self, kind: str) -> None:
         editor = self.center.editor
@@ -2915,7 +3006,6 @@ class MessagesSurface:
             ), size="tile"))
         self.details.add_section("Conversation",
                                  action=("Unmute" if entry["muted"] else "Mute", self._mute))
-        messages = self._messages()
         facts = []
         if self.fixture:
             facts = [("Started", "Sep 2" if entry["group"] else "Aug 14"),
@@ -2923,11 +3013,11 @@ class MessagesSurface:
                      ("Encryption", "None (text message)" if entry["sms"] else "End-to-end")]
             if not entry["sms"]:
                 facts.append(("Safety code", "48213 90552 17608"))
-        elif messages:
+        elif records := self._records():
             from .messages_luma import is_luma
             encryption = ("None (text message)" if entry["sms"] else
                           "End-to-end" if is_luma(entry["service"]) else "Provider managed")
-            facts = [("Started", messages[0].get("day", "")),
+            facts = [("Started", datetime.fromtimestamp(records[0].timestamp).strftime("%b %-d")),
                      ("Notifications", "Muted" if entry["muted"] else "On"),
                      ("Encryption", encryption)]
         self.details.add_facts(facts)
@@ -2959,7 +3049,7 @@ class MessagesSurface:
             self.details.add_list((AddRow("Add people", on_activate=lambda: self._notice("Add people")),))
         self.details.add_section("Photos and files", action=("View all", lambda: self._notice("All photos and files")))
         if self.fixture:
-            photos = [self._asset(message.get("photo")) for message in messages if message.get("kind") == "photo"]
+            photos = [self._asset(message.get("photo")) for message in self._messages() if message.get("kind") == "photo"]
             photos.extend(self._asset(path) for path in entry["meta"].get("gallery", ()))
             self.details.add_photos([path for path in photos if path])
             file_card = FileCard(str(self._asset("messages-v70/launch-deck.stage")), name="launch-deck.stage",
