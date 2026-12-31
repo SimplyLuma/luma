@@ -122,9 +122,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts; the installed app works as before; rebuild with its next release",
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder, Windows programs open without a Valet window, a unit that looks before it starts, the repair window stays away inside another program's sandbox; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "4a8d5ead85c789f83d39ce4ed491e3774e1bca75b85472fc5c887670b5b06aa8"
+        "source_sha256": "11269cb997809a54776f0b4ba92bf76d41205208fc6eed362592be2e24761887"
       }
     },
     "org.projectluma.Imager": {
@@ -161,7 +161,12 @@
         "x86_64": "8638016b0acbebb40b0a615af80900f6629456d34c36bf1c2d41751bdf087665"
       },
       "source_sha256": "9572f6c212a8b61f79ec2d14181faf93a1dd684a193f9bd105278dbb433b0449",
-      "version": "0.1.13"
+      "version": "0.1.13",
+      "pending": {
+        "reason": "Turning Hyprland off, and a restart in the middle of the first change, are the system's side (luma-mods); the installed app works as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "4d95807d54e9af00101c1cf0a68a2b3712382b6bfa176fe82abf1dba990f2410"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
