@@ -280,6 +280,8 @@ class MessagesSurface:
         adjustment.connect("value-changed", self._thread_scrolled)
         adjustment.connect("notify::upper", self._thread_resized)
         adjustment.connect("notify::page-size", self._thread_resized)
+        self._lay_out_again = False
+        self.scroller.connect("realize", self._watch_layout)
         self.body.append(self.scroller)
         layered = Gtk.Overlay(child=Gtk.Box(hexpand=True, vexpand=True), hexpand=True, vexpand=True)
         layered.add_overlay(self.light)
@@ -1220,7 +1222,9 @@ class MessagesSurface:
 
     def _scroll_to_end(self) -> bool:
         adjustment = self.scroller.get_vadjustment()
-        adjustment.set_value(max(0, adjustment.get_upper() - adjustment.get_page_size()))
+        end = max(0, adjustment.get_upper() - adjustment.get_page_size())
+        if abs(end - adjustment.get_value()) >= 1:
+            adjustment.set_value(end)
         self._stick_end = True
         return GLib.SOURCE_REMOVE
 
@@ -1240,9 +1244,29 @@ class MessagesSurface:
         self._sync_photos_soon()
         # v70's desktop editor floats over the last message and places the thread itself.
         center = getattr(self, "center", None)
-        if not self._stick_end or (not self._phone_mode and center is not None and center.state == "editor"):
+        if (not (self._stick_end or self._end_pending) or
+                (not self._phone_mode and center is not None and center.state == "editor")):
             return
+        # Now, or the next frames are drawn at the old place.
+        self._scroll_to_end()
+        self._lay_out_again = True
         GLib.idle_add(self._scroll_if_following)
+
+    def _watch_layout(self, scroller: Gtk.ScrolledWindow) -> None:
+        clock = scroller.get_frame_clock()
+        handler = clock.connect("layout", self._laid_out)
+
+        def stop(_scroller: Gtk.Widget) -> None:
+            clock.disconnect(handler)
+            scroller.disconnect(gone)
+        gone = scroller.connect("unrealize", stop)
+
+    def _laid_out(self, _clock: Gdk.FrameClock) -> None:
+        """A place set while the thread gets its size isn't laid out by itself; asked for here, it still is before
+        this frame is painted."""
+        if self._lay_out_again:
+            self._lay_out_again = False
+            self.scroller.get_child().queue_allocate()
 
     def _center_state_changed(self, _center: ActionCenter, state: str) -> None:
         if self._compose_scroll_source:
@@ -1291,7 +1315,21 @@ class MessagesSurface:
     def _thread_foot(self) -> int:
         # A phone's one safe area (LumaUI) gives the thread its room above the bar;
         # a window keeps v70's measured room under the floating bar.
-        return 0 if self._phone_mode else 69
+        if self._phone_mode:
+            return 0
+        # 69 is the room of a bar 44 high; an answered message or files make it taller.
+        center = getattr(self, "center", None)
+        if center is None or center.state not in {"bar", "double"}:
+            return 69
+        return max(69, 25 + center.bar.measure(Gtk.Orientation.VERTICAL, -1)[1])
+
+    def _fit_thread_foot(self) -> None:
+        foot = self._thread_foot()
+        if self.center.state != "editor" and self.history.get_margin_bottom() != foot:
+            at_end = self._at_end()
+            self.history.set_margin_bottom(foot)
+            if at_end:
+                self._follow_end()
 
     def _scroll_to_position(self, target: float) -> bool:
         adjustment = self.scroller.get_vadjustment()
@@ -1903,6 +1941,10 @@ class MessagesSurface:
             buffer.apply_tag_by_name(name, buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
 
     def _composer(self) -> None:
+        self._draw_composer()
+        self._fit_thread_foot()
+
+    def _draw_composer(self) -> None:
         if not self.current:
             self.center.hide_bar()
             return

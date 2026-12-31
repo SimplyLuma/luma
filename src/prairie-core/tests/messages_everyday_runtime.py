@@ -142,7 +142,28 @@ def files(view):
     wait('the details', lambda: 'notes.txt' in cards(view.details))
 
 
-CASES = (replies, reactions, names, files)
+def places(view):
+    """A conversation opens at its last message in the first frame, and the bar never covers that message."""
+    def covered():
+        """How far the last message reaches under the bar, as drawn."""
+        bar = view.center.bar.compute_bounds(view.owner)[1]
+        last = view._message_rows[view._messages()[-1]['id']].compute_bounds(view.owner)[1]
+        return round(last.get_y() + last.get_height() - bar.get_y())
+
+    for address in ('chat.sam', 'chat.photos', 'chat.alex'):
+        drawn, clock = [], view.history.get_frame_clock()
+        view.open(key(view, address))
+        watch = clock.connect('after-paint', lambda _clock: drawn.append(covered()))
+        wait('a frame', lambda: drawn); settle(.6); clock.disconnect(watch)
+        assert len(set(drawn)) == 1 and drawn[0] <= 0, (address, drawn)
+    space, tall = covered(), view.center.bar.get_height()
+    view._reply_to(view._messages()[-1]); settle(.6)
+    assert view.center.bar.get_height() > tall and covered() == space, (tall, space, covered())
+    view._cancel_reply(); settle(.6)
+    assert covered() == space, (space, covered())
+
+
+CASES = (replies, reactions, names, files, places)
 
 
 def main(wanted):
