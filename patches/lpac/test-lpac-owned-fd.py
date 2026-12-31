@@ -21,6 +21,7 @@ def swapped(iccid):
 class Card(threading.Thread):
     def __init__(self, sock):
         super().__init__(daemon=True)
+        self.part = 256
         self.sock, self.enabled, self.pending, self.ops, self.changes = sock, 0, b'', [], []
 
     def profiles(self):
@@ -43,7 +44,8 @@ class Card(threading.Thread):
 
     def apdu(self, a):
         if a[1] == 0xC0:
-            out, self.pending = self.pending[:a[4] or 256], self.pending[a[4] or 256:]
+            n = min(a[4] or 256, self.part)
+            out, self.pending = self.pending[:n], self.pending[n:]
         elif a[1] == 0xE2:
             answer = self.es10(a[5:5 + a[4]])
             if answer is None:
@@ -62,9 +64,9 @@ class Card(threading.Thread):
             self.sock.send(struct.pack('>4I', MAGIC, seq, 0, len(reply)) + reply)
 
 
-def run(card_state, *args, stdin=''):
+def run(card_state, *args, stdin='', card_type=Card):
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    card = Card(ours)
+    card = card_type(ours)
     card.enabled = card_state
     card.start()
     assert not any(i in a for a in args for i in ICCIDS)
@@ -90,6 +92,21 @@ for operation, tail, tag in (('enable', ['0'], 0x31), ('disable', ['0'], 0x32), 
     assert ICCIDS[1] not in p.stdout + p.stderr, operation + ' printed the selector'
     card, p, out = run(0, operation, '-', *tail, stdin='not-a-selector\n')
     assert out.get('code') != 0 and card.changes == [], operation + ' accepted a bad selector'
+
+# A plan arrives in more than 512 calls; the same number of them carries one long answer here.
+class Slow(Card):
+    def __init__(self, sock):
+        super().__init__(sock)
+        self.part = 1
+
+    def profiles(self):
+        return tlv('bf2d', tlv('a0', b''.join(
+            tlv('e3', tlv('5a', swapped(i)) + tlv('9f70', b'\0') + tlv('91', b'T' * 32) + tlv('92', b'P' * 64) + tlv('90', b'N' * 64)
+                + tlv('95', b'\x02')) for i in ICCIDS * 2)))
+
+
+card, p, out = run(0, 'list', card_type=Slow)
+assert out.get('code') == 0 and len(out['data']) == 4 and len(card.ops) > 512, (len(card.ops), p.returncode, p.stdout[-300:], p.stderr)
 
 # Without an inherited descriptor there is no card and no other backend is tried.
 p = subprocess.run([sys.argv[1], 'profile', 'list'], capture_output=True, text=True, timeout=30,
