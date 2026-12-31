@@ -49,15 +49,39 @@ fn paths() -> Paths {
 
 type Stream = std::io::Result<std::os::unix::net::UnixStream>;
 
+/// Prairie's own socket in a session of luma-hold, where wayland-0, which every app has, is luma-hold's: Mutter believes the
+/// group of a peer only, so luma-borrowd is not an app like the others there. A drop-in of luma-hold names this one.
+const OWN: &str = "wayland-prairie";
+const SHELL: &str = "/usr/bin/gnome-shell";
+
+/// Whether it is this person's Shell that answers there. Against mistakes: what may be lent is Mutter's to decide.
+fn is_shell(s: &std::os::unix::net::UnixStream, shell: &str) -> bool {
+    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+    let mut c = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
+    let mut l = std::mem::size_of_val(&c) as libc::socklen_t;
+    // SAFETY: a plain call with a buffer of the size it is told.
+    if unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut c).cast(), &mut l) } != 0 || c.uid != unsafe { libc::getuid() } { return false; }
+    let file = |p: &str| std::fs::metadata(p).map(|m| (m.dev(), m.ino()));
+    match file(&format!("/proc/{}/exe", c.pid)) {
+        Ok(f) => file(shell).is_ok_and(|s| s == f),
+        Err(e) => unseen(&e, c.pid).inspect(|w| eprintln!("luma-borrowd: {w}")).is_some(),
+    }
+}
+/// One with rights of its own can't be looked at: it counts as the Shell, and the journal says that this is all that is known.
+fn unseen(e: &std::io::Error, pid: i32) -> Option<String> {
+    (e.kind() == std::io::ErrorKind::PermissionDenied).then(|| format!("which program answers at {OWN} can't be read (process {pid}: {e}): taken for the Shell"))
+}
+
 /// Mutter, Connect Sync (through the bus) and luma-hop-auth know this program by the group it connects with: connect
 /// to all of them, then give the group up for good, before anything is read from anybody.
-fn doors(p: &Paths) -> (Stream, Stream) {
+fn doors(p: &Paths) -> (Stream, Stream, bool) {
     use std::os::unix::net::UnixStream;
     let address = dev("DBUS_SESSION_BUS_ADDRESS").and_then(|a| Some(PathBuf::from(a.strip_prefix("unix:path=")?.split(',').next()?)));
     let bus = UnixStream::connect(address.unwrap_or_else(|| p.runtime.join("bus")));
     if let Err(e) = auth::open_door() { eprintln!("luma-borrowd: {e}; no password can be checked"); }
     let name = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
     let ok = name.strip_prefix("wayland-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let held = name == OWN;
     let wayland = if ok { UnixStream::connect(p.runtime.join(name)) } else { Err(std::io::ErrorKind::InvalidInput.into()) };
     // SAFETY: plain calls, before any thread.
     unsafe {
@@ -66,7 +90,8 @@ fn doors(p: &Paths) -> (Stream, Stream) {
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
     }
-    (wayland, bus)
+    let wayland = wayland.and_then(|s| if !held || is_shell(&s, SHELL) { Ok(s) } else { Err(std::io::Error::other("it isn't the Shell that answers")) });
+    (wayland, bus, held)
 }
 
 /// Exit status 69, which luma-borrowd.service knows.
@@ -74,7 +99,9 @@ const NO_COMPOSITOR: &str = "no compositor";
 
 fn main() {
     let paths = paths();
-    let doors = doors(&paths);
+    let (stream, bus, held) = doors(&paths);
+    // luma-borrow-view is an app like every other.
+    if held { std::env::set_var("WAYLAND_DISPLAY", "wayland-0"); }
     if secure() {
         // For the libraries and for luma-borrow-view.
         std::env::set_var("XDG_RUNTIME_DIR", &paths.runtime);
@@ -82,7 +109,7 @@ fn main() {
         for v in ["RUST_LOG", "DBUS_SYSTEM_BUS_ADDRESS"] { std::env::remove_var(v); }
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn,quinn=warn,tracing=warn")).format_timestamp(None).init();
-    let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, doors));
+    let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, stream, bus, held));
     if let Err(e) = r { log::error!("{e}"); std::process::exit(if e.starts_with(NO_COMPOSITOR) { 69 } else { 1 }); }
 }
 
@@ -113,7 +140,7 @@ struct Main {
     sent: VecDeque<(u32, String, u64)>,
 }
 
-async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String> {
+async fn run(paths: Paths, stream: Stream, bus: Stream, held: bool) -> Result<(), String> {
     let bus = bus.and_then(|b| { b.set_nonblocking(true)?; tokio::net::UnixStream::from_std(b) }).map_err(|e| format!("the session bus: {e}"))?;
     let session = zbus::connection::Builder::unix_stream(bus).build().await.map_err(|e| format!("the session bus: {e}"))?;
     let system = zbus::Connection::system().await.ok();
@@ -126,6 +153,8 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
         Err(e) => return Err(format!("{NO_COMPOSITOR}: {e}")) };
     let (to_host, host_rx) = mpsc::channel(1024);
     let has_mutter = compositor.is_some();
+    // The group is given up: it could never ask again. Prairie starts it when it is there again.
+    if held && !has_mutter { return Err(format!("{NO_COMPOSITOR}: it doesn't lend windows")); }
     if !has_mutter { log::warn!("this compositor doesn't lend windows; borrowing works"); }
     let mut gone = tokio::spawn(async move { match compositor { Some(m) => m.run(host_rx).await, None => { let mut rx = host_rx; while rx.recv().await.is_some() {} String::new() } } });
 
@@ -163,6 +192,9 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let mut idle = idle::Idle::new(paths.state.join("used"));
     let mut end = idle::End::default();
     let mut tick = tokio::time::interval(Duration::from_secs(30));
+    let mut home = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1()).map_err(|e| e.to_string())?;
+    // Mutter went away while windows of other computers are open here: they stay, as every app does.
+    let mut left: Option<String> = None;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
     // The name comes last. Who waits for it asks for everything the moment it is there, and a change in that same moment
     // would reach him before the answer that is older than it: a Shell that then believes nothing can be shown.
@@ -188,11 +220,21 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
                 view::Said::Failed(r, p) => emit(&session, r, bus::reason(p)).await,
                 view::Said::Unreachable(r) => emit(&session, r, "unreachable").await,
             },
-            _ = m.lent.changed() => {}
+            // Nobody says anything here any more once Mutter is gone, or where it doesn't lend.
+            Ok(()) = m.lent.changed() => {}
             _ = changed.changed() => {}
-            e = &mut gone => { return if has_mutter { Err(format!("Mutter: {}", e.unwrap_or_default())) } else { Ok(()) } }
+            e = &mut gone, if left.is_none() => {
+                if !has_mutter { return Ok(()); }
+                log::info!("Mutter went away");
+                m.mutter = false;
+                left = Some(e.unwrap_or_default());
+            }
+            // Another desktop comes: what is out comes home before the apps go there.
+            Some(()) = home.recv() => { let _ = m.host.send(host::ToHost::Return { session: None }).await; }
             _ = term.recv() => return Ok(()),
         }
+        // Only a new start has the group to connect again.
+        if let Some(e) = left.as_ref().filter(|_| !held || m.borrowed.is_empty()) { return Err(format!("Mutter: {e}")); }
         let out = m.lent.borrow_and_update().iter().any(|s| s.state == State::Shown);
         if out && awake.is_none() { awake = account::inhibit(&session).await; } else if !out { if let Some(c) = awake.take() { account::uninhibit(&session, c).await; } }
         if let Err(e) = bus::update(&session, m.shown()).await { log::warn!("D-Bus: {e}"); }
@@ -454,3 +496,19 @@ impl Main {
 }
 
 fn place(o: &account::Offer) -> view::Where { view::Where { device: o.device.clone(), key: o.key, addrs: o.addrs.clone() } }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_shell_counts_on_its_socket() {
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        // This program is the peer.
+        assert!(super::is_shell(&a, std::env::current_exe().unwrap().to_str().unwrap()));
+        assert!(!super::is_shell(&a, "/usr/bin/env"));
+        assert!(!super::is_shell(&a, "/nowhere/gnome-shell"));
+        // One that can't be read counts, and that is said; one that is gone doesn't.
+        let e = |n| std::io::Error::from_raw_os_error(n);
+        assert!(super::unseen(&e(libc::EACCES), 7).is_some_and(|w| w.contains("process 7") && w.contains("can't be read")));
+        assert!(super::unseen(&e(libc::ENOENT), 7).is_none());
+    }
+}

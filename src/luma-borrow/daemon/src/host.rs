@@ -221,6 +221,9 @@ impl Mutter {
 
 fn fixed(v: i32) -> f64 { v as f64 / 256.0 }
 
+/// Mutter went away: nothing is out any more.
+impl Drop for Host { fn drop(&mut self) { self.table.send_replace(vec![]); } }
+
 impl Host {
     fn say(&self, conn: Option<ConnId>, m: FromHost) {
         if let Some(out) = conn.and_then(|c| self.conns.get(&c)) { let _ = out.send(m); }

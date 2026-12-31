@@ -1,0 +1,3 @@
+#!/bin/bash
+# another desktop comes: windows shown on another computer are here again before the apps go there
+exec systemctl --user kill --kill-whom=main --signal=USR1 luma-borrowd.service 2>/dev/null

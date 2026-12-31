@@ -46,6 +46,12 @@ There is no switch to find. The package is in the image or it isn't, and `luma-b
 | Another computer of the account offers itself in the `borrow` zone: somebody did one of these there | here, by Connect Sync |
 | The sign-in, when a window of or for this computer was shown in the last 30 days | here, `luma-borrow-login.service` |
 
+Where apps stay open when the desktop changes (`src/luma-hold`), it doesn't go through luma-hold as they do: Mutter knows
+it by the group of its peer. A drop-in of luma-hold names Prairie's own socket. In another desktop there is nothing to
+lend: it ends with 69, and Prairie starts it when it is there again (`desktops/prairie/after`). A window that is out comes
+home before the desktop changes; one of another computer that is open here stays, and luma-borrowd until it is closed. Its
+own windows are apps like all others.
+
 It ends after ten minutes in which nobody asked for anything and nothing was shown, except after the third of these. A
 computer whose person never does any of it has the files on its disk and one name watch in the Shell.
 

@@ -1,3 +1,4 @@
 #!/bin/bash
-# the services that belong to the desktop: settings daemons, session manager
+# the services that belong to the desktop: settings daemons, session manager; and Borrow, which needs this desktop (it looks itself whether it is used here)
+systemctl --user --no-block start luma-borrow-login.service 2>/dev/null
 exec systemctl --user start gnome-session@gnome.target

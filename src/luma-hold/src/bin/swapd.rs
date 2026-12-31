@@ -1887,6 +1887,12 @@ impl Seat {
         let mut keys = None;
         let mut used = None;
         if let Some(o) = &old {
+            // what it has to put in order while the apps are still there; nobody waits for it
+            let p = desktops().join(&o.name).join("leave");
+            if p.exists() {
+                let mut c = self.as_user(&format!("exec {}", p.display()));
+                std::thread::spawn(move || run(&mut c));
+            }
             mark!("asked");
             used = self.in_use();
             if let Some(l) = self.places(o) {
