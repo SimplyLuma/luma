@@ -3,9 +3,33 @@
  * handle must survive every operation; child process exit is never terminal.
  */
 #include "native-terminal-client.h"
+#include "sit-terminal-client.h"
 #include <gio/gunixfdlist.h>
 #include <unistd.h>
 #include <string.h>
+#define TITAN_BUS "org.projectluma.Titan2e.Modem1"
+#define TITAN_PATH "/org/projectluma/Titan2e/Modem1"
+gboolean luma_esim_titan_backend(void) {
+ gchar *value=NULL;gboolean result=FALSE;
+ if(g_file_get_contents("/usr/lib/luma-esim-broker/transport",&value,NULL,NULL))
+  result=!strcmp(value,"titan2e\n");
+ g_free(value);return result;
+}
+const gchar *luma_esim_reservation_name(void) {
+ return luma_esim_titan_backend()?TITAN_BUS:"net.catcrafts.IMS1";
+}
+const gchar *luma_esim_reservation_path(void) {
+ return luma_esim_titan_backend()?TITAN_PATH:"/net/catcrafts/IMS1";
+}
+const gchar *luma_esim_reservation_interface(void) {
+ return luma_esim_reservation_name();
+}
+static const gchar *transport_name(void) {
+ return luma_esim_titan_backend()?TITAN_BUS:"org.freedesktop.ModemManager1";
+}
+static const gchar *transport_interface(void) {
+ return luma_esim_titan_backend()?TITAN_BUS:"org.freedesktop.ModemManager1.Sim";
+}
 struct LumaMmTransport {
  GDBusConnection *bus;
  gchar *owner,*sim,*handle;
@@ -13,10 +37,12 @@ struct LumaMmTransport {
  gint fd;
  gboolean terminal;
  guint state;
+ LumaSitTransport *sit;
+ guint64 epoch;
 };
 static gchar *mm_unique_owner(GDBusConnection *bus){
  GVariant *v=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
-  "org.freedesktop.DBus","GetNameOwner",g_variant_new("(s)","org.freedesktop.ModemManager1"),
+  "org.freedesktop.DBus","GetNameOwner",g_variant_new("(s)",transport_name()),
   G_VARIANT_TYPE("(s)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,NULL);
  if(!v)return NULL;
  const gchar *s=NULL;g_variant_get(v,"(&s)",&s);
@@ -29,7 +55,7 @@ static gboolean mm_terminal_status(LumaMmTransport *t,GError **error){
  if(!mm_same_owner(t)){
   g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_CLOSED,"Native modem owner changed before terminal proof");return FALSE;
  }
- GVariant *v=g_dbus_connection_call_sync(t->bus,t->owner,t->sim,"org.freedesktop.ModemManager1.Sim",
+ GVariant *v=g_dbus_connection_call_sync(t->bus,t->owner,t->sim,transport_interface(),
   "GetLumaProfileTransportStatus",g_variant_new("(s)",t->handle),G_VARIANT_TYPE("(tub)"),
   G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,error);
  if(!v)return FALSE;
@@ -49,18 +75,34 @@ static gboolean mm_terminal_status(LumaMmTransport *t,GError **error){
 static void mm_transport_free(LumaMmTransport *t){
  if(!t)return;
  if(t->fd>=0)close(t->fd);
+ luma_sit_transport_destroy(t->sit);
  g_clear_object(&t->bus);g_free(t->owner);g_free(t->sim);g_free(t->handle);g_free(t);
+}
+/* SIT transport: same reservation inputs and binding shape; sit-lpa is the owner. */
+static LumaMmTransport *sit_transport_open(GDBusConnection *bus,const gchar *reservation_token,
+ const gchar *ims_owner,const LumaMmBinding *expected,GError **error){
+ static guint64 generation;
+ if(!reservation_token || strlen(reservation_token)!=32 || !ims_owner || !g_dbus_is_unique_name(ims_owner))return NULL;
+ for(guint i=0;i<32;i++)if(!g_ascii_isdigit(reservation_token[i]) &&
+  !(reservation_token[i]>='a' && reservation_token[i]<='f'))return NULL;
+ if(expected && (g_strcmp0(expected->owner,LUMA_SIT_OWNER) || g_strcmp0(expected->sim,LUMA_SIT_PATH) || !expected->epoch))return NULL;
+ LumaMmTransport *t=g_new0(LumaMmTransport,1);t->fd=-1;t->bus=g_object_ref(bus);
+ t->owner=g_strdup(LUMA_SIT_OWNER);t->sim=g_strdup(LUMA_SIT_PATH);t->handle=g_uuid_string_random();
+ t->generation=++generation;
+ t->sit=luma_sit_transport_open(expected?expected->epoch:0,&t->epoch,&t->fd,error);
+ if(!t->sit){mm_transport_free(t);return NULL;}
+ return t;
 }
 static LumaMmTransport *luma_mm_transport_open_for_owner(GDBusConnection *bus,const gchar *selected_native_sim,const gchar *selected_owner,const gchar *reservation_token,const gchar *ims_owner,const LumaMmBinding *expected,gboolean diagnostic_loss,GError **error){
  if(!selected_native_sim || !g_variant_is_object_path(selected_native_sim) ||
-  !g_str_has_prefix(selected_native_sim,"/org/freedesktop/ModemManager1/SIM/") || strlen(selected_native_sim)>256)
+  !(luma_esim_titan_backend()?g_str_equal(selected_native_sim,TITAN_PATH):g_str_has_prefix(selected_native_sim,"/org/freedesktop/ModemManager1/SIM/")) || strlen(selected_native_sim)>256)
   return NULL;
  LumaMmTransport *t=g_new0(LumaMmTransport,1);t->fd=-1;t->bus=g_object_ref(bus);
  t->owner=g_strdup(selected_owner);t->sim=g_strdup(selected_native_sim);
  if(!t->owner || !g_dbus_is_unique_name(t->owner) || !mm_same_owner(t))goto fail;
  GUnixFDList *fds=NULL;
  GVariant *v=g_dbus_connection_call_with_unix_fd_list_sync(bus,t->owner,t->sim,
-  "org.freedesktop.ModemManager1.Sim",expected?"OpenLumaProfileTransportBound":diagnostic_loss?"OpenLumaProfileTransportDiagnosticLostResponse":"OpenLumaProfileTransport",
+  transport_interface(),expected?"OpenLumaProfileTransportBound":diagnostic_loss?"OpenLumaProfileTransportDiagnosticLostResponse":"OpenLumaProfileTransport",
   expected?g_variant_new("(sst)",reservation_token,ims_owner,expected->epoch):g_variant_new("(ss)",reservation_token,ims_owner),G_VARIANT_TYPE("(hs)"),
   G_DBUS_CALL_FLAGS_NO_AUTO_START,20000,NULL,&fds,NULL,error);
  if(!v)goto fail;
@@ -74,7 +116,7 @@ static LumaMmTransport *luma_mm_transport_open_for_owner(GDBusConnection *bus,co
 fail:mm_transport_free(t);return NULL;
 }
 gboolean luma_mm_transport_attach(LumaMmTransport *t,GSubprocessLauncher *launcher){
- if(!t || t->fd<0 || !mm_same_owner(t))return FALSE;
+ if(!t || t->fd<0 || (!t->sit && !mm_same_owner(t)))return FALSE;
  g_subprocess_launcher_setenv(launcher,"LPAC_APDU","luma_mm_fd",TRUE);
  g_subprocess_launcher_setenv(launcher,"LPAC_APDU_LUMA_FD","3",TRUE);
  g_subprocess_launcher_unsetenv(launcher,"LPAC_APDU_QMI_UIM_SLOT");
@@ -86,6 +128,7 @@ void luma_mm_transport_abandon_local_fd(LumaMmTransport *t){
 }
 gboolean luma_mm_transport_wait_terminal(LumaMmTransport *t,GError **error){
  if(!t)return FALSE;
+ if(t->sit)return t->terminal=luma_sit_transport_wait_terminal(t->sit,error);
  /* Caller must first wait/retire its exact LPAC subprocess. User cancellation
   * does not cancel this owner-terminal proof or cause early IMS Release. */
  gint64 deadline=g_get_monotonic_time()+65*G_USEC_PER_SEC;
@@ -110,6 +153,10 @@ static LumaMmTransport *mm_transport_open_current_mode(GDBusConnection *bus,cons
   !(reservation_token[i]>='a' && reservation_token[i]<='f'))return NULL;
  gchar *owner=mm_unique_owner(bus);
  if(!owner)return NULL;
+ if(luma_esim_titan_backend()){
+  LumaMmTransport *t=luma_mm_transport_open_for_owner(bus,TITAN_PATH,owner,reservation_token,ims_owner,NULL,FALSE,error);
+  g_free(owner);return t;
+ }
  GVariant *reply=g_dbus_connection_call_sync(bus,owner,"/org/freedesktop/ModemManager1",
   "org.freedesktop.DBus.ObjectManager","GetManagedObjects",NULL,
   G_VARIANT_TYPE("(a{oa{sa{sv}}})"),G_DBUS_CALL_FLAGS_NO_AUTO_START,5000,NULL,error);
@@ -354,7 +401,7 @@ static gboolean mm_binding_current(GDBusConnection *bus,const LumaMmBinding *bin
     !g_uuid_string_is_valid(binding->handle))return FALSE;
  owner=mm_unique_owner(bus);
  if(!owner||strcmp(owner,binding->owner))goto out;
- reply=g_dbus_connection_call_sync(bus,binding->owner,binding->sim,"org.freedesktop.ModemManager1.Sim",
+ reply=g_dbus_connection_call_sync(bus,binding->owner,binding->sim,transport_interface(),
   "GetLumaProfileCandidateBinding",g_variant_new("(s)",binding->handle),G_VARIANT_TYPE("(tt)"),
   G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,error);
  if(reply){g_variant_get(reply,"(tt)",&epoch,&generation);ok=epoch==binding->epoch&&generation==binding->generation;}
@@ -362,8 +409,14 @@ out:g_clear_pointer(&reply,g_variant_unref);g_free(owner);return ok;
 }
 LumaMmBinding *luma_mm_transport_binding(LumaMmTransport *t,GError **error){
  LumaMmBinding *binding=NULL;GVariant *reply=NULL;
+ if(t && t->sit){
+  if(!t->terminal || !t->epoch || t->epoch!=luma_sit_current_epoch())return NULL;
+  binding=g_new0(LumaMmBinding,1);binding->owner=g_strdup(t->owner);binding->sim=g_strdup(t->sim);
+  binding->handle=g_strdup(t->handle);binding->generation=t->generation;binding->epoch=t->epoch;
+  return binding;
+ }
  if(!t||!t->terminal||!mm_same_owner(t))return NULL;
- reply=g_dbus_connection_call_sync(t->bus,t->owner,t->sim,"org.freedesktop.ModemManager1.Sim",
+ reply=g_dbus_connection_call_sync(t->bus,t->owner,t->sim,transport_interface(),
   "GetLumaProfileCandidateBinding",g_variant_new("(s)",t->handle),G_VARIANT_TYPE("(tt)"),
   G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,error);
  if(!reply)return NULL;
@@ -377,6 +430,7 @@ LumaMmBinding *luma_mm_transport_binding(LumaMmTransport *t,GError **error){
 }
 LumaMmTransport *luma_mm_transport_open_bound(GDBusConnection *bus,const gchar *token,
  const gchar *ims_owner,const LumaMmBinding *binding,GError **error){
+ if(luma_sit_transport_selected())return binding?sit_transport_open(bus,token,ims_owner,binding,error):NULL;
  if(!mm_binding_current(bus,binding,error))return NULL;
  /* Actual native open callback compares epoch again after queued authorization
   * and UIM OPEN; every later APDU retains native repeat/lease guards. */
@@ -384,7 +438,9 @@ LumaMmTransport *luma_mm_transport_open_bound(GDBusConnection *bus,const gchar *
 }
 
 LumaMmTransport *luma_mm_transport_open_current(GDBusConnection *bus,const gchar *token,
- const gchar *ims_owner,GError **error){return mm_transport_open_current_mode(bus,token,ims_owner,FALSE,error);}
+ const gchar *ims_owner,GError **error){
+ if(luma_sit_transport_selected())return sit_transport_open(bus,token,ims_owner,NULL,error);
+ return mm_transport_open_current_mode(bus,token,ims_owner,FALSE,error);}
 #ifdef LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY
 /* Native ObjectManager mapping, never a guessed modem index. */
 static gchar *mm_diagnostic_modem(LumaMmTransport *t,GError **error){
@@ -424,7 +480,7 @@ gboolean luma_mm_transport_diagnostic_recovery(GDBusConnection *bus,const gchar 
   * response. Never reinterpret that success as uncertain ownership. */
  if(channel_wire(t,2,LUMA_OPEN,aid,16,deadline,cancel,&channel))goto out;
  if(g_cancellable_is_cancelled(cancel)||!mm_terminal_status(t,error)||t->state!=2||t->terminal)goto out;
- reply=g_dbus_connection_call_sync(bus,t->owner,t->sim,"org.freedesktop.ModemManager1.Sim",
+ reply=g_dbus_connection_call_sync(bus,t->owner,t->sim,transport_interface(),
   "GetLumaProfileDiagnosticLostOpenStatus",g_variant_new("(s)",t->handle),G_VARIANT_TYPE("(b)"),
   G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,error);
  if(!reply)goto out;

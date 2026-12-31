@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches/gnome-control-center"
-PAGES = "shell/cc-luma-*.c"
+PAGES = ("shell/cc-luma-*.c", "shell/luma-activation-code.c", "shell/luma-qr-scanner.c")
 TOAST = re.compile(r"\b(luma_toast_show(?:_with_undo|_busy)?|luma_toast_new|toast) \((.*)")
 # Drawn from the design's sample data only: a live page has another row there, or none.
 SAMPLE = {"Choose files, then a device", "%s is connected", "Device restored", "Device forgotten", "Opens %s sign-in",
@@ -32,8 +32,8 @@ class SettingsToasts(unittest.TestCase):
             subprocess.run(["git", "init", "-q", tree], check=True)
             for patch in sorted(PATCHES.glob("0[0-9][0-9][0-9]-*.patch")):
                 if "+++ b/shell/cc-luma-" in patch.read_text(encoding="utf-8", errors="replace"):
-                    subprocess.run(["git", "apply", "-p1", f"--include={PAGES}", str(patch)], cwd=tree, check=True)
-            cls.pages = {page.name: page.read_text(encoding="utf-8") for page in sorted(Path(tree).glob(PAGES))}
+                    subprocess.run(["git", "apply", "-p1", *(f"--include={page}" for page in PAGES), str(patch)], cwd=tree, check=True)
+            cls.pages = {page.name: page.read_text(encoding="utf-8") for page in sorted(p for name in PAGES for p in Path(tree).glob(name))}
         cls.said = cls.pages["cc-luma-said.c"]
         cls.toasts = [(name, call, line) for name, text in cls.pages.items() for line in text.splitlines()
                       if not line.startswith("static") for _function, call in TOAST.findall(line)]

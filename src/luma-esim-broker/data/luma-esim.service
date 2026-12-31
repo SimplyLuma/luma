@@ -30,5 +30,6 @@ LimitCORE=0
 UMask=0077
 MemoryMax=128M
 MemorySwapMax=0
-TasksMax=8
+# broker threads, lpac and its resolver, sit-lpa and the relay
+TasksMax=16
 TimeoutStopSec=5s

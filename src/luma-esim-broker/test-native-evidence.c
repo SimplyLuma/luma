@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include <assert.h>
 #include "luma-native-candidate-evidence.h"
 static guint64 qualify(GObject *sim,GObject *client,const gchar *id,gint64 now){

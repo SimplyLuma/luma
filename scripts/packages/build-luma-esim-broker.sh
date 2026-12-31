@@ -43,8 +43,7 @@ if [ "${LUMA_RPM_BUILDER_DIRECT:-0}" = 1 ]; then
   # shellcheck disable=SC1091
   . /etc/os-release
   [ "${ID:-}:${VERSION_ID:-}" = fedora:44 ] || { printf 'error: direct builder requires Fedora 44\n' >&2; exit 1; }
-  # Dependencies must already be installed in the isolated direct builder.
-  (cd "$topdir"; /bin/bash -lc "$build_command")
+  (cd "$topdir"; dnf5 -y builddep SPECS/luma-esim-broker.spec; /bin/bash -lc "$build_command")
 else
   builder_container=$FEDORA_RPM_BUILD_CONTAINER
   if [ "$architecture" = aarch64 ]; then builder_container=$FEDORA_RPM_BUILD_CONTAINER_AARCH64; fi

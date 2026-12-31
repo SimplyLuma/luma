@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include <assert.h>
 #include <glib-object.h>
 #define QMI_CLIENT(x) (x)

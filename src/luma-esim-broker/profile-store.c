@@ -55,6 +55,45 @@ static void wipe_json (JsonNode *n) {
     if (s) wipe ((char *)s,strlen(s));
   }
 }
+static gint compare_sequence(gconstpointer a,gconstpointer b) {
+  guint32 x=*(const guint32*)a,y=*(const guint32*)b;return (x>y)-(x<y);
+}
+/* ListNotification may arrive in any order. Deliver in ascending sequence order
+ * so a later state notification cannot supersede an earlier installation result.
+ * Retain only sequence numbers; wipe all parser-owned carrier metadata. */
+GArray *luma_esim_notification_sequences(const guint8 *data,gsize size) {
+  g_autoptr(JsonParser) parser=json_parser_new();
+  GArray *sequences=g_array_new(FALSE,FALSE,sizeof(guint32));
+  gboolean ok=FALSE;
+  if(!data || !size || size>1024*1024 || memchr(data,0,size) ||
+     !json_parser_load_from_data(parser,(const char*)data,size,NULL))goto out;
+  JsonNode *root=json_parser_get_root(parser);
+  if(!JSON_NODE_HOLDS_OBJECT(root))goto out;
+  JsonNode *payload=json_object_get_member(json_node_get_object(root),"payload");
+  if(!payload || !JSON_NODE_HOLDS_OBJECT(payload))goto out;
+  JsonObject *object=json_node_get_object(payload);
+  JsonNode *code=json_object_get_member(object,"code"),*rows=json_object_get_member(object,"data");
+  if(!code || !JSON_NODE_HOLDS_VALUE(code) || json_node_get_value_type(code)!=G_TYPE_INT64 ||
+     json_node_get_int(code)!=0 || !rows || !JSON_NODE_HOLDS_ARRAY(rows))goto out;
+  JsonArray *array=json_node_get_array(rows);
+  if(json_array_get_length(array)>256)goto out;
+  for(guint i=0;i<json_array_get_length(array);i++){
+    JsonNode *row=json_array_get_element(array,i);
+    if(!JSON_NODE_HOLDS_OBJECT(row))goto out;
+    JsonNode *seq=json_object_get_member(json_node_get_object(row),"seqNumber");
+    if(!seq || !JSON_NODE_HOLDS_VALUE(seq) || json_node_get_value_type(seq)!=G_TYPE_INT64)goto out;
+    gint64 value=json_node_get_int(seq);if(value<0 || value>G_MAXUINT32)goto out;
+    guint32 n=(guint32)value;g_array_append_val(sequences,n);
+  }
+  g_array_sort(sequences,compare_sequence);
+  for(guint i=1;i<sequences->len;i++)
+    if(g_array_index(sequences,guint32,i)==g_array_index(sequences,guint32,i-1))goto out;
+  ok=TRUE;
+ out:
+  if(json_parser_get_root(parser))wipe_json(json_parser_get_root(parser));
+  if(!ok)g_clear_pointer(&sequences,g_array_unref);
+  return sequences;
+}
 gboolean luma_esim_store_load (LumaEsimStore *s, const char *sender,
                                const guint8 *data, gsize size, GError **error) {
   gboolean ok=FALSE;
@@ -137,4 +176,76 @@ gboolean luma_esim_store_equal (const LumaEsimStore *a,const LumaEsimStore *b) {
     if(!found || x->enabled!=found->enabled || !g_str_equal(x->name,found->name) || !g_str_equal(x->nickname,found->nickname) || !g_str_equal(x->provider,found->provider))return FALSE;
   }
   return TRUE;
+}
+
+static const GDBusErrorEntry refusals[]={
+  {LUMA_ESIM_REFUSAL_CODE_REFUSED,"org.projectluma.ESim1.CodeRefused"},
+  {LUMA_ESIM_REFUSAL_CODE_EXPIRED,"org.projectluma.ESim1.CodeExpired"},
+  {LUMA_ESIM_REFUSAL_WRONG_DEVICE,"org.projectluma.ESim1.WrongDevice"},
+  {LUMA_ESIM_REFUSAL_NOT_RELEASED,"org.projectluma.ESim1.NotReleased"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED,"org.projectluma.ESim1.ConfirmationCodeRequired"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG,"org.projectluma.ESim1.ConfirmationCodeWrong"},
+  {LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_LOCKED,"org.projectluma.ESim1.ConfirmationCodeLocked"},
+  {LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE,"org.projectluma.ESim1.ServerUnreachable"},
+  {LUMA_ESIM_REFUSAL_SERVER_UNTRUSTED,"org.projectluma.ESim1.ServerUntrusted"},
+  {LUMA_ESIM_REFUSAL_SERVER_FAILED,"org.projectluma.ESim1.ServerFailed"},
+  {LUMA_ESIM_REFUSAL_NO_ROOM,"org.projectluma.ESim1.NoRoom"},
+  {LUMA_ESIM_REFUSAL_ALREADY_INSTALLED,"org.projectluma.ESim1.AlreadyInstalled"},
+};
+GQuark luma_esim_refusal_quark(void) {
+  static gsize quark=0;
+  g_dbus_error_register_error_domain("luma-esim-refusal",&quark,refusals,G_N_ELEMENTS(refusals));
+  return (GQuark)quark;
+}
+/* lpac's step and answer, first match wins. "8.2.6/3.8": subject and reason of
+ * SGP.22 5.2.6. "transport/60": libcurl's number. */
+static const struct {const char *step,*answer;LumaEsimRefusal why;} reasons[]={
+  {"confirmation_code","required",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED},
+  {"confirmation_code","",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG},
+  {"activation_code","",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"matching_id","",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"es10b_load_bound_profile_package","install_failed_due_to_insufficient_memory_for_profile",LUMA_ESIM_REFUSAL_NO_ROOM},
+  {"es10b_load_bound_profile_package","install_failed_due_to_iccid_already_exists_on_euicc",LUMA_ESIM_REFUSAL_ALREADY_INSTALLED},
+  {"es9p_","8.1/4.8",LUMA_ESIM_REFUSAL_NO_ROOM},
+  {"es9p_","8.1.1/",LUMA_ESIM_REFUSAL_WRONG_DEVICE},
+  {"es9p_","8.2.5/",LUMA_ESIM_REFUSAL_WRONG_DEVICE},
+  {"es9p_","8.2/1.2",LUMA_ESIM_REFUSAL_NOT_RELEASED},
+  {"es9p_","8.2.6/",LUMA_ESIM_REFUSAL_CODE_REFUSED},
+  {"es9p_","8.2.7/2.2",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_REQUIRED},
+  {"es9p_","8.2.7/6.4",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_LOCKED},
+  {"es9p_","8.2.7/",LUMA_ESIM_REFUSAL_CONFIRMATION_CODE_WRONG},
+  {"es9p_","8.8.5/",LUMA_ESIM_REFUSAL_CODE_EXPIRED},
+  {"es9p_","8.8.1/",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","transport/60",LUMA_ESIM_REFUSAL_SERVER_UNTRUSTED},
+  {"es9p_","transport/",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","http/4",LUMA_ESIM_REFUSAL_SERVER_UNREACHABLE},
+  {"es9p_","http/",LUMA_ESIM_REFUSAL_SERVER_FAILED},
+  {"es9p_","answer/",LUMA_ESIM_REFUSAL_SERVER_FAILED},
+};
+GError *luma_esim_download_refusal(const guint8 *data,gsize size) {
+  GError *error=NULL;
+  if(!data || !size || size>1024*1024 || memchr(data,0,size))return NULL;
+  /* The verdict is lpac's last line; progress lines before it name the plan. */
+  while(size && data[size-1]=='\n')size--;
+  const guint8 *line=data+size;while(line>data && line[-1]!='\n')line--;
+  gsize length=(gsize)(data+size-line);
+  g_autoptr(JsonParser) parser=json_parser_new();
+  if(!length || length>4096 || !json_parser_load_from_data(parser,(const char*)line,(gssize)length,NULL))return NULL;
+  JsonNode *root=json_parser_get_root(parser),*payload=NULL,*code=NULL;
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root))goto out;
+  payload=json_object_get_member(json_node_get_object(root),"payload");
+  if(!payload || !JSON_NODE_HOLDS_OBJECT(payload) || g_strcmp0(string_member(json_node_get_object(root),"type"),"lpa"))goto out;
+  JsonObject *o=json_node_get_object(payload);
+  code=json_object_get_member(o,"code");
+  const char *step=string_member(o,"message"),*answer=string_member(o,"data");
+  if(!code || !JSON_NODE_HOLDS_VALUE(code) || json_node_get_value_type(code)!=G_TYPE_INT64 ||
+     json_node_get_int(code)==0 || !step || !answer)goto out;
+  /* "command,reason" of the chip: only the reason counts. */
+  if(g_str_equal(step,"es10b_load_bound_profile_package") && strchr(answer,','))answer=strchr(answer,',')+1;
+  for(guint i=0;!error && i<G_N_ELEMENTS(reasons);i++)
+    if(g_str_has_prefix(step,reasons[i].step) && g_str_has_prefix(answer,reasons[i].answer))
+      error=g_error_new_literal(LUMA_ESIM_REFUSAL,(gint)reasons[i].why,"The plan was not downloaded; the card is unchanged.");
+out:
+  if(root)wipe_json(root);
+  return error;
 }
