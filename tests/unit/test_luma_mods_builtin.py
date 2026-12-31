@@ -721,6 +721,42 @@ class Units(unittest.TestCase):
         self.assertEqual(self.removal(units, loaded={"hyprland-session.target"}),
                          ["units still loaded: hyprland-session.target (luma)"])
 
+    def silent_manager(self, there_for: int, answers_after: int = 99):
+        """removal_health with luma's manager silent: listed THERE_FOR times, answering after ANSWERS_AFTER asks."""
+        asked, listed = [], []
+
+        def users():
+            listed.append(1)
+            return ["luma"] if len(listed) <= there_for else []
+
+        real = Commands()
+
+        def run(*command, **options):
+            if "--user" in command and "LoadState" in command:
+                asked.append(1)
+                if len(asked) <= answers_after:
+                    return subprocess.CompletedProcess(command, 1, "", "Unknown user")
+            return real(*command, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = ["/usr/lib/systemd/user/mako.service"]
+            with mock.patch.object(engine, "run", run), \
+                    mock.patch.object(engine, "user_managers", users), \
+                    mock.patch.object(engine.time, "sleep", lambda seconds: None), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                return engine.removal_health(manifest, "android")
+
+    def test_removal_expects_no_answer_from_a_login_screen_that_just_left(self):
+        self.assertEqual(self.silent_manager(there_for=1), [])
+        self.assertEqual(self.silent_manager(there_for=3), [])
+        self.assertEqual(self.silent_manager(there_for=99, answers_after=2), [])
+        self.assertEqual(self.silent_manager(there_for=99),
+                         ["units still loaded: the service manager of luma did not answer"])
+
     def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
         units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]
         fake = Commands(active={"luma-mod-gnome-shell@wayland.service", "zz-after.service"}, stoppable=True)

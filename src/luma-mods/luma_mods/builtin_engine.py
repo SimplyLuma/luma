@@ -1290,6 +1290,24 @@ def layer_conflicts(manifest: dict, name: str) -> tuple[list[str], list[str]]:
     return titles, clashes
 
 
+def unit_states(user: str, units: list[str]):
+    """What USER's service manager says of UNITS; None when it is gone.
+
+    The login screen's account and its manager go away seconds after a
+    sign-in, also between the list of managers and the question to one of
+    them ("Unknown user"). Only a manager that is still there owes an answer.
+    """
+    for wait in (0.5, 1, 2, None):
+        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *units, check=False)
+        if states.returncode == 0:
+            return states
+        if user not in user_managers():
+            return None
+        if wait:
+            time.sleep(wait)
+    return states
+
+
 def removal_health(manifest: dict, name: str) -> list[str]:
     problems = []
     if name in merged_extensions():
@@ -1318,7 +1336,9 @@ def removal_health(manifest: dict, name: str) -> list[str]:
         if not asked:
             continue
         run("systemctl", *_user(user), "reset-failed", *asked, check=False)
-        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *asked, check=False)
+        states = unit_states(user, asked)
+        if states is None:
+            continue
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
