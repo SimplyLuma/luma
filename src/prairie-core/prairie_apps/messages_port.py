@@ -211,6 +211,8 @@ class MessagesSurface:
         self._rich_drafts: dict[str, tuple[str, list[tuple[str, int, int]]]] = {}
         self._fixture_reply_index: dict[str, int] = {}
         self.bar_entry: BarEntry | None = None
+        self._bar_entry_of: tuple | None = None  # the conversation it was built for, and on a phone or not
+        self._submitting = False
         self._forward_text: str | None = None
         self._playing_voice: int | None = None
         self._voice_source = 0
@@ -2290,8 +2292,35 @@ class MessagesSurface:
             buffer.apply_tag_by_name(name, buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
 
     def _composer(self) -> None:
+        typing = self._typing()
         self._draw_composer()
+        if typing is not None and self.bar_entry is not None and self._bar_entry_of == typing[0]:
+            _of, text, place = typing
+            self.bar_entry.focus()
+            if self.bar_entry.text == text:
+                buffer = self.bar_entry.widget.buffer
+                buffer.place_cursor(buffer.get_iter_at_offset(place))
         self._fit_thread_foot()
+
+    def _typing(self) -> tuple | None:
+        """Whose field has the keyboard, its text and the place in it: a bar built anew, as after each
+        send, takes it back there. None where it is elsewhere. On a phone only a send counts: at any
+        other time the keyboard on the screen may have been put away, and would come up again."""
+        widget = self.bar_entry.widget if self.bar_entry is not None else None
+        root = widget.get_root() if widget is not None else None
+        focus = root.get_focus() if root is not None else None
+        if focus is None or not (focus is widget or focus.is_ancestor(widget)):
+            return None
+        if self._phone_mode and not self._submitting:
+            return None
+        return self._bar_entry_of, self.bar_entry.text, widget.buffer.get_property("cursor-position")
+
+    def _submit(self, text: str) -> None:
+        self._submitting = True
+        try:
+            self._send(text)
+        finally:
+            self._submitting = False
 
     def _draw_composer(self) -> None:
         if not self.current:
@@ -2398,7 +2427,8 @@ class MessagesSurface:
                                                    on_activate=self._emoji_menu),),
                                   voice=self._voice,
                                   on_change=lambda value, key=entry["id"]: self._draft_changed(key, value),
-                                  on_submit=self._send)
+                                  on_submit=self._submit)
+        self._bar_entry_of = (entry["id"], self._phone_mode)
         # v71 phone: Attach grows the bar into its tiles; a desktop keeps the menu by the button.
         attach = (BarAction("plus", tooltip="Attach", panel=self._attach_tiles, key="attach")
                   if self._phone_mode else BarAction("plus", tooltip="Attach", on_activate=self._attach))
