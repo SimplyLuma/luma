@@ -2399,7 +2399,7 @@ def capture_browser_cookies(url: str, names: list[str], domains: list[str], *, o
     profile = Path(tempfile.mkdtemp(prefix="luma-messages-signin-"))
     os.chmod(profile, 0o700)
     (profile / "user.js").write_text(FIREFOX_PREFERENCES)
-    process = subprocess.Popen([firefox, "--no-remote", "--new-instance", "--profile", str(profile), url],
+    process = subprocess.Popen([*_own_scope(), firefox, "--no-remote", "--new-instance", "--profile", str(profile), url],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         deadline = time.monotonic() + timeout
@@ -2421,6 +2421,19 @@ def capture_browser_cookies(url: str, names: list[str], domains: list[str], *, o
             except subprocess.TimeoutExpired:
                 process.kill()
         shutil.rmtree(profile, ignore_errors=True)
+
+
+def _own_scope() -> list[str]:
+    """What starts a program outside this one's unit; it stays this process's child.
+
+    The agent signs a person in from its own unit, whose memory limit is a small
+    fraction of what a browser takes: Firefox was killed there, and the agent with it.
+    """
+    manager = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "systemd/private")
+    if not shutil.which("systemd-run") or not os.path.exists(manager):
+        return []
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--slice=app.slice",
+            f"--unit=luma-messages-signin-{uuid.uuid4().hex[:8]}.scope", "--"]
 
 
 def _read_firefox_cookies(profile: Path, names: set[str], domains: list[str]) -> dict[str, str]:
