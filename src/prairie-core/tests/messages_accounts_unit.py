@@ -381,6 +381,18 @@ class MediaTest(AccountsCase):
         self.assertEqual((attachment.content_type, store.attachment_path(attachment).read_bytes()), ("image/jpeg", b"\xff\xd8\xff one"))
         self.assertEqual(store.media_part(uid, "0").state, "done")
 
+    def test_messages_of_one_second_keep_their_order_whichever_end_is_listed_first(self):
+        listed = [{"id": f"q{n}", "conversation": "chat.quick", "sender": {"id": "friend", "name": "Fake Friend"},
+                   "outgoing": False, "text": f"part {n}", "time": 300 + n // 6, "state": "read", "attachments": []}
+                  for n in range(8)]  # six in one second, two in the next
+        _account, provider, store = self.connected()
+        for name, page in (("chat.oldest-first", listed), ("chat.newest-first", listed[::-1])):
+            page = [{**message, "id": name + message["id"], "conversation": name} for message in page]
+            with mock.patch.object(provider._process, "request", return_value={"messages": page}):
+                provider._submit(provider._fetch_conversation, name)
+                self.settle(provider)
+            self.assertEqual([m.body for m in store.thread(name)], [f"part {n}" for n in range(8)], name)
+
     def test_messages_written_on_the_phone_are_never_unread(self):
         account, provider, store = self.connected()
         arrivals = []

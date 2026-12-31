@@ -150,11 +150,12 @@ class AccountReplies:
                 existing = None
             if existing is not None:
                 return uid, "sent" if existing.state == "sent" else "unknown"
-            record = store.add(address, text.strip(), direction="outgoing", uid=uid)
-            store.update_state(record.uid, "sending")
-            # The person's reply from the notification is the request; it is sent once.
-            user_token = store.authorize_send(record.uid)
-            store.mark_read(address)
+            with store.writing():  # all of it or nothing: what is answered as not sent must not go out later
+                record = store.add(address, text.strip(), direction="outgoing", uid=uid)
+                store.update_state(record.uid, "sending")
+                # The person's reply from the notification is the request; it is sent once.
+                user_token = store.authorize_send(record.uid)
+                store.mark_read(address)
         finally:
             store.close()
         result = service.send_message(uid, user_token)
@@ -344,7 +345,7 @@ class MessagesAgent:
         provider = self.services.get(account_id)
         if provider is None or self.notifier is None:
             return
-        if (account_id, address) in self.viewing.values():
+        if self._looked_at(account_id, address):
             # The window shows this conversation to the person: no announcement,
             # and the sender sees it was read.
             provider.conversation_seen(address)
@@ -380,6 +381,10 @@ class MessagesAgent:
             on_action=lambda action, account_id=account_id, address=address: self._action(account_id, address, action),
             hints=hints, note=token)
         self._schedule_count()
+
+    def _looked_at(self, account_id: str, address: str) -> bool:
+        """Whether a person has this conversation in front of them: a window behind the lock screen shows nobody."""
+        return (account_id, address) in self.viewing.values() and not self.notifier.locked()
 
     def _adopt_notifications(self) -> None:
         """What the last agent showed and is still there keeps opening its conversation and taking a reply."""
@@ -418,7 +423,16 @@ class MessagesAgent:
             if self.notifier is not None:
                 self.notifier.withdraw(key)
         elif action == "mark-read" and provider is not None:
-            self._mark_read(provider, address)
+            # Off the main loop: the store may be busy, and every request waits for that loop, a send too.
+            def mark():
+                try:
+                    self._mark_read(provider, address)
+                except Exception as error:
+                    LOG.warning("A conversation wasn't marked read: %s", type(error).__name__)
+            try:
+                self.worker.submit(mark)
+            except RuntimeError:
+                return  # closing
             if self.notifier is not None:
                 self.notifier.withdraw(key)
         elif action == "react" and provider is not None:
@@ -437,7 +451,7 @@ class MessagesAgent:
         store = AccountStore(provider.store_path)
         try:
             row = store._connection.execute(
-                "SELECT uid FROM messages WHERE address=? AND direction='incoming' ORDER BY timestamp DESC LIMIT 1",
+                "SELECT uid FROM messages WHERE address=? AND direction='incoming' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
                 (address,)).fetchone()
         finally:
             store.close()

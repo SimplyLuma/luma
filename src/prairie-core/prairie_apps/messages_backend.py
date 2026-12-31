@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -15,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -70,7 +72,11 @@ class ReactionRecord:
     state: str
 
 
+log = logging.getLogger("luma.messages.store")
+
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+#: Seconds another writer is waited for, and once more. Together less than the ten a window waits for an answer.
+WRITE_WAITS = (5.0, 3.0)
 REACTION_EMOJI = ("♥", "👍", "👎", "😂", "‼", "?")
 
 
@@ -122,7 +128,49 @@ def png_preview_dimensions(path: Path) -> tuple[int, int]:
     return (width, height) if width > 0 and height > 0 and width * height <= 64_000_000 else (0, 0)
 
 
-class MessageStore:
+class Changes:
+    """What a store in SQLite needs to change it safely: its ``_connection``, and this. Messages and Phone's calls."""
+
+    _connection: sqlite3.Connection
+    _writing = False
+
+    @contextmanager
+    def writing(self):
+        """The one way to change this store: all of the block, or nothing of it.
+
+        Whatever happens in it, the transaction ends with it. One left open would keep this
+        connection on the store as it was then, so that new messages don't show and the next
+        write is refused at once, or keep every other writer (the network, the window) out.
+        Another writer is waited for at the start, while nothing is done yet, and once more
+        before it is given up. A block inside another belongs to the outer one.
+        """
+        if self._writing:
+            yield
+            return
+        if self._connection.in_transaction:
+            log.warning("A change to a store was left open; it is dropped")
+            self._connection.rollback()
+        for attempt, wait in enumerate(WRITE_WAITS):
+            self._connection.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                break
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY or attempt == len(WRITE_WAITS) - 1:
+                    raise
+                log.info("A store is busy (%s); trying once more", error.sqlite_errorname)
+        self._writing = True
+        try:
+            yield
+            self._connection.commit()
+        except BaseException:
+            self._connection.rollback()
+            raise
+        finally:
+            self._writing = False
+
+
+class MessageStore(Changes):
     def __init__(self, path: Path | None = None, *, memory: bool = False) -> None:
         """Open the message store, or an isolated SQLite store for a UI fixture.
 
@@ -141,7 +189,7 @@ class MessageStore:
         if not memory:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(self.path.parent, 0o700)
-        self._connection = sqlite3.connect(":memory:" if memory else self.path)
+        self._connection = sqlite3.connect(":memory:" if memory else self.path, timeout=WRITE_WAITS[0])
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys=ON")
         # Messages, its daemon and account providers open the same store at the same
@@ -221,8 +269,8 @@ class MessageStore:
             """
         )
         # Its identity and the person's deletions, for Luma Connect (connect_guard.py).
-        prepare_store(self._connection)
-        self._connection.commit()
+        with self.writing():
+            prepare_store(self._connection)
         self._migrate_reusable_object_paths()
         if self._connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='notification_reply_requests'"
@@ -232,11 +280,11 @@ class MessageStore:
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='notification_reply_attempts'"
             ).fetchone():
                 pending_filter = " AND NOT EXISTS (SELECT 1 FROM notification_reply_attempts a WHERE a.origin=m.uid AND a.outcome='pending')"
-            self._connection.execute("""INSERT OR IGNORE INTO message_send_status
-                SELECT m.uid, 'uncertain' FROM messages m
-                JOIN notification_reply_requests r ON r.uid=m.uid
-                WHERE m.direction='outgoing' AND m.state IN ('queued','sending')""" + pending_filter)
-            self._connection.commit()
+            with self.writing():
+                self._connection.execute("""INSERT OR IGNORE INTO message_send_status
+                    SELECT m.uid, 'uncertain' FROM messages m
+                    JOIN notification_reply_requests r ON r.uid=m.uid
+                    WHERE m.direction='outgoing' AND m.state IN ('queued','sending')""" + pending_filter)
         self.reconcile_phone_identities()
         if not memory:
             try:
@@ -254,37 +302,38 @@ class MessageStore:
                  FROM messages
                 WHERE transport_id LIKE '/org/freedesktop/ModemManager1/SMS/%'"""
         ).fetchall()
-        for row in rows:
-            if row["direction"] == "incoming":
-                durable = incoming_transport_id(
-                    row["address"], row["body"], row["timestamp"]
-                )
-            else:
-                durable = f"mm-outgoing:v1:{row['uid']}"
-            try:
-                self._connection.execute(
-                    "UPDATE messages SET transport_id=? WHERE uid=?",
-                    (durable, row["uid"]),
-                )
-            except sqlite3.IntegrityError:
-                # A prior process already imported the same logical SMS under
-                # its durable identity. Preserve this local row without
-                # allowing the old reusable object path to block future SMS.
-                self._connection.execute(
-                    "UPDATE messages SET transport_id=? WHERE uid=?",
-                    (f"legacy-local:v1:{row['uid']}", row["uid"]),
-                )
-        if rows:
-            self._connection.commit()
+        if not rows:
+            return
+        with self.writing():
+            for row in rows:
+                if row["direction"] == "incoming":
+                    durable = incoming_transport_id(
+                        row["address"], row["body"], row["timestamp"]
+                    )
+                else:
+                    durable = f"mm-outgoing:v1:{row['uid']}"
+                try:
+                    self._connection.execute(
+                        "UPDATE messages SET transport_id=? WHERE uid=?",
+                        (durable, row["uid"]),
+                    )
+                except sqlite3.IntegrityError:
+                    # A prior process already imported the same logical SMS under
+                    # its durable identity. Preserve this local row without
+                    # allowing the old reusable object path to block future SMS.
+                    self._connection.execute(
+                        "UPDATE messages SET transport_id=? WHERE uid=?",
+                        (f"legacy-local:v1:{row['uid']}", row["uid"]),
+                    )
 
     def set_display_name(self, address: str, display_name: str) -> None:
         address = self.canonical_address(address)
-        self._connection.execute(
-            """INSERT INTO contacts(address, display_name) VALUES(?, ?)
-               ON CONFLICT(address) DO UPDATE SET display_name=excluded.display_name""",
-            (address, display_name.strip()),
-        )
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                """INSERT INTO contacts(address, display_name) VALUES(?, ?)
+                   ON CONFLICT(address) DO UPDATE SET display_name=excluded.display_name""",
+                (address, display_name.strip()),
+            )
 
     def add(
         self,
@@ -321,7 +370,7 @@ class MessageStore:
         quote = self.quote_for(reply_to, address) if reply_to else None
         if len(set(attachment_uids)) != len(attachment_uids):
             raise ValueError("An attachment cannot appear twice in a message.")
-        with self._connection:
+        with self.writing():
             self._connection.execute(
                 """INSERT INTO messages
                    (uid,address,body,timestamp,direction,state,transport_id)
@@ -365,7 +414,7 @@ class MessageStore:
     def set_attachment_type(self, uid: str, content_type: str) -> None:
         if not re.fullmatch(r'[A-Za-z0-9.+*-]{1,64}/[A-Za-z0-9.+*-]{1,100}', content_type):
             raise ValueError('Invalid attachment type')
-        with self._connection:
+        with self.writing():
             self._connection.execute('UPDATE message_attachments SET content_type=? WHERE uid=?', (content_type, uid))
 
     def message(self, uid: str) -> MessageRecord:
@@ -406,10 +455,9 @@ class MessageStore:
             filename = Path(name or source.name).name[:255]
             content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
             record = AttachmentRecord(uuid.uuid4().hex, filename, content_type, size, storage_key)
-            with self._connection:
+            with self.writing():
                 # Blob publication and reference creation serialize with
                 # deletion in other UI/importer processes.
-                self._connection.execute("BEGIN IMMEDIATE")
                 os.replace(temporary, blobs / storage_key)
                 temporary = None
                 directory_fd = os.open(blobs, os.O_RDONLY)
@@ -454,7 +502,7 @@ class MessageStore:
             "SELECT storage_key FROM message_attachments WHERE uid=? AND draft_address=?",
             (uid, self.canonical_address(address)),
         )]
-        with self._connection:
+        with self.writing():
             cursor = self._connection.execute(
                 "DELETE FROM message_attachments WHERE uid=? AND draft_address=?",
                 (uid, self.canonical_address(address)),
@@ -465,8 +513,7 @@ class MessageStore:
     def _collect_blobs(self, keys: list[str]) -> None:
         # Commit metadata deletion first: interruption may leave an orphan,
         # but cannot roll back a reference to a file already removed.
-        with self._connection:
-            self._connection.execute("BEGIN IMMEDIATE")
+        with self.writing():
             for key in set(keys):
                 if not re.fullmatch(r"[0-9a-f]{64}", key):
                     continue
@@ -488,7 +535,7 @@ class MessageStore:
         address = self.canonical_address(address)
         if uid:
             self.quote_for(uid, address)
-        with self._connection:
+        with self.writing():
             self._connection.execute("DELETE FROM draft_quotes WHERE address=?", (address,))
             if uid:
                 self._connection.execute("INSERT INTO draft_quotes VALUES(?,?)", (address, uid))
@@ -513,7 +560,7 @@ class MessageStore:
             sender = self.canonical_address(sender)
             if message.address != sender:
                 raise ValueError("The reaction sender is outside this conversation.")
-        with self._connection:
+        with self.writing():
             self._connection.execute("DELETE FROM message_reactions WHERE message_uid=? AND sender=?", (uid, sender))
             if emoji:
                 self._connection.execute("INSERT INTO message_reactions VALUES(?,?,?,?)", (uid, sender, emoji, state))
@@ -549,15 +596,15 @@ class MessageStore:
     ) -> None:
         if state not in {"queued", "sending", "sent", "failed"}:
             raise ValueError("Invalid delivery state.")
-        cursor = self._connection.execute(
-            "UPDATE messages SET state=?, transport_id=COALESCE(?, transport_id) WHERE uid=?",
-            (state, transport_id, uid),
-        )
-        if cursor.rowcount != 1:
-            raise KeyError(uid)
-        if state == "sent":
-            self._connection.execute("DELETE FROM message_send_status WHERE message_uid=?", (uid,))
-        self._connection.commit()
+        with self.writing():
+            cursor = self._connection.execute(
+                "UPDATE messages SET state=?, transport_id=COALESCE(?, transport_id) WHERE uid=?",
+                (state, transport_id, uid),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(uid)
+            if state == "sent":
+                self._connection.execute("DELETE FROM message_send_status WHERE message_uid=?", (uid,))
 
     def mark_send_uncertain(self, uid: str) -> None:
         record = self.message(uid)
@@ -565,9 +612,29 @@ class MessageStore:
             raise ValueError("Only outgoing messages have send status")
         if record.state == "sent":
             return
-        self._connection.execute(
-            "INSERT OR REPLACE INTO message_send_status VALUES (?, 'uncertain')", (uid,))
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                "INSERT OR REPLACE INTO message_send_status VALUES (?, 'uncertain')", (uid,))
+
+    def handed_over(self, uid: str, transport_id: str | None, state: str = "sent") -> str:
+        """The carrier or the network has this message; keep that. Returns what is known of it now.
+
+        Never "failed": the person would send it again. Where the store takes neither try,
+        the message stays "sending", for the person to review.
+        """
+        for _try in range(2):
+            try:
+                self.update_state(uid, state, transport_id)
+                return state
+            except KeyError:
+                return state  # deleted meanwhile, and on its way all the same
+            except sqlite3.Error as error:
+                log.warning("That a message is on its way wasn't kept: %s", getattr(error, "sqlite_errorname", "") or type(error).__name__)
+        try:
+            self.mark_send_uncertain(uid)
+        except (KeyError, sqlite3.Error):
+            pass
+        return "uncertain"
 
     def recover_interrupted(self) -> int:
         """Preserve indeterminate sends until modem truth can reconcile them.
@@ -607,14 +674,13 @@ class MessageStore:
             if row is None:
                 continue
             uid = str(row["uid"])
-            self._connection.execute(
-                "UPDATE messages SET state='sent', transport_id=? WHERE uid=?",
-                (f"mm-outgoing:v1:{uid}", uid),
-            )
-            self._connection.execute("DELETE FROM message_send_status WHERE message_uid=?", (uid,))
+            with self.writing():
+                self._connection.execute(
+                    "UPDATE messages SET state='sent', transport_id=? WHERE uid=?",
+                    (f"mm-outgoing:v1:{uid}", uid),
+                )
+                self._connection.execute("DELETE FROM message_send_status WHERE message_uid=?", (uid,))
             reconciled += 1
-        if reconciled:
-            self._connection.commit()
         return reconciled
 
     def incoming_revision(self) -> tuple[int, int]:
@@ -632,7 +698,8 @@ class MessageStore:
     def thread(self, address: str) -> tuple[MessageRecord, ...]:
         address = self.canonical_address(address)
         rows = self._connection.execute(
-            "SELECT * FROM messages WHERE address=? ORDER BY timestamp, uid", (address,)
+            # Timestamps are whole seconds; within one, the order the messages came in.
+            "SELECT * FROM messages WHERE address=? ORDER BY timestamp, rowid", (address,)
         )
         return tuple(self._message(row) for row in rows)
 
@@ -649,33 +716,33 @@ class MessageStore:
         if not body:
             self.delete_draft(address)
             return
-        self._connection.execute(
-            """INSERT INTO drafts(address, body, updated) VALUES(?,?,?)
-               ON CONFLICT(address) DO UPDATE SET
-                 body=excluded.body, updated=excluded.updated""",
-            (address, body, int(time.time())),
-        )
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                """INSERT INTO drafts(address, body, updated) VALUES(?,?,?)
+                   ON CONFLICT(address) DO UPDATE SET
+                     body=excluded.body, updated=excluded.updated""",
+                (address, body, int(time.time())),
+            )
 
     def delete_draft(self, address: str) -> None:
         address = self.canonical_address(address)
-        if self.draft_attachments(address):
-            self._connection.execute("UPDATE drafts SET body='' WHERE address=?", (address,))
-        else:
-            self._connection.execute("DELETE FROM drafts WHERE address=?", (address,))
-        self._connection.commit()
+        with self.writing():
+            if self.draft_attachments(address):
+                self._connection.execute("UPDATE drafts SET body='' WHERE address=?", (address,))
+            else:
+                self._connection.execute("DELETE FROM drafts WHERE address=?", (address,))
 
     def delete_message(self, uid: str) -> bool:
-        journal_deleted(self._connection, [uid])
-        self._connection.execute(
-            """INSERT OR IGNORE INTO deleted_transport_messages
-               SELECT transport_id FROM messages WHERE uid=? AND transport_id IS NOT NULL""", (uid,),
-        )
-        keys = [row[0] for row in self._connection.execute(
-            "SELECT storage_key FROM message_attachments WHERE message_uid=?", (uid,),
-        )]
-        cursor = self._connection.execute("DELETE FROM messages WHERE uid=?", (uid,))
-        self._connection.commit()
+        with self.writing():
+            journal_deleted(self._connection, [uid])
+            self._connection.execute(
+                """INSERT OR IGNORE INTO deleted_transport_messages
+                   SELECT transport_id FROM messages WHERE uid=? AND transport_id IS NOT NULL""", (uid,),
+            )
+            keys = [row[0] for row in self._connection.execute(
+                "SELECT storage_key FROM message_attachments WHERE message_uid=?", (uid,),
+            )]
+            cursor = self._connection.execute("DELETE FROM messages WHERE uid=?", (uid,))
         self._collect_blobs(keys)
         return cursor.rowcount == 1
 
@@ -692,24 +759,24 @@ class MessageStore:
         """
         address = self.canonical_address(address)
         had_draft = bool(self.draft(address) or self.draft_attachments(address))
-        journal_deleted(self._connection, [row[0] for row in self._connection.execute(
-            "SELECT uid FROM messages WHERE address=?", (address,))])
-        self._connection.execute(
-            """INSERT OR IGNORE INTO deleted_transport_messages
-               SELECT transport_id FROM messages WHERE address=? AND transport_id IS NOT NULL""", (address,),
-        )
-        keys = [row[0] for row in self._connection.execute(
-            """SELECT storage_key FROM message_attachments WHERE
-               message_uid IN (SELECT uid FROM messages WHERE address=?) OR draft_address=?""",
-            (address, address),
-        )]
-        cursor = self._connection.execute(
-            "DELETE FROM messages WHERE address=?", (address,)
-        )
-        self._connection.execute("DELETE FROM message_attachments WHERE draft_address=?", (address,))
-        self._connection.execute("DELETE FROM draft_quotes WHERE address=?", (address,))
-        self._connection.execute("DELETE FROM drafts WHERE address=?", (address,))
-        self._connection.commit()
+        with self.writing():
+            journal_deleted(self._connection, [row[0] for row in self._connection.execute(
+                "SELECT uid FROM messages WHERE address=?", (address,))])
+            self._connection.execute(
+                """INSERT OR IGNORE INTO deleted_transport_messages
+                   SELECT transport_id FROM messages WHERE address=? AND transport_id IS NOT NULL""", (address,),
+            )
+            keys = [row[0] for row in self._connection.execute(
+                """SELECT storage_key FROM message_attachments WHERE
+                   message_uid IN (SELECT uid FROM messages WHERE address=?) OR draft_address=?""",
+                (address, address),
+            )]
+            cursor = self._connection.execute(
+                "DELETE FROM messages WHERE address=?", (address,)
+            )
+            self._connection.execute("DELETE FROM message_attachments WHERE draft_address=?", (address,))
+            self._connection.execute("DELETE FROM draft_quotes WHERE address=?", (address,))
+            self._connection.execute("DELETE FROM drafts WHERE address=?", (address,))
         self._collect_blobs(keys)
         return cursor.rowcount > 0 or had_draft
 
@@ -775,11 +842,11 @@ class MessageStore:
 
     def mark_read(self, address: str) -> None:
         address = self.canonical_address(address)
-        self._connection.execute(
-            "UPDATE messages SET state='read' WHERE address=? AND direction='incoming' AND state='received'",
-            (address,),
-        )
-        self._connection.commit()
+        with self.writing():
+            self._connection.execute(
+                "UPDATE messages SET state='read' WHERE address=? AND direction='incoming' AND state='received'",
+                (address,),
+            )
 
     def mark_received_read(self, uids: tuple[str, ...]) -> None:
         """Mark only the received messages that were visible when a thread opened.
@@ -788,11 +855,11 @@ class MessageStore:
         """
         if not uids:
             return
-        self._connection.executemany(
-            "UPDATE messages SET state='read' WHERE uid=? AND direction='incoming' AND state='received'",
-            ((uid,) for uid in uids),
-        )
-        self._connection.commit()
+        with self.writing():
+            self._connection.executemany(
+                "UPDATE messages SET state='read' WHERE uid=? AND direction='incoming' AND state='received'",
+                ((uid,) for uid in uids),
+            )
 
     def has_incoming(self, address: str) -> bool:
         """Whether anyone else has written in this conversation; only then can it be unread."""
@@ -806,11 +873,11 @@ class MessageStore:
     def mark_unread(self, address: str) -> bool:
         """Mark a conversation unread again: its newest incoming message becomes unread."""
         address = self.canonical_address(address)
-        cursor = self._connection.execute(
-            """UPDATE messages SET state='received' WHERE uid=(
-                 SELECT uid FROM messages WHERE address=? AND direction='incoming'
-                 ORDER BY timestamp DESC, rowid DESC LIMIT 1) AND state='read'""", (address,))
-        self._connection.commit()
+        with self.writing():
+            cursor = self._connection.execute(
+                """UPDATE messages SET state='received' WHERE uid=(
+                     SELECT uid FROM messages WHERE address=? AND direction='incoming'
+                     ORDER BY timestamp DESC, rowid DESC LIMIT 1) AND state='read'""", (address,))
         return bool(cursor.rowcount)
 
     @staticmethod
@@ -836,24 +903,25 @@ class MessageStore:
             ),
             "",
         )
-        self._connection.execute(
-            "UPDATE messages SET address=? WHERE address=?", (e164, national)
-        )
-        self._connection.execute(
-            "UPDATE message_attachments SET draft_address=? WHERE draft_address=?", (e164, national)
-        )
-        self._connection.execute(
-            "UPDATE OR IGNORE draft_quotes SET address=? WHERE address=?", (e164, national)
-        )
-        self._connection.execute("DELETE FROM draft_quotes WHERE address=?", (national,))
-        if contacts:
+        with self.writing():
             self._connection.execute(
-                "DELETE FROM contacts WHERE address IN (?, ?)", (e164, national)
+                "UPDATE messages SET address=? WHERE address=?", (e164, national)
             )
             self._connection.execute(
-                "INSERT INTO contacts(address, display_name) VALUES(?, ?)",
-                (e164, display_name),
+                "UPDATE message_attachments SET draft_address=? WHERE draft_address=?", (e164, national)
             )
+            self._connection.execute(
+                "UPDATE OR IGNORE draft_quotes SET address=? WHERE address=?", (e164, national)
+            )
+            self._connection.execute("DELETE FROM draft_quotes WHERE address=?", (national,))
+            if contacts:
+                self._connection.execute(
+                    "DELETE FROM contacts WHERE address IN (?, ?)", (e164, national)
+                )
+                self._connection.execute(
+                    "INSERT INTO contacts(address, display_name) VALUES(?, ?)",
+                    (e164, display_name),
+                )
 
     def reconcile_phone_identities(self) -> int:
         addresses = {
@@ -868,8 +936,6 @@ class MessageStore:
             if national in addresses:
                 self._merge_nanp_pair(e164, national)
                 merged += 1
-        if merged:
-            self._connection.commit()
         return merged
 
     def canonical_address(self, value: str) -> str:
@@ -888,7 +954,6 @@ class MessageStore:
         if address == e164 or e164 in existing:
             if national in existing:
                 self._merge_nanp_pair(e164, national)
-                self._connection.commit()
             return e164
         return national
 

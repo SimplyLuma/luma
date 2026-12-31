@@ -9,12 +9,14 @@ the once-only dispatch contract here.
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from gi.repository import GLib
 from prairie_apps.messages_app_rpc import ApplicationMailbox, arguments, payload, request
 from prairie_apps.messages_native_mailbox import NativeMailbox, import_mms
 from prairie_apps.messages_backend import MessageStore
@@ -166,6 +168,60 @@ class MailboxTest(unittest.TestCase):
         retry = self.execute('authorize_send', record.uid, retry=True)
         self.mailbox.native_send(record.uid, retry)
         self.assertEqual(attempts, ['possibly accepted', 'possibly accepted'])
+
+    def sent_while_the_store_is_busy(self, refused, take=None):
+        """native_send of one message; the first `refused` changes after the carrier took it find the store busy."""
+        carrier = []
+        def gone(address, body):
+            carrier.append(body)
+            (take or (lambda: None))()
+            writing, left = type(store).writing, [refused]
+            def busy():
+                if left[0]:
+                    left[0] -= 1
+                    raise sqlite3.OperationalError('database is locked')
+                return writing(store)
+            store.writing = busy
+        record = self.execute('add', '+12025550123', 'one press', direction='outgoing')
+        self.execute('update_state', record.uid, 'sending')
+        token = self.execute('authorize_send', record.uid)
+        store = self.mailbox.store('native', delivery=True)
+        self.mailbox.modem = SimpleNamespace(send=gone)
+        try: answer = self.mailbox.native_send(record.uid, token)
+        finally: store.__dict__.pop('writing', None)
+        return carrier, answer['state'], record.uid
+
+    def test_a_text_that_went_out_is_never_a_failed_one(self):
+        for refused, said, kept in ((1, 'sent', ('sent', '')), (2, 'uncertain', ('sending', 'uncertain')), (99, 'uncertain', ('sending', ''))):
+            with self.subTest(refused=refused), self.assertLogs('luma.messages.store', 'WARNING') as log:
+                carrier, answer, uid = self.sent_while_the_store_is_busy(refused)
+                record = self.execute('message', uid)
+                self.assertEqual((carrier, answer, (record.state, record.send_status)), (['one press'], said, kept))
+                self.assertNotIn('one press', ''.join(log.output)); self.assertNotIn('5550123', ''.join(log.output))
+        # Deleted while it was on its way: it went out all the same.
+        with self.assertLogs('luma.messages.store', 'WARNING'):
+            def delete():
+                other = MessageStore(self.root/'messages.db')
+                other._connection.execute('PRAGMA foreign_keys=ON'); other.delete_message(self.execute('thread', '+12025550123')[-1].uid); other.close()
+            self.assertEqual(self.sent_while_the_store_is_busy(1, delete)[:2], (['one press'], 'sent'))
+
+    def test_a_text_a_phone_may_have_queued_is_not_a_failed_one(self):
+        def queued(_uid): raise sqlite3.OperationalError('database is locked')
+        for problem, said in ((queued, 'uncertain'), (lambda _uid: (_ for _ in ()).throw(PermissionError()), 'failed')):
+            self.mailbox.phones = {'phone:a': SimpleNamespace(store_path=self.root/f'{said}.db', send_message=problem)}
+            store = self.mailbox.store('phone:a', delivery=True)
+            record = store.add('+12025550123', 'one press', direction='outgoing')
+            answer = self.mailbox.native_send(record.uid, store.authorize_send(record.uid), account='phone:a')
+            self.assertEqual(answer['state'], said)
+            self.assertEqual(store.message(record.uid).state == 'failed', said == 'failed')
+
+    def test_a_window_knows_an_answer_from_none(self):
+        from prairie_apps.messages_app_rpc import unanswered
+        for text, nobody_knows in (('Timeout was reached', True), ('The connection is closed', True),
+                                   ('GDBus.Error:org.freedesktop.DBus.Error.NoReply: Message recipient disconnected', True),
+                                   ('GDBus.Error:org.projectluma.Messages.Agent1.Error.Failed: The mailbox operation failed', False),
+                                   ('GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable', False)):
+            self.assertEqual(unanswered(GLib.Error(text)), nobody_knows, text)
 
     def test_incoming_record_cannot_authorize_native_send(self):
         record = self.execute('add', '+12025550123', 'received', direction='incoming')

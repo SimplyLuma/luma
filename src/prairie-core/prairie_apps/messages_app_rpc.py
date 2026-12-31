@@ -6,11 +6,14 @@ owner's mailbox and pass explicit attachment descriptors, never open a helper
 database or receive a Connect enrollment credential.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import fields, is_dataclass
 import inspect
 import json
+import logging
 import math
 import os
+import sqlite3
 from pathlib import Path
 import stat
 import tempfile
@@ -25,6 +28,7 @@ from .messages_backend import MessageStore, MAX_ATTACHMENT_BYTES, ModemMessaging
 from .messages_native_mailbox import NativeMailbox, import_mms
 from .messages_mms import MmsMessagingTransport
 
+LOG = logging.getLogger('luma.messages.mailbox')
 MAX_INPUT = 131072
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_BATCH = 1024 * 1024  # what a batch goes on reading up to; the window asks for the rest
@@ -38,6 +42,12 @@ WRITES = frozenset({'add', 'set_display_name', 'set_draft', 'delete_draft',
     'remove_draft_attachment', 'set_draft_reply', 'update_state', 'delete_message',
     'delete_thread', 'mark_read', 'mark_received_read', 'mark_unread', 'recover_interrupted',
     'reconcile_outgoing', 'reconcile_phone_identities', 'mark_message_read', 'mark_read_through', 'ingest', 'set_reaction', 'resolve_sent_conversation'})
+
+# The changes that make up one press of Send. In a batch with its authorization they are one change.
+SEND = frozenset({'add', 'update_state', 'delete_draft', 'set_draft_reply', 'authorize_send'})
+#: The window waits ten seconds for an answer. A send it has given up on is still in the person's field,
+#: so that from here on it isn't taken any more: it would go out later, beside the one they send again.
+SEND_SECONDS = 9
 
 # What the window asks next for every row these reads return: their record's key and
 # the reads that take it. A batch answers them along with the read itself.
@@ -74,6 +84,12 @@ def busy(error):
     return BUSY in text or 'Error.Refused: The mailbox request was refused' in text
 
 
+def unanswered(error):
+    """Whether a request ended without the agent's answer, so that it may have been done or still be."""
+    text = str(error)
+    return 'GDBus.Error:' not in text or 'org.freedesktop.DBus.Error.NoReply' in text
+
+
 #: The agent takes four requests at a time. What the window asks for in the background leaves one of them
 #: to what the person does, so that photos and previews can't keep a send waiting.
 _background = threading.BoundedSemaphore(3)
@@ -94,6 +110,24 @@ def _when_free(ask):
             if not busy(error): raise
         time.sleep(pause)
     return ask()
+
+
+def described(method, values):
+    """A request's name for the journal: which operation, never whose or with what."""
+    if method != 'ApplicationStore': return method
+    names = [values[1]]
+    if values[1] == 'batch':
+        try: names += [name for name, _text in arguments(values[2])[0][0]]
+        except Exception: pass
+    return ' '.join(name if name in READS | WRITES | {'batch', 'authorize_send'} else '?' for name in map(str, names))
+
+
+def reason(error):
+    """The kind of an error and the line it came from. Its text can hold a message, so it stays out."""
+    kind = getattr(error, 'sqlite_errorname', None) or type(error).__name__
+    trace = error.__traceback__
+    while trace is not None and trace.tb_next is not None: trace = trace.tb_next
+    return f'{kind} at {Path(trace.tb_frame.f_code.co_filename).name}:{trace.tb_lineno}' if trace else kind
 
 
 def pack(value):
@@ -240,13 +274,19 @@ class ApplicationMailbox:
             raise ValueError('A confirmed send cannot be retried')
         return store.authorize_send(uid, kind=kind, retry=retry)
 
-    def execute(self, account, operation, text):
+    def execute(self, account, operation, text, *, asked=None):
+        """asked: when the request came, by time.monotonic()."""
         args, kwargs = arguments(text)
         if operation == 'batch':
-            return self.batch(account, *args, **kwargs)
+            return self.batch(account, *args, asked=asked, **kwargs)
         store = self.store(account)
         if operation == 'authorize_send':
-            fn = lambda *a, **k: self.authorize_request(store, *a, **k)
+            def fn(*a, **k):
+                # Looked at when the store is ours: the wait for it counts.
+                with store.writing():
+                    if asked is not None and time.monotonic() - asked > SEND_SECONDS:
+                        raise TimeoutError('Nobody waits for this send any more')
+                    return self.authorize_request(store, *a, **k)
         elif operation in READS | WRITES:
             fn = getattr(store, operation)
         else:
@@ -260,16 +300,19 @@ class ApplicationMailbox:
             raise ValueError('Only the native mailbox ingests modem messages')
         return fn(*args, **kwargs)
 
-    def batch(self, account, writes, reads):
+    def batch(self, account, writes, reads, *, asked=None):
         """Several requests to one mailbox as one: the writes in order, then the reads and what follows them.
 
         Each is held to the same rules as on its own. A write that fails ends the batch; a read
         that fails is left out, so that the window asks for it alone and gets its error. So is
         one the reply has no room for: the writes are done, and the window has to hear of it.
+        A send is taken whole or not at all.
         """
         if any(name not in WRITES | {'authorize_send'} for name, _ in writes) or any(name not in READS for name, _ in reads):
             raise ValueError('Unsupported mailbox operation')
-        done = [payload(self.execute(account, name, text)) for name, text in writes]
+        names = {name for name, _ in writes}
+        with self.store(account).writing() if 'authorize_send' in names and names <= SEND else nullcontext():
+            done = [payload(self.execute(account, name, text, asked=asked)) for name, text in writes]
         answers, size = {}, 0
         room = MAX_OUTPUT - len(payload({'writes': done, 'reads': []}).encode())
         def read(name, text):
@@ -397,9 +440,15 @@ class ApplicationMailbox:
         try:
             if account != 'native':
                 provider = self.phones[account]
-                return (provider.retry_message if prior else provider.send_message)(uid)
+                try: return (provider.retry_message if prior else provider.send_message)(uid)
+                except sqlite3.Error as failure:
+                    # It may be in the phone's queue already, and that queue sends it.
+                    LOG.warning("Whether a phone took a message isn't known: %s", reason(failure))
+                    try: store.mark_send_uncertain(uid)
+                    except (KeyError, sqlite3.Error): pass
+                    return {'state': 'uncertain'}
             if record.attachments:
-                with tempfile.TemporaryDirectory(prefix='.mms-send-', dir=store.path.parent) as temporary:
+                with tempfile.TemporaryDirectory(prefix='.mms-send-', dir=store.path.parent, ignore_cleanup_errors=True) as temporary:
                     parts = [(p.uid, p.content_type, str(store.attachment_path(p))) for p in record.attachments]
                     body = record.wire_body or record.body
                     if body:
@@ -411,11 +460,11 @@ class ApplicationMailbox:
             else:
                 self.modem.send(record.address, record.wire_body or record.body)
                 state, transport = 'sent', 'mm-outgoing:v1:' + uid
-            store.update_state(uid, state, transport)
-            return {'state': state}
         except Exception:
             store.update_state(uid, 'failed')
             return {'state': 'failed'}
+        # The carrier has it: nothing that goes wrong from here on makes it a failed one.
+        return {'state': store.handed_over(uid, transport, state)}
 
     def native(self, operation, text):
         args, kwargs = arguments(text)
@@ -521,6 +570,7 @@ class ApplicationMailbox:
         """verified: the application authenticate_caller verified for this same
         request, just before; otherwise the caller is verified here."""
         if not method.startswith('Application'): return False
+        asked = time.monotonic()
         try:
             if verified != self.APP:
                 self.authenticate(connection, sender)
@@ -563,7 +613,7 @@ class ApplicationMailbox:
                 if method == 'ApplicationAccounts':
                     result = [a for a in self.agent.accounts.list() if a.id in self.agent.services]
                 elif method == 'ApplicationStore':
-                    result = self.execute(*values)
+                    result = self.execute(*values, asked=asked)
                 elif method == 'ApplicationAttachment':
                     descriptor = self.attachment(*values); result = None
                 elif method == 'ApplicationImport':
@@ -588,7 +638,8 @@ class ApplicationMailbox:
                     result = cloud_messages()
                 encoded = payload(result)
                 error = ''
-            except Exception:
+            except Exception as failure:
+                LOG.warning('A mailbox request failed: %s: %s', described(method, values), reason(failure))
                 error = 'The mailbox operation failed'; encoded = ''
             finally:
                 if incoming_fd is not None: os.close(incoming_fd)

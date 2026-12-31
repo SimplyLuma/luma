@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from enum import Enum
 from .cellular_modem import choose_modem, modem_indexes
 from .connect_guard import journal_deleted, prepare_store
-from .messages_backend import MOBILE_DATA_MODE_REASON, mobile_data_mode, normalize_address
+from .messages_backend import MOBILE_DATA_MODE_REASON, WRITE_WAITS, Changes, mobile_data_mode, normalize_address
 
 
 @dataclass(frozen=True)
@@ -428,45 +428,49 @@ class FavouriteStore:
         return active
 
 
-class CallStore:
+class CallStore(Changes):
     def __init__(self, path: Path | None = None) -> None:
         if path is None:
             from .phone_shared_data import directory
             path=directory("prairie/phone")/"calls.db"
         self.path=Path(path); self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True); os.chmod(self.path.parent,0o700)
-        self.connection=sqlite3.connect(self.path); self.connection.row_factory=sqlite3.Row
-        self.connection.execute("CREATE TABLE IF NOT EXISTS calls(uid TEXT PRIMARY KEY,address TEXT NOT NULL,direction TEXT NOT NULL,started INTEGER NOT NULL,duration INTEGER NOT NULL,outcome TEXT NOT NULL)"); prepare_store(self.connection); self.connection.commit(); os.chmod(self.path,0o600)
-    def close(self): self.connection.close()
+        self._connection=sqlite3.connect(self.path,timeout=WRITE_WAITS[0]); self._connection.row_factory=sqlite3.Row
+        with self.writing():
+            self._connection.execute("CREATE TABLE IF NOT EXISTS calls(uid TEXT PRIMARY KEY,address TEXT NOT NULL,direction TEXT NOT NULL,started INTEGER NOT NULL,duration INTEGER NOT NULL,outcome TEXT NOT NULL)"); prepare_store(self._connection)
+        os.chmod(self.path,0o600)
+    def close(self): self._connection.close()
     def add(self,address:str,*,direction:str,started:int|None=None,duration:int=0,outcome:str="completed",uid:str|None=None)->CallRecord:
         address=normalize_address(address)
         if direction not in {"incoming","outgoing"}: raise ValueError("Invalid call direction.")
         if outcome not in {"completed","missed","failed","rejected","cancelled"}: raise ValueError("Invalid call outcome.")
         record=CallRecord(uid or uuid.uuid4().hex,address,direction,int(time.time() if started is None else started),max(0,int(duration)),outcome)
-        self.connection.execute("INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?)",(record.uid,record.address,record.direction,record.started,record.duration,record.outcome)); self.connection.commit(); return record
+        with self.writing():
+            self._connection.execute("INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?)",(record.uid,record.address,record.direction,record.started,record.duration,record.outcome))
+        return record
     def finish(self, uid: str, *, duration: int, outcome: str) -> bool:
         """Settle a call recorded when it began; False when no row has the uid."""
         if outcome not in {"completed","missed","failed","rejected","cancelled"}: raise ValueError("Invalid call outcome.")
-        cursor = self.connection.execute("UPDATE calls SET duration=?,outcome=? WHERE uid=?", (max(0, int(duration)), outcome, uid))
-        self.connection.commit()
+        with self.writing():
+            cursor = self._connection.execute("UPDATE calls SET duration=?,outcome=? WHERE uid=?", (max(0, int(duration)), outcome, uid))
         return cursor.rowcount == 1
 
     def delete(self, uid: str) -> bool:
         """Remove one call from the log on this device."""
-        journal_deleted(self.connection, [uid])
-        cursor = self.connection.execute("DELETE FROM calls WHERE uid=?", (uid,))
-        self.connection.commit()
+        with self.writing():
+            journal_deleted(self._connection, [uid])
+            cursor = self._connection.execute("DELETE FROM calls WHERE uid=?", (uid,))
         return cursor.rowcount == 1
 
     def delete_address(self, address: str) -> int:
         """Remove every call to or from one number from the log."""
-        journal_deleted(self.connection, [row[0] for row in self.connection.execute(
-            "SELECT uid FROM calls WHERE address=?", (address,))])
-        cursor = self.connection.execute("DELETE FROM calls WHERE address=?", (address,))
-        self.connection.commit()
+        with self.writing():
+            journal_deleted(self._connection, [row[0] for row in self._connection.execute(
+                "SELECT uid FROM calls WHERE address=?", (address,))])
+            cursor = self._connection.execute("DELETE FROM calls WHERE address=?", (address,))
         return cursor.rowcount
 
     def list(self)->tuple[CallRecord,...]:
-        rows=self.connection.execute("SELECT * FROM calls ORDER BY started DESC,uid")
+        rows=self._connection.execute("SELECT * FROM calls ORDER BY started DESC,uid")
         return tuple(CallRecord(row["uid"],row["address"],row["direction"],row["started"],row["duration"],row["outcome"]) for row in rows)
 
 

@@ -14,9 +14,11 @@ import json
 import os
 from pathlib import Path
 import random
+import sqlite3
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,7 +44,8 @@ class StructureTest(unittest.TestCase):
     }
     # authorize_send named in a request instead of called: who may write it there.
     NAMED = {("messages_app_client.py", "add_and_authorize"), ("messages_app_client.py", "__getattr__"),
-             ("messages_app_rpc.py", "execute"), ("messages_app_rpc.py", "batch")}
+             ("messages_app_rpc.py", "execute"), ("messages_app_rpc.py", "batch"),
+             ("messages_app_rpc.py", "described")}  # its name for the journal
 
     def test_only_the_person_facing_paths_reach_delivery(self):
         problems = []
@@ -155,6 +158,44 @@ class OutboundTest(AccountsCase):
         # The restarted helper lists what the network kept, and the row is confirmed, not duplicated.
         wait(lambda: store.message(uid).state == "sent", "confirmed from the network's own copy after restarting")
         self.assertEqual(len([m for m in store.thread("chat.one") if m.body == "Did this go?"]), 1)
+
+    def test_a_delivered_message_is_never_a_failed_one_whatever_the_store_does(self):
+        account, provider, store = self.connected()
+        update = AccountStore.update_state
+        for refused, said in ((1, "sent"), (9, "uncertain")):
+            left = [refused]
+            def busy(this, uid, state, transport_id=None):
+                if state == "sent" and left[0]:
+                    left[0] -= 1
+                    raise sqlite3.OperationalError("database is locked")
+                return update(this, uid, state, transport_id)
+            before = len(self.sent(account))
+            with mock.patch.object(AccountStore, "update_state", busy):
+                uid, result = self.person_sends(provider, store, f"busy {refused}")
+            self.assertEqual((result["state"], len(self.sent(account)) - before), (said, 1))
+            self.assertIn(store.message(uid).state, {"sent", "sending"})  # the network's own word may come in between
+            for _ in range(2): self.reconnect(provider)
+            self.assertEqual(len(self.sent(account)) - before, 1, "and it goes out once")
+
+    def test_what_was_sent_in_one_second_goes_out_and_is_read_in_its_order(self):
+        account, provider, store = self.connected()
+        provider._process.request("fake.status", {"state": "phone_offline"})
+        provider._submit(lambda: None).result(timeout=10)
+        # An index that hands the rows over by their random uid: the order mustn't be luck.
+        store._connection.execute("CREATE INDEX by_uid ON messages(direction, timestamp, uid)")
+        for uid in ("f" * 32, "a" * 32, "c" * 32):
+            store.add("chat.one", uid[0], direction="outgoing", state="sending", timestamp=2_000_000_000, uid=uid)
+            provider.send_message(uid, store.authorize_send(uid))
+        self.reconnect(provider)
+        wait(lambda: len(self.sent(account)) == 3, "the three went out")
+        self.assertEqual([item["client_id"][0] for item in self.sent(account)], ["f", "a", "c"])
+        for name in ("m-late-1", "m-late-2"):
+            store.add("chat.one", name, direction="incoming", timestamp=2_000_000_001, transport_id=provider._transport(name))
+        asked, process = [], provider._process
+        with mock.patch.object(process, "request", lambda command, data, **_options: asked.append((command, data)) or {}), \
+                mock.patch.dict(provider.capabilities, read_receipts=True):
+            provider._submit(provider._mark_read, "chat.one").result(timeout=10)
+        self.assertEqual([data["message"] for command, data in asked if command == "message.read"], ["m-late-2"])
 
     def test_a_helper_that_dies_after_delivering_does_not_deliver_twice(self):
         account, provider, store = self.connected()

@@ -149,7 +149,10 @@ class CalendarWordsTests(unittest.TestCase):
 
 class FakeNotifier:
     def __init__(self):
-        self.shown, self.withdrawn = {}, []
+        self.shown, self.withdrawn, self.behind_the_lock = {}, [], False
+
+    def locked(self):
+        return self.behind_the_lock
 
     def notify(self, key, summary, body="", **options):
         self.shown[key] = (summary, body, options)
@@ -453,6 +456,90 @@ class MessagesAgentTests(unittest.TestCase):
         self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Here now")
         self.assertEqual(self.agent.notifier.shown, {})
         self.assertEqual(self.provider.seen, ["chat.one"])
+
+    def account_store(self):
+        from prairie_apps.messages_accounts import AccountStore
+        store = AccountStore(self.provider.store_path); self.addCleanup(store.close)
+        return store
+
+    def test_the_quick_reaction_goes_to_the_last_message_of_a_second(self):
+        store, reacted = self.account_store(), []
+        self.provider.react = lambda uid, emoji: reacted.append(uid) or {"state": "sent"}
+        for uids in (("a", "b"), ("d", "c")):
+            for uid in uids: store.add("chat.one", uid, direction="incoming", timestamp=1000, uid=uid)
+            self.agent._react_latest(self.provider, "chat.one")
+        self.assertEqual(reacted, ["b", "c"])
+
+    def test_mark_as_read_doesnt_hold_up_the_agent(self):
+        """Every request comes in by the main loop: a send that waits there would look newer than it is."""
+        from threading import Event, get_ident
+        marked, busy, where = Event(), Event(), []
+        def mark(_provider, _address): where.append(get_ident()); busy.wait(10); marked.set()
+        self.agent._mark_read = mark
+        self.agent._action("gmessages-0123456789abcdef", "chat.one", "mark-read")
+        self.assertFalse(marked.is_set())
+        self.assertEqual(self.agent.notifier.withdrawn, ["account:gmessages-0123456789abcdef|chat.one"])
+        busy.set(); self.assertTrue(marked.wait(10)); self.assertNotEqual(where, [get_ident()])
+
+    def test_a_reply_that_was_refused_leaves_nothing_to_send(self):
+        import sqlite3
+        from unittest.mock import patch
+        from prairie_apps.messages_accounts import AccountStore
+        from prairie_apps.messages_agent import AccountReplies
+        store = self.account_store()
+        sender, sent = AccountReplies(self.agent), []
+        self.provider.send_message = lambda uid, token: sent.append(uid) or {"state": "sent"}
+        ask = (("gmessages-0123456789abcdef", "chat.one"), "a" * 32, "1" * 32, "answer")
+        with patch.object(AccountStore, "mark_read", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaises(sqlite3.OperationalError): sender.send(*ask)
+        self.assertEqual((sent, store.thread("chat.one")), ([], ()))
+        self.assertEqual(store._connection.execute("SELECT COUNT(*) FROM send_tokens").fetchone()[0], 0)
+        self.assertEqual(sender.send(*ask)[1], "sent"); self.assertEqual(len(sent), 1)
+
+    def test_nobody_sees_what_arrives_behind_the_lock_screen(self):
+        """The window is still open there: it is announced, and nobody is told that it was read."""
+        self.agent.viewing[":1.42"] = ("gmessages-0123456789abcdef", "chat.one")
+        self.agent.notifier.behind_the_lock = True
+        self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Later")
+        self.assertEqual((len(self.agent.notifier.shown), self.provider.seen), (1, []))
+
+
+class JournalTests(unittest.TestCase):
+    """Whose conversation it is stays out of the journal: a key, an address and a number are the same there."""
+    KEY = "account:made-up-0123456789abcdef|+12025550100"
+
+    def test_a_notification_that_fails_is_not_named(self):
+        from unittest.mock import Mock
+        from prairie_apps.background_agent import Notifier
+        connection = Mock()
+        connection.call_sync.side_effect = GLib.Error("GDBus.Error:org.freedesktop.DBus.Error.NoReply: about +12025550100")
+        notifier = Notifier(connection, "org.projectluma.Messages", "Messages", lock_state=lambda: False)
+        with self.assertLogs("luma.background", "WARNING") as log: notifier.notify(self.KEY, "Sam", "Dinner?")
+        connection.call_sync.side_effect = None; connection.call_sync.return_value = GLib.Variant("(u)", (5,))
+        def fails(_action): raise KeyError("+12025550100")
+        notifier.notify(self.KEY, "Sam", "Dinner?", on_action=fails)
+        with self.assertLogs("luma.background", "WARNING") as more:
+            notifier._action_invoked(None, None, None, None, None, GLib.Variant("(us)", (5, "react")))
+        said = "".join(log.output + more.output)
+        self.assertIn("KeyError at background_agents_unit.py:", said)
+        for private in ("5550100", "made-up", "Sam", "Dinner"): self.assertNotIn(private, said)
+
+    def test_a_scope_isnt_described_by_its_command_line(self):
+        from unittest.mock import patch
+        from prairie_apps import background_agent, messages_accounts
+        started = []
+        class Launcher:
+            def setenv(self, *_arguments): pass
+            def spawnv(self, command): started.append(command)
+        with patch("shutil.which", lambda name: f"/usr/bin/{name}"), patch.dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000"), \
+                patch.object(background_agent, "is_sandboxed", lambda: False), patch("os.path.exists", lambda _path: True), \
+                patch.object(background_agent.Gio.SubprocessLauncher, "new", lambda _flags: Launcher()):
+            background_agent.launch_app("org.projectluma.Messages", ["prairie-messages", f"--conversation={self.KEY}"])
+            started.append(messages_accounts._own_scope())
+        for command in started:
+            named = [item for item in command[:command.index("--")] if item.startswith("--description=")]
+            self.assertEqual(len(named), 1, "systemd takes the command line where there is none")
+            self.assertNotIn("5550100", "".join(command[:command.index("--")]))
 
 
 class ClockAgentTests(unittest.TestCase):

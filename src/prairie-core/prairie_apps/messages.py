@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 import os
 import json
@@ -2934,12 +2935,14 @@ class MessagesWindow(AppWindow):
         if needs_token and isinstance(self.store, ApplicationStore):
             record, user_token = self.store.add_and_authorize(self.current_address, text, **content)
         else:
-            record = self.store.add(self.current_address, text, direction="outgoing", **content)
-            self.store.update_state(record.uid, "sending")
-            user_token = (self.store.authorize_send(record.uid)
-                          if needs_token and hasattr(self.store, "authorize_send") else None)
-            self.store.delete_draft(self.current_address)
-            self.store.set_draft_reply(self.current_address, None)
+            # All of it or nothing: a send that is refused stays in the field, and must not go out later as well.
+            with getattr(self.store, "writing", nullcontext)():
+                record = self.store.add(self.current_address, text, direction="outgoing", **content)
+                self.store.update_state(record.uid, "sending")
+                user_token = (self.store.authorize_send(record.uid)
+                              if needs_token and hasattr(self.store, "authorize_send") else None)
+                self.store.delete_draft(self.current_address)
+                self.store.set_draft_reply(self.current_address, None)
         self._loading_draft = True; self._set_composer_text(""); self._loading_draft = False
         try:
             self._render_messages(to_end=True); self._reload_threads(); self.send_button.set_sensitive(False)
@@ -2981,7 +2984,7 @@ class MessagesWindow(AppWindow):
                     result = service.provider.send_message(uid)
                 state = result["state"]
             elif record.attachments:
-                with tempfile.TemporaryDirectory(prefix=".mms-send-", dir=writer.path.parent) as temporary:
+                with tempfile.TemporaryDirectory(prefix=".mms-send-", dir=writer.path.parent, ignore_cleanup_errors=True) as temporary:
                     parts = [(part.uid, part.content_type, str(writer.attachment_path(part))) for part in record.attachments]
                     if body:
                         caption = Path(temporary) / "message.txt"
@@ -2995,11 +2998,17 @@ class MessagesWindow(AppWindow):
                 service.transport.send(address, body)
                 transport_id = f"mm-outgoing:v1:{uid}"
         except Exception as failure:
-            state = "failed"; error = str(failure)
+            state = "failed"; error = str(failure) or type(failure).__name__
+            from .messages_app_rpc import unanswered
+            if service.provider and (isinstance(failure, TimeoutError) or isinstance(failure, GLib.Error) and unanswered(failure)):
+                # Taken or not, nobody knows; the agent keeps what becomes of it. Not a failed one.
+                state = "uncertain"; error = ""
         try:
             # Provider owns queue/receipt state; a fast receipt must not be overwritten.
-            if service.provider is None or error:
-                writer.update_state(uid, state, transport_id)
+            if error:
+                writer.update_state(uid, state)
+            elif service.provider is None:
+                state = writer.handed_over(uid, transport_id, state)
         except Exception as failure:
             state = "failed"
             error = error or str(failure)
