@@ -19,7 +19,7 @@ from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, connect, delivered, in
                                settle, turned_away, wait, widgets, window)
 import gi
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 from prairie_apps.messages_app_rpc import BUSY
 
 ME, SAM, ALEX = '+12025550100', '+12025550101', '+12025550102'
@@ -225,6 +225,8 @@ def menus(view):
     show, view._show_quick = view._show_quick, lambda *_: None  # the display's own pointer may rest on a message
     row, other = (view._message_rows[view._messages()[i]['id']] for i in (-1, -2))
     show(row, item, False); shown = view._quick_pop; settle(.1)
+    settle(.4); size = shown.get_width(), shown.get_height()
+    assert shown.get_mapped() and 0 < size[0] < 250 and 0 < size[1] < 80, ('it is on the screen, and small', shown.get_mapped(), size)
     view._hide_quick_soon(); settle(.25); assert view._quick_pop is shown, 'time to get there'
     show(row, item, False); assert view._quick_pop is shown, 'the same one'
     settle(.6); assert view._quick_pop is shown, 'and it stays'
@@ -350,6 +352,41 @@ def undrawn(view):
     assert [message['text'] for message in view._messages()].count(text) == 1
 
 
+def typing(view):
+    """The next message is typed where the last one was; the keyboard is given back there and taken from nowhere."""
+    def has(): return (focus := view.owner.get_focus()) is not None and focus.is_ancestor(view.bar_entry.widget)
+    def type_(text): view.bar_entry.widget.buffer.insert_at_cursor(text)
+    def enter(): view.bar_entry._submit()
+    alex = key(view, 'chat.alex'); view.open(alex); settle()
+    view.bar_entry.focus(); type_('first'); enter()
+    assert has(), 'the field lost the keyboard to ' + repr(view.owner.get_focus())
+    type_('second'); enter(); settle(.5)
+    assert has() and view.bar_entry.text == '' and {*texts(view)[-2:]} == {'first', 'second'}, (has(), texts(view)[-3:])
+    wait('both, once each', lambda: [delivered.count(t) for t in ('first', 'second')] == [1, 1])
+    type_('halfway'); buffer = view.bar_entry.widget.buffer; buffer.place_cursor(buffer.get_iter_at_offset(4))
+    view._composer(); type_('-'); settle()
+    assert has() and view.bar_entry.text == 'half-way', view.bar_entry.text
+    view.bar_entry.set_text('')
+
+    search = next(w for w in widgets(view.owner) if w.get_name() != 'msg-composer-entry' and isinstance(w, Gtk.Editable)
+                  and not w.is_ancestor(view.bar_entry.widget) and w.get_mapped())
+    search.grab_focus(); there = view.owner.get_focus(); assert there is not None and not has()
+    view._send('from elsewhere'); settle(.5)
+    assert view.owner.get_focus() is there, 'who searches goes on searching'
+    view.bar_entry.focus(); view.open(key(view, 'chat.sam')); settle()
+    assert not has(), 'another conversation was opened: nothing is typed into it unasked'
+
+    # On a phone the keyboard on the screen comes with the field.
+    view._phone_mode = True
+    try:
+        view.bar_entry.focus(); view._composer(); assert not has(), 'it changed over just now'
+        view.bar_entry.focus(); view._composer(); assert not has(), 'it may have been put away'
+        view.bar_entry.focus(); type_('from a phone'); enter(); assert has(), 'who sends goes on'
+    finally:
+        view._phone_mode = False; view._composer()
+    settle()
+
+
 def let_go(view):
     """What was drawn before is let go: a window that is open for days doesn't grow with every message."""
     import gc
@@ -404,7 +441,7 @@ def long(view):
     view.open(key(view, 'chat.sam')); settle()
 
 
-CASES = (replies, reactions, names, files, places, search, times, menus, new_message, busy, undrawn, let_go, long)
+CASES = (replies, reactions, names, files, places, search, times, menus, new_message, busy, undrawn, typing, let_go, long)
 
 
 def main(wanted):

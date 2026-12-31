@@ -21,7 +21,7 @@
     "--talk-name=org.projectluma.AppData1",
     "--talk-name=org.projectluma.Connect1",
     "--talk-name=org.projectluma.Background1",
-    "--metadata=X-Luma=min-host-core=99",
+    "--metadata=X-Luma=min-host-core=154",
     "--metadata=X-Luma=min-host-background=5",
     "--talk-name=org.projectluma.ApplicationDirectory1"
   ],

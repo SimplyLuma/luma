@@ -21,6 +21,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.16" date="2026-12-31">
+      <description>
+        <p>Conversations open and send faster, long ones and those with photos too. Replies, reactions and names in groups are shown as they are.</p>
+      </description>
+    </release>
     <release version="0.1.15" date="2026-12-14" />
     <release version="0.1.14" date="2026-12-13" />
     <release version="0.1.13" date="2026-12-12" />
