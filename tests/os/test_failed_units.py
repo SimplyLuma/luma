@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """The gate's unit check, on what systemd logged in real gate machines."""
+import contextlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tests/os/gate/failed-units.py'
@@ -84,6 +88,45 @@ class FailedUnits(unittest.TestCase):
 
     def test_nothing_to_read_is_no_pass(self):
         self.assertEqual(self.check('')[0], 2)
+
+    def kept(self, first, broken):
+        """The program on a computer with three boots b1 b2 b3; BROKEN one has the failure, the run began with FIRST."""
+        def run(*command):
+            if command[:2] == ('journalctl', '--list-boots'):
+                return json.dumps([{'boot_id': b} for b in ('b1', 'b2', 'b3')])
+            return EXIT if command[0] == 'journalctl' and command[2] == broken else ''
+        EXIT = "luma-mod-builtin.service: Failed with result 'exit-code'.\n"
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder, 'run')
+            if first:
+                note.write_text(first)
+            out = io.StringIO()
+            with mock.patch.object(failed_units, 'run', run), mock.patch.object(failed_units, 'running_boot', lambda: 'b3'), \
+                    mock.patch.object(sys, 'argv', ['x', '--boots', 'run', '--run', str(note)]), contextlib.redirect_stdout(out):
+                code = failed_units.main()
+        return code, out.getvalue().splitlines()
+
+    def test_a_failure_of_this_run_is_red(self):
+        self.assertEqual(self.kept('all', 'b1'), (1, ['luma-mod-builtin.service (exit-code, boot 1 of 3)']))
+        self.assertEqual(self.kept('b2', 'b2'), (1, ['luma-mod-builtin.service (exit-code, boot 2 of 3)']))
+        self.assertEqual(self.kept('b2', 'b3'), (1, ['luma-mod-builtin.service (exit-code, boot 3 of 3)']))
+
+    def test_an_earlier_run_was_judged_there_and_is_still_named(self):
+        self.assertEqual(self.kept('b2', 'b1'), (0, [
+            'earlier run, judged there: luma-mod-builtin.service (exit-code, boot 1 of 3)',
+            'no failed system unit in 2 boot(s), 1 of an earlier run not counted']))
+
+    def test_a_run_nobody_began_is_no_pass(self):
+        self.assertEqual(self.kept(None, 'b1')[0], 2)
+        self.assertEqual(self.kept('gone', 'b1')[0], 2)
+
+    def test_a_fresh_computer_is_judged_from_its_first_boot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder, 'run')
+            self.assertEqual(failed_units.begin(note, 'b1'), 'all')
+            self.assertEqual(note.read_text().strip(), 'all')
+            self.assertEqual(failed_units.begin(note, 'b2'), 'b2')      # kept and used again
+            self.assertEqual(note.read_text().strip(), 'b2')
 
     def test_states_the_failed_list_leaves_out(self):
         listing = ('luma-probe.service loaded activating auto-restart [systemd-run] /usr/bin/false\n'

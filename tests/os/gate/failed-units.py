@@ -11,10 +11,15 @@ This reads what systemd itself logged (PID 1) per boot and judges the last word
 about each unit: a unit that failed and later started, finished or was stopped is
 fine, every other failure counts. For the running boot the unit states count too.
 
-  failed-units.py [--boots all|current|BOOT_ID] [--settle SECONDS]
+  failed-units.py [--boots all|current|run|BOOT_ID] [--settle SECONDS] [--run FILE]
       On the machine, as root. Waits up to SECONDS for start jobs to end first;
       jobs that are still running then are a failure as well. BOOT_ID: that boot
-      and every later one.
+      and every later one. run: the boots of this run of the gate, see --begin.
+  failed-units.py --begin --run FILE
+      Before anything else in a run. A computer without FILE is fresh: all its
+      boots belong to the run. One with FILE was kept from an earlier run that
+      ended red; its boots were judged then, and this run begins with the boot
+      that is up now. What failed before is still named, as "earlier run".
   failed-units.py --journal FILE
       A saved journal (journalctl's short formats or cat); no unit states.
 
@@ -26,6 +31,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 UNIT = r'(?P<unit>\S+\.(?:service|socket|mount|automount|swap|target|path|timer|device))'
 FAILED = tuple(re.compile(p) for p in (
@@ -100,31 +106,45 @@ def pending():
             if len(line.split()) >= 4 and line.split()[2] in ('start', 'restart', 'verify-active')]
 
 
+def running_boot():
+    return open('/proc/sys/kernel/random/boot_id').read().strip().replace('-', '')
+
+
+def begin(path, boot):
+    """Note in PATH where a run begins, BOOT being up; what is noted."""
+    first = boot if path.exists() else 'all'
+    path.write_text(first + '\n')
+    return first
+
+
+def split(boots, first):
+    """(boots of earlier runs, boots of this one) for a run that begins with FIRST."""
+    at = 0 if first == 'all' else boots.index(first.replace('-', ''))
+    return boots[:at], boots[at:]
+
+
 def machine(which, settle):
-    """[(boot label, {unit: reason})] of this machine."""
+    """([(boot label, {unit: reason})] of this machine, [the same] of the boots that aren't judged)."""
     until = time.monotonic() + settle
     jobs = pending()
     while jobs and time.monotonic() < until:
         time.sleep(5)
         jobs = pending()
     boots = [row['boot_id'] for row in json.loads(run('journalctl', '--list-boots', '--no-pager', '-o', 'json'))]
-    running = open('/proc/sys/kernel/random/boot_id').read().strip().replace('-', '')
+    running = running_boot()
     if running not in boots:
         raise ValueError('the running boot is not in the journal')
-    if which == 'current':
-        boots = [running]
-    elif which != 'all':
-        boots = boots[boots.index(which.replace('-', '')):]
-    result = []
-    for number, boot in enumerate(boots, 1):
+    earlier, boots = split(boots, running if which == 'current' else which)
+    before, result = [], []
+    for number, boot in enumerate(earlier + boots, 1):
         bad = failures(run('journalctl', '-b', boot, '_PID=1', '--no-pager', '-o', 'cat').splitlines())
         if boot == running:
             for unit, why in states(run('systemctl', 'list-units', '--all', '--plain', '--no-legend')).items():
                 bad.setdefault(unit, why)
             for unit in jobs:
                 bad.setdefault(unit, f'still starting after {settle} s')
-        result.append((f'{number} of {len(boots)}', bad))
-    return result
+        (before if boot in earlier else result).append((f'{number} of {len(earlier + boots)}', bad))
+    return result, before
 
 
 def main():
@@ -132,20 +152,32 @@ def main():
     parser.add_argument('--boots', default='all')
     parser.add_argument('--settle', type=int, default=0)
     parser.add_argument('--journal')
+    parser.add_argument('--run', type=Path)
+    parser.add_argument('--begin', action='store_true')
     args = parser.parse_args()
+    before = []
     try:
+        if args.begin:
+            print('failed-units: the run begins with boot', begin(args.run, running_boot()))
+            return 0
+        if args.boots == 'run':
+            args.boots = args.run.read_text().strip()   # no note: can't tell
         if args.journal:
             with open(args.journal, errors='replace') as source:
                 result = [(boot, failures(messages)) for boot, messages in saved(source)]
         else:
-            result = machine(args.boots, args.settle)
+            result, before = machine(args.boots, args.settle)
         if not result:
             raise ValueError('no boot in the journal')
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, AttributeError, subprocess.CalledProcessError) as error:
         print(f'failed-units: cannot tell: {error}')
         return 2
-    rows = [f'{unit} ({why}, boot {boot})' for boot, bad in result for unit, why in sorted(bad.items())]
-    print('\n'.join(rows) if rows else f'no failed system unit in {len(result)} boot(s)')
+    rows, old = ([f'{unit} ({why}, boot {boot})' for boot, bad in some for unit, why in sorted(bad.items())]
+                 for some in (result, before))
+    for row in old if args.run else ():
+        print('earlier run, judged there:', row)
+    print('\n'.join(rows) if rows else f'no failed system unit in {len(result)} boot(s)'
+          + (f', {len(before)} of an earlier run not counted' if args.run and before else ''))
     return 1 if rows else 0
 
 
