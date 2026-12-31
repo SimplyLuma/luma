@@ -3329,6 +3329,10 @@ msgstr ""
 msgid "Too many windows are shown there already."
 msgstr ""
 
+#: js/ui/lumaBorrowStrings.js:69
+msgid "Showing windows on other devices is switched off here."
+msgstr ""
+
 #: js/ui/lumaBorrowStrings.js:68
 msgid "Something went wrong. Try again."
 msgstr ""
