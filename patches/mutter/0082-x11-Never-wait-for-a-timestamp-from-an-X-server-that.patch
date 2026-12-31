@@ -1,0 +1,175 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 12:00:00 -0600
+Subject: [PATCH] x11: Never wait for a timestamp from an X server that is gone
+
+meta_x11_display_get_current_time_roundtrip() changes a property and waits for
+the event in XIfEvent(). Mutter outlives Xwayland, so the I/O error doesn't end
+the process, and XIfEvent() reads from the broken connection in a loop without
+end: the desktop is frozen, at 100 % of a CPU. Any window that is focused
+between the end of Xwayland and the moment Mutter hears of it gets there.
+
+The server sends the event before it answers XSync(), so sync and take it from
+the queue. When it isn't there, the time comes from the monotonic clock, as it
+does without an X server; Xwayland uses the same one. The first timestamp of a
+connection waited for its event in the same way.
+
+https://gitlab.gnome.org/GNOME/mutter/-/issues/4892
+---
+ src/tests/xwayland-tests.c | 66 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/x11/meta-x11-display.c | 44 +++++++++++++++++++++++--------
+ 2 files changed, 99 insertions(+), 11 deletions(-)
+
+diff --git a/src/tests/xwayland-tests.c b/src/tests/xwayland-tests.c
+index 9cb792e..91d4334 100644
+--- a/src/tests/xwayland-tests.c
++++ b/src/tests/xwayland-tests.c
+@@ -509,6 +509,70 @@ meta_test_xwayland_commits_unchanged_resize (void)
+   meta_test_client_destroy (x11_client);
+ }
+ 
++static void
++meta_test_xwayland_crash_timestamp (void)
++{
++  MetaWaylandCompositor *wayland_compositor =
++    meta_context_get_wayland_compositor (test_context);
++  MetaXWaylandManager *xwayland_manager =
++    meta_wayland_compositor_get_xwayland_manager (wayland_compositor);
++  MetaDisplay *display = meta_context_get_display (test_context);
++  MetaTestClient *test_client;
++  g_autoptr (GError) error = NULL;
++  uint32_t before, timestamp;
++
++  test_client = meta_test_client_new (test_context,
++                                      "client", META_WINDOW_CLIENT_TYPE_X11,
++                                      &error);
++  g_assert_no_error (error);
++  ensure_xwayland (test_context);
++  test_client_do_check (test_client, "create", "test-window", NULL);
++  test_client_do_check (test_client, "show", "test-window", NULL);
++  test_client_wait_check (test_client);
++
++  /* A window being focused asks Xwayland for the time. */
++  timestamp = meta_display_get_current_time_roundtrip (display);
++  g_assert_cmpuint (timestamp, !=, META_CURRENT_TIME);
++
++  g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING,
++                         "*Connection to xwayland lost*");
++  g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING,
++                         "X Wayland crashed*; attempting to recover");
++
++  if (!meta_xwayland_signal (xwayland_manager, SIGKILL, &error))
++    g_error ("Failed to kill Xwayland: %s", error->message);
++
++  /* Let Xwayland die, but don't tell Mutter: the main loop doesn't run. */
++  g_usleep (G_USEC_PER_SEC / 2);
++  g_assert_nonnull (meta_display_get_x11_display (display));
++
++  before = (uint32_t) (g_get_monotonic_time () / 1000);
++  timestamp = meta_display_get_current_time_roundtrip (display);
++  g_assert_cmpuint (timestamp, >=, before);
++  g_assert_cmpuint (timestamp, <=,
++                    (uint32_t) (g_get_monotonic_time () / 1000));
++
++  while (meta_display_get_x11_display (display))
++    g_main_context_iteration (NULL, TRUE);
++
++  g_test_assert_expected_messages ();
++  g_assert_null (meta_display_list_all_windows (display));
++  meta_test_client_destroy (test_client);
++
++  /* X11 clients can be started again. */
++  test_client = meta_test_client_new (test_context,
++                                      "client", META_WINDOW_CLIENT_TYPE_X11,
++                                      &error);
++  g_assert_no_error (error);
++  ensure_xwayland (test_context);
++  test_client_do_check (test_client, "create", "test-window", NULL);
++  test_client_do_check (test_client, "show", "test-window", NULL);
++  test_client_wait_check (test_client);
++  timestamp = meta_display_get_current_time_roundtrip (display);
++  g_assert_cmpuint (timestamp, >=, before);
++  meta_test_client_destroy (test_client);
++}
++
+ static void
+ init_tests (void)
+ {
+@@ -518,6 +582,8 @@ init_tests (void)
+                    meta_test_xwayland_restart_selection);
+   g_test_add_func ("/backends/xwayland/crash/only-x11",
+                    meta_test_xwayland_crash_only_x11);
++  g_test_add_func ("/backends/xwayland/crash/timestamp",
++                   meta_test_xwayland_crash_timestamp);
+   g_test_add_func ("/backends/xwayland/crash/hammer-activate",
+                    meta_test_hammer_activate);
+   g_test_add_func ("/backends/xwayland/commits/unchanged-resize",
+diff --git a/src/x11/meta-x11-display.c b/src/x11/meta-x11-display.c
+index 8d95c15..a8355ad 100644
+--- a/src/x11/meta-x11-display.c
++++ b/src/x11/meta-x11-display.c
+@@ -117,6 +117,13 @@ static Window meta_x11_display_create_offscreen_window (MetaX11Display *x11_disp
+                                                         Window          parent,
+                                                         long            valuemask);
+ 
++/* Xwayland takes its timestamps from the same clock. */
++static uint32_t
++get_monotonic_timestamp (void)
++{
++  return (uint32_t) (g_get_monotonic_time () / 1000);
++}
++
+ static MetaBackend *
+ backend_from_x11_display (MetaX11Display *x11_display)
+ {
+@@ -817,13 +824,20 @@ init_leader_window (MetaX11Display *x11_display,
+                    XA_WINDOW,
+                    32, PropModeReplace, (guchar*) data, 1);
+ 
+-  XWindowEvent (x11_display->xdisplay,
+-                x11_display->leader_window,
+-                PropertyChangeMask,
+-                &event);
+-
++  /* The server sends the event before it answers XSync(). XWindowEvent()
++   * would never return if the connection breaks.
++   */
++  XSync (x11_display->xdisplay, False);
+   if (timestamp)
+-   *timestamp = event.xproperty.time;
++    {
++      if (XCheckWindowEvent (x11_display->xdisplay,
++                             x11_display->leader_window,
++                             PropertyChangeMask,
++                             &event))
++        *timestamp = event.xproperty.time;
++      else
++        *timestamp = get_monotonic_timestamp ();
++    }
+ 
+   /* Make it painfully clear that we can't rely on PropertyNotify events on
+    * this window, as per bug 354213.
+@@ -1915,11 +1929,19 @@ meta_x11_display_get_current_time_roundtrip (MetaX11Display *x11_display)
+                        x11_display->timestamp_pinging_window,
+                        x11_display->atom__MUTTER_TIMESTAMP_PING,
+                        XA_STRING, 8, PropModeAppend, NULL, 0);
+-      XIfEvent (x11_display->xdisplay,
+-                &property_event,
+-                find_timestamp_predicate,
+-                (XPointer) x11_display);
+-      timestamp = property_event.xproperty.time;
++
++      /* The server sends the event before it answers XSync(), so it is queued
++       * here by now. XIfEvent() would wait for it in a loop that never ends
++       * once the connection is broken, and Mutter outlives Xwayland.
++       */
++      XSync (x11_display->xdisplay, False);
++      if (XCheckIfEvent (x11_display->xdisplay,
++                         &property_event,
++                         find_timestamp_predicate,
++                         (XPointer) x11_display))
++        timestamp = property_event.xproperty.time;
++      else
++        timestamp = get_monotonic_timestamp ();
+     }
+ 
+   meta_display_sanity_check_timestamps (x11_display->display, timestamp);

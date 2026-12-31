@@ -1,0 +1,82 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 12:00:00 -0600
+Subject: [PATCH] luma: windows rest while a monitor comes and goes
+
+Window memory put the windows back after every change of the monitors. With a
+monitor whose link breaks down again and again that never ends. From the fifth
+change within 30 s on they stay where they are until the monitors have been the
+same for 8 s, and are then placed once.
+
+diff --git a/components/lumaWindowMemory/windowMemory.js b/components/lumaWindowMemory/windowMemory.js
+index f42d9c9..95feec0 100644
+--- a/components/lumaWindowMemory/windowMemory.js
++++ b/components/lumaWindowMemory/windowMemory.js
+@@ -50,6 +50,12 @@ const DEFAULT_TIMING = {
+   touchedSave: 250,
+   // a monitor setup is final once nothing changed for this long
+   stable: 1500,
++  // A monitor whose link comes and goes changes the setup again and again.
++  // From this many changes within flapWindow on, windows are left where they
++  // are until the setup has been the same for flapQuiet, then placed once.
++  flapChanges: 5,
++  flapWindow: 30 * 1e3,
++  flapQuiet: 8 * 1e3,
+   // after a restore, Mutter and clients settle before recording resumes
+   quiet: 1000,
+   launchDelay: 120,
+@@ -262,6 +268,8 @@ export default class LumaWindowMemory {
+     this._stableId = 0;
+     this._earlyId = 0;
+     this._changedAt = 0;
++    this._changes = [];
++    this._flapTold = false;
+     this._saveId = 0;
+     this._quietUntil = 0;
+     this._sleepSubscription = 0;
+@@ -277,7 +285,10 @@ export default class LumaWindowMemory {
+     this._connect(this._settings, `changed::${KEY_RESET}`, () => this._onReset());
+     this._connect(global.display, "window-created", (_d, window) => this._onWindowCreated(window));
+     this._connect(global.display, "grab-op-begin", (_d, window) => this.touch(window, "grab"));
+-    this._connect(Main.layoutManager, "monitors-changed", () => this._beginTransition("monitors-changed"));
++    this._connect(Main.layoutManager, "monitors-changed", () => {
++      this._changes.push(GLib.get_monotonic_time() / 1e3);
++      this._beginTransition("monitors-changed");
++    });
+     this._connect(global.display, "workareas-changed", () => {
+       if (!this._stable && this._stableId) {
+         this._scheduleStable();
+@@ -1417,6 +1428,7 @@ export default class LumaWindowMemory {
+     if (this._earlyId) global.compositor.get_laters().remove(this._earlyId);
+     this._earlyId = 0;
+     this._earlyWaitId = this._clearTimeout(this._earlyWaitId);
++    if (this._flapping()) return;
+     this._earlyWaitId = this._timeout(this.timing.early, () => {
+       this._earlyWaitId = 0;
+       this._earlyId = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+@@ -1448,6 +1460,17 @@ export default class LumaWindowMemory {
+     });
+   }
+ 
++  // The monitors changed too often lately to run after them.
++  _flapping() {
++    const now = GLib.get_monotonic_time() / 1e3;
++    this._changes = this._changes.filter((t) => now - t < this.timing.flapWindow);
++    const flapping = this._changes.length >= this.timing.flapChanges;
++    if (flapping && !this._flapTold)
++      vitals("monitors-flapping", `monitors changed ${this._changes.length} times in ${Math.round(this.timing.flapWindow / 1e3)} s; windows stay where they are until that stops`, { changes: this._changes.length }, GLib.LogLevelFlags.LEVEL_WARNING);
++    this._flapTold = flapping;
++    return flapping;
++  }
++
+   // A window put back more than 3 times in 2 s is chasing a layout that
+   // keeps changing: it is left where it is (logged for Vitals) until the
+   // burst is over.
+@@ -1599,7 +1622,7 @@ export default class LumaWindowMemory {
+   _scheduleStable() {
+     this._stableId = this._clearTimeout(this._stableId);
+     // Between PrepareForSleep and waking up, only settle if wake never arrives.
+-    this._stableId = this._timeout(this._asleep ? 30 * 1e3 : this.timing.stable, () => {
++    this._stableId = this._timeout(this._asleep ? 30 * 1e3 : this._flapping() ? this.timing.flapQuiet : this.timing.stable, () => {
+       this._stableId = 0;
+       this._asleep = false;
+       this._settle();

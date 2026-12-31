@@ -45,6 +45,7 @@ Patch19:        0022-drag-selects-whole-zones-of-the-current-layout.patch
 Patch20:        0023-a-carried-window-is-not-tiled-where-it-lands.patch
 Patch21:        0024-luma-ask-a-window-only-for-what-it-can-take.patch
 Patch22:        0025-luma-super-swaps-two-windows.patch
+Patch23:        0026-luma-windows-rest-while-a-monitor-comes-and-goes.patch
 BuildArch:      noarch
 BuildRequires:  glib2
 BuildRequires:  nodejs
@@ -85,6 +86,7 @@ find . -type f -exec chmod 0644 {} +
 %patch -P 20 -p1
 %patch -P 21 -p1
 %patch -P 22 -p1
+%patch -P 23 -p1
 cp %{SOURCE1} ../LICENSE
 install -m 0644 %{SOURCE2} schemas/
 

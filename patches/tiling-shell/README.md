@@ -190,3 +190,12 @@ schema of their own (`org.projectluma.tiling.gschema.xml`), which the system can
 read, and `50-luma-tiling.xml` lists them in Settings. `swapModel.js` holds the
 rules without a Shell; `%check` runs `tests/tiling-shell/swap/model.mjs` on it.
 Real windows, keys and a pointer: `tests/tiling-shell/swap/run.sh`.
+
+`0026-luma-windows-rest-while-a-monitor-comes-and-goes.patch`: window memory
+put the windows back after every change of the monitors, without end when the
+link to a monitor breaks down again and again. From the fifth change within 30 s
+on they stay where they are (logged once, `monitors-flapping`) until the
+monitors have been the same for 8 s, and are then placed once. A monitor that
+comes, loses its EDID and goes in random order, with Xwayland killed on the way:
+`tests/tiling-shell/window-memory/run.sh` with
+`WM_SCRIPT=/wm/test/monitor-flap.js WM_USER_UNIT=1`.
