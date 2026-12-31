@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "61b776aa683ac01559cf437025fadf89ec467409d05d17a8ec086fdf2cc62088"
+      "manifest_sha256": "ef7f54669deeba82b15c60250e586e3f57445362ebc63a6cd14aad1828aeba6e"
     },
     "x86_64": {
-      "manifest_sha256": "3c17e3b07b8e854eb1cd71207eb89a6faa0bdc2e31ecafc87b5aaa488a14f346"
+      "manifest_sha256": "585b58db31554a2f1d01116ce516168074f4185e8600cad331d0ad210e6c7522"
     }
   },
   "applications": {
@@ -144,16 +144,11 @@
     },
     "org.projectluma.Messages": {
       "commits": {
-        "aarch64": "14a1856eb9dcd7f0f09917dcaa8c7a066630a4dc794f85000d4c0e779c662c60",
-        "x86_64": "79bad3256529afcb661418ae4e5a3de4e5e95dfdb9bf3328958d8324778ae4af"
+        "aarch64": "e2a47efad3e38ec36f2f56de1da6e71993ae1288abfcec01b179c73ae9372ee3",
+        "x86_64": "f204955b61d42523903b56aed8de1acfdb1eb6986088efdf04c989d1681b4538"
       },
-      "source_sha256": "7e773f7bbc65d96ba71a22b44cec17e6ca165b5d36c8ef0778f91e16ec94702f",
-      "version": "0.1.15",
-      "pending": {
-        "reason": "The Messages round (one send, long conversations, photos, replies, names) is in the source; the installed app works with the new agent as before. Its own release 0.1.16 follows this nightly",
-        "expires": "2027-01-05",
-        "source_sha256": "1a12a21f56e06ebcda55c7607cd77f42a8a2b87a46e80e2f543a9137bbd1e582"
-      }
+      "source_sha256": "148aa03434ac87b081d129b88fb40540d99aaabb549c757290384e6a813d555b",
+      "version": "0.1.16"
     },
     "org.projectluma.Mods": {
       "commits": {
