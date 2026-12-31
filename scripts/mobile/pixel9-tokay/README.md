@@ -80,7 +80,9 @@ scriptlets take labels from the booted policy (`--selinux-policy=/`), not the ba
 - `system/luma-tokay-aoc-audio-watchdog.*`: the AoC speaker PCM never recovers from an underrun; on
   PipeWire's "snd_pcm_avail after recover" it restarts the owner's PipeWire and Android's audioserver.
 - `stopgaps/`: `mobile-mode-nm-nudge.py` (data switch asks NetworkManager for the connection when it does
-  not autoconnect; also in the initramfs modem input), `daemon-phone-theme.py` and
+  not autoconnect; also in the initramfs modem input), `call-guard.patch` (the calls/data switch and the card
+  reload wait for the end of a call; apply with `patch -p1` in the initramfs input folder before a boot image is
+  built, NOT yet in tokay-luma-initramfs-arm5-dev), `daemon-phone-theme.py` and
   `daemon-gnome-lock.py` (prairie-core-apps 1.luma.126; fixed in 1.luma.127).
 - `tokay-ssh.sh`: root SSH over the Pixel 9's own USB NCM link by IPv6 link-local, Wi-Fi fallback.
 
