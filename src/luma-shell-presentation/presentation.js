@@ -207,6 +207,7 @@ export class FoldScreens {
             // 1: for now, not saved; the hinge decides again at the next start.
             call('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
                 [state[0], 1, monitors, {}]), () => {
+                    this._applied = GLib.get_monotonic_time();
                     done();
                     this.moved();
                 });
@@ -224,7 +225,9 @@ export class FoldScreens {
             global.stage.add_child(this._cover);
             this._window = global.display.focus_window;
             this._windowId = this._window?.connect('size-changed', () => this.moved()) ?? 0;
-            this._end = GLib.get_monotonic_time() + FOLD_COVER_MAX * 1000;
+            this._began = GLib.get_monotonic_time();
+            this._moves = 0;
+            this._end = this._began + FOLD_COVER_MAX * 1000;
         }
         this.moved();
     }
@@ -235,11 +238,16 @@ export class FoldScreens {
     moved() {
         if (!this._cover) return;
         this._rounds = 0;
+        this._moves++;
+        this._moved = GLib.get_monotonic_time();
         this._tick ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, FOLD_COVER_ROUND, () => {
             const late = GLib.get_monotonic_time() > this._end;
             if (!late && (this._busy || ++this._rounds < FOLD_COVER_ROUNDS))
                 return GLib.SOURCE_CONTINUE;
             this._tick = 0;
+            const ms = time => Math.round((time - this._began) / 1000);
+            console.log(`Panel after folding (${this._posture}): switched after ${ms(this._applied)} ms, ` +
+                `the last of ${this._moves} moves after ${ms(this._moved)} ms, shown after ${ms(GLib.get_monotonic_time())} ms`);
             const cover = this._release();
             cover.reactive = false;
             cover.ease({opacity: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
