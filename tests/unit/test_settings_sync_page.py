@@ -8,13 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches/gnome-control-center"
 # GNOME's own catalog has these
-GNOME = {"App", "Appearance", "Computer", "Devices", "Keyboard", "Remove", "Resume", "Settings", "today", "yesterday"}
+GNOME = {"App", "Appearance", "Cancel", "Computer", "Devices", "Keyboard", "Remove", "Resume", "Settings", "today", "yesterday"}
 CONTEXTS = {"Day in a sentence", "Device type", "Hop", "Saved windows", "Sync", "Sync device", "Sync storage"}
-# 0183 says these another way
-REPLACED = {
-    "Kept both · today",
-    "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device.",
-}
 PAGES = {"shell/cc-luma-live-sync.c", "shell/cc-luma-view-sync.c"}
 SPEC = importlib.util.spec_from_file_location("check_strings", ROOT / "tools/i18n/check_strings.py")
 check = importlib.util.module_from_spec(SPEC)
@@ -29,7 +24,7 @@ class SettingsSyncPage(unittest.TestCase):
         cls.later = "\n".join(line[1:] for line in later[:later.index("diff --git a/shell/test-")].splitlines()
                               if re.match(r"\+(?!\+\+)", line))
         cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line)) + "\n" + cls.later
-        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked} - REPLACED
+        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
 
     def test_every_text_is_marked(self):
         texts = [(text, marked) for _patch, _line, target, text, marked in
@@ -40,11 +35,12 @@ class SettingsSyncPage(unittest.TestCase):
     def test_polish_has_every_text(self):
         catalog = (PATCHES / "po/pl.po").read_text(encoding="utf-8").replace('"\n"', "")
         polish = dict(re.findall(r'^msgid "(.+)"\n(?:msgid_plural ".+"\n)?msgstr(?:\[0\])? "(.*)"$', catalog, re.M))
-        self.assertGreater(len(self.marked), 110)
-        plurals = set(re.findall(r'ngettext \("[^"]+",\s+"([^"]+)"', self.added))
-        for text in self.marked - GNOME - CONTEXTS - plurals:
-            with self.subTest(text=text):
-                self.assertTrue(polish.get(text))
+        plurals = set(re.findall(r'^msgid_plural "(.+)"$', catalog, re.M))
+        # What the whole series leaves in the page: a later patch may say a thing in other words.
+        texts = {text for _patch, _line, target, text, marked in
+                 check.series_c_strings(sorted(PATCHES.glob("0*.patch"))) if target in PAGES and marked}
+        self.assertGreater(len(texts), 200)
+        self.assertEqual([text for text in sorted(texts - GNOME - CONTEXTS - plurals) if not polish.get(text)], [])
 
     def test_polish_errors_fit_a_phone(self):
         """An error is one line in a message at the bottom; about 43 letters fit at 360 px."""

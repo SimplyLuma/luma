@@ -287,6 +287,7 @@ class CallGuard(unittest.TestCase):
     def watch(self):
         self.guard("busy")
         self.start("watch", [str(pathlib.Path(self.dir.name) / "luma-call-guard"), "watch"])
+        self.until(lambda: self.owned(SELF))        # a busy builder can take seconds
 
     def ask(self, name, to=SELF, path="/org/projectluma/CallGuard1", interface=SELF, *arguments):
         done = subprocess.run(["dbus-send", f"--bus={self.env['DBUS_SYSTEM_BUS_ADDRESS']}", "--print-reply=literal", f"--dest={to}",
@@ -297,11 +298,10 @@ class CallGuard(unittest.TestCase):
         return self.ask("PowerOff", LOGIN, "/org/freedesktop/login1", LOGIN + ".Manager", "boolean:false")
 
     LOCKED = "lock shutdown:sleep Luma A call is running block"
-    LOCKED_AFTER = "lock shutdown:sleep Luma An emergency call just ended, they may call back block"
+    LOCKED_AFTER = "lock shutdown:sleep Luma A call just ended, they may call back block"
 
     def test_restart_power_off_and_sleep_are_locked(self):
         self.watch()
-        time.sleep(1)
         self.assertEqual((self.log(), self.ask("Reason")), ([], ""))
         self.plan(calls=[[DIALING, OUT, "5550100"]])
         self.until(lambda: self.log() == [self.LOCKED])
@@ -334,6 +334,21 @@ class CallGuard(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(self.ask("Reason"), "call")
         self.assertEqual(len(self.log()), 3)                        # let go for a minute, whatever happens meanwhile
+
+    def test_a_voicemail_call_is_never_called_an_emergency_to_the_person(self):
+        self.watch()
+        self.plan(calls=[[ACTIVE, OUT, "123"]])
+        self.until(lambda: self.log() == [self.LOCKED])
+        self.plan(calls=[])
+        self.until(lambda: self.log()[-1] == "unlock", 20)
+        self.assertEqual(self.ask("Reason"), "callback")            # kept like one: it can't be told apart
+        self.assertNotIn("emergency", " ".join(self.log()).lower())
+
+    def test_letting_go_without_a_call_leaves_the_next_call_kept(self):
+        self.watch()
+        self.assertEqual(self.ask("LetGo"), "")                     # Sleep and Power Off always ask for it
+        self.plan(calls=[[ACTIVE, IN, "5550100"]])
+        self.until(lambda: self.log() == [self.LOCKED])
 
     def test_the_lock_outlives_the_modem_service(self):
         self.watch()

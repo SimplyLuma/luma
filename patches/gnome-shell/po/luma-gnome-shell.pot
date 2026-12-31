@@ -3338,11 +3338,11 @@ msgid "Something went wrong. Try again."
 msgstr ""
 
 #: js/ui/endSessionDialog.js:183
-msgid "You just made an emergency call, and they may call back. Power off anyway?"
+msgid "You just made a call, and they may call back. Power off anyway?"
 msgstr ""
 
 #: js/ui/endSessionDialog.js:184
-msgid "You just made an emergency call, and they may call back. Restart anyway?"
+msgid "You just made a call, and they may call back. Restart anyway?"
 msgstr ""
 
 #: js/ui/endSessionDialog.js:187
@@ -3351,4 +3351,22 @@ msgstr ""
 
 #: js/ui/endSessionDialog.js:188
 msgid "You’re on a call. Restart anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:212
+msgctxt "title"
+msgid "Sleep"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:214
+msgid "You just made a call, and they may call back. Sleep anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:215
+msgid "You’re on a call. Sleep anyway?"
+msgstr ""
+
+#: js/ui/endSessionDialog.js:223
+msgctxt "button"
+msgid "Sleep"
 msgstr ""
