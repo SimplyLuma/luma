@@ -199,6 +199,24 @@ class Installing(StoreCase):
         self.assertEqual(self.application.held, 0)
 
 
+class Uninstalling(StoreCase):
+    def uninstall(self, result):
+        self.installer.records[CHESS] = installed(CHESS, "Chess")
+        self.store.reload()
+        self.store.uninstall(self.item, "here", self.done)
+        self.installer.calls[-1].end(result)
+        return self.said[-1]
+
+    def test_the_words_say_when_it_goes(self):
+        self.assertIn("Chess was uninstalled from", self.uninstall(Result()))
+        self.assertEqual(self.uninstall(Result(value={"restart": True})), "Chess is uninstalled when you restart")
+
+    def test_a_failure_leaves_its_reason_beside_the_button(self):
+        why = "Chess couldn’t be uninstalled: Android is still finishing startup."
+        self.assertEqual(self.uninstall(Result(error=ProviderError(why, hint=why))), "Couldn't uninstall Chess. Try again")
+        self.assertEqual(self.store.work[CHESS].failed, "Couldn’t be uninstalled: Android is still finishing startup.")
+
+
 class Opening(StoreCase):
     def test_the_installer_opens_it_and_a_failure_is_said(self):
         self.store.open(self.item, self.said.append)
@@ -407,6 +425,27 @@ class FocusOnANewPage(unittest.TestCase):
             shell._set_body(Gtk.Box())
         taken.assert_not_called()  # the search field keeps it while the results change
         window.destroy()
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class LeavingAGoneApp(unittest.TestCase):
+    """An app Depot doesn't list has no page once it is uninstalled."""
+
+    def test_its_page_goes_back_to_where_it_was_opened(self):
+        from unittest.mock import Mock
+        from luma_depot.shell import DepotShell, Visit
+        shell = DepotShell.__new__(DepotShell)
+        shell.tv, shell.item, shell.pages = None, ("app", TIDE), {"item": Mock()}
+        shell.history = [Visit("library"), Visit("library", ("app", TIDE)), Visit("library", ("app", CHESS))]
+        shell.center = Mock(grown=None)
+        left = []
+        with patch.object(DepotShell, "_refresh_badge", lambda _s: None), \
+                patch.object(DepotShell, "back", lambda s: left.append([visit.item for visit in s.history])):
+            shell.set_world(SimpleNamespace(item=lambda _kind, app_id: app_id == CHESS or None))
+            self.assertEqual(left, [[None, ("app", CHESS)]])
+            shell.item = ("app", CHESS)
+            shell.set_world(SimpleNamespace(item=lambda _kind, app_id: app_id == CHESS or None))
+            self.assertEqual((len(left), shell.item), (1, ("app", CHESS)))
 
 
 @unittest.skipUnless(DISPLAY, "needs a display")

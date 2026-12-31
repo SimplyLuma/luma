@@ -433,7 +433,8 @@ class LiveStore(Store):
                     # from Installing… to Open, never back to Install in between.
                     self._set_work(item.id, None)
                     self._installed(records)
-                    done(self.world, words)
+                    waits = isinstance(result.value, dict) and result.value.get("restart")
+                    done(self.world, f"{item.name} is uninstalled when you restart" if waits else words)
                 self.installer.installed(read)
                 from .events import send
                 if event:
