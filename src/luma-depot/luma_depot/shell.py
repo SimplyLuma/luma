@@ -633,6 +633,14 @@ class DepotShell(AppWindow):
         only when its buttons change (an item page's key flips)."""
         self.world = world
         self._refresh_badge()
+        if self.tv is None and self.item is not None and world.item(*self.item) is None:
+            # Its page went with it: an app Depot doesn't list was uninstalled.
+            gone, self.item = self.item, None
+            self.history = [visit for visit in self.history if visit.item != gone]
+            self.pages["item"].reset()
+            if self.center.grown is not None:
+                self.center.fold_panel()
+            self.back()
 
     def _refresh_badge(self) -> None:
         count = self.world.update_count()

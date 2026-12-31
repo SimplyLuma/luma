@@ -76,6 +76,69 @@ class RemovalDataTest(unittest.TestCase):
                                             "Free some space and try again.")
         event.assert_not_called()
 
+    def remove_local(self, desktop_id, record, *, remove=None, close=None, records=()):
+        """Uninstall of an app Depot didn't install: what Valet was asked to do, and Depot's answer."""
+        from luma_depot import native
+        from luma_depot.providers import ProviderError, Result
+        provider, results = native.NativeInstallation(), []
+
+        def run_synchronously(work, callback, _cancellable=None):
+            try:
+                callback(Result(value=work()))
+            except ProviderError as error:
+                callback(Result(error=error))
+        with (patch.object(provider, "_channel_entry", return_value=None),
+              patch.object(provider, "_entry", return_value=None),
+              patch.object(native, "installed_flatpak_refs", return_value={}),
+              patch.object(native, "run_async", side_effect=run_synchronously),
+              patch.object(native, "inventory", return_value=(
+                  SimpleNamespace(desktop_id=desktop_id, name="Example", app_info=None),)),
+              patch("luma_installer.workflow.resolve_record", side_effect=record if isinstance(record, Exception) else None,
+                    return_value=record),
+              patch("luma_installer.depot_errors.journal"),
+              patch("luma_installer.desktop.iter_records", return_value=records),
+              patch("luma_installer.running_app.close", side_effect=close),
+              patch("luma_installer.workflow.remove", side_effect=remove) as removed):
+            provider.remove(desktop_id, keep_data=True, callback=results.append)
+        return removed, results[0]
+
+    def test_every_other_kind_of_app_is_removed_as_valet_does(self):
+        for desktop_id, record in (
+                ("waydroid.org.example.App.desktop", {"format": "android", "package": "org.example.App"}),
+                ("org.projectluma.Installed.example.desktop", {"format": "deb"}),
+                ("org.projectluma.Installed.example2.desktop", {"format": "rpm"}),
+                ("example-windows.desktop", {"format": "windows", "relay_id": "example"}),
+                ("org.example.Foreign.desktop", {"format": "flatpak", "flatpak_id": "org.example.Foreign"})):
+            record = {"application_id": "example", **record}
+            with self.subTest(kind=record["format"]):
+                removed, result = self.remove_local(desktop_id, record)
+                self.assertTrue(result.ok, result.error)
+                removed.assert_called_once_with(record, keep_data=True)
+
+    def test_a_package_that_goes_at_the_restart_says_so(self):
+        record = {"application_id": "layered-rpm-example", "format": "rpm", "external_layered": True}
+        _removed, result = self.remove_local(
+            "example.desktop", record, records=({**record, "state": "removal-pending-restart"},))
+        self.assertEqual(result.value, {"restart": True})
+
+    def test_an_app_that_stays_says_why(self):
+        from luma_installer.errors import InstallerError
+        android = {"application_id": "android-org.example.App", "format": "android", "package": "org.example.App"}
+        for what, words in (
+                ({"remove": RuntimeError("Android is still finishing startup")},
+                 "Example couldn’t be uninstalled: Android is still finishing startup."),
+                ({"remove": RuntimeError("")}, "Example couldn’t be uninstalled."),
+                ({"remove": InstallerError("Example is part of Luma and can’t be uninstalled.")},
+                 "Example is part of Luma and can’t be uninstalled."),
+                ({"close": InstallerError("Example is still open, so it wasn’t uninstalled.")},
+                 "Example is still open, so it wasn’t uninstalled.")):
+            with self.subTest(words=words):
+                _removed, result = self.remove_local("waydroid.org.example.App.desktop", android, **what)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.error.hint, words)
+        _removed, result = self.remove_local("example.desktop", InstallerError("Flatpak could not locate this app."))
+        self.assertEqual(result.error.hint, "Flatpak could not locate this app.")
+
     def test_backup_precedes_opt_in_removal(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
