@@ -2939,13 +2939,18 @@ class MessagesWindow(AppWindow):
                           if needs_token and hasattr(self.store, "authorize_send") else None)
             self.store.delete_draft(self.current_address)
             self.store.set_draft_reply(self.current_address, None)
-        self._loading_draft = True; self._set_composer_text(""); self._loading_draft = False; self._render_messages(to_end=True); self._reload_threads(); self.send_button.set_sensitive(False)
-        self._render_draft_content()
-        if self._fixture_mode:
-            self.store.update_state(record.uid, "sent")
-            self._render_messages(to_end=True)
-            self._reload_threads()
-            return
+        self._loading_draft = True; self._set_composer_text(""); self._loading_draft = False
+        try:
+            self._render_messages(to_end=True); self._reload_threads(); self.send_button.set_sensitive(False)
+            self._render_draft_content()
+            if self._fixture_mode:
+                self.store.update_state(record.uid, "sent")
+                self._render_messages(to_end=True)
+                self._reload_threads()
+                return
+        except GLib.Error as error:
+            # The message is taken: whoever asked must not hear that it wasn't. It is drawn when its state changes.
+            print(f"messages: a sent message wasn't drawn yet: {type(error).__name__}", file=sys.stderr)
         threading.Thread(target=self._transmit, args=(service, record.uid, record.address, record.wire_body or record.body, user_token),
                          daemon=True).start()
 
@@ -2959,7 +2964,11 @@ class MessagesWindow(AppWindow):
         state = "sent"; error = ""; transport_id = None
         writer = service.writer()
         try:
-            record = writer.message(uid)
+            try:
+                record = writer.message(uid)
+            except GLib.Error:
+                if not service.provider: raise
+                # The agent is busy; a delivery needs only the message's id, and it was asked for.
             if service.provider:
                 if getattr(service.provider, "requires_user_token", False):
                     result = service.provider.send_message(uid, user_token)

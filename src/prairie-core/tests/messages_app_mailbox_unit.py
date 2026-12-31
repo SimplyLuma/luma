@@ -373,6 +373,32 @@ class BusyTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, self.ask(name, 7)); self.assertEqual(self.waits, [])
 
+    def test_a_send_is_authorized_last(self):
+        """One by one, as an older agent wants it, a send may stop on the way: it must not go out by itself later."""
+        from prairie_apps.messages_app_client import ApplicationStore
+        asked = []
+        def write(_account, writes):
+            asked.extend(name for name, _text in writes)
+            return [json.dumps(name) for name in asked]
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', XDG_CACHE_HOME=folder):
+            answer = ApplicationStore(SimpleNamespace(write=write), 'native').add_and_authorize('+12025550123', 'hello')
+        self.assertEqual((asked[0], asked[-1], len(asked)), ('add', 'authorize_send', 5))
+        self.assertEqual(answer, ('add', 'authorize_send'))
+
+    def test_the_background_leaves_one_request_to_the_person(self):
+        from prairie_apps.messages_app_rpc import when_free
+        begun, go = [], threading.Event()
+        def photo(): begun.append(1); go.wait(10)
+        threads = [threading.Thread(target=when_free, args=(photo,), daemon=True) for _ in range(6)]
+        for thread in threads: thread.start()
+        until = time.monotonic() + 5
+        while len(begun) < 3 and time.monotonic() < until: time.sleep(.01)
+        time.sleep(.1)
+        self.assertEqual((len(begun), when_free(lambda: 7)), (3, 7))
+        go.set()
+        for thread in threads: thread.join(5)
+        self.assertEqual(len(begun), 6)
+
     def test_the_fifth_request_is_told_that_it_is_busy(self):
         mailbox = ApplicationMailbox(SimpleNamespace(accounts=SimpleNamespace(list=lambda **_: []), services={}, _schedule_idle_exit=lambda: None))
         self.addCleanup(mailbox.worker.shutdown); self.addCleanup(mailbox.transport_worker.shutdown)

@@ -962,7 +962,7 @@ class AgentClient:
 
     def _request(self, method: str, parameters: GLib.Variant | None, timeout: int):
         from .messages_app_rpc import when_free
-        return when_free(lambda: self._ask(method, parameters, timeout))
+        return when_free(lambda: self._ask(method, parameters, timeout), mailbox=method.startswith("Application"))
 
     def _ask(self, method: str, parameters: GLib.Variant | None, timeout: int):
         try:

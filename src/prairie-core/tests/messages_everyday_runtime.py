@@ -6,6 +6,7 @@
     PICTURES=folder ...                        keeps a picture of the window after each
 """
 from contextlib import contextmanager
+from itertools import chain, repeat
 import os
 from pathlib import Path
 import sys
@@ -18,6 +19,7 @@ from messages_stand_in import (OTHER, ROOT, PHONE, SLOTS, in_store, labels, name
 import gi
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gdk, GdkPixbuf, GLib
+from prairie_apps.messages_app_rpc import BUSY
 
 ME, SAM, ALEX = '+12025550100', '+12025550101', '+12025550102'
 
@@ -151,7 +153,7 @@ def files(view):
     view._reader_scrolled_at = 0; view._scroll_to_end()
     wait('the newest again', lambda: there()[-1])
     def cards(root): return {card.name for card in widgets(root) if card.has_css_class('lumaui-file-card')}
-    assert cards(view.history) == {'notes.txt', 'broken.png'}, 'a file and a photo that cannot be shown are cards'
+    wait('a file and a photo that cannot be shown as cards', lambda: cards(view.history) == {'notes.txt', 'broken.png'})
     wait('the details', lambda: 'notes.txt' in cards(view.details))
 
 
@@ -269,6 +271,9 @@ def busy(view):
     """A busy agent holds a send or a photo up; it never loses one."""
     def sent(text): return [r.uid for r in in_store(lambda s: s.thread('chat.sam')) if r.body == text]
 
+    def draw(error):
+        if error is not None: raise error
+
     @contextmanager
     def taken(seconds):
         for _ in range(4): SLOTS.acquire()
@@ -287,6 +292,16 @@ def busy(view):
         assert not sent('too busy')
         settle(.5); write(view, 'too busy')
         assert len(said) == 1 and len(sent('too busy')) == 1
+
+    # It fills up just after it took the message: that is sent, and nobody is asked to send it again.
+    said.clear(); requests.clear()
+    full = chain([GLib.Error(f'GDBus.Error:{BUSY}: Messages is busy. Try again.')], repeat(None))
+    with patch.object(view, '_notice', said.append), patch.object(view, 'render_thread', lambda **_: draw(next(full))):
+        view.bar_entry.set_text('full right after'); view._send()
+    settle(.5)
+    assert not said and not view.bar_entry.text and len(sent('full right after')) == 1, (said, view.bar_entry.text)
+    assert len([1 for _, method, _operation in requests if method == 'Send']) == 1, requests
+    view.render_thread(); settle()
 
     # The pointer crosses the list: one conversation at a time is fetched, and the one it stays on.
     view.owner.agent.forget_reads(); settle(1); turned_away.clear(); requests.clear()

@@ -74,8 +74,19 @@ def busy(error):
     return BUSY in text or 'Error.Refused: The mailbox request was refused' in text
 
 
-def when_free(ask):
-    """ask(), again while the agent is busy, for a second and a half."""
+#: The agent takes four requests at a time. What the window asks for in the background leaves one of them
+#: to what the person does, so that photos and previews can't keep a send waiting.
+_background = threading.BoundedSemaphore(3)
+
+
+def when_free(ask, *, mailbox=True):
+    """ask(), again while the agent is busy, for a second and a half. mailbox: it is one of the agent's four."""
+    if mailbox and threading.current_thread() is not threading.main_thread():
+        with _background: return _when_free(ask)
+    return _when_free(ask)
+
+
+def _when_free(ask):
     for pause in (.03, .06, .12, .24, .4, .7):
         try:
             return ask()

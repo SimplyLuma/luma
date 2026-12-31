@@ -114,10 +114,12 @@ class ApplicationStore:
         """A person pressed Send: store the message, authorize its one delivery, clear its draft: (record, token)."""
         from .messages_app_rpc import request
         uid = uuid.uuid4().hex
-        added, _sending, token, *_ = self.client.write(self.account, (
+        added, *_, token = self.client.write(self.account, (
             ('add', request(address, text, direction='outgoing', uid=uid, attachment_uids=attachment_uids, reply_to=reply_to)),
-            ('update_state', request(uid, 'sending')), ('authorize_send', request(uid)),
-            ('delete_draft', request(address)), ('set_draft_reply', request(address, None))))
+            ('update_state', request(uid, 'sending')), ('delete_draft', request(address)),
+            ('set_draft_reply', request(address, None)),
+            # Last: asked for one by one, a send that stops on the way must not go out by itself later.
+            ('authorize_send', request(uid))))
         return unpack(json.loads(added)), json.loads(token)
 
     def attach_file(self, address, source, *, name=None):
