@@ -461,6 +461,14 @@ class Workflows(unittest.TestCase):
                              ('luma-continuity', 'src/luma-continuity/luma_continuity/connect_pages.py')):
             self.assertEqual(pr.sources_changed(found[name], tree, tree, [source]), [source])
 
+    def test_a_package_is_released_for_the_folder_of_its_name(self):
+        tree = pr.Tree(ROOT, 'HEAD')
+        found = pr.packages(tree)
+        sources = [path for package in found.values() for path in package.paths]
+        missed = [name for name in found if tree.files(f'src/{name}/') and
+                  not any(path.startswith(f'src/{name}/') for path in sources)]
+        self.assertEqual(missed, [])
+
     def test_a_lumaui_glyph_releases_the_platform(self):
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))
         tree = pr.Tree(ROOT, 'HEAD')
