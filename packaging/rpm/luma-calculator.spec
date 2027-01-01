@@ -72,6 +72,10 @@ PYTHONPATH= %{python3} -c "import sys; sys.path.insert(0, '%{buildroot}%{_datadi
 %{_datadir}/icons/hicolor/scalable/apps/luma-v3-calculator.svg
 
 %changelog
+* Fri Jan 01 2027 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Pressing = again repeats powers, roots and mod too, and decimal points and
+  signs work after pi, x2 and very small answers (#769).
+
 * Sat Sep 26 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.4.creator20261004.1
 - Release build from the reconciled 2026-09-28 tree.
 

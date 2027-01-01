@@ -201,8 +201,8 @@ def packages(tree: Tree) -> dict[str, Package]:
     - luma-developer-platform (src/luma-platform/);
     - every other packaging/rpm spec: the spec, the scripts/packages/build-*.sh
       that name it, the src/ and patches/ folders those scripts copy, unless a
-      package above owns the folder, and the assets/, config/, scripts/boot/ and
-      website/ files they copy.
+      package above owns the folder, src/<its name>/, and the assets/, config/,
+      scripts/boot/ and website/ files they copy.
     """
     found: dict[str, Package] = {}
     groups = json.loads(tree.read('config/os/desktop-build-groups.json') or '{"groups": {}}')['groups']
@@ -253,6 +253,10 @@ def packages(tree: Tree) -> dict[str, Package]:
                 paths += [file for file in re.findall(r'\$\{?repo_root\}?/((?:assets|config|scripts/boot|website)/'
                                                       r'[A-Za-z0-9._+/-]+)', body)
                           if not file.startswith('config/desktop/') and file not in paths]
+        # Its script may name the folder another way, or call one shared by several apps (build-luma-python-app.sh).
+        folder = f'src/{Path(spec).stem}/'
+        if folder not in owned and folder not in paths and tree.files(folder):
+            paths.append(folder)
         package = _spec_package(tree, spec, paths)
         if package:
             found.setdefault(package.name, package)
