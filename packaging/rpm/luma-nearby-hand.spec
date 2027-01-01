@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-nearby-hand
 Version:        0.2.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Hand/1 nearby sharing for Luma Nearby
 License:        Apache-2.0
 URL:            https://projectluma.org
