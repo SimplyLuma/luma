@@ -400,6 +400,61 @@ def test_beam_follows_and_everyone_stays_here(start):
     assert a.prop("Reach") == "nobody"
 
 
+def test_a_waiting_choice_gives_way_to_a_stricter_one_for_beam(start, tmp_path):
+    a = start()
+    around = Around(a.conn, "my-devices")
+    around.beam()
+    command = tmp_path / "luma-nearby"
+    works = command.read_text()
+    command.write_text("#!/bin/sh\nexit 1\n")
+    a.call("SetReach", GLib.Variant("(s)", ("contacts",)))
+    until(lambda: a.prop("Reach") == "contacts" and saved(a).get("beam") == "contacts")
+    spin(0.5)
+    around.set("nobody")
+    command.write_text(works)
+    spin(3)  # past the first retry
+    assert (around.told, around.reach, "beam" in saved(a)) == ([], "nobody", False)
+
+
+def test_what_a_sandboxed_app_may_call(monkeypatch):
+    from luma_nearby_hand import daemon
+    host, answers = object.__new__(daemon.Host), []
+    for method in SHELL["methods"]:
+        monkeypatch.setattr(host, f"m_{method}", lambda *_a: None, raising=False)
+    monkeypatch.setattr(daemon.Host, "_caller_pid", staticmethod(lambda _c, _s: 7))
+
+    class Invocation:
+        def return_value(self, _v):
+            answers.append("done")
+
+        def return_dbus_error(self, name, _said):
+            answers.append(name.rpartition(".")[2])
+
+    def allowed(inside):
+        monkeypatch.setattr(daemon, "sandboxed", lambda _pid: inside)
+        answers.clear()
+        for method in SHELL["methods"]:
+            host.method_call(None, ":1.7", PATH, IFACE, method, GLib.Variant("()", ()), Invocation())
+        assert set(answers) <= {"done", "PermissionDenied"}
+        return {m for m, said in zip(SHELL["methods"], answers) if said == "done"}
+    # What luma_appkit.bar_nearby calls, and nothing that opens this device or takes something in.
+    assert allowed(True) == {"StartDiscovery", "StopDiscovery", "GetPeers", "Send", "Cancel"}
+    assert allowed(False) == set(SHELL["methods"])
+
+
+def test_who_is_sandboxed(tmp_path):
+    from luma_nearby_hand.daemon import sandboxed
+    for pid, cgroup, info in ((1, "0::/user.slice/app.slice/app-gnome-settings-1.scope", False),
+                              (2, "0::/user.slice/app.slice/app-gnome-settings-1.scope", True),
+                              (3, "0::/user.slice/app.slice/app-flatpak-org.example.App-1.scope", False),
+                              (4, "0::/user.slice/app.slice/snap.example.app-1.scope", False)):
+        (tmp_path / str(pid) / "root").mkdir(parents=True)
+        (tmp_path / str(pid) / "cgroup").write_text(cgroup + "\n")
+        if info:
+            (tmp_path / str(pid) / "root/.flatpak-info").write_text("[Application]\n")
+    assert [sandboxed(pid, tmp_path) for pid in (1, 2, 3, 4, 5)] == [False, True, True, True, True]
+
+
 def test_the_command_line_reaches_the_running_service(start):
     a = start()
     env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": a.addr, "PYTHONPATH": str(ROOT), "XDG_DATA_HOME": str(a.dir / "data")}

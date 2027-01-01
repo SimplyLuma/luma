@@ -32,6 +32,9 @@
     <!-- Devices saved and not blocked. With none, only everyone lets anything in. -->
     <property name="Saved" type="u" access="read"/>
 
+    <!-- Apps in a sandbox get Error.PermissionDenied for every method but StartDiscovery, StopDiscovery, GetPeers,
+         Send and Cancel. -->
+
     <!-- The one place to choose who can see this device: it holds for Beam too, except everyone, which Beam's
          own page has. -->
     <method name="SetReach"><arg name="reach" type="s" direction="in"/></method>

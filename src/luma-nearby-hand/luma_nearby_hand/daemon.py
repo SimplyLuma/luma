@@ -42,12 +42,26 @@ ANNOUNCE_SECONDS, PEER_SECONDS, PROBE_SECONDS = 2, 8, 300
 ASK_SECONDS = 110  # the sender's control stream times out at 120 s
 BRIDGES = ("quickshare", "localsend", "airdrop")
 ROUTES = ("hand",) + BRIDGES
+# All that an app in a sandbox may call: what the share sheet needs to send. Who can send to this device, and what it
+# takes, is for the Shell, Settings and the command line.
+SANDBOXED_MAY = ("StartDiscovery", "StopDiscovery", "GetPeers", "Send", "Cancel")
 TRUST_ORDER = {"my-device": 0, "contact": 1, "everyone": 2}
 KINDS = ("phone", "tablet", "computer", "tv", "unknown")
 
 
 def log(msg: str) -> None:
     print(f"luma-nearby-hand: {msg}", file=sys.stderr, flush=True)
+
+
+def sandboxed(pid: int, proc: Path = Path("/proc")) -> bool:
+    """As luma-nearbyd tells (dbus.rs): Flatpak's proxy, which calls for the app, has the app's .flatpak-info."""
+    try:
+        if (proc / str(pid) / "root/.flatpak-info").exists():
+            return True
+        cgroup = (proc / str(pid) / "cgroup").read_text()
+    except OSError:
+        return True  # gone, or it can't be told
+    return "app-flatpak-" in cgroup or "/snap." in cgroup
 
 
 def interface_xml() -> str:
@@ -935,6 +949,9 @@ class Host:
         if not fn:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
             return
+        if method not in SANDBOXED_MAY and sandboxed(self._caller_pid(conn, sender)):
+            invocation.return_dbus_error(ERROR + "PermissionDenied", "not for sandboxed apps")
+            return
         try:
             args = params.unpack()
             out = fn(sender, *args, invocation) if method == "EnterCode" else fn(sender, *args)
@@ -948,6 +965,15 @@ class Host:
         except Exception as e:  # noqa: BLE001
             log(f"{method}: {e!r}")
             invocation.return_dbus_error(ERROR + "Failed", str(e))
+
+    @staticmethod
+    def _caller_pid(conn, sender) -> int:
+        try:
+            return conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                  "GetConnectionUnixProcessID", GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"),
+                                  Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        except GLib.Error:
+            return 0  # gone; nobody has this one, so it counts as sandboxed
 
     def get_property(self, conn, sender, path, iface, name):
         return self._props()[name]
