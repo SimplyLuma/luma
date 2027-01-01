@@ -59,10 +59,15 @@ def settle(d: dict, beam: dict | None, *, used: bool, again: bool, now: float | 
 
     d["beam"] is what luma-nearbyd still has to be told, d["tell"] what the person will find changed."""
     now = time.time() if now is None else now
+    # Left over from before the downgrade. What it says may have been chosen anew since.
+    waiting = d.pop("beam", None)
+    d.pop("tell", None)
     before = "everyone" if everyone_now(d, now) else lasting(d)
     before_ask = d["ask_first"] or before == "everyone"
     d["settled"] = {"at": int(now), "files": before if used else "", "beam": beam["reach"] if beam else ""}
     if not beam:
+        if waiting and waiting == lasting(d):
+            d["beam"] = waiting  # still the choice here, and luma-nearbyd was never told any
         return
     files, screen = lasting(d), lasting(beam)
     goal = stricter(files, screen)
@@ -72,9 +77,10 @@ def settle(d: dict, beam: dict | None, *, used: bool, again: bool, now: float | 
         d.update(reach=goal, previous=goal, reverts_at=0)
     d["ask_first"] = bool(d["ask_first"] or beam["ask_first"])
     # Beam follows only a choice somebody made. With no hand.json there was none, and My devices here with Contacts
-    # there is how both come from the factory. Room mode is a choice about Beam alone, made on Beam's own page.
+    # there is how both come from the factory. Room mode is a choice about Beam alone, made on Beam's own page,
+    # unless the choice here was already on its way to it.
     factory = files == "my-devices" and screen == "contacts" and not again
-    if used and not factory and not beam["room_mode"] and beam["reach"] != goal:
+    if used and not factory and (not beam["room_mode"] or waiting == goal) and beam["reach"] != goal:
         d["beam"] = goal
     if used:
         seen = {"reach": d["reach"] if d["reach"] != before else "",

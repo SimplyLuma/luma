@@ -96,6 +96,22 @@ def test_room_mode_is_beams_own():
     assert (d["reach"], "beam" in d) == ("nobody", False)
 
 
+def test_a_choice_left_waiting_for_beam():
+    def left(d, waiting):
+        return {**d, "beam": waiting, "tell": {"reach": waiting, "ask": False, "beam": waiting}}
+    # Nobody was chosen for Beam since: the old Contacts is never sent.
+    d = after(left(hand("contacts"), "contacts"), beam("nobody"), again=True)
+    assert (d["reach"], "beam" in d, d["tell"]["reach"]) == ("nobody", False, "nobody")
+    d = after(left(hand("nobody"), "contacts"), beam("nobody"), again=True)
+    assert ("beam" in d, "tell" in d) == (False, False)
+    d = after(left(hand("nobody"), "contacts"), None, again=True)
+    assert "beam" not in d
+    # Still the choice, and Beam doesn't know of it yet.
+    assert after(left(hand("nobody"), "nobody"), None, again=True)["beam"] == "nobody"
+    assert after(left(hand("nobody"), "nobody"), beam("contacts"), again=True)["beam"] == "nobody"
+    assert after(left(hand("nobody"), "nobody"), beam("everyone", room=True), again=True)["beam"] == "nobody"
+
+
 def older_version_saves(path, **changes):
     """As State.save did before settle.py: every key it found, no newline at the end."""
     d = json.loads(path.read_text())
