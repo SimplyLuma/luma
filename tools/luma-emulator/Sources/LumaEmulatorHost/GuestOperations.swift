@@ -188,6 +188,15 @@ extension HostController {
           --setenv=XDG_RUNTIME_DIR=/run/user/1000 \\
           --setenv=GDK_BACKEND=wayland \\
           /usr/bin/python3 "\(entry)"
+        # Give the process a moment to import its dependencies and connect to
+        # the Wayland display; an immediate crash should fail the preview rather
+        # than report success.
+        sleep 1.5
+        if ! systemctl --user is-active --quiet \(unit); then
+          echo "preview of \(name) exited immediately:" >&2
+          journalctl --user -u \(unit) --since "-1min" -n 20 --no-pager 2>&1 | tail -20 >&2
+          exit 9
+        fi
         echo launched
         """
         let result = try guest.runInSession(launch, timeout: 90)

@@ -16,9 +16,12 @@ tracked=$(git -C "$repo" ls-files 'tools/luma-emulator' 'scripts/emulator' 'conf
 printf '%s' "$tracked" | while read -r path; do :; done
 
 check_no_tracked() {
-  local name=$1 pattern=$2
+  local name=$1 pattern=$2 allow=${3:-}
   local hits
   hits=$(git -C "$repo" ls-files | grep -Ei "$pattern" || true)
+  if [ -n "$allow" ] && [ -n "$hits" ]; then
+    hits=$(printf '%s\n' "$hits" | grep -Ev "$allow" || true)
+  fi
   if [ -z "$hits" ]; then
     pass "$name"
   else
@@ -28,7 +31,7 @@ check_no_tracked() {
 
 check_no_tracked "no disk images are tracked" '\.(raw|qcow2|img|iso|vdi|vmdk|vhd|ova|box)$'
 check_no_tracked "no EFI variable stores are tracked" '\.(nvram|fd)$'
-check_no_tracked "no private keys are tracked" '(^|/)(id_|guest_)(rsa|ed25519|ecdsa)$|\.(pem|p12|pfx)$'
+check_no_tracked "no private keys are tracked" '(^|/)(id_|guest_)(rsa|ed25519|ecdsa)$|\.(pem|p12|pfx)$' '^src/luma-connect-sync/tests/vectors/privacy-pass/TEST-ONLY-token-key\.pem$'
 check_no_tracked "no known_hosts is tracked" '(^|/)known_hosts$'
 check_no_tracked "no SwiftPM build tree is tracked" 'tools/luma-emulator/\.build/'
 check_no_tracked "no application bundle is tracked" '\.app/'

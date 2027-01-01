@@ -12,8 +12,12 @@ let bootstrap = Bootstrap(paths: paths, output: output)
 let defaultTimeout = TimeInterval(arguments.integer("timeout") ?? 300)
 
 func send(_ command: String, _ payload: [String: JSONValue] = [:]) throws -> JSONValue {
+    let requestTimeout = max(
+        defaultTimeout,
+        TimeInterval((payload["timeout"]?.intValue ?? 0) + 30)
+    )
     let response = try client.send(
-        ControlRequest(command: command, arguments: payload), timeout: defaultTimeout
+        ControlRequest(command: command, arguments: payload), timeout: requestTimeout
     )
     guard response.ok else {
         throw EmulatorError(

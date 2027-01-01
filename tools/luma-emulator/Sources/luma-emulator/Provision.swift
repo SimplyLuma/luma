@@ -58,6 +58,19 @@ struct Provisioner {
 
         output.note("Booting the factory guest headlessly…")
         try spawn(Self.factoryMachine, .desktop, Viewport(width: 1280, height: 800, scale: 1), true)
+        var factoryRunning = true
+        defer {
+            if factoryRunning {
+                // Leave nothing running if provisioning fails or times out
+                // before `finish` shuts the guest down cleanly.
+                _ = try? send("stop", ["force": .bool(true)])
+                var settling = 0
+                while client.isListening() && settling < 40 {
+                    usleep(500_000)
+                    settling += 1
+                }
+            }
+        }
         _ = try send("await-ready", ["timeout": .int(420)])
         output.note("Guest is up.")
 
@@ -98,6 +111,7 @@ struct Provisioner {
                 workDirectory: workDirectory, imageDirectory: imageDirectory,
                 factoryDisk: factoryDisk, bundle: bundle
             )
+            factoryRunning = false
             return
         }
 
@@ -159,15 +173,6 @@ struct Provisioner {
         try? log.write(to: provisionLog, atomically: true, encoding: .utf8)
 
         guard provisionStatus == 0 else {
-            // Leave nothing running. A failed provision that keeps the factory
-            // guest alive holds the control socket, and the next attempt is
-            // refused for a reason that has nothing to do with the failure.
-            _ = try? send("stop", ["force": .bool(true)])
-            var settling = 0
-            while client.isListening() && settling < 40 {
-                usleep(500_000)
-                settling += 1
-            }
             throw EmulatorError.failure(
                 "provision-failed",
                 (provisionStatus == nil
@@ -182,6 +187,7 @@ struct Provisioner {
             workDirectory: workDirectory, imageDirectory: imageDirectory,
             factoryDisk: factoryDisk, bundle: bundle
         )
+        factoryRunning = false
     }
 
     /// Shuts the factory guest down cleanly, then promotes its disk.
