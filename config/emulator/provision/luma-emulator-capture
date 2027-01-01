@@ -40,9 +40,38 @@ set -uo pipefail
 mapfile -t argv < "$WORK/command"
 "${argv[@]}" &
 app_pid=$!
+
+# Wait for the application to map a window before starting the settle window so
+# slow cold starts never produce a black background frame, and an early crash
+# fails loudly instead of writing an empty PNG.
+mapped=0
+for _ in $(seq 1 75); do
+  if ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "luma-emulator-capture: application exited before mapping a window" >&2
+    swaymsg exit >/dev/null 2>&1 || true
+    exit 1
+  fi
+  if swaymsg -t get_tree 2>/dev/null | grep -q '"app_id"\|"window_properties"'; then
+    mapped=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "$mapped" -ne 1 ]; then
+  echo "luma-emulator-capture: timed out waiting for application window to map" >&2
+  kill "$app_pid" 2>/dev/null || true
+  swaymsg exit >/dev/null 2>&1 || true
+  exit 1
+fi
+
 # Give the toolkit time to lay out, load styles and settle animations before
 # the frame is taken; an early capture would libel the design.
 sleep "$SETTLE_SECONDS"
+if ! kill -0 "$app_pid" 2>/dev/null; then
+  echo "luma-emulator-capture: application exited before frame capture" >&2
+  swaymsg exit >/dev/null 2>&1 || true
+  exit 1
+fi
 grim "$OUTPUT" || echo "grim failed" >&2
 kill "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true

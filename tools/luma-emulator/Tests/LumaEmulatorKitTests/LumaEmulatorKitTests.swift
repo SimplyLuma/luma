@@ -195,7 +195,7 @@ final class GuestOptionQuotingTests: XCTestCase {
     /// an `ssh -o` value is not a cosmetic problem: `ControlPath` becomes a
     /// syntax error and `UserKnownHostsFile` silently becomes two file names.
     func testPathsWithSpacesAreQuoted() {
-        let quoted = Guest.quoted("/Users/x/Library/Application Support/Luma Emulator/run/known_hosts")
+        let quoted = Guest.quoted("/Users/Example/Library/Application Support/Luma Emulator/run/known_hosts")
         XCTAssertTrue(quoted.hasPrefix("\""))
         XCTAssertTrue(quoted.hasSuffix("\""))
         XCTAssertTrue(quoted.contains("Luma Emulator"))
