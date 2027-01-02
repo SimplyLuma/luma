@@ -83,6 +83,7 @@ def parse(output: str, returncode: int) -> Preview:
     shown: list[str] = []
     current = ""
     failed = False
+    unread = False                      # a package listed under no heading known here
     for line in output.splitlines():
         stripped = line.strip()
         if stripped in NOISE:
@@ -114,6 +115,12 @@ def parse(output: str, returncode: int) -> Preview:
                 preview.sections[current].append(Row(name, arch, evr, repo))
             elif line and not line.startswith("  "):
                 current = ""
+        elif not current and _ROW.match(line):
+            unread = True
+    if unread and not preview.sections:
+        # Never "Nothing to do" for a change dnf5 did list.
+        shown.append("Error: Luma couldn't read dnf's answer, so nothing was changed.")
+        failed = True
     preview.text = "\n".join(shown).rstrip("\n")
     # dnf5 answers --assumeno with exit 1 whether it resolved or not.
     preview.ok = not failed

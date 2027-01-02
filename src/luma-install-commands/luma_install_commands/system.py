@@ -131,6 +131,15 @@ class Status:
         return self.staged or (self.deployments[0] if self.deployments else None)
 
 
+def untranslated() -> dict[str, str]:
+    """This environment, for a tool whose words are read back: dnf5 translates
+    the headings of its table, and LANGUAGE and LC_* go before LANG."""
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("LANG", "LANGUAGE") and not key.startswith("LC_")}
+    env["LC_ALL"] = "C.UTF-8"
+    return env
+
+
 def run(argv, *, check=False, capture=True, env=None, runner=subprocess.run) -> subprocess.CompletedProcess:
     return runner(argv, check=check, text=True,
                   stdout=subprocess.PIPE if capture else None,
