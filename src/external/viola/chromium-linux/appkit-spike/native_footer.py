@@ -6,7 +6,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango
 
 # Prompts the bar grows instead of a notice card.
-BAR_PROMPTS = ('login', 'extension', 'extension-installed')
+BAR_PROMPTS = ('login', 'extension', 'extension-installed', 'security-key')
 
 
 class NativeFooter(Gtk.Box):
@@ -202,7 +202,8 @@ class NativeFooter(Gtk.Box):
     def render(self, state):
         self.state = state
         # A site's sign-in and extension prompts grow from the bar
-        # (native_signin.py, native_extension_prompt.py), not a card.
+        # (native_signin.py, native_extension_prompt.py,
+        # native_security_key.py), not a card.
         prompt = state.get('permissionPrompt')
         items = ([prompt] if prompt and prompt.get('type') not in BAR_PROMPTS else []) + state.get('notifications', [])
         self.count.set_label(str(len(items)))

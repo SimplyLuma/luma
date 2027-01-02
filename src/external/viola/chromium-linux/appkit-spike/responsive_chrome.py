@@ -12,6 +12,7 @@ from luma_appkit.bar_panel import PanelRow, panel_list
 from native_footer import NativeFooter
 from native_signin import SignInPanel, is_signin
 from native_extension_prompt import ExtensionPromptPanel, is_extension_prompt
+from native_security_key import SecurityKeyPanel, is_security_key
 from native_extensions import NativeExtensions, extension_rows, rows_signature
 from native_address_focus import AddressEdit
 from layout_watch import LayoutWatch
@@ -277,15 +278,27 @@ class ResponsiveChrome:
     # away) grows it again.
     def sync_signin(self):
         prompt = (self.host.state or {}).get('permissionPrompt')
-        if not (is_signin(prompt) or is_extension_prompt(prompt)) or prompt['id'] == self.signin_answered:
+        security_key = is_security_key(prompt)
+        if (not (security_key or is_signin(prompt) or is_extension_prompt(prompt))
+                or prompt['id'] == self.signin_answered):
             if self.signin is not None and self.center.grown == 'signin':
-                self.signin = None
-                self.center.fold()
+                panel, self.signin = self.signin, None
+                if isinstance(panel, SecurityKeyPanel):
+                    self.end_security_key(panel)
+                else:
+                    self.center.fold()
             return
         if self.signin is not None and self.signin.prompt_id == prompt['id'] and self.center.grown == 'signin':
             return
+        if (security_key and self.center.grown == 'signin' and isinstance(self.signin, SecurityKeyPanel)
+                and self.signin.request == prompt['request']):
+            # The next step of the same request: the panel stays where it is.
+            self.signin.update(prompt)
+            self.signin.grab_focus()
+            return
         self.reveal_bar()
-        self.signin = (SignInPanel(prompt, self.answer_signin) if is_signin(prompt)
+        self.signin = (SecurityKeyPanel(prompt, self.answer_security_key) if security_key
+                       else SignInPanel(prompt, self.answer_signin) if is_signin(prompt)
                        else ExtensionPromptPanel(prompt, self.answer_extension))
         self.center.grow('signin', self.signin, on_fold=self.signin_folded)
         self.panel = 'signin'
@@ -300,7 +313,7 @@ class ResponsiveChrome:
     def signin_folded(self):
         if self.panel == 'signin':
             self.panel = None
-        if self.signin is not None and not self.signin.answered:
+        if self.signin is not None and (not self.signin.answered or isinstance(self.signin, SecurityKeyPanel)):
             self.signin = None
             GLib.idle_add(lambda: (self.sync_signin(), False)[1])
 
@@ -321,6 +334,23 @@ class ResponsiveChrome:
         self.host.send('permission:respond', {'id': key, 'decision': 'allow' if accepted else 'dismiss'})
         if self.center.grown == 'signin':
             self.center.fold()
+
+    def answer_security_key(self, answer):
+        """The panel stays until the engine shows the next step or ends the request."""
+        self.host.send('permission:respond', answer)
+        if answer['decision'] != 'dismiss':
+            return
+        self.signin_answered = answer['id']
+        panel, self.signin = self.signin, None
+        if self.center.grown == 'signin':
+            self.end_security_key(panel)
+
+    def end_security_key(self, panel):
+        """Back to the page, where the person was, unless they have moved on."""
+        was_here = panel.get_state_flags() & Gtk.StateFlags.FOCUS_WITHIN
+        self.center.fold()
+        if was_here:
+            self.host.page.grab_focus()
 
     def render_bar(self, *, force=False):
         state = self.host.state or {}
