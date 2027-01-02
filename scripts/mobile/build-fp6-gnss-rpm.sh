@@ -57,6 +57,15 @@ case "$component" in
       "$repo_root/patches/modemmanager-fp6/0001-shared-qmi-unlock-AFW-gated-GNSS-engines-at-LOC-start.patch"
       "$repo_root/patches/modemmanager-fp6/0002-shared-qmi-derive-location-from-Position-Report-indications.patch"
       "$repo_root/patches/modemmanager-fp6/0003-netlink-preserve-completion-callback-before-transaction-removal.patch"
+      "$repo_root/patches/modemmanager-fp6/0004-broadband-modem-detect-5GNR-capability-from-C5GREG.patch"
+      "$repo_root/patches/modemmanager-fp6/0005-iface-modem-voice-optional-idle-call-list-polling.patch"
+      "$repo_root/patches/modemmanager-fp6/0006-broadband-bearer-external-packet-data-through-an-external-service.patch"
+      "$repo_root/patches/modemmanager-fp6/0007-modem-helpers-accept-MediaTek-IMS-voice-calls-in-CLCC.patch"
+      "$repo_root/patches/modemmanager-fp6/0008-broadband-modem-optional-CFUN-power-down.patch"
+      "$repo_root/patches/modemmanager-fp6/0009-broadband-modem-ignore-access-technology-from-unregistered-domains.patch"
+      "$repo_root/patches/modemmanager-fp6/0010-broadband-modem-enable-5GS-registration-reports.patch"
+      "$repo_root/patches/modemmanager-fp6/0011-broadband-modem-initial-EPS-bearer-settings-through-the-external-data-service.patch"
+      "$repo_root/patches/modemmanager-fp6/0012-iface-modem-voice-keep-calls-not-yet-started-on-call-list-reports.patch"
     )
     pkg-config --atleast-version=1.39.1 qmi-glib ||
       die 'build the libqmi component and install it only in this disposable builder first'
