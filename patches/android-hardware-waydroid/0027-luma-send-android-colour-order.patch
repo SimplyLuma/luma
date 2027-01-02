@@ -1,0 +1,108 @@
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 2e36604..482afdb 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -153,6 +153,11 @@ std::unique_ptr<buffer> create_shm_wl_buffer(display *display, const buffer_meta
+     int shm_format = converted ? WL_SHM_FORMAT_XRGB8888 : ConvertHalFormatToShm(metadata.format);
+     assert(shm_format >= 0);
+     buf->converted = converted;
++    // The GL path reads its pixels back as BGRA, so only for plain copies.
++    buf->abgr = display->shm_abgr && display->gtype == GrallocType::GRALLOC_DEFAULT &&
++                metadata.format == HAL_PIXEL_FORMAT_RGBA_8888;
++    if (buf->abgr)
++        shm_format = WL_SHM_FORMAT_ABGR8888;
+ 
+     int fd = syscall(SYS_memfd_create, "buffer", MFD_ALLOW_SEALING);
+     ftruncate(fd, size);
+@@ -512,7 +517,8 @@ bool update_shm_buffer_default(display *, buffer *buffer) {
+     const bool copied = luma::copy_rgb(static_cast<const uint32_t*>(data),
+         static_cast<uint32_t*>(buffer->shm_data), buffer->metadata.width,
+         buffer->metadata.height, src_stride, allocation->height,
+-        allocation->size, allocation->offset, allocation->size, buffer->size);
++        allocation->size, allocation->offset, allocation->size, buffer->size,
++        !buffer->abgr);
+     mapper.unlock(buffer->handle);
+     return copied;
+ }
+diff --git a/hwcomposer/luma-rgb-copy-bounds.h b/hwcomposer/luma-rgb-copy-bounds.h
+index a8f5b52..19356d5 100644
+--- a/hwcomposer/luma-rgb-copy-bounds.h
++++ b/hwcomposer/luma-rgb-copy-bounds.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ #include <cstdint>
+ #include <cstddef>
++#include <cstring>
+ 
+ namespace luma {
+ // Validate the CPU copy against the allocation, never against a destination
+@@ -23,10 +24,16 @@ inline bool valid_rgb_copy(uint64_t width, uint64_t height, uint64_t stride,
+ inline bool copy_rgb(const uint32_t* source, uint32_t* destination,
+                      uint64_t width, uint64_t height, uint64_t stride,
+                      uint64_t allocation_height, uint64_t allocation_size,
+-                     uint64_t offset, uint64_t fd_size, uint64_t destination_size) {
++                     uint64_t offset, uint64_t fd_size, uint64_t destination_size,
++                     bool swap_red_blue = true) {
+     if (!source || !destination || !valid_rgb_copy(width, height, stride,
+             allocation_height, allocation_size, offset, fd_size, destination_size)) return false;
+     for (uint64_t i = 0; i < height; ++i) {
++        if (!swap_red_blue) {
++            std::memcpy(destination + size_t(i * width), source + size_t(i * stride),
++                        size_t(width) * 4);
++            continue;
++        }
+         for (uint64_t x = 0; x < width; ++x) {
+             const uint32_t c = source[size_t(i * stride + x)];
+             destination[size_t(i * width + x)] =
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 2cb62b2..aa81721 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1992,6 +1992,15 @@ dmabuf_format(void *data, struct zwp_linux_dmabuf_v1 *, uint32_t format)
+     d->formats.insert(format);
+ }
+ 
++static void
++shm_format(void *data, struct wl_shm *, uint32_t format)
++{
++    if (format == WL_SHM_FORMAT_ABGR8888)
++        static_cast<struct display *>(data)->shm_abgr = true;
++}
++
++static const struct wl_shm_listener shm_listener = { shm_format };
++
+ static const struct zwp_linux_dmabuf_v1_listener dmabuf_listener = {
+     dmabuf_format,
+     dmabuf_modifiers
+@@ -2504,6 +2513,7 @@ registry_handle_global(void *data, struct wl_registry *registry,
+     } else if (strcmp(interface, "wl_shm") == 0) {
+ 		d->shm = (struct wl_shm *)wl_registry_bind(registry, id,
+                 &wl_shm_interface, 1);
++        wl_shm_add_listener(d->shm, &shm_listener, d);
+     } else if (strcmp(interface, "wl_output") == 0) {
+         std::scoped_lock lock(d->outputsMutex);
+         if (d->logical_outputs.size() >= 64) return;
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 1147039..7caecfd 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -139,6 +139,10 @@ struct buffer {
+     bool isShm;
+     void *shm_data;
+     int size;
++    // In Android's own colour order: copied as it is. Otherwise red and blue
++    // are swapped here, and swapped back by the compositor's GPU, which needs
++    // another texture for that with every picture.
++    bool abgr = false;
+ 
+     // Video converted into shm each frame; its contents never come from
+     // the cache, so it may outlive geometry changes.
+@@ -397,6 +401,8 @@ struct display {
+     struct wl_seat *seat;
+     struct wl_shell *shell;
+     struct wl_shm *shm;
++    // The compositor takes Android's own colour order (ABGR8888) over wl_shm.
++    std::atomic<bool> shm_abgr {false};
+     struct wl_pointer *pointer;
+     struct wl_keyboard *keyboard;
+     struct wl_touch *touch;

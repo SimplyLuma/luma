@@ -20,6 +20,11 @@ int main() {
   assert(luma::copy_rgb(source, destination, 5, 3, 8, 3, 96, 0, 96, 60));
   for (int i = 0; i < 15; ++i) assert(destination[i] == 0x7fc3b2a1);
   assert(destination[15] == 0x11111111);
+  // Android's own colour order is copied as it is, within the same bounds.
+  std::memset(destination, 0x11, page);
+  assert(luma::copy_rgb(source, destination, 5, 3, 8, 3, 96, 0, 96, 60, false));
+  for (int i = 0; i < 15; ++i) assert(destination[i] == 0x7fa1b2c3);
+  assert(destination[15] == 0x11111111);
   auto reject = [&](uint64_t w, uint64_t h, uint64_t stride, uint64_t physical_h,
                     uint64_t allocation, uint64_t offset, uint64_t capacity, uint64_t output) {
     std::memset(destination, 0x11, page);

@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <cstring>
 
 namespace luma {
 // Validate the CPU copy against the allocation, never against a destination
@@ -23,10 +24,16 @@ inline bool valid_rgb_copy(uint64_t width, uint64_t height, uint64_t stride,
 inline bool copy_rgb(const uint32_t* source, uint32_t* destination,
                      uint64_t width, uint64_t height, uint64_t stride,
                      uint64_t allocation_height, uint64_t allocation_size,
-                     uint64_t offset, uint64_t fd_size, uint64_t destination_size) {
+                     uint64_t offset, uint64_t fd_size, uint64_t destination_size,
+                     bool swap_red_blue = true) {
     if (!source || !destination || !valid_rgb_copy(width, height, stride,
             allocation_height, allocation_size, offset, fd_size, destination_size)) return false;
     for (uint64_t i = 0; i < height; ++i) {
+        if (!swap_red_blue) {
+            std::memcpy(destination + size_t(i * width), source + size_t(i * stride),
+                        size_t(width) * 4);
+            continue;
+        }
         for (uint64_t x = 0; x < width; ++x) {
             const uint32_t c = source[size_t(i * stride + x)];
             destination[size_t(i * width + x)] =
