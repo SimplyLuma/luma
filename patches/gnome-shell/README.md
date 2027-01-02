@@ -1617,6 +1617,14 @@ service. Test: `tests/gnome-shell/power-off-in-a-call/`, with the real guard.
 question. It asked for an administrator's password during a call, because the
 session manager passes the guard's lock over. Same test.
 
+`0503-the-first-tap-on-a-button-counts.patch`: with the on-screen keyboard open,
+the first tap on a button only closed the keyboard. The button takes the focus as
+the finger goes down, the keyboard closed at once, and the window grew or slid
+away from under the finger. The keyboard waits for the finger to lift now, three
+seconds at most; the hide key and locking don't wait. Touch only: the press of a
+mouse on a window does not pass through the stage. Test:
+`tests/gnome-shell/keyboard-touch-hold-policy.js` in %check.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for
