@@ -15,6 +15,8 @@ from pathlib import Path
 import random
 import re
 
+from .i18n import _
+
 
 PRECISION = 60
 SETTLE_GUARD = 12
@@ -59,7 +61,7 @@ def _tokens(expression: str) -> list[str]:
         if match:
             word = match.group()
             if word not in _FUNCTIONS | {"mod", "root", "E", "e"}:
-                raise CalculationError(f"Unknown function: {word}")
+                raise CalculationError(_("Unknown function: {name}").format(name=word))
             result.append(word)
             at += len(word)
             continue
@@ -67,7 +69,7 @@ def _tokens(expression: str) -> list[str]:
             result.append({"-": "−", "*": "×", "/": "÷"}.get(char, char))
             at += 1
             continue
-        raise CalculationError(f"Unexpected character: {char}")
+        raise CalculationError(_("Unexpected character: {character}").format(character=char))
     return result
 
 
@@ -97,7 +99,7 @@ class _Parser:
     def take(self) -> str:
         item = self.peek()
         if item is None:
-            raise CalculationError("Incomplete expression")
+            raise CalculationError(_("Incomplete expression"))
         self.index += 1
         return item
 
@@ -117,7 +119,7 @@ class _Parser:
                                     max(0, number.adjusted() + 1),
                                     max(0, -exponent))
             if required > MAX_EXACT_DIGITS:
-                raise CalculationError("Result is too large")
+                raise CalculationError(_("Result is too large"))
             context.prec = max(PRECISION, required)
             working = context.prec
             context.Emax = 999999
@@ -126,17 +128,17 @@ class _Parser:
             try:
                 result = self._sum().number
                 if self.peek() is not None:
-                    raise CalculationError("Incomplete expression")
+                    raise CalculationError(_("Incomplete expression"))
                 if not result.is_finite():
-                    raise CalculationError("Result is too large")
+                    raise CalculationError(_("Result is too large"))
                 result = +result
                 if context.flags[Inexact]:
                     result = _settle(result, working)
                 return result
             except (DivisionByZero, ZeroDivisionError):
-                raise CalculationError("Can’t divide by 0") from None
+                raise CalculationError(_("Can’t divide by 0")) from None
             except (InvalidOperation, Overflow, OverflowError) as error:
-                raise CalculationError("Result is undefined") from error
+                raise CalculationError(_("Result is undefined")) from error
 
     def _sum(self) -> _Value:
         left = self._product()
@@ -165,11 +167,11 @@ class _Parser:
                 left = _Value(left.number * right.number)
             elif operation == "÷":
                 if right.number == 0:
-                    raise CalculationError("Can’t divide by 0")
+                    raise CalculationError(_("Can’t divide by 0"))
                 left = _Value(left.number / right.number)
             else:
                 if right.number == 0:
-                    raise CalculationError("Can’t divide by 0")
+                    raise CalculationError(_("Can’t divide by 0"))
                 left = _Value(((left.number % right.number) + right.number) % right.number)
 
     @staticmethod
@@ -198,17 +200,17 @@ class _Parser:
                     power = abs(int(right.number))
                     needed = len(left.number.as_tuple().digits) * power + 8
                     if needed > MAX_EXACT_DIGITS:
-                        raise CalculationError("Result is too large")
+                        raise CalculationError(_("Result is too large"))
                     getcontext().prec = max(getcontext().prec, needed)
                 return _Value(left.number.__pow__(right.number))
             if operation == "E":
                 return _Value(left.number * Decimal(10).__pow__(right.number))
             if right.number == 0:
-                raise CalculationError("A root of 0 is undefined")
+                raise CalculationError(_("A root of 0 is undefined"))
             if left.number < 0 and right.number == right.number.to_integral_value() and int(right.number) % 2:
                 return _Value(-((-left.number) ** (Decimal(1) / right.number)))
             if left.number < 0:
-                raise CalculationError("No real root")
+                raise CalculationError(_("No real root"))
             return _Value(left.number ** (Decimal(1) / right.number))
         return left
 
@@ -224,18 +226,18 @@ class _Parser:
                 value = _Value(value.number ** 3)
             elif operation == "⁻¹":
                 if value.number == 0:
-                    raise CalculationError("Can’t divide by 0")
+                    raise CalculationError(_("Can’t divide by 0"))
                 value = _Value(Decimal(1) / value.number)
             else:
                 number = value.number
                 if number < 0 or number != number.to_integral_value():
-                    raise CalculationError("Factorial needs a whole number")
+                    raise CalculationError(_("Factorial needs a whole number"))
                 if number > 10000:
-                    raise CalculationError("Factorial is too large")
+                    raise CalculationError(_("Factorial is too large"))
                 exact = Decimal(math.factorial(int(number)))
                 digits = len(exact.as_tuple().digits)
                 if digits > MAX_EXACT_DIGITS:
-                    raise CalculationError("Factorial is too large")
+                    raise CalculationError(_("Factorial is too large"))
                 getcontext().prec = max(getcontext().prec, digits)
                 value = _Value(exact)
         return value
@@ -245,7 +247,7 @@ class _Parser:
         if item == "(":
             value = self._sum()
             if self.take() != ")":
-                raise CalculationError("Incomplete expression")
+                raise CalculationError(_("Incomplete expression"))
             return value
         if item == "π":
             return _Value(PI)
@@ -258,20 +260,20 @@ class _Parser:
                 self.take()
                 argument = self._sum().number
                 if self.take() != ")":
-                    raise CalculationError("Incomplete expression")
+                    raise CalculationError(_("Incomplete expression"))
             else:
                 argument = self._signed().number
             return _Value(self._function(item, argument))
         if _NUMBER.fullmatch(item):
             return _Value(Decimal(item))
-        raise CalculationError("Incomplete expression")
+        raise CalculationError(_("Incomplete expression"))
 
     def _function(self, name: str, value: Decimal) -> Decimal:
         if name == "abs":
             return abs(value)
         if name == "sqrt":
             if value < 0:
-                raise CalculationError("No real square root")
+                raise CalculationError(_("No real square root"))
             return value.sqrt()
         if name == "cbrt":
             return (Decimal(-1) if value < 0 else Decimal(1)) * abs(value) ** (Decimal(1) / 3)
@@ -281,7 +283,7 @@ class _Parser:
             return Decimal(10) ** value
         if name in ("ln", "log", "log2"):
             if value <= 0:
-                raise CalculationError("Log needs a number above 0")
+                raise CalculationError(_("Log needs a number above 0"))
             return value.ln() if name == "ln" else value.log10() if name == "log" else value.ln() / Decimal(2).ln()
         return _trig(name, value, self.degrees)
 
@@ -314,7 +316,7 @@ def _reduce(value: Decimal, degrees: bool) -> tuple[Decimal, int | None]:
     try:
         turn = value % full
     except InvalidOperation:
-        raise CalculationError("Angle is too large") from None
+        raise CalculationError(_("Angle is too large")) from None
     if turn < 0:
         turn += full
     quarter = None
@@ -342,13 +344,13 @@ def _trig(name: str, value: Decimal, degrees: bool) -> Decimal:
                     cosine = Decimal(0) if abs(cosine) < _ZERO_BELOW else cosine
             if name == "tan":
                 if cosine == 0:
-                    raise CalculationError("Tangent is undefined here")
+                    raise CalculationError(_("Tangent is undefined here"))
                 answer = sine / cosine
             else:
                 answer = sine if name == "sin" else cosine
         else:
             if name in ("asin", "acos") and abs(value) > 1:
-                raise CalculationError("Result is undefined")
+                raise CalculationError(_("Result is undefined"))
             answer = _inverse(name, value)
             if degrees:
                 answer = answer * 180 / PI
@@ -380,7 +382,7 @@ def evaluate(expression: str, *, degrees: bool = True) -> Decimal:
 def format_decimal(value: Decimal) -> str:
     """Readable tabular result, retaining significant digits without float conversion."""
     if not value.is_finite():
-        raise CalculationError("Result is undefined")
+        raise CalculationError(_("Result is undefined"))
     if value == 0:
         return "0"
     if value.adjusted() >= 15 or value.adjusted() < -9:

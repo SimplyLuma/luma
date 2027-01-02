@@ -28,6 +28,7 @@ from luma_appkit import lumaui  # noqa: E402
 
 from .engine import Calculator, format_decimal
 from .calc_ui import CalculatorKey, CalculatorKeypad, make_display
+from .i18n import N_, _
 
 
 APP_ID = "org.projectluma.Calculator"
@@ -63,10 +64,10 @@ KEY_NAMES = {"mode": "mode", "+": "add", "−": "subtract", "×": "multiply", "�
              "%": "percent", ".": "point", "(": "open", ")": "close", "!": "factorial",
              "²": "square", "³": "cube", "^": "power", "⁻¹": "reciprocal", "π": "pi"}
 
-KEY_LABELS = {"neg": "Plus or minus", "%": "Percent", "÷": "Divide", "×": "Multiply",
-              "−": "Subtract", "+": "Add", ".": "Decimal point", "=": "Equals",
-              "2nd": "Second functions", "deg": "Degrees or radians", "rand": "Random number",
-              "E": "Times ten to the power", "mode": "Basic or scientific"}
+KEY_LABELS = {"neg": N_("Plus or minus"), "%": N_("Percent"), "÷": N_("Divide"), "×": N_("Multiply"),
+              "−": N_("Subtract"), "+": N_("Add"), ".": N_("Decimal point"), "=": N_("Equals"),
+              "2nd": N_("Second functions"), "deg": N_("Degrees or radians"), "rand": N_("Random number"),
+              "E": N_("Times ten to the power"), "mode": N_("Basic or scientific")}
 
 
 class CalculatorWindow(AppWindow):
@@ -80,15 +81,15 @@ class CalculatorWindow(AppWindow):
         # narrow desktop window keeps the desktop layout.
         self.on_phone = lumaui.mobile_form_factor()
         self._mode_panel = None
-        super().__init__(application=application, app_id=APP_ID, title="Calculator", icon_name="luma-v3-calculator",
+        super().__init__(application=application, app_id=APP_ID, title=_("Calculator"), icon_name="luma-v3-calculator",
                          commands=self._commands(),
                          default_width=740 if self.calculator.scientific and not self.on_phone else 360,
                          default_height=600,
                          minimum_width=320, minimum_height=500, size_class="utility",
                          identity_menu_variant="compact")
         self.identity.set_name("calc-identity")
-        self.identity.update_property([Gtk.AccessibleProperty.LABEL], ["Calculator menu"])
-        self.identity.set_tooltip_text("Calculator menu")
+        self.identity.update_property([Gtk.AccessibleProperty.LABEL], [_("Calculator menu")])
+        self.identity.set_tooltip_text(_("Calculator menu"))
         self.body_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16 if self.on_phone else 13,
                                    hexpand=True, vexpand=True)
         self.body_column.set_name("calc-body")
@@ -147,15 +148,15 @@ class CalculatorWindow(AppWindow):
     def _commands(self) -> CommandRegistry:
         return CommandRegistry((
             CommandGroup("", (
-                Command("calc.basic", "Basic", lambda: self._set_scientific(False),
+                Command("calc.basic", _("Basic"), lambda: self._set_scientific(False),
                         shortcut=("Ctrl", "1"), checked=lambda: not self.calculator.scientific),
-                Command("calc.scientific", "Scientific", lambda: self._set_scientific(True),
+                Command("calc.scientific", _("Scientific"), lambda: self._set_scientific(True),
                         shortcut=("Ctrl", "2"), checked=lambda: self.calculator.scientific),
             )),
             CommandGroup("", (
-                Command("calc.copy", "Copy result", self._copy_result,
+                Command("calc.copy", _("Copy result"), self._copy_result,
                         enabled=lambda: bool(self.calculator.expression or self.calculator.tape)),
-                Command("calc.clear-tape", "Clear tape", self._clear_tape,
+                Command("calc.clear-tape", _("Clear tape"), self._clear_tape,
                         enabled=lambda: bool(self.calculator.tape)),
             )),
         ))
@@ -185,8 +186,9 @@ class CalculatorWindow(AppWindow):
                       active=(action == "deg" and self.calculator.degrees) or
                              (action == "2nd" and self.calculator.second),
                       wide=action == "0" and not phone,
-                      accessible_label=("Delete" if icon == "delete" else
-                                        "Clear" if action == "ac" and phone else KEY_LABELS.get(action)),
+                      accessible_label=(_("Delete") if icon == "delete" else
+                                        _("Clear") if action == "ac" and phone else
+                                        _(KEY_LABELS[action]) if action in KEY_LABELS else None),
                       on_activate=self._press, phone=phone, icon=icon)
             key.set_name("calc-key-" + KEY_NAMES.get(action, action))
             self._keys[action] = key
@@ -248,13 +250,13 @@ class CalculatorWindow(AppWindow):
             return lambda: self._set_scientific(scientific)
 
         panel = bar_menu(key, [
-            BarAction("calculator", "Basic", on_activate=choose(False), active=not calculator.scientific),
-            BarAction("square-function", "Scientific", on_activate=choose(True), active=calculator.scientific),
+            BarAction("calculator", _("Basic"), on_activate=choose(False), active=not calculator.scientific),
+            BarAction("square-function", _("Scientific"), on_activate=choose(True), active=calculator.scientific),
             None,
-            BarAction("copy", "Copy result", on_activate=self._copy_result,
+            BarAction("copy", _("Copy result"), on_activate=self._copy_result,
                       sensitive=bool(calculator.expression or calculator.tape)),
-            BarAction("history", "Clear history", on_activate=self._clear_tape, sensitive=bool(calculator.tape)),
-        ], label="Calculator mode", where="anchor", width_px=240)
+            BarAction("history", _("Clear history"), on_activate=self._clear_tape, sensitive=bool(calculator.tape)),
+        ], label=_("Calculator mode"), where="anchor", width_px=240)
         self._mode_panel = panel
         if hasattr(panel, "on_closed"):
             panel.on_closed = lambda: self._mode_closed(key)

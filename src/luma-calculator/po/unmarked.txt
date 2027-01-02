@@ -1,0 +1,8 @@
+# Strings in luma-calculator left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+Calculator
+Ctrl
+Deg
+Open the menu after the capture window reaches its requested size.
+Rad
+Rand
