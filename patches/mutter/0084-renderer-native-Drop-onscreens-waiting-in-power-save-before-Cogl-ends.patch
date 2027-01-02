@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 2 Jan 2027 00:30:00 -0600
+Subject: [PATCH] renderer/native: Drop onscreens waiting in power save before
+ Cogl ends
+
+A frame drawn while the monitors are in power save gets a stand-in page flip
+100 ms later; until then the renderer holds a reference on its onscreen. These
+references were dropped in finalize, after meta_backend_dispose() had destroyed
+the Clutter context and the Cogl context with it. If one was the last,
+cogl_onscreen_egl_dispose() read the freed context: a session that ended while
+the screens were off ended with SIGSEGV.
+
+Drop them in dispose, which runs while the context still exists, as the
+detached onscreens are.
+---
+ src/backends/native/meta-renderer-native.c | 18 ++++++++++--------
+ 1 file changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/src/backends/native/meta-renderer-native.c b/src/backends/native/meta-renderer-native.c
+--- a/src/backends/native/meta-renderer-native.c
++++ b/src/backends/native/meta-renderer-native.c
+@@ -2566,18 +2566,20 @@
+ 
+   clear_detached_onscreens (renderer_native);
+ 
+-  G_OBJECT_CLASS (meta_renderer_native_parent_class)->dispose (object);
+-}
+-
+-static void
+-meta_renderer_native_finalize (GObject *object)
+-{
+-  MetaRendererNative *renderer_native = META_RENDERER_NATIVE (object);
+-
++  /* Disposing an onscreen needs the Cogl context, which is gone when the
++   * renderer is finalized. */
+   g_clear_list (&renderer_native->power_save_page_flip_onscreens,
+                 g_object_unref);
+   g_clear_handle_id (&renderer_native->power_save_page_flip_source_id,
+                      g_source_remove);
++
++  G_OBJECT_CLASS (meta_renderer_native_parent_class)->dispose (object);
++}
++
++static void
++meta_renderer_native_finalize (GObject *object)
++{
++  MetaRendererNative *renderer_native = META_RENDERER_NATIVE (object);
+ 
+   g_list_free (renderer_native->pending_mode_set_views);
+   g_hash_table_unref (renderer_native->mode_set_updates);
+-- 
+2.54.0
