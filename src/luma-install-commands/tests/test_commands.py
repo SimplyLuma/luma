@@ -104,6 +104,7 @@ class World:
         argv = list(argv)
         self.calls.append(argv)
         if argv[0] == dnf.DNF5:
+            self.preview_env = kwargs.get("env")
             key = " ".join(item for item in argv[1:] if item != "--assumeno")
             text = self.previews.get(key, "")
             return FakeProcess(text, 1)
@@ -178,8 +179,31 @@ class TransactionTest(unittest.TestCase):
         self.assertEqual(preview.names("remove-dep"), ["wget2-wget"])
         self.assertEqual(preview.adds, ["wget1-wget"])
 
+    def test_a_table_it_cannot_read_is_an_error_not_nothing_to_do(self):
+        preview = transaction.parse(fixture("install-htop-de.txt"), 1)
+        self.assertFalse(preview.ok)
+        self.assertFalse(preview.nothing_to_do)
+        self.assertIn("couldn't read dnf's answer", preview.text)
+
 
 class DnfTest(NoLive):
+    def test_the_preview_is_untranslated_whatever_the_language(self):
+        for language in ({"LANG": "de_DE.UTF-8"}, {"LC_ALL": "fr_FR.UTF-8"}, {"LC_MESSAGES": "ja_JP.UTF-8"},
+                         {"LANG": "pt_BR.UTF-8", "LANGUAGE": "pt_BR:de"}):
+            with self.subTest(language=language), mock.patch.dict("os.environ", {"PATH": "/usr/bin", **language},
+                                                                  clear=True):
+                world = World(previews={"install htop": fixture("install-htop.txt")})
+                self.assertEqual(dnf.main(["install", "htop"], world.context(answer="y\n")), 0)
+                self.assertEqual(world.preview_env, {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8"})
+                self.assertIn("Is this ok [y/N]", world.out.getvalue())
+                self.assertTrue(any("htop" in " ".join(call) for call in world.rpm_ostree_calls()))
+
+    def test_an_unread_table_changes_nothing(self):
+        world = World(previews={"install htop": fixture("install-htop-de.txt")})
+        self.assertEqual(dnf.main(["install", "htop"], world.context(answer="y\n")), 1)
+        self.assertEqual(world.rpm_ostree_calls(), [])
+        self.assertNotIn("Nothing to do.", world.out.getvalue())
+
     def test_read_only_commands_are_dnf5(self):
         for argv in (["search", "htop"], ["info", "htop"], ["list", "--installed"], ["provides", "/usr/bin/rg"],
                      ["repoquery", "htop"], ["check-update"], ["repolist"], ["makecache"],

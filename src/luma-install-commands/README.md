@@ -29,6 +29,10 @@ repository options work as in dnf. `--enablerepo=X` keeps X enabled (added
 packages are updated from it). `--nogpgcheck` is refused: Luma checks
 signatures. Changes need `sudo`, exactly as in dnf.
 
+Luma reads dnf5's table, so it asks for it untranslated (`LC_ALL=C.UTF-8`):
+dnf5 translates the headings. Commands handed to dnf5 keep the person's
+language. A table it can't read is an error, never "Nothing to do".
+
 Real dnf5 stays reachable: `dnf5` is dnf5 (on the host it offers its own
 `--transient` mode), `LUMA_DNF_PASSTHROUGH=1 dnf …` hands any command to dnf5
 unchanged, and inside `toolbox enter` or distrobox containers `dnf` is the

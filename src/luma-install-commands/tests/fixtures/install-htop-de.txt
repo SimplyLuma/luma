@@ -1,0 +1,12 @@
+Paket       Architektur Version         Paketquelle     Größe
+Wird installiert:
+ htop       x86_64      0:3.4.1-3.fc44  fedora      464.3 KiB
+Abhängigkeiten werden installiert:
+ hwloc-libs x86_64      0:2.16.0-1.fc44 updates       2.9 MiB
+
+Transaktionszusammenfassung:
+ Zu installieren:         2 Pakete
+
+Die vollständige Größe eingehender Pakete ist 2 MiB. Heruntergeladen werden müssen 2 MiB.
+Nach dieser Operation werden 3 MiB mehr benötigt (3 MiB werden installiert, 0 B werden entfernt).
+Vorgang vom Benutzer abgebrochen.

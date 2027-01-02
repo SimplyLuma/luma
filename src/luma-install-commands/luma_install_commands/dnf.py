@@ -159,8 +159,8 @@ def dnf5_options(parsed: options.Parsed, *, drop_yes: bool = True) -> list[str]:
 def preview(ctx: Context, parsed: options.Parsed, verb: str, args: list[str]) -> transaction.Preview:
     """Ask dnf5 to resolve ``verb args`` and stop before doing anything."""
     command = [DNF5, verb, "--assumeno", *dnf5_options(parsed), *args]
-    env = dict(os.environ, LANG=os.environ.get("LANG", "C.UTF-8"))
-    process = ctx.popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    process = ctx.popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                        env=system.untranslated())
     lines: list[str] = []
     # Repository loading shows dnf5's own progress as it happens; the table is
     # kept and shown once the request is understood.
