@@ -1,0 +1,175 @@
+# Polish translation of luma-calculator.
+# SPDX-License-Identifier: MPL-2.0
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-calculator\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2027-01-02 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: luma_calc/app.py:67
+msgid "Plus or minus"
+msgstr "Plus lub minus"
+
+#: luma_calc/app.py:67
+msgid "Percent"
+msgstr "Procent"
+
+#: luma_calc/app.py:67
+msgid "Divide"
+msgstr "Podziel"
+
+#: luma_calc/app.py:67
+msgid "Multiply"
+msgstr "Pomnóż"
+
+#: luma_calc/app.py:68
+msgid "Subtract"
+msgstr "Odejmij"
+
+#: luma_calc/app.py:68
+msgid "Add"
+msgstr "Dodaj"
+
+#: luma_calc/app.py:68
+msgid "Decimal point"
+msgstr "Separator dziesiętny"
+
+#: luma_calc/app.py:68
+msgid "Equals"
+msgstr "Równa się"
+
+#: luma_calc/app.py:69
+msgid "Second functions"
+msgstr "Drugie funkcje"
+
+#: luma_calc/app.py:69
+msgid "Degrees or radians"
+msgstr "Stopnie lub radiany"
+
+#: luma_calc/app.py:69
+msgid "Random number"
+msgstr "Liczba losowa"
+
+#: luma_calc/app.py:70
+msgid "Times ten to the power"
+msgstr "Razy dziesięć do potęgi"
+
+#: luma_calc/app.py:70
+msgid "Basic or scientific"
+msgstr "Podstawowy lub naukowy"
+
+#: luma_calc/app.py:84
+msgid "Calculator"
+msgstr "Kalkulator"
+
+#: luma_calc/app.py:91 luma_calc/app.py:92
+msgid "Calculator menu"
+msgstr "Menu kalkulatora"
+
+#: luma_calc/app.py:151 luma_calc/app.py:253
+msgid "Basic"
+msgstr "Podstawowy"
+
+#: luma_calc/app.py:153 luma_calc/app.py:254
+msgid "Scientific"
+msgstr "Naukowy"
+
+#: luma_calc/app.py:157 luma_calc/app.py:256
+msgid "Copy result"
+msgstr "Kopiuj wynik"
+
+#: luma_calc/app.py:159
+msgid "Clear tape"
+msgstr "Wyczyść historię"
+
+#: luma_calc/app.py:189
+msgid "Delete"
+msgstr "Usuń"
+
+#: luma_calc/app.py:190
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: luma_calc/app.py:258
+msgid "Clear history"
+msgstr "Wyczyść historię"
+
+#: luma_calc/app.py:259
+msgid "Calculator mode"
+msgstr "Tryb kalkulatora"
+
+#: luma_calc/calc_ui.py:235 luma_calc/calc_ui.py:237
+msgid "Use this answer"
+msgstr "Użyj tego wyniku"
+
+#: luma_calc/calc_ui.py:239
+#, python-brace-format
+msgid "Result {value}"
+msgstr "Wynik: {value}"
+
+#: luma_calc/engine.py:64
+#, python-brace-format
+msgid "Unknown function: {name}"
+msgstr "Nieznana funkcja: {name}"
+
+#: luma_calc/engine.py:72
+#, python-brace-format
+msgid "Unexpected character: {character}"
+msgstr "Nieoczekiwany znak: {character}"
+
+#: luma_calc/engine.py:102 luma_calc/engine.py:131 luma_calc/engine.py:250
+#: luma_calc/engine.py:263 luma_calc/engine.py:269
+msgid "Incomplete expression"
+msgstr "Niepełne wyrażenie"
+
+#: luma_calc/engine.py:122 luma_calc/engine.py:133 luma_calc/engine.py:203
+msgid "Result is too large"
+msgstr "Wynik jest za duży"
+
+#: luma_calc/engine.py:139 luma_calc/engine.py:170 luma_calc/engine.py:174
+#: luma_calc/engine.py:229
+msgid "Can’t divide by 0"
+msgstr "Nie można dzielić przez 0"
+
+#: luma_calc/engine.py:141 luma_calc/engine.py:353 luma_calc/engine.py:385
+msgid "Result is undefined"
+msgstr "Wynik jest nieokreślony"
+
+#: luma_calc/engine.py:209
+msgid "A root of 0 is undefined"
+msgstr "Pierwiastek stopnia 0 nie istnieje"
+
+#: luma_calc/engine.py:213
+msgid "No real root"
+msgstr "Brak pierwiastka rzeczywistego"
+
+#: luma_calc/engine.py:234
+msgid "Factorial needs a whole number"
+msgstr "Silnia wymaga liczby naturalnej"
+
+#: luma_calc/engine.py:236 luma_calc/engine.py:240
+msgid "Factorial is too large"
+msgstr "Silnia jest za duża"
+
+#: luma_calc/engine.py:276
+msgid "No real square root"
+msgstr "Brak pierwiastka rzeczywistego"
+
+#: luma_calc/engine.py:286
+msgid "Log needs a number above 0"
+msgstr "Liczba musi być większa od 0"
+
+#: luma_calc/engine.py:319
+msgid "Angle is too large"
+msgstr "Kąt jest za duży"
+
+#: luma_calc/engine.py:347
+msgid "Tangent is undefined here"
+msgstr "Tangens jest tu nieokreślony"

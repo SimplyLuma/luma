@@ -1,0 +1,4 @@
+# Source files with translatable strings; paths relative to the project root.
+luma_calc/app.py
+luma_calc/calc_ui.py
+luma_calc/engine.py

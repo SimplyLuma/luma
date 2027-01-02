@@ -30,7 +30,7 @@ case "$package" in
   luma-calculator)
     title=Calculator
     extra_paths=(tests/fixtures/calc-v70.json tests/fixtures/calc-v71.json)
-    builder_packages=''
+    builder_packages='gettext'
     ;;
   luma-disks)
     title=Disks

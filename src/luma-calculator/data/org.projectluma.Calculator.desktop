@@ -1,10 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Calculator
+Name[pl]=Kalkulator
 Comment=Work out sums, percentages and conversions
+Comment[pl]=Działania, procenty i funkcje naukowe
 Exec=luma-calculator
 Icon=luma-v3-calculator
 Terminal=false
 Categories=Utility;Calculator;
 Keywords=calculation;arithmetic;maths;math;
+Keywords[pl]=obliczenia;liczenie;arytmetyka;matematyka;
 StartupNotify=true

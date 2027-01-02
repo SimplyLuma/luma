@@ -24,6 +24,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pl, pt_BR (draft, unreviewed) |
 | Background activity (`src/luma-background`) | `luma-background` | pl |
 | Nearby sharing service (`src/luma-nearby-hand`) | `luma-nearby-hand` | pl, pt_BR (both draft, unreviewed) |
+| Calculator (`src/luma-calculator`) | `luma-calculator` | pl |
 | Home widgets (`src/luma-home-widgets`) | `luma-home-widgets` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
@@ -99,8 +100,8 @@ language at once. Its template: from `src/luma-installer-atlas`,
 `xgettext --from-code=UTF-8 -L JavaScript --keyword=_ --keyword=N_ --keyword=C_:1c,2 --keyword=ngettext:1,2 -f po/POTFILES.in -o po/luma-installer-atlas.pot`.
 
 Other catalogs are compiled and installed by the component's meson build
-(`i18n.gettext()`), or by the spec for `luma-background` and
-`luma-nearby-hand`, which have no build system, and packaged through `%find_lang`.
+(`i18n.gettext()`), or by the spec for `luma-background`,
+`luma-calculator` and `luma-nearby-hand`, which have no build system, and packaged through `%find_lang`.
 
 ## Using Luma in another language
 

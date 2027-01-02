@@ -43,6 +43,13 @@
       "catalogs": ["src/luma-background/po/*.po"],
       "baseline": "src/luma-background/po/unmarked.txt"
     },
+    "luma-calculator": {
+      "domain": "luma-calculator",
+      "sources": ["src/luma-calculator/luma_calc/*.py"],
+      "potfiles": "src/luma-calculator/po/POTFILES.in",
+      "catalogs": ["src/luma-calculator/po/*.po"],
+      "baseline": "src/luma-calculator/po/unmarked.txt"
+    },
     "luma-home-widgets": {
       "domain": "luma-home-widgets",
       "sources": ["src/luma-home-widgets/*.c"],

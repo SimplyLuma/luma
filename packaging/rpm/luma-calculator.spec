@@ -14,6 +14,7 @@ URL:            https://projectluma.org/
 Source0:        %{name}.tar.gz
 
 BuildArch:      noarch
+BuildRequires:  gettext
 BuildRequires:  python3-devel
 BuildRequires:  python3-gobject
 BuildRequires:  gtk4
@@ -53,6 +54,12 @@ chmod 0755 %{buildroot}%{_bindir}/%{name}
 install -D -m 0644 $app/icons/hicolor/scalable/apps/luma-v3-calculator.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/luma-v3-calculator.svg
 desktop-file-install --dir=%{buildroot}%{_datadir}/applications $app/data/org.projectluma.Calculator.desktop
+for catalog in $app/po/*.po; do
+  language=$(basename "$catalog" .po)
+  install -d -m 0755 %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES
+  msgfmt --check -o %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES/%{name}.mo "$catalog"
+done
+%find_lang %{name}
 %py_byte_compile %{python3} %{buildroot}%{_datadir}/%{name}/luma_calc
 
 %check
@@ -64,7 +71,7 @@ test -f %{buildroot}%{_datadir}/%{name}/style/calculator.css
 # The installed launcher's import path resolves in the installed tree.
 PYTHONPATH= %{python3} -c "import sys; sys.path.insert(0, '%{buildroot}%{_datadir}/%{name}'); import luma_calc.app"
 
-%files
+%files -f %{name}.lang
 %license MPL-2.0.txt
 %{_bindir}/%{name}
 %{_datadir}/%{name}/

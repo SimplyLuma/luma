@@ -15,6 +15,7 @@ from luma_appkit import Island, apply_type
 from luma_appkit import lumaui_tokens as tokens
 
 from .engine import format_decimal
+from .i18n import _
 
 # v71 phone (the "Calculator on a phone" block). Its CSS says the answer is 80 (56 beside the scientific
 # bank), but caFit() sets an inline 72 and shrinks from there, so the screen shows the display role.
@@ -231,11 +232,11 @@ class _DisplayContent:
             reuse.add_css_class("flat")
             reuse.add_css_class("calc-tape-result")
             reuse.set_size_request(32, 21)
-            reuse.set_tooltip_text("Use this answer")
+            reuse.set_tooltip_text(_("Use this answer"))
             reuse.update_property([Gtk.AccessibleProperty.LABEL],
-                                  ["Use this answer"])
+                                  [_("Use this answer")])
             reuse.update_property([Gtk.AccessibleProperty.DESCRIPTION],
-                                  ["Result " + format_decimal(result)])
+                                  [_("Result {value}").format(value=format_decimal(result))])
             reuse.set_name(f"calc-tape-{index}")
             if self._on_reuse is not None:
                 reuse.connect("clicked", lambda _button, i=index: self._on_reuse(i))
