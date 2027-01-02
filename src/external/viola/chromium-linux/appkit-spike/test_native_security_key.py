@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, Gtk
+from engine_pipe import security_key_flags
 from native_footer import BAR_PROMPTS
 from native_security_key import FAILURES, SecurityKeyPanel, describe, is_security_key
 from responsive_chrome import ResponsiveChrome
@@ -153,6 +154,13 @@ class SecurityKeyFlowTest(unittest.TestCase):
         ResponsiveChrome.sync_signin(self.chrome)
         self.assertEqual(len(self.grown), 1)
         self.assertEqual(self.sent[-1], ('permission:respond', {'id': 'r.1', 'decision': 'dismiss'}))
+
+
+class SecurityKeyFlagsTest(unittest.TestCase):
+    def test_webauthn_needs_a_host_that_hands_over_keys(self):
+        self.assertEqual(security_key_flags(False), ['--disable-blink-features=AutomationControlled,WebAuth'])
+        self.assertEqual(security_key_flags(True),
+                         ['--disable-blink-features=AutomationControlled', '--viola-host-security-keys'])
 
 
 if __name__ == '__main__':

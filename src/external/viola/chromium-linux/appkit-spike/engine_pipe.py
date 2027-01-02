@@ -145,6 +145,20 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmab
     return ['--viola-native-shm-frame-probe']
 
 
+def security_key_flags(host_keys):
+    """The blink features a browser a person uses goes without.
+
+    The bar shows Chromium's passkey steps (native_security_key.py, engine
+    patch 0016). The sandbox sees no security key itself: its host hands them
+    over. With a host package that cannot, a page that asks for a key would
+    wait for nothing, so WebAuthn is not offered then and the site shows its
+    other ways to sign in.
+    """
+    if host_keys:
+        return ['--disable-blink-features=AutomationControlled', '--viola-host-security-keys']
+    return ['--disable-blink-features=AutomationControlled,WebAuth']
+
+
 class EnginePipe:
     def __init__(self, executable: Path, profile: Path, on_event, *, native_frame_probe=False, frame_socket=None, native_menu_probe=False, native_media_probe=False, on_closed=None, manual_browsing=False, reuse_profile=False):
         if manual_browsing and not native_frame_probe:
@@ -190,11 +204,7 @@ class EnginePipe:
         if manual_browsing:
             # This user-operated browser uses the pipe as internal IPC, not a
             # WebDriver session. Keep QA's normal automation marker unchanged.
-            # Chromium's passkey/security-key dialog is a Views bubble on the
-            # hidden engine display, so a WebAuthn request would wait on UI
-            # the user never sees. Until the host owns that dialog, do not
-            # advertise WebAuthn; sites then offer their other sign-in methods.
-            probe_flags.append('--disable-blink-features=AutomationControlled,WebAuth')
+            probe_flags.extend(security_key_flags(self.display.security_keys))
             # Pages' console messages are INFO: a busy page would write what it
             # says to the profile's log, on the disk, for as long as it is open.
             probe_flags.append('--log-level=1')
