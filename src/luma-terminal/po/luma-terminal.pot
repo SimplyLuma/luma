@@ -1,0 +1,253 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the luma-terminal package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-terminal\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: luma_terminal/callers.py:336
+#, python-brace-format
+msgid "Opened by {app} in {folder}"
+msgstr ""
+
+#: luma_terminal/model.py:44 luma_terminal/terminal.py:123
+#: luma_terminal/terminal.py:778 luma_terminal/tv.py:204
+msgid "Home"
+msgstr ""
+
+#: luma_terminal/model.py:106
+msgid "Escape"
+msgstr ""
+
+#: luma_terminal/model.py:107
+msgid "Tab"
+msgstr ""
+
+#: luma_terminal/model.py:109
+msgid "ArrowUp"
+msgstr ""
+
+#: luma_terminal/model.py:110
+msgid "ArrowDown"
+msgstr ""
+
+#: luma_terminal/model.py:139
+#, python-brace-format
+msgid "{count} pane"
+msgid_plural "{count} panes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: luma_terminal/terminal.py:103
+msgid "Keys"
+msgstr ""
+
+#: luma_terminal/terminal.py:119 luma_terminal/terminal.py:757
+#: luma_terminal/terminal.py:774 luma_terminal/terminal.py:775
+#: luma_terminal/terminal.py:856 luma_terminal/terminal.py:864
+msgid "Sessions"
+msgstr ""
+
+#: luma_terminal/terminal.py:126
+msgid "Close session"
+msgstr ""
+
+#: luma_terminal/terminal.py:134 luma_terminal/terminal.py:138
+#: luma_terminal/terminal.py:252 luma_terminal/terminal.py:758
+#: luma_terminal/tv.py:188 luma_terminal/tv.py:209
+msgid "New session"
+msgstr ""
+
+#: luma_terminal/terminal.py:184 luma_terminal/terminal.py:1187
+#: luma_terminal/tv.py:183
+msgid "Terminal"
+msgstr ""
+
+#: luma_terminal/terminal.py:253 luma_terminal/terminal.py:759
+msgid "Split right"
+msgstr ""
+
+#: luma_terminal/terminal.py:255 luma_terminal/terminal.py:760
+msgid "Split down"
+msgstr ""
+
+#: luma_terminal/terminal.py:257 luma_terminal/terminal.py:1166
+msgid "Find"
+msgstr ""
+
+#: luma_terminal/terminal.py:258
+msgid "Copy"
+msgstr ""
+
+#: luma_terminal/terminal.py:259
+msgid "Paste"
+msgstr ""
+
+#: luma_terminal/terminal.py:262
+msgid "Zoom in"
+msgstr ""
+
+#: luma_terminal/terminal.py:263
+msgid "Zoom out"
+msgstr ""
+
+#: luma_terminal/terminal.py:264
+msgid "About Terminal"
+msgstr ""
+
+#: luma_terminal/terminal.py:265
+msgid "Quit Terminal"
+msgstr ""
+
+#: luma_terminal/terminal.py:503
+msgid "Close pane · Ctrl Shift W"
+msgstr ""
+
+#: luma_terminal/terminal.py:508
+msgid "Close pane"
+msgstr ""
+
+#: luma_terminal/terminal.py:650
+#, python-brace-format
+msgid "Session could not start: {error}"
+msgstr ""
+
+#: luma_terminal/terminal.py:652
+msgid "Session could not start"
+msgstr ""
+
+#: luma_terminal/terminal.py:660
+msgid "This Ptyxis container profile needs its own launcher"
+msgstr ""
+
+#: luma_terminal/terminal.py:733
+#, python-brace-format
+msgid "Link could not open: {error}"
+msgstr ""
+
+#: luma_terminal/terminal.py:798
+#, python-brace-format
+msgid "Sessions: {name}"
+msgstr ""
+
+#: luma_terminal/terminal.py:802
+msgid "Run"
+msgstr ""
+
+#: luma_terminal/terminal.py:915
+msgid "Selected output"
+msgstr ""
+
+#: luma_terminal/terminal.py:919 luma_terminal/terminal.py:938
+msgid "Copy output"
+msgstr ""
+
+#: luma_terminal/terminal.py:923 luma_terminal/terminal.py:942
+msgid "Copy command"
+msgstr ""
+
+#: luma_terminal/terminal.py:925 luma_terminal/terminal.py:943
+msgid "Run again"
+msgstr ""
+
+#: luma_terminal/terminal.py:928 luma_terminal/terminal.py:946
+msgid "Send to Notes"
+msgstr ""
+
+#: luma_terminal/terminal.py:929 luma_terminal/terminal.py:947
+msgid "Notes"
+msgstr ""
+
+#: luma_terminal/terminal.py:930 luma_terminal/terminal.py:948
+msgid "Ask Ari"
+msgstr ""
+
+#: luma_terminal/terminal.py:931 luma_terminal/terminal.py:949
+msgid "Ari"
+msgstr ""
+
+#: luma_terminal/terminal.py:932 luma_terminal/terminal.py:951
+#: luma_terminal/terminal.py:1140
+msgid "Done"
+msgstr ""
+
+#: luma_terminal/terminal.py:958
+msgid "Output copied"
+msgstr ""
+
+#: luma_terminal/terminal.py:958
+msgid "Command copied"
+msgstr ""
+
+#: luma_terminal/terminal.py:964
+msgid "Explain this terminal output:"
+msgstr ""
+
+#: luma_terminal/terminal.py:970
+#, python-brace-format
+msgid "{app} is not installed; output copied"
+msgstr ""
+
+#: luma_terminal/terminal.py:976
+#, python-brace-format
+msgid "Could not open {app}: {error}"
+msgstr ""
+
+#: luma_terminal/terminal.py:979
+#, python-brace-format
+msgid "Copied for {app}; paste it there"
+msgstr ""
+
+#: luma_terminal/terminal.py:1131
+msgid "Session name"
+msgstr ""
+
+#: luma_terminal/terminal.py:1139
+msgid "Rename session"
+msgstr ""
+
+#: luma_terminal/terminal.py:1162 luma_terminal/terminal.py:1163
+msgid "Search output"
+msgstr ""
+
+#: luma_terminal/terminal.py:1167
+msgid "Find next"
+msgstr ""
+
+#: luma_terminal/terminal.py:1182
+msgid "No matches"
+msgstr ""
+
+#: luma_terminal/terminal.py:1184
+#, python-brace-format
+msgid "Search failed: {error}"
+msgstr ""
+
+#: luma_terminal/terminal.py:1278 luma_terminal/terminal.py:1284
+msgid "another app"
+msgstr ""
+
+#: luma_terminal/terminal.py:1293
+msgid "Apps can open Terminal at a folder, but can't run programs in it"
+msgstr ""
+
+#: luma_terminal/terminal.py:1299
+msgid "Terminal can only open folders and programs on this computer"
+msgstr ""
+
+#: luma_terminal/terminal.py:1313
+#, python-brace-format
+msgid "{name} came from the internet. Press Return to run it."
+msgstr ""

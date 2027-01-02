@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from .i18n import N_, _, ngettext
+
 
 @dataclass(frozen=True)
 class Pane:
@@ -39,7 +41,7 @@ class Session:
         if self.name:
             return self.name
         folder = Path(self.panes[0].cwd)
-        return "Home" if folder == Path(self.home) else folder.name or "/"
+        return _("Home") if folder == Path(self.home) else folder.name or "/"
 
 
 def walk(node: Node) -> Iterator[Pane]:
@@ -101,11 +103,11 @@ class PhoneKey:
 
 
 PHONE_KEYS: tuple[PhoneKey, ...] = (
-    PhoneKey("Escape", "esc", "\x1b"),
-    PhoneKey("Tab", "tab", "\t"),
+    PhoneKey(N_("Escape"), "esc", "\x1b"),
+    PhoneKey(N_("Tab"), "tab", "\t"),
     PhoneKey("^C", "\u2303C", "\x03"),
-    PhoneKey("ArrowUp", "", "\x1b[A", icon="arrow-up"),
-    PhoneKey("ArrowDown", "", "\x1b[B", icon="arrow-down"),
+    PhoneKey(N_("ArrowUp"), "", "\x1b[A", icon="arrow-up"),
+    PhoneKey(N_("ArrowDown"), "", "\x1b[B", icon="arrow-down"),
     *(PhoneKey(symbol, symbol, symbol, field=True) for symbol in "|~/-*>&"),
 )
 
@@ -132,7 +134,9 @@ def session_subtitle(session: Session, home: str) -> str:
     """The line under a session's name: where it is, and how many panes it has when it has more than one."""
     panes = session.panes
     where = short_path(panes[0].cwd, home)
-    return f"{where} \u00b7 {len(panes)} panes" if len(panes) > 1 else where
+    if len(panes) == 1:
+        return where
+    return f"{where} \u00b7 " + ngettext("{count} pane", "{count} panes", len(panes)).format(count=len(panes))
 
 
 class TerminalModel:

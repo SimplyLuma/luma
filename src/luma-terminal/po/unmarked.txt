@@ -1,0 +1,19 @@
+# Strings in luma-terminal left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+ shows a few to try.
+Ctrl
+Ctrl Shift T
+Default profile
+Luma 1.0 · bash 5.2 · 
+Node
+Project Luma
+Shift
+Type a command below. 
+Welcome
+Welcome block
+git log
+git status
+luma update
+not a folder on this computer
+not a program on this computer
+only Files and this computer's own programs can run programs here
