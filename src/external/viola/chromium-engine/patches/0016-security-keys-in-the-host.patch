@@ -1,0 +1,1299 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index a381df1..4e3b8eb 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -3968,6 +3968,8 @@ static_library("ui") {
+       "views/frame/browser_root_view.cc",
+       "views/frame/browser_view.cc",
+       "views/frame/browser_view.h",
++      "views/viola/viola_key_dialog.cc",
++      "views/viola/viola_key_dialog.h",
+       "views/viola/viola_link_prompt.cc",
+       "views/viola/viola_link_prompt.h",
+       "views/viola/viola_permission_prompt.cc",
+diff --git a/chrome/browser/ui/views/viola/viola_key_dialog.cc b/chrome/browser/ui/views/viola/viola_key_dialog.cc
+new file mode 100644
+index 0000000..0a33f7c
+--- /dev/null
++++ b/chrome/browser/ui/views/viola/viola_key_dialog.cc
+@@ -0,0 +1,369 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#include "chrome/browser/ui/views/viola/viola_key_dialog.h"
++
++#include <optional>
++#include <string_view>
++#include <utility>
++#include <variant>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/memory/ptr_util.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/unguessable_token.h"
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/url_formatter/elide_url.h"
++#include "content/public/browser/web_contents.h"
++#include "device/fido/pin.h"
++#include "url/gurl.h"
++
++namespace viola {
++
++namespace {
++
++using Model = AuthenticatorRequestDialogModel;
++using Step = Model::Step;
++
++// The host answers a step it has drawn within a frame or two.
++constexpr base::TimeDelta kShownLimit = base::Seconds(15);
++// The page waits for its answer while an error is read.
++constexpr base::TimeDelta kErrorLimit = base::Seconds(60);
++// More accounts than fit any screen; a key holds a few per site.
++constexpr size_t kMaxAccounts = 64;
++
++std::string_view ErrorName(device::pin::PINEntryError error) {
++  switch (error) {
++    case device::pin::PINEntryError::kNoError:
++      return "";
++    case device::pin::PINEntryError::kInternalUvLocked:
++      return "finger-locked";
++    case device::pin::PINEntryError::kInvalidCharacters:
++      return "characters";
++    case device::pin::PINEntryError::kSameAsCurrentPIN:
++      return "same";
++    case device::pin::PINEntryError::kTooShort:
++      return "short";
++    case device::pin::PINEntryError::kWrongPIN:
++      return "wrong";
++  }
++}
++
++// A step that asks the person for something; empty for the others.
++std::string_view AskName(Step step) {
++  switch (step) {
++    case Step::kUsbInsertAndActivate:
++      return "touch";
++    case Step::kClientPinTapAgain:
++      return "touch-again";
++    case Step::kRetryInternalUserVerification:
++      return "finger";
++    case Step::kClientPinEntry:
++      return "pin";
++    case Step::kClientPinSetup:
++      return "pin-new";
++    case Step::kClientPinChange:
++      return "pin-change";
++    case Step::kSelectAccount:
++      return "account";
++    case Step::kInlineBioEnrollment:
++      return "enroll";
++    default:
++      return "";
++  }
++}
++
++// A step that reports how the request failed; empty for the others.
++std::string_view FailureName(Step step) {
++  switch (step) {
++    case Step::kTimedOut:
++      return "timeout";
++    case Step::kKeyNotRegistered:
++      return "not-registered";
++    case Step::kKeyAlreadyRegistered:
++      return "already-registered";
++    case Step::kMissingCapability:
++    case Step::kErrorNoAvailableTransports:
++      return "unsupported";
++    case Step::kErrorNoPasskeys:
++      return "no-passkeys";
++    case Step::kStorageFull:
++      return "full";
++    case Step::kClientPinErrorSoftBlock:
++      return "pin-wait";
++    case Step::kClientPinErrorHardBlock:
++      return "pin-locked";
++    case Step::kClientPinErrorAuthenticatorRemoved:
++      return "removed";
++    case Step::kErrorInternalUnrecognized:
++      return "failed";
++    default:
++      return "";
++  }
++}
++
++// Where Chromium's own sheet has "Try again".
++bool CanTryAgain(const Model &model) {
++  return model.offer_try_again_in_ui &&
++         (model.step() == Step::kKeyNotRegistered ||
++          model.step() == Step::kKeyAlreadyRegistered ||
++          model.step() == Step::kErrorInternalUnrecognized);
++}
++
++bool IsPinStep(Step step) {
++  return step == Step::kClientPinEntry || step == Step::kClientPinSetup ||
++         step == Step::kClientPinChange;
++}
++
++}  // namespace
++
++// static
++std::unique_ptr<AuthenticatorRequestDialogViewController> ViolaKeyDialog::Create(
++    content::WebContents *contents,
++    Model *model) {
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "viola-native-frame-probe")) {
++    return nullptr;
++  }
++  return base::WrapUnique(
++      new ViolaKeyDialog(contents->GetOutermostWebContents(), model));
++}
++
++ViolaKeyDialog::ViolaKeyDialog(content::WebContents *contents, Model *model)
++    : content::WebContentsObserver(contents),
++      model_(model),
++      request_(base::UnguessableToken::Create().ToString()) {
++  // SetStep() tells its observers, this one too, right after it is created.
++  model_->AddObserver(this);
++}
++
++ViolaKeyDialog::~ViolaKeyDialog() {
++  Remove();
++  if (model_) {
++    model_->RemoveObserver(this);
++  }
++}
++
++ViolaProductShellView *ViolaKeyDialog::Shell() const {
++  return static_cast<ViolaProductShellView *>(
++      const_cast<views::ViewTracker &>(shell_).view());
++}
++
++void ViolaKeyDialog::OnStepTransition() {
++  if (model_->should_dialog_be_closed()) {
++    return;
++  }
++  Show();
++}
++
++void ViolaKeyDialog::OnSheetModelChanged() {
++  // A key was plugged in or out, or a finger's sample arrived.
++  if (model_->step() == Step::kUsbInsertAndActivate ||
++      model_->step() == Step::kInlineBioEnrollment) {
++    Show();
++  }
++}
++
++void ViolaKeyDialog::OnModelDestroyed(Model *model) {
++  model_ = nullptr;
++}
++
++void ViolaKeyDialog::Show() {
++  const Step step = model_->step();
++  const std::string_view ask = AskName(step);
++  const std::string_view failure = FailureName(step);
++  // The tab's own window, else (an extension's popup) the profile's most
++  // recent one.
++  ViolaProductShellView *shell =
++      ViolaProductShellView::ForWebContents(web_contents());
++  if (!shell && web_contents()) {
++    shell = ViolaProductShellView::ForProfile(
++        Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
++  }
++  // Both are posted: the model is in the middle of its step.
++  if (shell && (step == Step::kMechanismSelection ||
++                step == Step::kSelectPriorityMechanism)) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&ViolaKeyDialog::UseSecurityKey,
++                                  weak_factory_.GetWeakPtr()));
++    return;
++  }
++  if (!shell || (ask.empty() && failure.empty())) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&ViolaKeyDialog::Cancel, weak_factory_.GetWeakPtr()));
++    return;
++  }
++
++  const std::string id =
++      base::StrCat({request_, ".", base::NumberToString(++count_)});
++  base::DictValue state;
++  state.Set("id", id);
++  state.Set("request", request_);
++  state.Set("type", "security-key");
++  state.Set("step", ask.empty() ? failure : ask);
++  state.Set("failed", ask.empty());
++  state.Set("important", true);
++  state.Set("site", url_formatter::FormatUrlForSecurityDisplay(
++                        GURL(base::StrCat(
++                            {"https://", model_->relying_party_id})),
++                        url_formatter::SchemeDisplay::OMIT_HTTP_AND_HTTPS));
++  state.Set("create", model_->request_type ==
++                          device::FidoRequestType::kMakeCredential);
++  // What Chromium's sheet says before the key is touched.
++  state.Set("identify",
++            model_->attestation_conveyance_preference.value_or(
++                device::AttestationConveyancePreference::kNone) !=
++                device::AttestationConveyancePreference::kNone);
++  state.Set("present", model_->security_keys > 0);
++  state.Set("again", CanTryAgain(*model_));
++  if (IsPinStep(step)) {
++    state.Set("error", ErrorName(model_->pin_error));
++    state.Set("minimum", static_cast<int>(model_->min_pin_length));
++    if (step == Step::kClientPinEntry && model_->pin_attempts) {
++      state.Set("tries", *model_->pin_attempts);
++    }
++  } else if (step == Step::kRetryInternalUserVerification &&
++             model_->uv_attempts) {
++    state.Set("tries", *model_->uv_attempts);
++  } else if (step == Step::kInlineBioEnrollment) {
++    if (model_->bio_samples_remaining) {
++      state.Set("left", *model_->bio_samples_remaining);
++    }
++  } else if (step == Step::kSelectAccount) {
++    base::ListValue accounts;
++    for (const auto &credential : model_->creds) {
++      if (accounts.size() == kMaxAccounts) {
++        break;
++      }
++      accounts.Append(
++          base::DictValue()
++              .Set("name", credential.user.name.value_or(std::string()))
++              .Set("display",
++                   credential.user.display_name.value_or(std::string())));
++    }
++    state.Set("accounts", std::move(accounts));
++  }
++
++  // The next step takes the place of the last one, without a gap.
++  if (shell != Shell()) {
++    Remove();
++  }
++  end_timer_.Stop();
++  shown_ = answered_ = false;
++  id_ = id;
++  shell_.SetView(shell);
++  shell->ShowKeyPrompt(web_contents(), std::move(state),
++                       base::BindRepeating(&ViolaKeyDialog::OnAnswer,
++                                           weak_factory_.GetWeakPtr()));
++  shown_timer_.Start(FROM_HERE, kShownLimit, this, &ViolaKeyDialog::CheckShown);
++  if (ask.empty()) {
++    end_timer_.Start(FROM_HERE, kErrorLimit, this, &ViolaKeyDialog::Cancel);
++  }
++}
++
++void ViolaKeyDialog::Remove() {
++  shown_timer_.Stop();
++  end_timer_.Stop();
++  if (ViolaProductShellView *shell = Shell()) {
++    shell->ClearKeyPrompt(request_);
++  }
++  shell_.SetView(nullptr);
++  id_.clear();
++}
++
++void ViolaKeyDialog::CheckShown() {
++  if (shown_) {
++    return;
++  }
++  ViolaProductShellView *shell = Shell();
++  if (shell && !shell->IsKeyPromptCurrent(id_)) {
++    // Another tab is in front, or another question: this one has to wait.
++    shown_timer_.Start(FROM_HERE, kShownLimit, this,
++                       &ViolaKeyDialog::CheckShown);
++    return;
++  }
++  Cancel();
++}
++
++void ViolaKeyDialog::OnVisibilityChanged(content::Visibility visibility) {
++  ViolaProductShellView *shell = Shell();
++  if (!shell || !model_) {
++    return;
++  }
++  ViolaProductShellView *current =
++      ViolaProductShellView::ForWebContents(web_contents());
++  if (current && current != shell) {
++    Show();  // The tab moved to another window.
++  } else {
++    shell->RefreshKeyPrompts();
++  }
++}
++
++void ViolaKeyDialog::OnAnswer(const ViolaProductShellView::KeyAnswer &answer) {
++  if (answer.decision == "shown") {
++    shown_ = true;
++    return;
++  }
++  // One answer to a step; cancelling stays possible while the key works.
++  if (answered_ && answer.decision != "dismiss") {
++    return;
++  }
++  answered_ = true;
++  const Step step = model_->step();
++  // Every answer below can delete this.
++  scoped_refptr<Model> model(model_.get());
++  if (answer.decision == "pin") {
++    if (IsPinStep(step)) {
++      model->OnHavePIN(answer.pin);
++    }
++  } else if (answer.decision == "account") {
++    if (step == Step::kSelectAccount && answer.index >= 0 &&
++        static_cast<size_t>(answer.index) < model->creds.size()) {
++      model->OnAccountSelected(answer.index);
++    }
++  } else if (answer.decision == "accept") {
++    if (step == Step::kInlineBioEnrollment) {
++      model->OnBioEnrollmentDone();
++    } else if (CanTryAgain(*model)) {
++      model->StartOver();
++    }
++  } else if (answer.decision == "dismiss") {
++    Cancel();
++  }
++}
++
++void ViolaKeyDialog::UseSecurityKey() {
++  if (!model_ || (model_->step() != Step::kMechanismSelection &&
++                  model_->step() != Step::kSelectPriorityMechanism)) {
++    return;
++  }
++  scoped_refptr<Model> model(model_.get());
++  for (const Model::Mechanism &mechanism : model->mechanisms) {
++    const auto *transport =
++        std::get_if<Model::Mechanism::Transport>(&mechanism.type);
++    if (transport && transport->value() ==
++                         AuthenticatorTransport::kUsbHumanInterfaceDevice) {
++      base::RepeatingClosure use = mechanism.callback;
++      use.Run();
++      return;
++    }
++  }
++  Cancel();
++}
++
++void ViolaKeyDialog::Cancel() {
++  if (!model_) {
++    return;
++  }
++  scoped_refptr<Model> model(model_.get());
++  model->CancelAuthenticatorRequest();
++}
++
++}  // namespace viola
+diff --git a/chrome/browser/ui/views/viola/viola_key_dialog.h b/chrome/browser/ui/views/viola/viola_key_dialog.h
+new file mode 100644
+index 0000000..135210b
+--- /dev/null
++++ b/chrome/browser/ui/views/viola/viola_key_dialog.h
+@@ -0,0 +1,79 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_KEY_DIALOG_H_
++#define CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_KEY_DIALOG_H_
++
++#include <memory>
++#include <string>
++
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/ui/views/viola/viola_product_shell_view.h"
++#include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
++#include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/views/view_tracker.h"
++
++namespace viola {
++
++// Chromium's passkey and security key dialog for a Viola window, whose browser
++// window is drawn off screen. The host shows each step ({type: 'security-key'}
++// on the notice channel) and answers it. The model and the request behind it
++// stay Chromium's; cancelling ends the request with WebAuthn's own error.
++//
++// Nothing waits for a host that is silent: it has to say "shown" when a step is
++// on screen, and a step that only reports an error ends by itself.
++class ViolaKeyDialog : public AuthenticatorRequestDialogViewController,
++                       public AuthenticatorRequestDialogModel::Observer,
++                       public content::WebContentsObserver {
++ public:
++  // Null when Chromium's own window is in use.
++  static std::unique_ptr<AuthenticatorRequestDialogViewController> Create(
++      content::WebContents *contents,
++      AuthenticatorRequestDialogModel *model);
++
++  ViolaKeyDialog(const ViolaKeyDialog &) = delete;
++  ViolaKeyDialog &operator=(const ViolaKeyDialog &) = delete;
++  ~ViolaKeyDialog() override;
++
++  // AuthenticatorRequestDialogModel::Observer:
++  void OnStepTransition() override;
++  void OnSheetModelChanged() override;
++  void OnModelDestroyed(AuthenticatorRequestDialogModel *model) override;
++
++  // content::WebContentsObserver:
++  void OnVisibilityChanged(content::Visibility visibility) override;
++
++ private:
++  ViolaKeyDialog(content::WebContents *contents,
++                 AuthenticatorRequestDialogModel *model);
++
++  ViolaProductShellView *Shell() const;
++  void Show();
++  void Remove();
++  void OnAnswer(const ViolaProductShellView::KeyAnswer &answer);
++  void CheckShown();
++  // These can delete this.
++  void UseSecurityKey();
++  void Cancel();
++
++  raw_ptr<AuthenticatorRequestDialogModel> model_;
++  // One for the request; the prompt's id also counts its steps, so a late
++  // answer to an earlier step is not taken for this one.
++  const std::string request_;
++  int count_ = 0;
++  std::string id_;
++  bool shown_ = false;
++  bool answered_ = false;
++  views::ViewTracker shell_;
++  base::OneShotTimer shown_timer_;
++  base::OneShotTimer end_timer_;
++  base::WeakPtrFactory<ViolaKeyDialog> weak_factory_{this};
++};
++
++}  // namespace viola
++
++#endif  // CHROME_BROWSER_UI_VIEWS_VIOLA_VIOLA_KEY_DIALOG_H_
+diff --git a/chrome/browser/ui/views/viola/viola_product_shell_view.cc b/chrome/browser/ui/views/viola/viola_product_shell_view.cc
+index e4076f1..18292c8 100644
+--- a/chrome/browser/ui/views/viola/viola_product_shell_view.cc
++++ b/chrome/browser/ui/views/viola/viola_product_shell_view.cc
+@@ -1100,6 +1100,8 @@ void ViolaProductShellView::SendAttentionPrompt() {
+     state = base::Value(login_prompts_.front().first.Clone());
+   } else if (!extension_prompts_.empty()) {
+     state = base::Value(extension_prompts_.front().first.Clone());
++  } else if (const KeyPrompt *key = CurrentKeyPrompt()) {
++    state = base::Value(key->state.Clone());
+   } else if (const LinkPrompt *link = CurrentLinkPrompt()) {
+     state = base::Value(link->state.Clone());
+   } else if (session_restore_callback_) {
+@@ -1304,6 +1306,81 @@ bool ViolaProductShellView::ResolveLinkPrompt(std::string_view id,
+   return false;
+ }
+ 
++ViolaProductShellView::KeyPrompt::KeyPrompt(content::WebContents *contents,
++                                            base::DictValue state,
++                                            KeyAnswered answered)
++    : contents(contents), state(std::move(state)),
++      answered(std::move(answered)) {}
++ViolaProductShellView::KeyPrompt::KeyPrompt(KeyPrompt &&) = default;
++ViolaProductShellView::KeyPrompt &
++ViolaProductShellView::KeyPrompt::operator=(KeyPrompt &&) = default;
++ViolaProductShellView::KeyPrompt::~KeyPrompt() = default;
++
++bool ViolaProductShellView::IsInFront(content::WebContents *contents) const {
++  TabStripModel *tabs = browser_ ? browser_->tab_strip_model() : nullptr;
++  return !tabs || tabs->GetActiveWebContents() == contents ||
++         !tabs::TabInterface::MaybeGetFromContents(contents);
++}
++
++const ViolaProductShellView::KeyPrompt *
++ViolaProductShellView::CurrentKeyPrompt() const {
++  for (const KeyPrompt &key : key_prompts_) {
++    if (IsInFront(key.contents)) {
++      return &key;
++    }
++  }
++  return nullptr;
++}
++
++bool ViolaProductShellView::IsKeyPromptCurrent(std::string_view id) const {
++  const base::Value state = PermissionPromptState();
++  const std::string *current =
++      state.is_dict() ? state.GetDict().FindString("id") : nullptr;
++  return current && id == *current;
++}
++
++void ViolaProductShellView::ShowKeyPrompt(content::WebContents *contents,
++                                          base::DictValue state,
++                                          KeyAnswered answered) {
++  const std::string *request = state.FindString("request");
++  if (!contents || !request || !state.FindString("id") || !answered) {
++    return;
++  }
++  for (KeyPrompt &key : key_prompts_) {
++    if (*key.state.FindString("request") == *request) {
++      key = KeyPrompt(contents, std::move(state), std::move(answered));
++      SendAttentionPrompt();
++      return;
++    }
++  }
++  key_prompts_.emplace_back(contents, std::move(state), std::move(answered));
++  SendAttentionPrompt();
++}
++
++void ViolaProductShellView::ClearKeyPrompt(std::string_view request) {
++  for (auto it = key_prompts_.begin(); it != key_prompts_.end(); ++it) {
++    if (*it->state.FindString("request") == request) {
++      key_prompts_.erase(it);
++      SendAttentionPrompt();
++      return;
++    }
++  }
++}
++
++bool ViolaProductShellView::ResolveKeyPrompt(std::string_view id,
++                                             const KeyAnswer &answer) {
++  for (const KeyPrompt &key : key_prompts_) {
++    const std::string *current = key.state.FindString("id");
++    if (current && id == *current) {
++      // The answer can clear the prompt.
++      KeyAnswered answered = key.answered;
++      answered.Run(answer);
++      return true;
++    }
++  }
++  return false;
++}
++
+ // static
+ ViolaProductShellView *
+ ViolaProductShellView::ForWebContents(content::WebContents *contents) {
+@@ -1353,6 +1430,9 @@ base::Value ViolaProductShellView::PermissionPromptState() const {
+   if (!extension_prompts_.empty()) {
+     return base::Value(extension_prompts_.front().first.Clone());
+   }
++  if (const KeyPrompt *key = CurrentKeyPrompt()) {
++    return base::Value(key->state.Clone());
++  }
+   if (const LinkPrompt *link = CurrentLinkPrompt()) {
+     return base::Value(link->state.Clone());
+   }
+diff --git a/chrome/browser/ui/views/viola/viola_product_shell_view.h b/chrome/browser/ui/views/viola/viola_product_shell_view.h
+index 2472b59..c784579 100644
+--- a/chrome/browser/ui/views/viola/viola_product_shell_view.h
++++ b/chrome/browser/ui/views/viola/viola_product_shell_view.h
+@@ -146,6 +146,23 @@ public:
+   void ClearLinkPrompt(std::string_view id);
+   bool ResolveLinkPrompt(std::string_view id, const std::string &decision);
+   void RefreshLinkPrompts() { SendAttentionPrompt(); }
++  // A step of a passkey or security key request (viola_key_dialog.cc) takes
++  // the same channel as {type: 'security-key'}, before the links and only over
++  // its own tab. The next step of the same `request` replaces it; the host first says "shown",
++  // then answers "pin", "account", "accept" or "dismiss".
++  struct KeyAnswer {
++    std::string decision;
++    std::u16string pin;
++    int index = -1;
++  };
++  using KeyAnswered = base::RepeatingCallback<void(const KeyAnswer &answer)>;
++  void ShowKeyPrompt(content::WebContents *contents,
++                     base::DictValue state,
++                     KeyAnswered answered);
++  void ClearKeyPrompt(std::string_view request);
++  bool ResolveKeyPrompt(std::string_view id, const KeyAnswer &answer);
++  bool IsKeyPromptCurrent(std::string_view id) const;
++  void RefreshKeyPrompts() { SendAttentionPrompt(); }
+   // The Viola shell drawing `contents`, or the profile's most recently active
+   // Viola window; null when Chromium's own window is in use.
+   static ViolaProductShellView *ForWebContents(content::WebContents *contents);
+@@ -199,6 +216,21 @@ private:
+   };
+   const LinkPrompt *CurrentLinkPrompt() const;
+   std::deque<LinkPrompt> link_prompts_;
++  struct KeyPrompt {
++    KeyPrompt(content::WebContents *contents,
++              base::DictValue state,
++              KeyAnswered answered);
++    KeyPrompt(KeyPrompt &&);
++    KeyPrompt &operator=(KeyPrompt &&);
++    ~KeyPrompt();
++    raw_ptr<content::WebContents> contents;
++    base::DictValue state;
++    KeyAnswered answered;
++  };
++  const KeyPrompt *CurrentKeyPrompt() const;
++  // Whether a prompt belongs to the tab in front, or to no tab.
++  bool IsInFront(content::WebContents *contents) const;
++  std::deque<KeyPrompt> key_prompts_;
+   int sidebar_width_ = kSidebarWidth;
+   bool sidebar_collapsed_ = false;
+   uint64_t partial_state_generation_ = 0;
+diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+index d90e0f6..890a936 100644
+--- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
++++ b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+@@ -8,6 +8,7 @@
+ #include <utility>
+ 
+ #include "base/scoped_observation.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/views/extensions/security_dialog_tracker.h"
+ #include "chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.h"
+ #include "chrome/browser/ui/views/webauthn/authenticator_request_sheet_view.h"
+@@ -17,11 +18,22 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/ui/views/viola/viola_key_dialog.h"
++#endif
++
+ // static
+ std::unique_ptr<AuthenticatorRequestDialogViewController>
+ AuthenticatorRequestDialogViewController::Create(
+     content::WebContents* web_contents,
+     AuthenticatorRequestDialogModel* model) {
++#if BUILDFLAG(IS_LINUX)
++  // Viola's window is drawn by its host, which shows each step itself.
++  if (auto dialog = viola::ViolaKeyDialog::Create(web_contents, model)) {
++    return dialog;
++  }
++#endif
++
+   // The authenticator request dialog will only be shown for common user-facing
+   // WebContents, which have a |manager|. Most other sources without managers,
+   // like service workers and extension background pages, do not allow WebAuthn
+diff --git a/chrome/browser/ui/webui/viola/viola_message_handler.cc b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+index 63e3d18..44d78c5 100644
+--- a/chrome/browser/ui/webui/viola/viola_message_handler.cc
++++ b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+@@ -7586,6 +7586,31 @@ void ViolaMessageHandler::HandlePermissionResponse(const base::Value &payload) {
+                               base::UTF8ToUTF16(*password));
+     return;
+   }
++  // A step of a security key request: {id, decision} and, for "pin" and
++  // "account", the PIN or the number of the account.
++  if (shell) {
++    viola::ViolaProductShellView::KeyAnswer answer;
++    answer.decision = *decision;
++    size_t expected = 2;
++    if (*decision == "pin") {
++      const std::string *pin = dict.FindString("pin");
++      if (!pin || pin->size() > 255) {
++        return;
++      }
++      answer.pin = base::UTF8ToUTF16(*pin);
++      ++expected;
++    } else if (*decision == "account") {
++      const std::optional<int> index = dict.FindInt("index");
++      if (!index) {
++        return;
++      }
++      answer.index = *index;
++      ++expected;
++    }
++    if (dict.size() == expected && shell->ResolveKeyPrompt(*id, answer)) {
++      return;
++    }
++  }
+   // A link to an app; only this one knows "always".
+   if (dict.size() == 2 && shell && shell->ResolveLinkPrompt(*id, *decision)) {
+     return;
+diff --git a/chrome/browser/webauthn/authenticator_request_dialog_controller.cc b/chrome/browser/webauthn/authenticator_request_dialog_controller.cc
+index ef63385..d5d957c 100644
+--- a/chrome/browser/webauthn/authenticator_request_dialog_controller.cc
++++ b/chrome/browser/webauthn/authenticator_request_dialog_controller.cc
+@@ -473,6 +473,7 @@ AuthenticatorRequestDialogController::EphemeralState::~EphemeralState() =
+ 
+ void AuthenticatorRequestDialogController::ResetEphemeralState() {
+   ephemeral_state_ = {};
++  model_->security_keys = 0;
+   model_->creds.clear();
+   model_->priority_mechanism_index.reset();
+ }
+@@ -1441,6 +1442,7 @@ void AuthenticatorRequestDialogController::AddAuthenticator(
+ 
+   ephemeral_state_.saved_authenticators_.emplace_back(
+       authenticator.GetId(), transport, authenticator.GetType());
++  CountSecurityKeys();
+ }
+ 
+ void AuthenticatorRequestDialogController::RemoveAuthenticator(
+@@ -1449,6 +1451,23 @@ void AuthenticatorRequestDialogController::RemoveAuthenticator(
+                 [authenticator_id](const AuthenticatorReference& ref) {
+                   return ref.authenticator_id == authenticator_id;
+                 });
++  CountSecurityKeys();
++}
++
++void AuthenticatorRequestDialogController::CountSecurityKeys() {
++  const int count = std::ranges::count_if(
++      ephemeral_state_.saved_authenticators_,
++      [](const AuthenticatorReference& ref) {
++        return ref.transport ==
++               AuthenticatorTransport::kUsbHumanInterfaceDevice;
++      });
++  if (count == model_->security_keys) {
++    return;
++  }
++  model_->security_keys = count;
++  if (model_->step() == Step::kUsbInsertAndActivate) {
++    model_->OnSheetModelChanged();
++  }
+ }
+ 
+ // SelectAccount is called to trigger an account selection dialog.
+diff --git a/chrome/browser/webauthn/authenticator_request_dialog_controller.h b/chrome/browser/webauthn/authenticator_request_dialog_controller.h
+index 5595188..f2704d4 100644
+--- a/chrome/browser/webauthn/authenticator_request_dialog_controller.h
++++ b/chrome/browser/webauthn/authenticator_request_dialog_controller.h
+@@ -249,6 +249,9 @@ class AuthenticatorRequestDialogController
+   void AddAuthenticator(const device::FidoAuthenticator& authenticator);
+   void RemoveAuthenticator(std::string_view authenticator_id);
+ 
++  // Keeps the model's `security_keys`.
++  void CountSecurityKeys();
++
+   // SelectAccount is called to trigger an account selection dialog.
+   void SelectAccount(
+       std::vector<device::AuthenticatorGetAssertionResponse> responses,
+diff --git a/chrome/browser/webauthn/authenticator_request_dialog_model.h b/chrome/browser/webauthn/authenticator_request_dialog_model.h
+index 7b69a81..1079608 100644
+--- a/chrome/browser/webauthn/authenticator_request_dialog_model.h
++++ b/chrome/browser/webauthn/authenticator_request_dialog_model.h
+@@ -468,6 +468,8 @@ struct AuthenticatorRequestDialogModel
+   // errors.
+   bool offer_try_again_in_ui = true;
+   bool ble_adapter_is_powered = false;
++  // How many security keys are plugged in and have answered.
++  int security_keys = 0;
+   // show_security_key_on_qr_sheet is true if the security key option should be
+   // offered on the QR sheet.
+   bool show_security_key_on_qr_sheet = false;
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+index 005ded2..df845e0 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/command_line.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/compiler_specific.h"
+@@ -576,7 +577,12 @@ void ChromeAuthenticatorRequestDelegate::ConfigureDiscoveries(
+   }
+ #endif
+ 
+-  discovery_factory->set_cable_data(request_type, qr_generator_key);
++  // Viola's host shows security keys only. Without this data there is no
++  // phone by QR code, which would need Bluetooth and a code on screen.
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "viola-native-frame-probe")) {
++    discovery_factory->set_cable_data(request_type, qr_generator_key);
++  }
+ 
+   if (SystemNetworkContextManager::GetInstance()) {
+     // caBLE and the enclave depend on the network context factory.
+diff --git a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+index 83f9d04..7a366b1 100644
+--- a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
++++ b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+@@ -339,7 +339,11 @@ void ChromeWebAuthenticationDelegate::
+                 // Incognito mode.
+                 Profile* profile =
+                     Profile::FromBrowserContext(browser_context.get());
+-                if (profile->IsGuestSession()) {
++                // Viola's host shows security keys, no passkeys of this computer
++                // and no passkeys among autofill's suggestions.
++                if (profile->IsGuestSession() ||
++                    base::CommandLine::ForCurrentProcess()->HasSwitch(
++                        "viola-native-frame-probe")) {
+                   std::move(callback).Run(false);
+                   return;
+                 }
+diff --git a/components/dbus/thread_linux/BUILD.gn b/components/dbus/thread_linux/BUILD.gn
+index be453d3..b59e521 100644
+--- a/components/dbus/thread_linux/BUILD.gn
++++ b/components/dbus/thread_linux/BUILD.gn
+@@ -5,6 +5,7 @@
+ source_set("thread_linux") {
+   visibility = [
+     "//components/dbus/*",
++    "//services/device/hid",
+     "//services/device/wake_lock/power_save_blocker",
+   ]
+   sources = [
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index 2c3a21e..86fb9f0 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -2795,6 +2795,7 @@ source_set("browser") {
+   if (is_linux) {
+     sources += [ "speech/tts_linux.cc" ]
+     deps += [
++      "//services/device/hid",
+       "//third_party/speech-dispatcher",
+       "//ui/linux:linux_ui",
+     ]
+diff --git a/content/browser/browser_main_loop.cc b/content/browser/browser_main_loop.cc
+index e605be3..718b74b 100644
+--- a/content/browser/browser_main_loop.cc
++++ b/content/browser/browser_main_loop.cc
+@@ -212,6 +212,10 @@
+ #include "services/data_decoder/public/cpp/data_decoder.h"
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX)
++#include "services/device/hid/viola_host_key_manager.h"
++#endif
++
+ #if defined(USE_GLIB)
+ #include <glib-object.h>
+ #endif
+@@ -1411,6 +1415,13 @@ void BrowserMainLoop::PostCreateThreadsImpl() {
+ #if !BUILDFLAG(IS_ANDROID)
+     device::FidoHidDiscovery::SetHidManagerBinder(
+         base::BindRepeating(&BindHidManager));
++#if BUILDFLAG(IS_LINUX)
++    // In Viola's sandbox its host hands over security keys, to WebAuthn alone.
++    if (device::ViolaHostKeyManager::IsEnabled()) {
++      device::FidoHidDiscovery::SetHidManagerBinder(
++          base::BindRepeating(&device::ViolaHostKeyManager::Bind));
++    }
++#endif
+ #endif
+   }
+ 
+diff --git a/services/device/hid/BUILD.gn b/services/device/hid/BUILD.gn
+index 8e2df32..1bb9538 100644
+--- a/services/device/hid/BUILD.gn
++++ b/services/device/hid/BUILD.gn
+@@ -48,6 +48,17 @@ source_set("hid") {
+     deps += [ "//device/udev_linux" ]
+   }
+ 
++  if (is_linux && use_dbus && use_udev) {
++    sources += [
++      "viola_host_key_manager.cc",
++      "viola_host_key_manager.h",
++    ]
++    deps += [
++      "//components/dbus/thread_linux",
++      "//dbus",
++    ]
++  }
++
+   if (is_chromeos) {
+     deps += [ "//chromeos/dbus/permission_broker" ]
+   }
+diff --git a/services/device/hid/viola_host_key_manager.cc b/services/device/hid/viola_host_key_manager.cc
+new file mode 100644
+index 0000000..c9a2253
+--- /dev/null
++++ b/services/device/hid/viola_host_key_manager.cc
+@@ -0,0 +1,305 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#include "services/device/hid/viola_host_key_manager.h"
++
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/containers/span.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_file.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/raw_ptr.h"
++#include "base/no_destructor.h"
++#include "base/task/thread_pool.h"
++#include "components/dbus/thread_linux/dbus_thread_linux.h"
++#include "components/device_event_log/device_event_log.h"
++#include "dbus/bus.h"
++#include "dbus/message.h"
++#include "dbus/object_path.h"
++#include "dbus/object_proxy.h"
++#include "services/device/hid/hid_connection_impl.h"
++#include "services/device/hid/hid_connection_linux.h"
++#include "services/device/hid/hid_device_info.h"
++#include "services/device/hid/hid_service.h"
++
++namespace device {
++
++namespace {
++
++constexpr char kSwitch[] = "viola-host-security-keys";
++constexpr char kService[] = "org.projectluma.ViolaHost1";
++constexpr char kPath[] = "/org/projectluma/ViolaHost1";
++constexpr char kInterface[] = "org.projectluma.ViolaHost1";
++constexpr int kTimeoutMs = 10 * 1000;
++
++std::string ErrorText(dbus::ErrorResponse* error) {
++  std::string text;
++  if (error) {
++    dbus::MessageReader(error).PopString(&text);
++  }
++  return text.empty() ? "no answer" : text;
++}
++
++// One subscription for all requests: a proxy's signal callbacks stay for good.
++class Host {
++ public:
++  static Host& Get() {
++    static base::NoDestructor<Host> host;
++    return *host;
++  }
++
++  Host()
++      : bus_(dbus_thread_linux::GetSharedSessionBus()),
++        proxy_(bus_->GetObjectProxy(kService, dbus::ObjectPath(kPath))) {
++    for (const char* name : {"KeyAdded", "KeyRemoved"}) {
++      proxy_->ConnectToSignal(
++          kInterface, name,
++          base::BindRepeating(&Host::OnSignal, base::Unretained(this)),
++          base::BindOnce([](const std::string&, const std::string& signal,
++                            bool connected) {
++            if (!connected) {
++              HID_LOG(ERROR) << "No " << signal << " from Viola's host";
++            }
++          }));
++    }
++  }
++
++  void Call(dbus::MethodCall* call,
++            dbus::ObjectProxy::ResponseOrErrorCallback callback) {
++    proxy_->CallMethodWithErrorResponse(call, kTimeoutMs, std::move(callback));
++  }
++
++  void End(const std::string& request) {
++    managers_.erase(request);
++    dbus::MethodCall call(kInterface, "EndKeys");
++    dbus::MessageWriter(&call).AppendString(request);
++    Call(&call, base::DoNothing());
++  }
++
++  void Listen(const std::string& request,
++              base::WeakPtr<ViolaHostKeyManager> manager) {
++    managers_[request] = std::move(manager);
++  }
++
++ private:
++  void OnSignal(dbus::Signal* signal) {
++    dbus::MessageReader reader(signal);
++    std::string request;
++    if (!reader.PopString(&request)) {
++      return;
++    }
++    auto it = managers_.find(request);
++    if (it == managers_.end() || !it->second) {
++      return;
++    }
++    if (signal->GetMember() == "KeyAdded") {
++      it->second->OnKeyAdded(&reader);
++      return;
++    }
++    std::string key;
++    if (reader.PopString(&key)) {
++      it->second->OnKeyRemoved(key);
++    }
++  }
++
++  scoped_refptr<dbus::Bus> bus_;
++  raw_ptr<dbus::ObjectProxy> proxy_;
++  std::map<std::string, base::WeakPtr<ViolaHostKeyManager>> managers_;
++};
++
++}  // namespace
++
++// static
++bool ViolaHostKeyManager::IsEnabled() {
++  return base::CommandLine::ForCurrentProcess()->HasSwitch(kSwitch);
++}
++
++// static
++void ViolaHostKeyManager::Bind(
++    mojo::PendingReceiver<mojom::HidManager> receiver) {
++  // Deletes itself with the pipe.
++  new ViolaHostKeyManager(std::move(receiver));
++}
++
++ViolaHostKeyManager::ViolaHostKeyManager(
++    mojo::PendingReceiver<mojom::HidManager> receiver)
++    : receiver_(this, std::move(receiver)) {
++  receiver_.set_disconnect_handler(base::BindOnce(
++      [](ViolaHostKeyManager* manager) { delete manager; },
++      base::Unretained(this)));
++}
++
++ViolaHostKeyManager::~ViolaHostKeyManager() {
++  if (!request_.empty()) {
++    Host::Get().End(request_);
++  }
++}
++
++void ViolaHostKeyManager::GetDevicesAndSetClient(
++    mojo::PendingAssociatedRemote<mojom::HidManagerClient> client,
++    GetDevicesCallback callback) {
++  if (client_.is_bound()) {
++    receiver_.ReportBadMessage("A security key request has one client");
++    return;
++  }
++  client_.Bind(std::move(client));
++  dbus::MethodCall call(kInterface, "WatchKeys");
++  Host::Get().Call(&call, base::BindOnce(&ViolaHostKeyManager::OnWatching,
++                                         weak_factory_.GetWeakPtr(),
++                                         std::move(callback)));
++}
++
++// static
++void ViolaHostKeyManager::OnWatching(base::WeakPtr<ViolaHostKeyManager> manager,
++                                     GetDevicesCallback callback,
++                                     dbus::Response* response,
++                                     dbus::ErrorResponse* error) {
++  std::string request;
++  dbus::MessageReader reader(response);
++  if (!response || !reader.PopString(&request) || request.empty()) {
++    HID_LOG(ERROR) << "Viola's host names no security keys: "
++                   << ErrorText(error);
++    if (manager) {
++      std::move(callback).Run({});
++    }
++    return;
++  }
++  if (!manager) {
++    // The page's request ended first.
++    Host::Get().End(request);
++    return;
++  }
++  manager->request_ = request;
++  Host::Get().Listen(request, manager);
++  dbus::MessageReader keys(nullptr);
++  if (reader.PopArray(&keys)) {
++    while (keys.HasMoreData()) {
++      if (!manager->AddKey(&keys)) {
++        break;
++      }
++    }
++  }
++  std::move(callback).Run(manager->Devices());
++}
++
++void ViolaHostKeyManager::GetDevices(GetDevicesCallback callback) {
++  std::move(callback).Run(Devices());
++}
++
++void ViolaHostKeyManager::AddReceiver(
++    mojo::PendingReceiver<mojom::HidManager> receiver) {
++  // One pipe is one request.
++}
++
++std::vector<mojom::HidDeviceInfoPtr> ViolaHostKeyManager::Devices() const {
++  std::vector<mojom::HidDeviceInfoPtr> devices;
++  for (const auto& [key, info] : keys_) {
++    devices.push_back(info->device()->Clone());
++  }
++  return devices;
++}
++
++scoped_refptr<HidDeviceInfo> ViolaHostKeyManager::AddKey(
++    dbus::MessageReader* reader) {
++  dbus::MessageReader key(nullptr);
++  std::string id, name;
++  uint16_t vendor = 0, product = 0;
++  base::span<const uint8_t> descriptor;
++  if (!reader->PopStruct(&key) || !key.PopString(&id) ||
++      !key.PopUint16(&vendor) || !key.PopUint16(&product) ||
++      !key.PopString(&name) || !key.PopArrayOfBytes(&descriptor) ||
++      id.empty() || keys_.contains(id)) {
++    return nullptr;
++  }
++  auto info = base::MakeRefCounted<HidDeviceInfo>(
++      id, /*physical_device_id=*/id, vendor, product, name,
++      /*serial_number=*/std::string(), mojom::HidBusType::kHIDBusTypeUSB,
++      descriptor);
++  keys_[id] = info;
++  return info;
++}
++
++void ViolaHostKeyManager::OnKeyAdded(dbus::MessageReader* reader) {
++  if (scoped_refptr<HidDeviceInfo> info = AddKey(reader)) {
++    client_->DeviceAdded(info->device()->Clone());
++  }
++}
++
++void ViolaHostKeyManager::OnKeyRemoved(const std::string& key) {
++  auto it = keys_.find(key);
++  if (it == keys_.end()) {
++    return;
++  }
++  scoped_refptr<HidDeviceInfo> info = it->second;
++  keys_.erase(it);
++  client_->DeviceRemoved(info->device()->Clone());
++}
++
++void ViolaHostKeyManager::Connect(
++    const std::string& device_guid,
++    mojo::PendingRemote<mojom::HidConnectionClient> client,
++    mojo::PendingRemote<mojom::HidConnectionWatcher> watcher,
++    bool allow_protected_reports,
++    bool allow_fido_reports,
++    ConnectCallback callback) {
++  for (const auto& [key, info] : keys_) {
++    if (info->device_guid() != device_guid) {
++      continue;
++    }
++    dbus::MethodCall call(kInterface, "OpenKey");
++    dbus::MessageWriter writer(&call);
++    writer.AppendString(request_);
++    writer.AppendString(key);
++    Host::Get().Call(
++        &call, base::BindOnce(&ViolaHostKeyManager::OnOpened,
++                              weak_factory_.GetWeakPtr(), device_guid,
++                              std::move(client), std::move(watcher),
++                              allow_protected_reports, allow_fido_reports,
++                              std::move(callback)));
++    return;
++  }
++  std::move(callback).Run(mojo::NullRemote());
++}
++
++void ViolaHostKeyManager::OnOpened(
++    const std::string& device_guid,
++    mojo::PendingRemote<mojom::HidConnectionClient> client,
++    mojo::PendingRemote<mojom::HidConnectionWatcher> watcher,
++    bool allow_protected_reports,
++    bool allow_fido_reports,
++    ConnectCallback callback,
++    dbus::Response* response,
++    dbus::ErrorResponse* error) {
++  base::ScopedFD descriptor;
++  dbus::MessageReader reader(response);
++  scoped_refptr<HidDeviceInfo> info;
++  for (const auto& [key, known] : keys_) {
++    if (known->device_guid() == device_guid) {
++      info = known;
++    }
++  }
++  if (!response || !reader.PopFileDescriptor(&descriptor) ||
++      !descriptor.is_valid() || !info ||
++      !base::SetNonBlocking(descriptor.get())) {
++    HID_LOG(ERROR) << "Viola's host did not open the security key: "
++                   << (response ? "unplugged" : ErrorText(error));
++    std::move(callback).Run(mojo::NullRemote());
++    return;
++  }
++  mojo::PendingRemote<mojom::HidConnection> connection;
++  HidConnectionImpl::Create(
++      base::MakeRefCounted<HidConnectionLinux>(
++          info, std::move(descriptor),
++          base::ThreadPool::CreateSequencedTaskRunner(
++              HidService::kBlockingTaskTraits),
++          allow_protected_reports, allow_fido_reports),
++      connection.InitWithNewPipeAndPassReceiver(), std::move(client),
++      std::move(watcher));
++  std::move(callback).Run(std::move(connection));
++}
++
++}  // namespace device
+diff --git a/services/device/hid/viola_host_key_manager.h b/services/device/hid/viola_host_key_manager.h
+new file mode 100644
+index 0000000..78bcebe
+--- /dev/null
++++ b/services/device/hid/viola_host_key_manager.h
+@@ -0,0 +1,94 @@
++// Copyright 2026 Viola Browser
++// Use of this source code is governed by the GPL-3.0 license in Viola's
++// repository root.
++
++#ifndef SERVICES_DEVICE_HID_VIOLA_HOST_KEY_MANAGER_H_
++#define SERVICES_DEVICE_HID_VIOLA_HOST_KEY_MANAGER_H_
++
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "mojo/public/cpp/bindings/associated_remote.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "services/device/public/mojom/hid.mojom.h"
++
++namespace dbus {
++class ErrorResponse;
++class MessageReader;
++class Response;
++}  // namespace dbus
++
++namespace device {
++
++class HidDeviceInfo;
++
++// The HID manager of one WebAuthn request in Viola's sandbox, which has no
++// /dev/hidraw*. Viola's host service (org.projectluma.ViolaHost1) names the
++// security keys, and nothing else, and hands over an open device. Only
++// FidoHidDiscovery gets this manager: WebHID keeps the device service's.
++//
++// It lives as long as its Mojo pipe, which is the request's. At the end the
++// host closes what it handed out.
++class ViolaHostKeyManager : public mojom::HidManager {
++ public:
++  ViolaHostKeyManager(const ViolaHostKeyManager&) = delete;
++  ViolaHostKeyManager& operator=(const ViolaHostKeyManager&) = delete;
++
++  // Whether the host offers it (--viola-host-security-keys).
++  static bool IsEnabled();
++  static void Bind(mojo::PendingReceiver<mojom::HidManager> receiver);
++
++  // From the host's signals.
++  void OnKeyAdded(dbus::MessageReader* reader);
++  void OnKeyRemoved(const std::string& key);
++
++  // mojom::HidManager:
++  void GetDevicesAndSetClient(
++      mojo::PendingAssociatedRemote<mojom::HidManagerClient> client,
++      GetDevicesCallback callback) override;
++  void GetDevices(GetDevicesCallback callback) override;
++  void Connect(const std::string& device_guid,
++               mojo::PendingRemote<mojom::HidConnectionClient> client,
++               mojo::PendingRemote<mojom::HidConnectionWatcher> watcher,
++               bool allow_protected_reports,
++               bool allow_fido_reports,
++               ConnectCallback callback) override;
++  void AddReceiver(mojo::PendingReceiver<mojom::HidManager> receiver) override;
++
++ private:
++  explicit ViolaHostKeyManager(
++      mojo::PendingReceiver<mojom::HidManager> receiver);
++  ~ViolaHostKeyManager() override;
++
++  static void OnWatching(base::WeakPtr<ViolaHostKeyManager> manager,
++                         GetDevicesCallback callback,
++                         dbus::Response* response,
++                         dbus::ErrorResponse* error);
++  void OnOpened(const std::string& device_guid,
++                mojo::PendingRemote<mojom::HidConnectionClient> client,
++                mojo::PendingRemote<mojom::HidConnectionWatcher> watcher,
++                bool allow_protected_reports,
++                bool allow_fido_reports,
++                ConnectCallback callback,
++                dbus::Response* response,
++                dbus::ErrorResponse* error);
++  // The key the reader stands on, kept; null when it is malformed.
++  scoped_refptr<HidDeviceInfo> AddKey(dbus::MessageReader* reader);
++  std::vector<mojom::HidDeviceInfoPtr> Devices() const;
++
++  mojo::Receiver<mojom::HidManager> receiver_;
++  mojo::AssociatedRemote<mojom::HidManagerClient> client_;
++  // The host's name for this request, once it has answered.
++  std::string request_;
++  // By the host's name for the key, a new random one in every request.
++  std::map<std::string, scoped_refptr<HidDeviceInfo>> keys_;
++  base::WeakPtrFactory<ViolaHostKeyManager> weak_factory_{this};
++};
++
++}  // namespace device
++
++#endif  // SERVICES_DEVICE_HID_VIOLA_HOST_KEY_MANAGER_H_
