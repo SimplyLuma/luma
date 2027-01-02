@@ -97,6 +97,18 @@ physical size, keep 180 per scale step. The value is also published as
 `luma.touch_density`, for the host to switch presentations at runtime through
 WindowManager's forced density, since `ro.sf.lcd_density` is set only once.
 
+`0025` makes every call into Android's task manager (focus, removal, the title
+bar's Back) from one worker thread that holds no lock. Android removes a task
+with the window manager's lock held and waits for the composer's window lock in
+`closeRemovedTask`; a host listener that called `setFocusedTask` at that moment
+waited for the window manager's lock. Listeners also run inside `hwc_set()`,
+which holds the window lock while it creates a window and waits for the
+compositor, so dropping the lock in the listener is not enough. Both sides then
+stood still until Android's watchdog restarted the system about a minute later.
+Back's key events follow the focus through the same queue.
+`tests/android/task-call-queue.cpp` runs the queue against both locks, with the
+direct call as its failing control.
+
 1. `0001-prairie-native-android-window-chrome.patch`
 2. `0002-prairie-host-pointer-policy.patch`
 3. `0003-luma-appkit-content-island.patch`

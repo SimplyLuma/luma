@@ -1,0 +1,173 @@
+diff --git a/hwcomposer/luma-task-calls.h b/hwcomposer/luma-task-calls.h
+new file mode 100644
+index 0000000..dc26b09
+--- /dev/null
++++ b/hwcomposer/luma-task-calls.h
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: Apache-2.0
++ * Calls into Android's task manager wait for the window manager's lock. While
++ * Android removes a task it holds that lock and waits for this HAL
++ * (closeRemovedTask takes windowsMutex). Host events are also dispatched from
++ * inside hwc_set(), which holds windowsMutex while a window is created, so a
++ * direct call from any listener can wait for itself until Android's watchdog
++ * restarts the system. One worker makes these calls, in order, without locks.
++ */
++#pragma once
++#include <condition_variable>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <thread>
++#include <utility>
++
++namespace luma {
++class TaskCallQueue {
++    std::mutex mutex;
++    std::condition_variable wake;
++    std::deque<std::function<void()>> calls;
++    void run() {
++        std::unique_lock<std::mutex> lock(mutex);
++        for (;;) {
++            wake.wait(lock, [this] { return !calls.empty(); });
++            auto call = std::move(calls.front());
++            calls.pop_front();
++            lock.unlock();
++            call();
++            call = nullptr;
++            lock.lock();
++        }
++    }
++public:
++    // Lives as long as the process: a call may be waiting for Android at exit.
++    TaskCallQueue() { std::thread([this] { run(); }).detach(); }
++    TaskCallQueue(const TaskCallQueue&) = delete;
++    TaskCallQueue& operator=(const TaskCallQueue&) = delete;
++    // Values and strong references only, never a window.
++    void submit(std::function<void()> call) {
++        {
++            std::lock_guard<std::mutex> lock(mutex);
++            calls.push_back(std::move(call));
++        }
++        wake.notify_one();
++    }
++};
++} // namespace luma
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index afe6aa5..2cb62b2 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -31,6 +31,7 @@
+ #include "hwcomposer.h"
+ #include "egl-tools.h"
+ #include "prairie-titlebar.h"
++#include "luma-task-calls.h"
+ #include "luma-task-resize.h"
+ #include "luma-window-callbacks.h"
+ #include "luma-app-settings-channel.h"
+@@ -167,6 +168,11 @@ luma::TaskResizeQueue& task_resize_queue() {
+     return queue;
+ }
+ 
++luma::TaskCallQueue& task_calls() {
++    static auto* queue = new luma::TaskCallQueue();
++    return *queue;
++}
++
+ }  // namespace
+ 
+ // Nonblocking, one-way request: a missing host settings panel must never
+@@ -507,10 +513,13 @@ xdg_toplevel_handle_close(void *data, struct xdg_toplevel *)
+         if (window->taskID != "none") {
+             if (window->taskID == "0") {
+                 property_set("waydroid.active_apps", "none");
+-                display->task->removeAllVisibleRecentTasks();
++                task_calls().submit([task = display->task] {
++                    task->removeAllVisibleRecentTasks();
++                });
+             } else {
+-                task_resize_queue().cancel(stoi(window->taskID));
+-                display->task->removeTask(stoi(window->taskID));
++                const int id = stoi(window->taskID);
++                task_resize_queue().cancel(id);
++                task_calls().submit([task = display->task, id] { task->removeTask(id); });
+             }
+         }
+     }
+@@ -1149,6 +1158,22 @@ send_key_event(display *data, uint32_t key, wl_keyboard_key_state state)
+     display->keysDown[(uint8_t)key] = state;
+ }
+ 
++// The key follows the focus through the same queue, so it reaches this task.
++static void
++press_back(const window& window)
++{
++    struct display* display = window.display;
++    if (ensure_pipe(display, INPUT_KEYBOARD))
++        return;
++    const int id = window.taskID != "none" ? stoi(window.taskID) : 0;
++    task_calls().submit([display, task = display->task, id] {
++        if (task && id)
++            task->setFocusedTask(id);
++        send_key_event(display, KEY_BACK, WL_KEYBOARD_KEY_STATE_PRESSED);
++        send_key_event(display, KEY_BACK, WL_KEYBOARD_KEY_STATE_RELEASED);
++    });
++}
++
+ static void
+ keyboard_handle_keymap(void *, struct wl_keyboard *,
+                uint32_t format, int fd, uint32_t size)
+@@ -1196,7 +1221,9 @@ keyboard_handle_enter(void *data, struct wl_keyboard *,
+ 
+     if (display->task != nullptr) {
+         if (window->taskID != "none" && window->taskID != "0") {
+-            window->display->task->setFocusedTask(stoi(window->taskID));
++            task_calls().submit([task = display->task, id = stoi(window->taskID)] {
++                task->setFocusedTask(id);
++            });
+         }
+     }
+ }
+@@ -1455,13 +1482,7 @@ pointer_handle_button(void *data, struct wl_pointer *,
+                 } else if (target == prairie::TitlebarTarget::Settings) {
+                     request_app_settings(*window);
+                 } else if (target == prairie::TitlebarTarget::Back) {
+-                    if (window->display->task && window->taskID != "none" &&
+-                            window->taskID != "0")
+-                        window->display->task->setFocusedTask(stoi(window->taskID));
+-                    send_key_event(window->display, KEY_BACK,
+-                                   WL_KEYBOARD_KEY_STATE_PRESSED);
+-                    send_key_event(window->display, KEY_BACK,
+-                                   WL_KEYBOARD_KEY_STATE_RELEASED);
++                    press_back(*window);
+                 }
+             }
+             return;
+@@ -1659,13 +1680,7 @@ touch_handle_down(void *data, struct wl_touch *,
+             else if (target == prairie::TitlebarTarget::Settings)
+                 request_app_settings(*window);
+             else if (target == prairie::TitlebarTarget::Back) {
+-                if (window->display->task && window->taskID != "none" &&
+-                        window->taskID != "0")
+-                    window->display->task->setFocusedTask(stoi(window->taskID));
+-                send_key_event(window->display, KEY_BACK,
+-                               WL_KEYBOARD_KEY_STATE_PRESSED);
+-                send_key_event(window->display, KEY_BACK,
+-                               WL_KEYBOARD_KEY_STATE_RELEASED);
++                press_back(*window);
+             }
+             return;
+         }
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index f8b887b..4153e9e 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -477,7 +477,8 @@ struct display {
+     std::map<uint32_t, struct handleExt> layer_handles_ext;
+     struct handleExt target_layer_handle_ext;
+     std::unordered_map<buffer_handle_t, std::unique_ptr<buffer>> buffer_map;
+-    std::array<uint8_t, 239> keysDown;
++    // Written by the Wayland dispatcher and by the task call worker.
++    std::array<std::atomic<uint8_t>, 239> keysDown {};
+ 
+     std::unique_ptr<cursor_handler> cursor_handler;
+     bool supports_cursor_viewport;

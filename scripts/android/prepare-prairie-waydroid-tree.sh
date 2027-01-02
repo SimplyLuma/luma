@@ -58,6 +58,7 @@ hardware_handheld_fill_patch="$repo_root/patches/android-hardware-waydroid/0021-
 hardware_text_input_patch="$repo_root/patches/android-hardware-waydroid/0022-luma-host-text-input.patch"
 hardware_video_layer_patch="$repo_root/patches/android-hardware-waydroid/0023-luma-video-layer-conversion.patch"
 hardware_touch_density_patch="$repo_root/patches/android-hardware-waydroid/0024-luma-touch-presentation-density.patch"
+hardware_task_calls_patch="$repo_root/patches/android-hardware-waydroid/0025-luma-task-calls-without-locks.patch"
 lineage_task_lifetime_patch="$repo_root/patches/android-lineage-sdk/0001-luma-authoritative-task-removal.patch"
 lineage_notification_patch="$repo_root/patches/android-lineage-sdk/0002-luma-notification-lifecycle.patch"
 lineage_admission_patch="$repo_root/patches/android-lineage-sdk/0003-luma-platform-caller-admission.patch"
@@ -177,6 +178,7 @@ write_state() {
     printf 'HARDWARE_TEXT_INPUT_PATCH_SHA=%s\n' "$(patch_sha "$hardware_text_input_patch")"
     printf 'HARDWARE_VIDEO_LAYER_PATCH_SHA=%s\n' "$(patch_sha "$hardware_video_layer_patch")"
     printf 'HARDWARE_TOUCH_DENSITY_PATCH_SHA=%s\n' "$(patch_sha "$hardware_touch_density_patch")"
+    printf 'HARDWARE_TASK_CALLS_PATCH_SHA=%s\n' "$(patch_sha "$hardware_task_calls_patch")"
     printf 'FRAMEWORK_OFFICIAL_HEAD=%s\n' "$framework_official_head"
     printf 'NATIVE_OFFICIAL_HEAD=%s\n' "$native_official_head"
     printf 'NATIVE_PATCH_SHA=%s\n' "$(patch_sha "$native_patch")"
@@ -316,9 +318,11 @@ if [ ! -f "$state_file" ]; then
   git -C "$hardware_root" apply --binary "$hardware_text_input_patch"
   git -C "$hardware_root" apply "$hardware_video_layer_patch"
   git -C "$hardware_root" apply "$hardware_touch_density_patch"
+  git -C "$hardware_root" apply "$hardware_task_calls_patch"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-clipboard-transfer.h" "$hardware_root/hwcomposer/luma-clipboard-transfer.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-rgb-copy-bounds.h" "$hardware_root/hwcomposer/luma-rgb-copy-bounds.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-lifetime.h" "$hardware_root/hwcomposer/luma-task-lifetime.h"
+  cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-calls.h" "$hardware_root/hwcomposer/luma-task-calls.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-window-callbacks.h" "$hardware_root/hwcomposer/luma-window-callbacks.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-resize.h" "$hardware_root/hwcomposer/luma-task-resize.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-app-settings-channel.h" "$hardware_root/hwcomposer/luma-app-settings-channel.h"
@@ -547,7 +551,8 @@ if [ "$(patch_sha "$hardware_patch")" != "${HARDWARE_PATCH_SHA:-}" ] ||
     [ "$(patch_sha "$hardware_handheld_fill_patch")" != "${HARDWARE_HANDHELD_FILL_PATCH_SHA:-}" ] || \
     [ "$(patch_sha "$hardware_text_input_patch")" != "${HARDWARE_TEXT_INPUT_PATCH_SHA:-}" ] || \
     [ "$(patch_sha "$hardware_video_layer_patch")" != "${HARDWARE_VIDEO_LAYER_PATCH_SHA:-}" ] || \
-    [ "$(patch_sha "$hardware_touch_density_patch")" != "${HARDWARE_TOUCH_DENSITY_PATCH_SHA:-}" ]; then
+    [ "$(patch_sha "$hardware_touch_density_patch")" != "${HARDWARE_TOUCH_DENSITY_PATCH_SHA:-}" ] || \
+    [ "$(patch_sha "$hardware_task_calls_patch")" != "${HARDWARE_TASK_CALLS_PATCH_SHA:-}" ]; then
   git -C "$hardware_root" reset --hard -q "$HARDWARE_OFFICIAL_HEAD"
   git -C "$hardware_root" clean -fdq
   git -C "$hardware_root" apply --binary "$hardware_patch"
@@ -572,9 +577,11 @@ if [ "$(patch_sha "$hardware_patch")" != "${HARDWARE_PATCH_SHA:-}" ] ||
   git -C "$hardware_root" apply --binary "$hardware_text_input_patch"
   git -C "$hardware_root" apply "$hardware_video_layer_patch"
   git -C "$hardware_root" apply "$hardware_touch_density_patch"
+  git -C "$hardware_root" apply "$hardware_task_calls_patch"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-clipboard-transfer.h" "$hardware_root/hwcomposer/luma-clipboard-transfer.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-rgb-copy-bounds.h" "$hardware_root/hwcomposer/luma-rgb-copy-bounds.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-lifetime.h" "$hardware_root/hwcomposer/luma-task-lifetime.h"
+  cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-calls.h" "$hardware_root/hwcomposer/luma-task-calls.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-window-callbacks.h" "$hardware_root/hwcomposer/luma-window-callbacks.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-resize.h" "$hardware_root/hwcomposer/luma-task-resize.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-app-settings-channel.h" "$hardware_root/hwcomposer/luma-app-settings-channel.h"

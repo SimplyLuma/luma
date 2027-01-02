@@ -137,4 +137,10 @@ trap 'rm -f "$frame_test" "$queue_test" "$callback_test" "$task_lifetime_test"' 
   -I"$repo_root/patches/android-hardware-waydroid/native" \
   "$repo_root/tests/android/task-removal-lifetime.cpp" -o "$task_lifetime_test"
 "$task_lifetime_test"
+task_calls_test=$(mktemp)
+trap 'rm -f "$frame_test" "$queue_test" "$callback_test" "$task_lifetime_test" "$task_calls_test"' EXIT
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
+  -I"$repo_root/patches/android-hardware-waydroid/native" \
+  "$repo_root/tests/android/task-call-queue.cpp" -o "$task_calls_test"
+"$task_calls_test"
 printf 'Prairie Android windowing source contract: PASS (image/runtime qualification separate)\n'
