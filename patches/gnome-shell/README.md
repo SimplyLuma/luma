@@ -1617,6 +1617,13 @@ service. Test: `tests/gnome-shell/power-off-in-a-call/`, with the real guard.
 question. It asked for an administrator's password during a call, because the
 session manager passes the guard's lock over. Same test.
 
+`0502-the-shell-ends-in-order.patch`: when a session ends, the main loop for the
+screen time's history runs before the interface is destroyed, not after it; the
+children of uiGroup go before uiGroup, whose modal the lock screen gives back
+("incorrect pop"); and what the Shelf took out of the panel is destroyed with its
+owner. Only with mutter patch 0085: a frame is drawn later than before, and Mutter
+crashed at the end if text was drawn last. Test: `tests/gnome-shell/shutdown/`.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for

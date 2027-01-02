@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 2 Jan 2027 02:30:00 -0600
+Subject: [PATCH] clutter/pango: Let pipelines outlive the pipeline cache
+
+Every pipeline the cache hands out removes itself from the cache when it is
+destroyed, through a plain pointer to the cache. The cache goes with the font
+renderer, which the Clutter context disposes before the Cogl context. Cogl
+keeps the pipeline it drew with last. If that was text, its ancestor is one of
+the cache's and was destroyed after the cache: SIGSEGV at the end of a session.
+
+Take the notification off the pipelines before the cache is freed.
+---
+ clutter/clutter/pango/clutter-pango-pipeline-cache.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/clutter/clutter/pango/clutter-pango-pipeline-cache.c b/clutter/clutter/pango/clutter-pango-pipeline-cache.c
+--- a/clutter/clutter/pango/clutter-pango-pipeline-cache.c
++++ b/clutter/clutter/pango/clutter-pango-pipeline-cache.c
+@@ -218,6 +218,18 @@ clutter_pango_pipeline_cache_get (ClutterPangoPipelineCache *cache,
+ void
+ clutter_pango_pipeline_cache_free (ClutterPangoPipelineCache *cache)
+ {
++  GHashTableIter iter;
++  PangoPipelineCacheEntry *entry;
++
++  /* The pipeline drawn with last outlives the cache: Cogl holds it, or a copy.
++     It must not look for the cache when it goes */
++  g_hash_table_iter_init (&iter, cache->hash_table);
++  while (g_hash_table_iter_next (&iter, NULL, (void **) &entry))
++    {
++      g_free (g_object_steal_qdata (G_OBJECT (entry->pipeline),
++                                    pipeline_destroy_notify_key));
++    }
++
+   g_clear_object (&cache->base_texture_rgba_pipeline);
+   g_clear_object (&cache->base_texture_alpha_pipeline);
+ 

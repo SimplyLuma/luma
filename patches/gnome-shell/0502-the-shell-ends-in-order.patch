@@ -1,0 +1,206 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 2 Jan 2027 01:30:00 -0600
+Subject: [PATCH] luma: the Shell ends in order
+
+When a session ended, the layout manager destroyed the whole interface first,
+and the Shell then ran a main loop once more, for the history of the screen
+time. Whatever that loop still had to do (the next frame, idle work, input
+method signals) found destroyed actors. The loop runs first now. After it
+Presentation lets go of its signals, and the Shelf goes while the panel and the
+overview, whose parts it shows, are still there.
+
+uiGroup holds the modal of the lock screen. Destroying it gave the modal back
+before the lock screen did, which then failed with "incorrect pop" and left
+the rest of its clean-up undone. The children of uiGroup go first now.
+
+Destroyed with their owners: the indicators the Shelf took out of the panel,
+which are nowhere on the stage while the screen is locked, and the status
+icons, which the status cluster shows through slots of its own. The garbage
+collector found them after the Shell had ended.
+
+Main.shelf is null once the Shelf is destroyed, the overlay cell's tip is
+destroyed once, and the dock's adjustments and two settings objects lose their
+handlers and bindings before they are disposed.
+---
+ js/ui/layout.js                        |  3 +++
+ js/ui/lumaLayerShellIndicator.js       |  6 +++++-
+ js/ui/main.js                          | 37 +++++++++++++++++++++++--------------
+ js/ui/panel.js                         |  9 ++++++++-
+ js/ui/quickSettings.js                 |  5 ++++-
+ js/ui/shelf.js                         |  5 ++++-
+ js/ui/status/doNotDisturb.js           |  2 ++
+ 7 files changed, 49 insertions(+), 18 deletions(-)
+
+diff --git a/js/ui/layout.js b/js/ui/layout.js
+--- a/js/ui/layout.js
++++ b/js/ui/layout.js
+@@ -253,6 +253,9 @@ export const LayoutManager = GObject.registerClass({
+ 
+             this._destroyHotCorners();
+             this._destroyPanelBarrier();
++            // The children first: the lock screen and others hold their modal
++            // on uiGroup, and give it back when they are destroyed.
++            this.uiGroup.destroy_all_children();
+             this.uiGroup.destroy();
+         });
+ 
+diff --git a/js/ui/lumaLayerShellIndicator.js b/js/ui/lumaLayerShellIndicator.js
+--- a/js/ui/lumaLayerShellIndicator.js
++++ b/js/ui/lumaLayerShellIndicator.js
+@@ -109,7 +109,9 @@ export const OverlayCell = GObject.registerClass({
+             this._tip.hide();
+             this.emit('activate');
+         });
+-        this.connect('destroy', () => this._tip.destroy());
++        // The tip is chrome of its own and can be destroyed before the cell.
++        this._tip.connect('destroy', () => (this._tip = null));
++        this.connect('destroy', () => this._tip?.destroy());
+     }
+ 
+     // The TV bar draws its glyphs at px (tv.js addStatus); 0 returns them to 16.
+@@ -156,6 +158,8 @@ export const OverlayCell = GObject.registerClass({
+     }
+ 
+     _syncTip() {
++        if (!this._tip)
++            return;
+         if (!this.hover || !this._text || !this.mapped) {
+             this._tip.hide();
+             return;
+diff --git a/js/ui/main.js b/js/ui/main.js
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -256,6 +256,28 @@ async function _initializeUI() {
+ 
+     new AnimationsSettings();
+ 
++    // Connected before the layout manager, so that it runs before it takes the
++    // stage apart: this waits in a main loop, and whatever that loop still
++    // runs must find the interface whole.
++    global.connect('shutdown', () => {
++        // Block shutdown until the session history file has been written
++        const loop = new GLib.MainLoop(null, false);
++        const source = GLib.idle_source_new();
++        source.set_callback(() => {
++            Promise.resolve(timeLimitsManager?.shutdown())
++                .catch(e => console.warn(`Failed to stop time limits manager: ${e.message}`))
++                .finally(() => loop.quit());
++            return GLib.SOURCE_REMOVE;
++        });
++        source.attach(loop.get_context());
++        loop.run();
++
++        // The Shelf shows parts of the panel and the overview: it goes while
++        // they are still there.
++        presentation?.release();
++        shelf?.destroy();
++    });
++
+     // Setup the stage hierarchy early
+     layoutManager = new Layout.LayoutManager();
+ 
+@@ -347,20 +369,6 @@ async function _initializeUI() {
+     brightnessManager = new BrightnessManager.BrightnessManager();
+     brightnessDBus = new ShellDBus.BrightnessDBus(brightnessManager);
+ 
+-    global.connect('shutdown', () => {
+-        // Block shutdown until the session history file has been written
+-        const loop = new GLib.MainLoop(null, false);
+-        const source = GLib.idle_source_new();
+-        source.set_callback(() => {
+-            timeLimitsManager.shutdown()
+-                .catch(e => console.warn(`Failed to stop time limits manager: ${e.message}`))
+-                .finally(() => loop.quit());
+-            return GLib.SOURCE_REMOVE;
+-        });
+-        source.attach(loop.get_context());
+-        loop.run();
+-    });
+-
+     // The Calendar's icon shows today's date.
+     if (!sessionMode.isGreeter) {
+         try {
+@@ -393,6 +401,7 @@ async function _initializeUI() {
+         // cannot be built is a missing dock, never a missing session.
+         try {
+             shelf = new Shelf.Shelf();
++            shelf.connect('destroy', () => (shelf = null));
+         } catch (e) {
+             shelf = null;
+             logError(e, 'the Shelf could not be built');
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -1991,7 +1991,10 @@ class QuickSettings extends PanelMenu.Button {
+         // it.
+         this._notificationRoutes = new St.BoxLayout({style_class: 'luma-status-routes'});
+         this.connect('destroy', () => {
+-            if (!this._statusActive) { this._statusViewport.destroy(); this._statusHover.destroy(); }
++            if (this._statusActive) { this._indicators.destroy(); return; }
++            this._statusViewport.destroy();
++            this._statusHover.destroy();
++            this._statusSlots.destroy();
+         });
+     }
+ 
+@@ -2384,6 +2387,10 @@ class Panel extends St.Widget {
+         this._isHandheldDevice = GLib.getenv('LUMA_DEVICE_CLASS') === 'handheld';
+         this._handheldPosture = false;
+         this.statusArea = {};
++        // Also the ones that are nowhere on the stage now: the Shelf takes
++        // them out of the panel, and lets go of them while the screen is locked.
++        this.connect('destroy', () =>
++            Object.values(this.statusArea).forEach(indicator => indicator.destroy()));
+ 
+         this.menuManager = new PopupMenu.PopupMenuManager(this);
+ 
+diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
+--- a/js/ui/quickSettings.js
++++ b/js/ui/quickSettings.js
+@@ -1517,7 +1517,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+ 
+         brightness._menuSlot.child = auto;
+         brightness._menuButton.hide();
+-        auto.connect('destroy', () => powerSettings.run_dispose());
++        auto.connect('destroy', () => {
++            Gio.Settings.unbind(auto, 'checked');
++            powerSettings.run_dispose();
++        });
+         // GNOME can still expose per-monitor brightness from the keyboard.
+         const radios = row('luma-options-radios');
+         radios.layout_manager.homogeneous = true;
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -806,7 +806,8 @@ export const Shelf = GObject.registerClass({
+         this._dockIndicators._shelf = this;
+         this._dockIsland._indicators = this._dockIndicators;
+         this._dockIsland.insert_child_below(this._dockIndicators, this._dockIsland._stroke);
+-        for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment]) {
++        this._dockAdjustments = [this._dockScroll.hadjustment, this._dockScroll.vadjustment];
++        for (const adjustment of this._dockAdjustments) {
+             adjustment.connectObject('notify::value', () => {
+                 this._syncDockTail();
+                 this._queueIndicatorLayout();
+@@ -992,6 +993,8 @@ export const Shelf = GObject.registerClass({
+ 
+         this.connect('destroy', () => {
+             this._destroyed = true;
++            // They end with the scroll view, before the Shelf's own handlers go.
++            this._dockAdjustments.forEach(adjustment => adjustment.disconnectObject(this));
+             this._clearAutoHide();
+             if (this._widthLaterId) GLib.source_remove(this._widthLaterId);
+             if (this._revealAppId) GLib.source_remove(this._revealAppId);
+diff --git a/js/ui/status/doNotDisturb.js b/js/ui/status/doNotDisturb.js
+--- a/js/ui/status/doNotDisturb.js
++++ b/js/ui/status/doNotDisturb.js
+@@ -44,7 +44,9 @@ class DoNotDisturbToggle extends QuickMenuToggle {
+         this._shellSettings.connectObject('changed::notification-corner',
+             () => this._syncCorner(), this);
+         this.connect('destroy', () => {
++            Gio.Settings.unbind(this, 'checked');
+             this._settings.run_dispose();
++            this._shellSettings.disconnectObject(this);
+             this._shellSettings.run_dispose();
+         });
+         this._syncCorner();

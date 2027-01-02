@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,80 @@
+@@ -37,6 +37,82 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -87,10 +87,12 @@
 +Patch1076:     0077-place-Place-an-X11-window-that-left-its-position-open.patch
 +Patch1077:     0078-x11-Show-windows-that-draw-at-a-scale-by-themselves.patch
 +Patch1078:     0079-background-Load-images-at-the-size-the-monitors-need.patch
++Patch1083:     0084-renderer-native-Drop-onscreens-waiting-in-power-save-before-Cogl-ends.patch
++Patch1084:     0085-clutter-pango-Let-pipelines-outlive-the-pipeline-cache.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +244,16 @@
+@@ -170,6 +246,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -107,7 +109,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +264,52 @@
+@@ -180,6 +266,52 @@
  
  %find_lang %{name}
  
@@ -160,7 +162,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +331,7 @@
+@@ -201,6 +333,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
