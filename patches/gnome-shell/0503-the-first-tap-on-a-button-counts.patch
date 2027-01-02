@@ -1,0 +1,159 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 2 Jan 2027 10:00:00 -0600
+Subject: [PATCH] keyboard: the first tap on a button counts
+
+With the on-screen keyboard open, the first tap on a button of the window
+only closed the keyboard. A button takes the focus as the finger goes down.
+The text field loses it, the window asks to hide the keyboard, and the Shell
+did so at once: the window grew, or slid back down, while the finger was
+still on the screen. The button was no longer under the finger when it
+lifted, and the window dropped the tap.
+
+The keyboard now stays until the finger has lifted from the window, and
+closes then, from an idle, so the window gets the end of the touch before
+its new size. A field that takes the focus by then keeps it open. A touch
+whose end never comes holds it for three seconds at most. The hide key and
+locking close it at once, as before.
+
+Only touches are held for. A press of the mouse on a window does not pass
+through the stage.
+---
+ js/ui/keyboard.js | 67 ++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 62 insertions(+), 5 deletions(-)
+
+diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -31,6 +31,8 @@ const KEY_LONG_PRESS_TIME = 250;
+ // A text field that takes the input focus this soon after a finger lifts
+ // from its window was tapped.
+ const FIELD_TAP_TIME = 500;
++// The longest a finger on a window keeps the keyboard open.
++const TOUCH_HOLD_TIME = 3000;
+ 
+ const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
+ const SHOW_KEYBOARD = 'screen-keyboard-enabled';
+@@ -1583,6 +1585,7 @@ export class KeyboardManager extends Signals.EventEmitter {
+         // touch went down, so the touch record lives here, where it sees
+         // every touch, the first one included.
+         this.fieldTap = null;
++        this._windowTouches = new Set();
+         global.stage.connect('captured-event', this._onStageTouch.bind(this));
+ 
+         this._lastDevice = null;
+@@ -1626,19 +1629,32 @@ export class KeyboardManager extends Signals.EventEmitter {
+             while (actor && !(actor instanceof Meta.WindowActor))
+                 actor = actor.get_parent();
+             const window = actor?.get_meta_window() ?? null;
++            const slot = event.get_event_sequence().get_slot();
++            if (window)
++                this._windowTouches.add(slot);
++            else
++                this._windowTouches.delete(slot);
+             this.fieldTap = {
+                 window: window && window === global.display.focus_window ? window : null,
+                 down: true,
+                 upMs: 0,
+             };
+-        } else if (this.fieldTap?.down &&
+-                   (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL)) {
+-            this.fieldTap.down = false;
+-            this.fieldTap.upMs = monotonicMs();
++        } else if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL) {
++            if (this.fieldTap?.down) {
++                this.fieldTap.down = false;
++                this.fieldTap.upMs = monotonicMs();
++            }
++            if (this._windowTouches.delete(event.get_event_sequence().get_slot()) && !this.windowTouched)
++                this._keyboard?.windowReleased();
+         }
+         return Clutter.EVENT_PROPAGATE;
+     }
+ 
++    // Whether a finger is down on a window.
++    get windowTouched() {
++        return this._windowTouches.size > 0;
++    }
++
+     _lastDeviceIsTouchscreen() {
+         if (!this._lastDevice)
+             return false;
+@@ -1923,6 +1939,7 @@ export const Keyboard = GObject.registerClass({
+             GLib.source_remove(this._priorsIdleId);
+         if (this._tapFocusId)
+             GLib.source_remove(this._tapFocusId);
++        this._clearTouchHold();
+         if (this._keyboardHeightNotifyId) {
+             Main.layoutManager.keyboardBox.disconnect(this._keyboardHeightNotifyId);
+             this._keyboardHeightNotifyId = 0;
+@@ -2567,7 +2584,7 @@ export const Keyboard = GObject.registerClass({
+                 this._tvFieldFocus();
+                 return;
+             }
+-            this.close(this._lockedWithoutEntry());
++            this._closeAfterTouch(this._lockedWithoutEntry());
+             return;
+         }
+ 
+@@ -3856,7 +3873,45 @@ export const Keyboard = GObject.registerClass({
+         if (enabled)
+             this.open(true);
+         else
++            this._closeAfterTouch(true);
++    }
++
++    // A button takes the focus from the text field as the finger goes down,
++    // and the window asks to hide the keyboard. Hiding it then resizes or
++    // moves the window, the button leaves the finger, and the tap is lost.
++    // The keyboard closes once the finger has lifted, unless a field has
++    // taken the focus by then.
++    _closeAfterTouch(immediate) {
++        if (!this._keyboardVisible || this._locked() || !Main.keyboard.windowTouched) {
++            this.close(immediate);
++            return;
++        }
++        if (this._touchHoldId)
++            return;
++        this._touchHoldId = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, TOUCH_HOLD_TIME, () => {
++            this._touchHoldId = 0;
++            this.close(immediate);
++        });
++        GLib.Source.set_name_by_id(this._touchHoldId, '[gnome-shell] this._closeAfterTouch');
++    }
++
++    // An idle, so the window gets the end of the touch before its new size.
++    windowReleased() {
++        if (!this._touchHoldId)
++            return;
++        this._clearTouchHold();
++        this._touchHoldId = GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => {
++            this._touchHoldId = 0;
+             this.close(true);
++        });
++        GLib.Source.set_name_by_id(this._touchHoldId, '[gnome-shell] this.windowReleased');
++    }
++
++    _clearTouchHold() {
++        if (!this._touchHoldId)
++            return;
++        GLib.source_remove(this._touchHoldId);
++        this._touchHoldId = 0;
+     }
+ 
+     // A Shell entry asks to toggle the keyboard on every tap on its text
+@@ -3930,6 +3985,7 @@ export const Keyboard = GObject.registerClass({
+     }
+ 
+     open(immediate = false) {
++        this._clearTouchHold();
+         this._clearShowIdle();
+         if (this._lockedWithoutEntry())
+             return;
+@@ -3972,6 +4028,7 @@ export const Keyboard = GObject.registerClass({
+     }
+ 
+     close(immediate = false) {
++        this._clearTouchHold();
+         this._clearShowIdle();
+         this._keyboardRequested = false;
+         this._cancelPointers();
