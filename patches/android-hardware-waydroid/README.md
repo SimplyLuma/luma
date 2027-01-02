@@ -37,9 +37,9 @@ the app after a preference change.
 
 `0020` collects xdg-output logical monitor geometry before initial display
 calibration. In multiwindow mode the canvas covers the logical desktop union,
-so a window is not clipped to the first portrait output. Runtime monitor changes
-and per-monitor density transitions still require separate implementation and
-device qualification.
+so a window is not clipped to the first portrait output. Touch presentations
+follow runtime screen changes (`0028`); per-monitor density transitions still
+require separate implementation and device qualification.
 
 `0021` sizes a task window without host chrome (handheld) by resizing its own
 task, as framed windows do. It previously resized and hotplugged the whole
@@ -126,6 +126,16 @@ connection ends.
 and swapped back by the compositor's GL driver, which for that needs a second
 texture with every picture. Opaque (RGBX) pictures, converted video and the GL
 readback path keep their order.
+
+`0028` keeps Android's display at the size of the built-in screen in touch
+presentations. A window without a task (the splash, the boot picture) is
+configured to the work area below the host's bar; the display took that size
+and every app was short by the bar's height. The display also took its size
+only once, when the first window calibrated, and SurfaceFlinger clips every
+task at it: on a foldable an app opened folded kept only its left part after
+unfolding. The composer batches the host's output events with one
+`wl_display_sync`, takes the new logical bounds and announces the display
+again. A desktop keeps its canvas (`0020`).
 
 1. `0001-prairie-native-android-window-chrome.patch`
 2. `0002-prairie-host-pointer-policy.patch`

@@ -61,6 +61,7 @@ hardware_touch_density_patch="$repo_root/patches/android-hardware-waydroid/0024-
 hardware_task_calls_patch="$repo_root/patches/android-hardware-waydroid/0025-luma-task-calls-without-locks.patch"
 hardware_frame_pace_patch="$repo_root/patches/android-hardware-waydroid/0026-luma-pace-frames-to-the-compositor.patch"
 hardware_colour_order_patch="$repo_root/patches/android-hardware-waydroid/0027-luma-send-android-colour-order.patch"
+hardware_follow_screen_patch="$repo_root/patches/android-hardware-waydroid/0028-luma-follow-the-built-in-screen.patch"
 lineage_task_lifetime_patch="$repo_root/patches/android-lineage-sdk/0001-luma-authoritative-task-removal.patch"
 lineage_notification_patch="$repo_root/patches/android-lineage-sdk/0002-luma-notification-lifecycle.patch"
 lineage_admission_patch="$repo_root/patches/android-lineage-sdk/0003-luma-platform-caller-admission.patch"
@@ -183,6 +184,7 @@ write_state() {
     printf 'HARDWARE_TASK_CALLS_PATCH_SHA=%s\n' "$(patch_sha "$hardware_task_calls_patch")"
     printf 'HARDWARE_FRAME_PACE_PATCH_SHA=%s\n' "$(patch_sha "$hardware_frame_pace_patch")"
     printf 'HARDWARE_COLOUR_ORDER_PATCH_SHA=%s\n' "$(patch_sha "$hardware_colour_order_patch")"
+    printf 'HARDWARE_FOLLOW_SCREEN_PATCH_SHA=%s\n' "$(patch_sha "$hardware_follow_screen_patch")"
     printf 'FRAMEWORK_OFFICIAL_HEAD=%s\n' "$framework_official_head"
     printf 'NATIVE_OFFICIAL_HEAD=%s\n' "$native_official_head"
     printf 'NATIVE_PATCH_SHA=%s\n' "$(patch_sha "$native_patch")"
@@ -325,6 +327,7 @@ if [ ! -f "$state_file" ]; then
   git -C "$hardware_root" apply "$hardware_task_calls_patch"
   git -C "$hardware_root" apply "$hardware_frame_pace_patch"
   git -C "$hardware_root" apply "$hardware_colour_order_patch"
+  git -C "$hardware_root" apply "$hardware_follow_screen_patch"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-clipboard-transfer.h" "$hardware_root/hwcomposer/luma-clipboard-transfer.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-rgb-copy-bounds.h" "$hardware_root/hwcomposer/luma-rgb-copy-bounds.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-lifetime.h" "$hardware_root/hwcomposer/luma-task-lifetime.h"
@@ -560,7 +563,8 @@ if [ "$(patch_sha "$hardware_patch")" != "${HARDWARE_PATCH_SHA:-}" ] ||
     [ "$(patch_sha "$hardware_touch_density_patch")" != "${HARDWARE_TOUCH_DENSITY_PATCH_SHA:-}" ] || \
     [ "$(patch_sha "$hardware_task_calls_patch")" != "${HARDWARE_TASK_CALLS_PATCH_SHA:-}" ] || \
     [ "$(patch_sha "$hardware_frame_pace_patch")" != "${HARDWARE_FRAME_PACE_PATCH_SHA:-}" ] || \
-    [ "$(patch_sha "$hardware_colour_order_patch")" != "${HARDWARE_COLOUR_ORDER_PATCH_SHA:-}" ]; then
+    [ "$(patch_sha "$hardware_colour_order_patch")" != "${HARDWARE_COLOUR_ORDER_PATCH_SHA:-}" ] || \
+    [ "$(patch_sha "$hardware_follow_screen_patch")" != "${HARDWARE_FOLLOW_SCREEN_PATCH_SHA:-}" ]; then
   git -C "$hardware_root" reset --hard -q "$HARDWARE_OFFICIAL_HEAD"
   git -C "$hardware_root" clean -fdq
   git -C "$hardware_root" apply --binary "$hardware_patch"
@@ -588,6 +592,7 @@ if [ "$(patch_sha "$hardware_patch")" != "${HARDWARE_PATCH_SHA:-}" ] ||
   git -C "$hardware_root" apply "$hardware_task_calls_patch"
   git -C "$hardware_root" apply "$hardware_frame_pace_patch"
   git -C "$hardware_root" apply "$hardware_colour_order_patch"
+  git -C "$hardware_root" apply "$hardware_follow_screen_patch"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-clipboard-transfer.h" "$hardware_root/hwcomposer/luma-clipboard-transfer.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-rgb-copy-bounds.h" "$hardware_root/hwcomposer/luma-rgb-copy-bounds.h"
   cmp "$repo_root/patches/android-hardware-waydroid/native/luma-task-lifetime.h" "$hardware_root/hwcomposer/luma-task-lifetime.h"

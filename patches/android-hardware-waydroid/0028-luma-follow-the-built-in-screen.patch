@@ -1,0 +1,155 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index aa81721..152c73b 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -315,6 +315,17 @@ static bool touch_presentation()
+     return reserved("persist.luma.status_bar_px") || reserved("persist.luma.nav_bar_px");
+ }
+ 
++static luma::CanvasSize logical_canvas(struct display *d)
++{
++    std::vector<luma::LogicalOutput> outputs;
++    std::scoped_lock lock(d->outputsMutex);
++    for (const auto& entry : d->logical_outputs) {
++        const auto& output = *entry.second;
++        outputs.push_back({output.x, output.y, output.width, output.height});
++    }
++    return luma::desktop_canvas(outputs);
++}
++
+ void
+ finished_calibrating(struct display *d)
+ {
+@@ -329,15 +340,7 @@ finished_calibrating(struct display *d)
+ 
+     int width = d->req_width, height = d->req_height;
+     if (property_get_bool("persist.waydroid.multi_windows", false)) {
+-        std::vector<luma::LogicalOutput> outputs;
+-        {
+-            std::scoped_lock lock(d->outputsMutex);
+-            for (const auto& entry : d->logical_outputs) {
+-                const auto& output = *entry.second;
+-                outputs.push_back({output.x, output.y, output.width, output.height});
+-            }
+-        }
+-        const auto canvas = luma::desktop_canvas(outputs);
++        const auto canvas = logical_canvas(d);
+         // SurfaceFlinger clips task layers at the virtual display boundary.
+         // The initial fullscreen probe measures only ONE host monitor. Use
+         // the desktop's logical bounds, so a wider native window is not cut
+@@ -474,17 +477,39 @@ xdg_toplevel_handle_configure(void *data, struct xdg_toplevel *,
+         window->content_width = width;
+         window->content_height = height;
+         window->request_task_resize(width, height, resizing);
++        // The background is the window's main surface. Left at the size of the
++        // first configure (the work area, before the shell filled the screen),
++        // it made the host centre the larger task on it: half a status bar too
++        // high, with a black strip below.
++        if (window->viewport)
++            wp_viewport_set_destination(window->viewport, width, height);
+         chrome_lock.unlock();
+         if (changed && display->procs && display->procs->invalidate)
+             display->procs->invalidate(display->procs);
+         return;
+     }
+ 
++    // A window without a task (the splash, the boot picture) is placed in the
++    // work area below the host's status bar. Android draws under that bar, so
++    // its display stays as large as the screen: taking the work area here left
++    // every app short by the bar's height.
++    if (touch_presentation() && property_get_bool("persist.waydroid.multi_windows", false)) {
++        const auto canvas = logical_canvas(display);
++        width = std::max(width, canvas.width);
++        height = std::max(height, canvas.height);
++    }
++
+     display->req_width = width;
+     display->req_height = height;
+ 
+     if (display->height && display->width) {
++        const int old_width = display->width, old_height = display->height;
+         choose_width_height(display, width, height);
++        if (display->width == old_width && display->height == old_height) {
++            if (display->wm_base)
++                xdg_surface_set_window_geometry(window->xdg_surface, 0, 0, display->width, display->height);
++            return;
++        }
+         if (display->wm_base)
+             xdg_surface_set_window_geometry(window->xdg_surface, 0, 0, display->width, display->height);
+         // Hotplug also invalidates through the HWC2 adapter.
+@@ -2457,17 +2482,54 @@ static luma::WindowCallbacks<logical_output>& output_callbacks() {
+     static luma::WindowCallbacks<logical_output> callbacks;
+     return callbacks;
+ }
++// A foldable swaps its built-in screen while Android runs, and the host may
++// turn or rescale it. Android learnt the display's size once, when the first
++// window calibrated, and SurfaceFlinger clips every task at that boundary: an
++// app opened folded kept only its left half after unfolding. The host takes one
++// output away and brings another in several events; the sync batches them, so
++// Android sees one change. The density stays: both screens of a phone are
++// close enough, and a density change would restart most activities.
++static void outputs_settled(void* data, wl_callback* callback, uint32_t) {
++    auto* d = static_cast<display*>(data);
++    {
++        std::scoped_lock lock(d->outputsMutex);
++        d->outputs_sync = nullptr;
++    }
++    wl_callback_destroy(callback);
++    // Before calibration the first window takes the size itself. A desktop
++    // keeps its canvas: monitors come and go there under running windows.
++    if (!d->width || !d->height || !touch_presentation() ||
++            !property_get_bool("persist.waydroid.multi_windows", false))
++        return;
++    const auto canvas = logical_canvas(d);
++    if (canvas.width <= 0 || canvas.height <= 0) return; // between two screens
++    const int width = d->width, height = d->height;
++    choose_width_height(d, canvas.width, canvas.height);
++    if (d->width == width && d->height == height) return;
++    ALOGI("Android display follows the screen: %dx%d -> %dx%d logical",
++          width, height, d->width, d->height);
++    do_hotplug(d);
++}
++static const wl_callback_listener outputs_listener = { outputs_settled };
++// Called with outputsMutex held.
++static void outputs_changed(display* d) {
++    if (d->outputs_sync || !d->display) return;
++    d->outputs_sync = wl_display_sync(d->display);
++    wl_callback_add_listener(d->outputs_sync, &outputs_listener, d);
++}
+ static void logical_position(void* data, zxdg_output_v1*, int32_t x, int32_t y) {
+     auto output = output_callbacks().acquire(data);
+     if (!output) return;
+     std::scoped_lock lock(output->owner->outputsMutex);
+     output->x = x; output->y = y;
++    outputs_changed(output->owner);
+ }
+ static void logical_size(void* data, zxdg_output_v1*, int32_t width, int32_t height) {
+     auto output = output_callbacks().acquire(data);
+     if (!output) return;
+     std::scoped_lock lock(output->owner->outputsMutex);
+     output->width = width; output->height = height;
++    outputs_changed(output->owner);
+ }
+ static void logical_done(void*, zxdg_output_v1*) {}
+ static void logical_name(void*, zxdg_output_v1*, const char*) {}
+@@ -2603,6 +2665,7 @@ registry_handle_global_remove(void* data, struct wl_registry*, uint32_t id)
+     wl_output_destroy(output->output);
+     if (d->output == output->output) d->output = nullptr;
+     d->logical_outputs.erase(found);
++    outputs_changed(d);
+ }
+ 
+ static const struct wl_registry_listener registry_listener = {
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 7caecfd..ce1be9f 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -410,6 +410,8 @@ struct display {
+     struct zxdg_output_manager_v1* output_manager = nullptr;
+     std::mutex outputsMutex;
+     std::map<uint32_t, std::shared_ptr<logical_output>> logical_outputs;
++    // A pending answer: the host has sent everything about its screens.
++    struct wl_callback* outputs_sync = nullptr;
+ 
+     // Has the compositor drawn any of our windows since we asked? Behind dark
+     // panels, or while every window is covered, it has not. asked_ns is the
