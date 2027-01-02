@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Streamy
-packages: [luma-streamy]
+packages: []
 highlight: false
 ---
 Summary: Streamy streams with sound and smooth scene changes

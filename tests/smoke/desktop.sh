@@ -365,12 +365,14 @@ done
 # Owner-requested baseline exclusions are checked by package name and exact
 # launchers. GIO verifies which providers the app grid shows.
 for package in gnome-disk-utility gnome-calculator ptyxis gnome-terminal \
-               gnome-console yelp firefox gnome-extensions-app openemu-linux luma-imager luma-displays; do
+               gnome-console yelp firefox gnome-extensions-app openemu-linux luma-imager luma-displays \
+               luma-streamy; do
   check "excluded baseline application $package is absent" collection_package_absent "$package"
 done
 for launcher in org.gnome.DiskUtility org.gnome.Calculator org.gnome.Ptyxis \
                 org.gnome.Terminal org.gnome.Console org.gnome.Extensions \
-                firefox yelp org.projectluma.Imager org.projectluma.Displays org.openemu.OpenEmuLinux.Development; do
+                firefox yelp org.projectluma.Imager org.projectluma.Displays org.openemu.OpenEmuLinux.Development \
+                org.projectluma.Streamy; do
   check "excluded baseline launcher $launcher is absent" \
     collection_launcher_absent "/usr/share/applications/$launcher.desktop"
 done

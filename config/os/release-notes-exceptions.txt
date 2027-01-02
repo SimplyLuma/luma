@@ -24,6 +24,7 @@ luma-maps-preview removed Replaced by luma-maps, which obsoletes it; the change 
 gnome-calculator removed The default Calculator is now luma-calculator; covered in changes/creator-default-application-set-20261005.md.
 ptyxis removed The default Terminal is now luma-terminal; covered in changes/creator-default-application-set-20261005.md.
 luma-imager removed Imager remains an optional Depot application; covered in changes/creator-default-application-set-20261005.md.
+luma-streamy removed Streamy is an app of its own, no longer part of the system; covered by changes/20270102-imager-streamy-not-preinstalled.md.
 openemu-linux removed The optional emulator is omitted from the default install; covered in changes/creator-default-application-set-20261005.md.
 luma-session-instruments removed Studio instruments are installed separately; covered in changes/creator-default-application-set-20261005.md.
 sfizz removed The instrument engine is omitted with optional Studio instruments; covered in changes/creator-default-application-set-20261005.md.

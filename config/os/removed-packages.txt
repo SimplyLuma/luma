@@ -63,3 +63,4 @@ gnome-extensions-app
 # Optional Depot applications: never preinstalled in the creator image.
 openemu-linux
 luma-imager
+luma-streamy

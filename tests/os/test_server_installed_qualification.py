@@ -37,9 +37,9 @@ class ExactBaselineHeads(unittest.TestCase):
         for app in ('Platform', 'Platform.Locale', 'Platform.GL.default'):
             self.heads['runtime/org.projectluma.' + app + '/aarch64/44'] = sha(app.encode())
 
-    def test_current_23_app_26_head_source_inventory_is_accepted(self):
-        self.assertEqual(len(self.baseline['applications']), 23)
-        self.assertEqual(len(self.heads), 26)
+    def test_current_22_app_25_head_source_inventory_is_accepted(self):
+        self.assertEqual(len(self.baseline['applications']), 22)
+        self.assertEqual(len(self.heads), 25)
         self.assertNotIn('org.projectluma.Displays', self.baseline['applications'])
         m.validate_heads(self.heads, self.baseline)
 
@@ -266,8 +266,8 @@ class ServerQualification(unittest.TestCase):
         self.assertIn(str(self.fixture / 'CLOSED.json'), result['proof_hashes'])
 
     def test_current_source_baseline_is_frozen_exactly(self):
-        self.assertEqual(len(self.baseline['applications']), 23)
-        self.assertEqual(len(self.heads), 26)
+        self.assertEqual(len(self.baseline['applications']), 22)
+        self.assertEqual(len(self.heads), 25)
         self.assertEqual((self.fixture / 'app-baseline.json').read_bytes(), self.baseline_body)
         prepared = json.loads((self.fixture / 'PREPARED.json').read_text())
         self.assertEqual(prepared['app_baseline_sha256'], sha(self.baseline_body))
