@@ -433,6 +433,8 @@ class Sync:
             return False
         if self.local.get("empty:passwords") or self.local.get("empty:wifi"):
             return False                    # a store that listed nothing after a switch is asked again (device_data.unanswered)
+        if portal_secrets.unfinished(self.local):
+            return False
         return self.local_fingerprint() == self.local.get("cycle_local")
 
     def waiting_and_quiet(self) -> bool:

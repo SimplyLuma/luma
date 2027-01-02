@@ -122,6 +122,35 @@ class ReturnTests(base.DeviceDataTests):
         self.assertEqual(self.file("note.txt"), "a day's work")
         self.assertIn("a day's work", self.a_holds())
 
+    def one_account_app_sign_ins(self, change) -> tuple[dict, dict]:
+        """What the account and this device have after ``change`` was made to the app's keyring between two sign-ins."""
+        ring = ["one", 1]
+        with mock.patch.object(base.portal_secrets, "_ring", lambda _a: ring if self.portal else None):
+            self.first_account()
+            self.portal.append({**self.portal[0], "attributes": {"service": "other"}, "secret": "second"})
+            self.cycles()
+            change(ring)
+            self.sign_in(self.account)
+            self.cycles()
+        record = next(row for name, row in self.held_by(self.account)["keychain"].items() if name.startswith("portal:"))
+        return tuple({e["attributes"]["service"]: e["secret"] for e in items} for items in (record["items"], self.portal))
+
+    def test_one_account_app_renews_its_sign_in_before_the_next(self) -> None:
+        def renew(ring) -> None:
+            self.portal[0]["secret"], ring[1] = "renewed", 2
+        here = {"editor": "renewed", "other": "second"}
+        self.assertEqual(self.one_account_app_sign_ins(renew), (here, here))
+
+    def test_one_account_app_sign_in_removed_before_the_next(self) -> None:
+        self.assertEqual(self.one_account_app_sign_ins(lambda _ring: self.portal.pop()), ({"editor": "sign-in of A"},) * 2)
+
+    def test_one_account_new_keyring_before_the_next_sign_in(self) -> None:
+        def anew(ring) -> None:
+            self.portal.pop()
+            ring[:] = ["two", 5]
+        whole = {"editor": "sign-in of A", "other": "second"}
+        self.assertEqual(self.one_account_app_sign_ins(anew), (whole, whole))
+
     def test_one_account_settings_after_an_unfinished_sign_in(self) -> None:
         self.one_account_sign_in_left_unfinished()
         self.assertEqual(self.sync.device_only_settings(), [])

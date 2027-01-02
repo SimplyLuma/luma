@@ -577,6 +577,8 @@ class Owners:
         start = TYPES[kind][2][0] if TYPES[kind][2] else ""
         rows = {} if not start else self._old(kind, device, f"apart:{start}", f"left:{start}", f"foreign:{kind}", f"compared:{kind}", f"pending:{kind}",
                                               f"hollow:{kind}")
+        if kind == "sign_ins":
+            rows.update(self._old(kind, device, start))         # an app goes on renewing its tokens while signed out
         if not rows:
             return
         if kind in ("passwords", "wifi"):
