@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 Name:           luma-install-commands
 Version:        0.1.0
-Release:        1.luma.8%{?dist}
+Release:        1.luma.9%{?dist}
 Summary:        dnf, yum, apt and Flathub on Luma, without hurdles
 License:        MPL-2.0
 URL:            https://projectluma.org
