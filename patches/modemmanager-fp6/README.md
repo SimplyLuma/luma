@@ -66,3 +66,11 @@ The twelfth patch keeps calls created but not yet started (unknown state) when a
 full call list is reported. With call list polling (the fifth patch) a poll
 between CreateCall and Start terminated the new call, so dialling failed at
 random.
+
+The thirteenth patch lets the external data service report a static IPv4
+configuration (`address4`, `prefix4`, optionally `gateway4`, and `mtu`) and the
+PDP type the network granted (`ip-type`). The Titan 2 Elite's modem serves no
+DHCP on its net ports, and an IPv4-only subscription (Vodafone UK) answers an
+IPv4v6 request with IPv4, so the bearer waited for an IPv6 router
+advertisement that never came and the IPv4 address was never configured.
+Services that report neither keep the previous behaviour.

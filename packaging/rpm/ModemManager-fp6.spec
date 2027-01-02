@@ -24,6 +24,7 @@ Patch8: 0009-broadband-modem-ignore-access-technology-from-unregistered-domains.
 Patch9: 0010-broadband-modem-enable-5GS-registration-reports.patch
 Patch10: 0011-broadband-modem-initial-EPS-bearer-settings-through-the-external-data-service.patch
 Patch11: 0012-iface-modem-voice-keep-calls-not-yet-started-on-call-list-reports.patch
+Patch12: 0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch
 
 Requires: libmbim-utils
 Requires: libqmi-utils
@@ -191,6 +192,7 @@ cp -a cli/mmcli-completion %{buildroot}%{_datadir}/bash-completion/completions/m
 - Calls over IMS of MediaTek modems (+CLCC mode 20) are voice calls, and a call
   that is not dialled yet survives a call list report.
 - 5G standalone registration and access technology of AT modems.
+- Static IPv4 settings and the granted PDP type from the modem service.
 
 * Fri Aug 28 2026 Project Luma <codex@project-luma.local> - 1.25.95-0.2.luma2
 - Preserve netlink completion callbacks across transaction removal

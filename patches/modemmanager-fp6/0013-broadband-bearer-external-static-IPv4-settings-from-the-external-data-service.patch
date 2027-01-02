@@ -1,0 +1,180 @@
+From 17b78b2931c2768c8517f51cd2c812d8a0be212b Mon Sep 17 00:00:00 2001
+From: "andy.powell" <122271146+dippydocus@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 17:51:31 +0000
+Subject: [PATCH] broadband-bearer-external: static IPv4 settings from the
+ external data service
+
+MediaTek CCCI modems serve no DHCP on their net ports, so an IPv4 PDN
+connected through the external data service got an address nobody could
+read. The service may now report the address the network assigned
+("address4", "prefix4", optionally "gateway4") and the link "mtu"; the
+bearer then hands out a static IPv4 configuration. It may also report the
+PDP type the network granted ("ip-type"): an IPv4-only subscription
+answers an IPv4v6 request with IPv4, and the bearer no longer waits for an
+IPv6 router advertisement that never comes. Services that report neither
+keep the previous behaviour.
+---
+ src/mm-broadband-bearer-external.c | 105 +++++++++++++++++++++++++----
+ 1 file changed, 93 insertions(+), 12 deletions(-)
+
+diff --git a/src/mm-broadband-bearer-external.c b/src/mm-broadband-bearer-external.c
+index b30d6378..1eac0ced 100644
+--- a/src/mm-broadband-bearer-external.c
++++ b/src/mm-broadband-bearer-external.c
+@@ -19,7 +19,10 @@
+  *   SetInitialEpsBearerSettings (a{sv} settings)
+  * where ip_type is "ipv4", "ipv6" or "ipv4v6" and interface names one of the
+  * modem's net ports. Optional settings: "dns4" and "dns6" (as), the name
+- * servers the network assigned (e.g. from PCO). The initial EPS bearer
++ * servers the network assigned (e.g. from PCO); "ip-type" (s), the PDP type
++ * the network granted, which may be narrower than the one asked for; and
++ * "address4" (s), "prefix4" (u), "gateway4" (s) and "mtu" (u), a static IPv4
++ * configuration for modems that serve no DHCP on their net ports. The initial EPS bearer
+  * settings are bearer properties dictionaries, kept by the service as given.
+  */
+ 
+@@ -45,6 +48,12 @@ struct _MMBroadbandBearerExternalPrivate {
+     guint    id;
+     GStrv    dns4;
+     GStrv    dns6;
++    /* Granted PDP type, MM_BEARER_IP_FAMILY_NONE when not reported */
++    MMBearerIpFamily granted;
++    gchar   *address4;
++    guint32  prefix4;
++    gchar   *gateway4;
++    guint32  mtu;
+ };
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (MMBroadbandBearerExternal, mm_broadband_bearer_external, MM_TYPE_BROADBAND_BEARER)
+@@ -128,6 +137,50 @@ dial_3gpp_finish (MMBroadbandBearer  *self,
+     return g_task_propagate_pointer (G_TASK (res), error);
+ }
+ 
++static void
++load_ip_settings (MMBroadbandBearerExternal *self,
++                  GVariant                  *settings)
++{
++    const gchar *ip_type = NULL;
++    const gchar *address = NULL;
++    const gchar *gateway = NULL;
++    guint32      prefix = 32;
++    guint32      mtu = 0;
++
++    g_clear_pointer (&self->priv->address4, g_free);
++    g_clear_pointer (&self->priv->gateway4, g_free);
++    self->priv->granted = MM_BEARER_IP_FAMILY_NONE;
++    self->priv->prefix4 = 0;
++    self->priv->mtu = 0;
++
++    if (g_variant_lookup (settings, "ip-type", "&s", &ip_type)) {
++        g_autoptr(GError) error = NULL;
++
++        self->priv->granted = mm_common_get_ip_type_from_string (ip_type, &error);
++        if (error) {
++            mm_obj_warn (self, "external data service reported an unknown PDP type: %s", ip_type);
++            self->priv->granted = MM_BEARER_IP_FAMILY_NONE;
++        }
++    }
++
++    g_variant_lookup (settings, "mtu", "u", &mtu);
++    self->priv->mtu = mtu;
++
++    if (!g_variant_lookup (settings, "address4", "&s", &address))
++        return;
++    g_variant_lookup (settings, "prefix4", "u", &prefix);
++    g_variant_lookup (settings, "gateway4", "&s", &gateway);
++    if (!g_hostname_is_ip_address (address) || strchr (address, ':') || prefix < 1 || prefix > 32) {
++        mm_obj_warn (self, "external data service reported an invalid IPv4 configuration: %s/%u", address, prefix);
++        return;
++    }
++    self->priv->address4 = g_strdup (address);
++    self->priv->prefix4 = prefix;
++    if (gateway && g_hostname_is_ip_address (gateway) && !strchr (gateway, ':'))
++        self->priv->gateway4 = g_strdup (gateway);
++    mm_obj_dbg (self, "external data service assigned %s/%u", address, prefix);
++}
++
+ static void
+ connect_ready (GDBusConnection *bus,
+                GAsyncResult    *res,
+@@ -158,6 +211,7 @@ connect_ready (GDBusConnection *bus,
+     g_clear_pointer (&self->priv->dns6, g_strfreev);
+     g_variant_lookup (settings, "dns4", "^as", &self->priv->dns4);
+     g_variant_lookup (settings, "dns6", "^as", &self->priv->dns6);
++    load_ip_settings (self, settings);
+ 
+     port = mm_base_modem_peek_port (modem, name);
+     if (port && mm_port_get_port_type (port) == MM_PORT_TYPE_NET) {
+@@ -245,24 +299,49 @@ get_ip_config_3gpp (MMBroadbandBearer   *self,
+                     GAsyncReadyCallback  callback,
+                     gpointer             user_data)
+ {
+-    g_autoptr(MMBearerIpConfig) ipv4 = NULL;
+-    g_autoptr(MMBearerIpConfig) ipv6 = NULL;
+-    GTask                      *task;
++    MMBroadbandBearerExternalPrivate *priv = MM_BROADBAND_BEARER_EXTERNAL (self)->priv;
++    g_autoptr(MMBearerIpConfig)       ipv4 = NULL;
++    g_autoptr(MMBearerIpConfig)       ipv6 = NULL;
++    GTask                            *task;
+ 
+     task = g_task_new (self, NULL, callback, user_data);
+ 
+-    /* IPv4 only when only IPv4 was asked for: dual-stack networks hand out
+-     * IPv6 and route IPv4 through 464XLAT on the host. */
+-    if (ip_family == MM_BEARER_IP_FAMILY_IPV4) {
++    /* The network may grant a narrower PDP type than asked for (an IPv4-only
++     * subscription answers an IPv4v6 request with IPv4). */
++    if (priv->granted != MM_BEARER_IP_FAMILY_NONE && priv->granted != MM_BEARER_IP_FAMILY_ANY)
++        ip_family &= priv->granted;
++
++    if (priv->address4) {
++        /* The service knows the address the network assigned */
++        ipv4 = mm_bearer_ip_config_new ();
++        mm_bearer_ip_config_set_method (ipv4, MM_BEARER_IP_METHOD_STATIC);
++        mm_bearer_ip_config_set_address (ipv4, priv->address4);
++        mm_bearer_ip_config_set_prefix (ipv4, priv->prefix4);
++        if (priv->gateway4)
++            mm_bearer_ip_config_set_gateway (ipv4, priv->gateway4);
++        if (priv->mtu)
++            mm_bearer_ip_config_set_mtu (ipv4, priv->mtu);
++        if (priv->dns4)
++            mm_bearer_ip_config_set_dns (ipv4, (const gchar **) priv->dns4);
++    } else if (ip_family == MM_BEARER_IP_FAMILY_IPV4) {
++        /* IPv4 only when only IPv4 was asked for: dual-stack networks hand out
++         * IPv6 and route IPv4 through 464XLAT on the host. */
+         ipv4 = mm_bearer_ip_config_new ();
+         mm_bearer_ip_config_set_method (ipv4, MM_BEARER_IP_METHOD_DHCP);
+-        if (MM_BROADBAND_BEARER_EXTERNAL (self)->priv->dns4)
+-            mm_bearer_ip_config_set_dns (ipv4, (const gchar **) MM_BROADBAND_BEARER_EXTERNAL (self)->priv->dns4);
+-    } else {
++        if (priv->dns4)
++            mm_bearer_ip_config_set_dns (ipv4, (const gchar **) priv->dns4);
++    }
++    if (ip_family & MM_BEARER_IP_FAMILY_IPV6) {
+         ipv6 = mm_bearer_ip_config_new ();
+         mm_bearer_ip_config_set_method (ipv6, MM_BEARER_IP_METHOD_DHCP);
+-        if (MM_BROADBAND_BEARER_EXTERNAL (self)->priv->dns6)
+-            mm_bearer_ip_config_set_dns (ipv6, (const gchar **) MM_BROADBAND_BEARER_EXTERNAL (self)->priv->dns6);
++        if (priv->dns6)
++            mm_bearer_ip_config_set_dns (ipv6, (const gchar **) priv->dns6);
++    }
++    if (!ipv4 && !ipv6) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_FAILED,
++                                 "External data service granted no usable IP configuration");
++        g_object_unref (task);
++        return;
+     }
+     g_task_return_pointer (task, mm_bearer_connect_result_new (data, ipv4, ipv6),
+                            (GDestroyNotify) mm_bearer_connect_result_unref);
+@@ -379,6 +458,8 @@ finalize (GObject *object)
+ 
+     g_strfreev (self->priv->dns4);
+     g_strfreev (self->priv->dns6);
++    g_free (self->priv->address4);
++    g_free (self->priv->gateway4);
+     G_OBJECT_CLASS (mm_broadband_bearer_external_parent_class)->finalize (object);
+ }
+ 
+-- 
+2.56.1
+
