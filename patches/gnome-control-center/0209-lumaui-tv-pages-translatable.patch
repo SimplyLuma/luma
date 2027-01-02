@@ -1,0 +1,133 @@
+From b4680bb2b11556ea504c05c48320934db0cb8369 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:53:17 +0100
+Subject: [PATCH] Settings: mark the TV pages
+
+---
+ shell/cc-luma-view-tv.c | 52 ++++++++++++++++++++---------------------
+ 1 file changed, 26 insertions(+), 26 deletions(-)
+
+diff --git a/shell/cc-luma-view-tv.c b/shell/cc-luma-view-tv.c
+index 2e586cb..d1765fd 100644
+--- a/shell/cc-luma-view-tv.c
++++ b/shell/cc-luma-view-tv.c
+@@ -36,19 +36,19 @@ GtkWidget *cc_luma_view_tv_hero_line (const char *icon, const char *title, const
+ 
+ static void idle_sleep (View *v)
+ {
+-  cc_luma_view_header (v, "Idle & Sleep", "What the TV shows when no one is using it.", NULL);
++  cc_luma_view_header (v, _("Idle & Sleep"), _("What the TV shows when no one is using it."), NULL);
+   /* shell state tv-idle-delay, read live by every TV app's idle hook (LumaUI TvIdle); an older
+    * shell state without the key: the row is left out rather than shown doing nothing */
+   if (!cc_luma_fixture_is_live (v->model) || cc_luma_view_flag (v, "tvIdleOwned"))
+     {
+   GtkBox *idle = cf_group (v, NULL, NULL);
+-  cf_pk (v, idle, "tvIdleAfter", "Show the idle view after", NULL,
+-    (const char * const[]) { "auto", "Automatic", "300", "5 minutes", "600", "10 minutes", "1200", "20 minutes", "0", "Never", NULL });
++  cf_pk (v, idle, "tvIdleAfter", _("Show the idle view after"), NULL,
++    (const char * const[]) { "auto", _("Automatic"), "300", _("5 minutes"), "600", _("10 minutes"), "1200", _("20 minutes"), "0", _("Never"), NULL });
+     }
+-  GtkBox *sleep = cf_group (v, "Sleep", NULL);
++  GtkBox *sleep = cf_group (v, _("Sleep"), NULL);
+   /* org.gnome.desktop.session idle-delay: the screen turns off, and the TV with it */
+-  cf_pk (v, sleep, "blank", "Turn the TV off after", NULL,
+-    (const char * const[]) { "60", "1 hour", "240", "4 hours", "480", "8 hours", "0", "Never", NULL });
++  cf_pk (v, sleep, "blank", _("Turn the TV off after"), NULL,
++    (const char * const[]) { "60", _("1 hour"), "240", _("4 hours"), "480", _("8 hours"), "0", _("Never"), NULL });
+ }
+ 
+ /* ── Remotes ───────────────────────────────────────────────────────────── */
+@@ -56,7 +56,7 @@ static void idle_sleep (View *v)
+ /* The connected remote: a connected input device among the paired ones, one named a remote first. */
+ static JsonObject *connected_remote (View *v)
+ {
+-  static const char * const kinds[] = { "Keyboard", "Game controller", "Mouse", "Tablet", "Device", NULL };
++  static const char * const kinds[] = { "Keyboard", "Game controller", "Mouse", "Tablet", "Device", NULL }; /* i18n: ignore */
+   JsonObject *data = v->model ? cc_luma_fixture_get_data (v->model) : NULL;
+   JsonArray *saved = data && json_object_has_member (data, "CFBT") ? json_object_get_array_member (data, "CFBT") : NULL;
+   JsonObject *found = NULL;
+@@ -79,22 +79,22 @@ static char *speed_format (double value)
+ 
+ static void remotes (View *v)
+ {
+-  cc_luma_view_header (v, "Remotes", "The remote and how it moves.", NULL);
++  cc_luma_view_header (v, _("Remotes"), _("The remote and how it moves."), NULL);
+   JsonObject *remote = connected_remote (v);
+   if (remote)
+     {
+       g_autofree char *state = json_object_has_member (remote, "bat")
+-        ? g_strdup_printf ("Connected · %" G_GINT64_FORMAT "%% battery", json_object_get_int_member (remote, "bat"))
+-        : g_strdup ("Connected");
++        ? g_strdup_printf (_("Connected · %d%% battery"), (int) json_object_get_int_member (remote, "bat"))
++        : g_strdup (_("Connected"));
+       cf_hero (v, cc_luma_view_tv_hero_line ("smartphone", json_object_get_string_member (remote, "n"), state), "cf-tv-remote");
+     }
+   else
+-    cf_hero (v, cc_luma_view_tv_hero_line ("smartphone", "No remote connected", "Pair one in Bluetooth"), "cf-tv-remote");
++    cf_hero (v, cc_luma_view_tv_hero_line ("smartphone", _("No remote connected"), _("Pair one in Bluetooth")), "cf-tv-remote");
+   GtkBox *rows = cf_group (v, NULL, NULL);
+   /* org.gnome.desktop.peripherals.mouse speed (-1…1), as Mouse & Touchpad shows it, read 0–10 */
+-  cf_rg (v, rows, "mSpeed", "Pointer speed", NULL, -100, 100, 20, NULL, NULL, speed_format);
++  cf_rg (v, rows, "mSpeed", _("Pointer speed"), NULL, -100, 100, 20, NULL, NULL, speed_format);
+   GtkBox *pair = cf_group (v, NULL, NULL);
+-  cf_nv (v, pair, "bluetooth", "Pair a remote", "In Bluetooth", NULL, cf_lead_icon ("bluetooth"));
++  cf_nv (v, pair, "bluetooth", _("Pair a remote"), _("In Bluetooth"), NULL, cf_lead_icon ("bluetooth"));
+ }
+ 
+ /* ── Display, in TV posture ────────────────────────────────────────────── */
+@@ -139,16 +139,16 @@ static void leave_tv (GtkButton *button, View *v)
+ void cc_luma_view_tv_mode_rows (View *v)
+ {
+   if (!luma_ui_tv_posture ()) return; /* TV posture only */
+-  GtkBox *mode = cf_group (v, "TV Mode", NULL);
+-  cf_bt (v, mode, "Turn off TV Mode", "Back to the desktop as you left it", "Turn Off", FALSE, G_CALLBACK (leave_tv));
++  GtkBox *mode = cf_group (v, _("TV Mode"), NULL);
++  cf_bt (v, mode, _("Turn off TV Mode"), _("Back to the desktop as you left it"), _("Turn Off"), FALSE, G_CALLBACK (leave_tv));
+ }
+ 
+ void cc_luma_view_tv_display_rows (View *v)
+ {
+   if (!luma_ui_tv_posture ()) return; /* TV-only rows: never on a desktop, tablet or phone */
+   if (cc_luma_fixture_is_live (v->model) && !cc_luma_view_flag (v, "tvEdgesOwned")) return;
+-  GtkBox *fit = cf_group (v, "Fit", NULL);
+-  cf_rg (v, fit, "tvEdges", "Screen edges", "Shrink the picture if the TV cuts off its edges", 0, 10, 1, NULL, NULL, percent_format);
++  GtkBox *fit = cf_group (v, C_("TV picture", "Fit"), NULL);
++  cf_rg (v, fit, "tvEdges", _("Screen edges"), _("Shrink the picture if the TV cuts off its edges"), 0, 10, 1, NULL, NULL, percent_format);
+ }
+ 
+ /* ── Account ───────────────────────────────────────────────────────────── */
+@@ -174,25 +174,25 @@ static void account (View *v)
+ {
+   const char *status = cc_luma_view_text (v, "lumaAccount");
+   const char *name = cc_luma_view_text (v, "lumaAccountName"), *email = cc_luma_view_text (v, "lumaAccountEmail");
+-  cc_luma_view_header (v, "Account", "Your Luma account on this TV.", NULL);
++  cc_luma_view_header (v, _("Account"), _("Your Luma account on this TV."), NULL);
+   if (g_str_equal (status, "signed_in"))
+     {
+-      g_autofree char *detail = *email ? g_strdup_printf ("%s · Signed in", email) : g_strdup ("Signed in");
+-      cf_hero (v, cc_luma_view_tv_hero_line ("user", *name ? name : "Luma Account", detail), "cf-tv-account");
++      g_autofree char *detail = *email ? g_strdup_printf (_("%s · Signed in"), email) : g_strdup (_("Signed in"));
++      cf_hero (v, cc_luma_view_tv_hero_line ("user", *name ? name : _("Luma Account"), detail), "cf-tv-account");
+       GtkBox *rows = cf_group (v, NULL, NULL);
+-      cf_bt (v, rows, "Syncing and devices", "In Luma Connect", "Open", FALSE, G_CALLBACK (open_connect));
+-      cf_bt (v, rows, "Sign out", "In Luma Connect", "Open", FALSE, G_CALLBACK (open_connect));
++      cf_bt (v, rows, _("Syncing and devices"), _("In Luma Connect"), C_("App", "Open"), FALSE, G_CALLBACK (open_connect));
++      cf_bt (v, rows, _("Sign out"), _("In Luma Connect"), C_("App", "Open"), FALSE, G_CALLBACK (open_connect));
+     }
+   else if (g_str_equal (status, "unavailable"))
+-    cf_hero (v, cc_luma_view_tv_hero_line ("user", "Luma Connect isn’t installed", "Install it from Depot to sign in"), "cf-tv-account");
++    cf_hero (v, cc_luma_view_tv_hero_line ("user", _("Luma Connect isn’t installed"), _("Install it from Depot to sign in")), "cf-tv-account");
+   else
+     {
+       gboolean locked = g_str_equal (status, "locked");
+-      cf_hero (v, cc_luma_view_tv_hero_line ("user", locked ? "Account locked" : "Not signed in",
+-                             locked ? "Unlock it in Luma Connect" : "Keep photos, contacts, calendar and notes in step"), "cf-tv-account");
++      cf_hero (v, cc_luma_view_tv_hero_line ("user", locked ? _("Account locked") : _("Not signed in"),
++                             locked ? _("Unlock it in Luma Connect") : _("Keep photos, contacts, calendar and notes in step")), "cf-tv-account");
+       GtkBox *rows = cf_group (v, NULL, NULL);
+       account_qr_hook (v, rows);
+-      cf_bt (v, rows, locked ? "Unlock" : "Sign in", "With Luma Connect", locked ? "Open" : "Sign In…", FALSE, G_CALLBACK (open_connect));
++      cf_bt (v, rows, locked ? _("Unlock") : _("Sign in"), _("With Luma Connect"), locked ? C_("App", "Open") : _("Sign In…"), FALSE, G_CALLBACK (open_connect));
+     }
+ }
+ 
