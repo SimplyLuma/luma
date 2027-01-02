@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Signed Viola UI's fixed private-compositor owner; no host commands or paths."""
+"""Signed Viola UI's fixed private-compositor owner; no host commands or paths.
+
+It also hands the engine the security keys its sandbox cannot see
+(security_keys.py): only those, for one WebAuthn request at a time.
+"""
 import json
 import os
 from pathlib import Path
@@ -11,6 +15,7 @@ from gi.repository import Gio, GLib
 from display_leases import DisplayLeases
 from engine_display import EngineDisplay
 from luma_installer.app_data_broker import authenticate
+from security_keys import SecurityKeys
 
 BUS = 'org.projectluma.ViolaHost1'
 PATH = '/org/projectluma/ViolaHost1'
@@ -18,7 +23,17 @@ APP = 'com.rhyme.viola'
 XML = '''<node><interface name="org.projectluma.ViolaHost1">
 <method name="Acquire"><arg name="display" type="s" direction="out"/></method>
 <method name="Release"><arg name="handle" type="s" direction="in"/></method>
+<method name="WatchKeys"><arg name="request" type="s" direction="out"/>
+<arg name="keys" type="a(sqqsay)" direction="out"/></method>
+<method name="OpenKey"><arg name="request" type="s" direction="in"/>
+<arg name="key" type="s" direction="in"/><arg name="handle" type="h" direction="out"/></method>
+<method name="EndKeys"><arg name="request" type="s" direction="in"/></method>
+<signal name="KeyAdded"><arg name="request" type="s"/><arg name="key" type="(sqqsay)"/></signal>
+<signal name="KeyRemoved"><arg name="request" type="s"/><arg name="key" type="s"/></signal>
 </interface></node>'''
+
+
+KEY_SIGNALS = {'KeyAdded': '(s(sqqsay))', 'KeyRemoved': '(ss)'}
 
 
 def runtime_directory():
@@ -35,7 +50,7 @@ def runtime_directory():
 
 
 class Service:
-    def __init__(self, connection, factory=None, admission=authenticate):
+    def __init__(self, connection, factory=None, admission=authenticate, keys=SecurityKeys):
         self.connection = connection
         self.admission = admission
         self.loop = GLib.MainLoop()
@@ -43,6 +58,12 @@ class Service:
         self.leases = DisplayLeases(factory or (lambda: EngineDisplay(sys.stderr, runtime_directory())))
         self.pending = 0
         self.touched = GLib.get_monotonic_time()
+        try:
+            self.keys = keys(self.emit, GLib.timeout_add)
+        except Exception as error:
+            # The browser still opens; it does not offer security keys then.
+            print('Security keys are unavailable:', str(error)[:512], file=sys.stderr)
+            self.keys = None
         node = Gio.DBusNodeInfo.new_for_xml(XML)
         self.registration = connection.register_object(PATH, node.interfaces[0], self.dispatch, None, None)
         self.subscription = connection.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus',
@@ -50,7 +71,7 @@ class Service:
         self.timer = GLib.timeout_add_seconds(15, self.idle)
 
     def idle(self):
-        if (not self.pending and self.leases.empty()
+        if (not self.pending and self.leases.empty() and (self.keys is None or self.keys.empty())
                 and GLib.get_monotonic_time() - self.touched > 60_000_000):
             self.loop.quit()
             return GLib.SOURCE_REMOVE
@@ -59,6 +80,8 @@ class Service:
     def changed(self, connection, sender, path, interface, signal, parameters):
         name, previous, current = parameters.unpack()
         if name.startswith(':') and previous and not current:
+            if self.keys is not None:
+                self.keys.disconnect(name)
             # A pending startup observes the removed reservation and closes its
             # compositor before returning. Closing an active display is bounded.
             displays = self.leases.detach(name)
@@ -72,6 +95,10 @@ class Service:
         try:
             if self.admission(connection, sender) != APP:
                 raise PermissionError('Only the signed Viola application can use this display.')
+            if method in ('WatchKeys', 'OpenKey', 'EndKeys'):
+                self.touched = GLib.get_monotonic_time()
+                self.key_call(sender, method, parameters.unpack(), invocation)
+                return
             if self.pending >= 4:
                 raise RuntimeError('The browser display owner is busy.')
             if method == 'Acquire':
@@ -93,10 +120,31 @@ class Service:
         except Exception as error:
             invocation.return_dbus_error(BUS + '.Refused', str(error)[:512])
 
+    def key_call(self, sender, method, arguments, invocation):
+        if self.keys is None:
+            raise RuntimeError('Security keys are unavailable.')
+        if method == 'WatchKeys':
+            invocation.return_value(GLib.Variant('(sa(sqqsay))', self.keys.watch(sender)))
+        elif method == 'OpenKey':
+            handles = Gio.UnixFDList.new()
+            index = handles.append(self.keys.open(sender, *arguments))
+            invocation.return_value_with_unix_fd_list(GLib.Variant('(h)', (index,)), handles)
+        else:
+            self.keys.end(sender, *arguments)
+            invocation.return_value(None)
+
+    def emit(self, owner, signal, arguments):
+        # To the connection that asked, never to the whole bus.
+        try:
+            self.connection.emit_signal(owner, PATH, BUS, signal, GLib.Variant(KEY_SIGNALS[signal], arguments))
+        except GLib.Error:
+            pass    # the connection has closed
+
     def acquire(self, sender, handle):
         display = self.leases.create(sender, handle)
         return json.dumps({'handle': handle, 'wayland_display': str(display.socket_path),
-                           'private_bus_address': display.private_bus_address}, separators=(',', ':'))
+                           'private_bus_address': display.private_bus_address,
+                           'security_keys': int(self.keys is not None)}, separators=(',', ':'))
 
     def completed(self, invocation, method, future):
         self.pending -= 1
@@ -115,6 +163,8 @@ class Service:
     def close(self):
         self.connection.signal_unsubscribe(self.subscription)
         self.connection.unregister_object(self.registration)
+        if self.keys is not None:
+            self.keys.session_ended()
         self.work.shutdown(wait=True, cancel_futures=False)
         with self.leases.lock:
             owners = {sender for sender, display in self.leases.leases.values()}

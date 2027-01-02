@@ -72,6 +72,8 @@ class EngineDisplay:
         self.broker = self.compositor = None
         self.pointer_connection = self.pointer_session = None
         self.directory = None
+        # Whether the sandbox's host hands over security keys.
+        self.security_keys = False
         if os.environ.get("FLATPAK_ID"):
             self._acquire_host()
             return
@@ -178,6 +180,7 @@ class EngineDisplay:
             self.socket_path = socket_path
             self.display = str(socket_path)
             self.private_bus_address = address
+            self.security_keys = record.get('security_keys') == 1
             self.establish_pointer(address)
         except Exception:
             self.close()
