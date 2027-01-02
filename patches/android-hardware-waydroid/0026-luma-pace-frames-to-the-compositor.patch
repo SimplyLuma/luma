@@ -1,0 +1,178 @@
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 98c385e..3ef142a 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -235,6 +235,22 @@ static long time_to_sleep_to_next_vsync(struct timespec *rt, uint64_t last_vsync
+     return next_vsync - now;
+ }
+ 
++static int64_t monotonic_ns() {
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return int64_t(now.tv_sec) * 1000000000 + now.tv_nsec;
++}
++
++// A picture was held back, nothing has been drawn since and Android may have
++// nothing new to say: have it sent once the wait is over.
++static void send_held_frame(waydroid_hwc_composer_device_1 *pdev) {
++    auto *display = pdev->display;
++    if (!display || !display->frames_held || monotonic_ns() < display->retry_ns)
++        return;
++    if (display->frames_held.exchange(false) && display->procs && display->procs->invalidate)
++        display->procs->invalidate(display->procs);
++}
++
+ static void* hwc_vsync_thread(void* data) {
+     auto *pdev = static_cast<waydroid_hwc_composer_device_1 *>(data);
+     setpriority(PRIO_PROCESS, 0, HAL_PRIORITY_URGENT_DISPLAY);
+@@ -263,6 +279,7 @@ static void* hwc_vsync_thread(void* data) {
+         }
+ 
+         vsync_enabled = pdev->vsync_callback_enabled;
++        send_held_frame(pdev);
+ 
+         if (clock_gettime(CLOCK_MONOTONIC, &rt) == -1) {
+             ALOGE("%s:%d error in vsync thread clock_gettime: %s",
+@@ -532,6 +549,21 @@ static void log_video_frame_stats() {
+     video_stats.since = now;
+ }
+ 
++// The frame's fences still complete, so SurfaceFlinger carries on.
++static void drop_frame(waydroid_hwc_composer_device_1 *pdev,
++                       hwc_display_contents_1_t *contents) {
++    for (size_t l = 0; l < contents->numHwLayers; l++) {
++        auto *layer = &contents->hwLayers[l];
++        if (layer->acquireFenceFd != -1) {
++            close(layer->acquireFenceFd);
++            layer->acquireFenceFd = -1;
++        }
++        layer->releaseFenceFd = -1;
++    }
++    sw_sync_timeline_inc(pdev->timeline_fd, 1);
++    contents->retireFenceFd = sw_sync_fence_create(pdev->timeline_fd, "hwc_contents_release", ++pdev->next_sync_point);
++}
++
+ // libwayland-client treats a full send buffer as fatal. While the compositor
+ // is not reading (the screen waking, a modeset) frames are dropped instead of
+ // queued; the frame's fences still complete so SurfaceFlinger carries on.
+@@ -547,19 +579,63 @@ static bool drop_frame_while_unwritable(waydroid_hwc_composer_device_1 *pdev,
+     }
+     if (!dropped++)
+         ALOGW("compositor is not reading; dropping frames");
+-    for (size_t l = 0; l < contents->numHwLayers; l++) {
+-        auto *layer = &contents->hwLayers[l];
+-        if (layer->acquireFenceFd != -1) {
+-            close(layer->acquireFenceFd);
+-            layer->acquireFenceFd = -1;
+-        }
+-        layer->releaseFenceFd = -1;
++    drop_frame(pdev, contents);
++    return true;
++}
++
++static void frame_drawn(void *data, wl_callback *callback, uint32_t) {
++    auto *display = static_cast<struct display *>(data);
++    wl_callback_destroy(callback);
++    display->asked_ns = 0;
++    // What was held back is out of date: have the whole picture drawn anew.
++    if (display->frames_held.exchange(false) && display->procs && display->procs->invalidate)
++        display->procs->invalidate(display->procs);
++}
++static const wl_callback_listener frame_listener = { frame_drawn };
++
++// The compositor takes a copy of every shm picture when it arrives, seen or
++// not, and takes it before it draws: sent faster than it copies, pictures keep
++// it from ever drawing. So no more than two go out without an answer. New
++// windows and changed geometry always go through: a window must be able to
++// appear.
++static bool hold_frame_while_unseen(waydroid_hwc_composer_device_1 *pdev,
++                                    hwc_display_contents_1_t *contents) {
++    auto *display = pdev->display;
++    const int64_t asked = display->asked_ns;
++    if (!asked || (contents->flags & HWC_GEOMETRY_CHANGED) || monotonic_ns() - asked < 25000000)
++        return false;
++    // An answer that never comes must not keep the last picture for good.
++    const int64_t now = monotonic_ns();
++    if (now >= display->retry_ns) {
++        display->retry_wait_ns = std::min<int64_t>(display->retry_wait_ns * 2, 32000000000);
++        display->retry_ns = now + display->retry_wait_ns;
++        display->ask_again = true;
++        return false;
+     }
+-    sw_sync_timeline_inc(pdev->timeline_fd, 1);
+-    contents->retireFenceFd = sw_sync_fence_create(pdev->timeline_fd, "hwc_contents_release", ++pdev->next_sync_point);
++    display->frames_held = true;
++    // Answered in between: nobody would ask for the held picture any more.
++    if (!display->asked_ns) {
++        display->frames_held = false;
++        return false;
++    }
++    drop_frame(pdev, contents);
+     return true;
+ }
+ 
++static void ask_when_drawn(struct display *display, struct window &window) {
++    auto *callback = wl_surface_frame(window.surface);
++    if (!callback)
++        return;
++    int64_t none = 0;
++    const int64_t now = monotonic_ns();
++    if (!display->asked_ns) {
++        display->retry_wait_ns = 1000000000;
++        display->retry_ns = now + display->retry_wait_ns;
++    }
++    display->asked_ns.compare_exchange_strong(none, now);
++    wl_callback_add_listener(callback, &frame_listener, display);
++}
++
+ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+                    hwc_display_contents_1_t** displays) {
+     if (HWC_DISPLAY_PRIMARY >= numDisplays || !displays)
+@@ -573,6 +649,9 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+     if (drop_frame_while_unwritable(pdev, contents))
+         return 0;
+ 
++    if (hold_frame_while_unseen(pdev, contents))
++        return 0;
++
+     if (pdev->should_compose && contents->flags & HWC_GEOMETRY_CHANGED) {
+         // Converted video re-reads its handle every frame, so keeping it costs
+         // no correctness and saves a new shm buffer per geometry change.
+@@ -625,10 +704,14 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+ 
+     mode->post_processing(pdev, contents);
+ 
++    const bool ask = !pdev->display->asked_ns || contents->flags & HWC_GEOMETRY_CHANGED || pdev->display->ask_again;
++    pdev->display->ask_again = false;
+     for (auto& [key, window] : pdev->display->windows) {
+         if (window->input_region) {
+             wl_surface_set_input_region(window->surface, window->input_region);
+         }
++        if (ask)
++            ask_when_drawn(pdev->display, *window);
+         wl_surface_commit(window->surface);
+     }
+     wl_display_flush(pdev->display->display);
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 4153e9e..1147039 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -404,6 +404,18 @@ struct display {
+     struct zxdg_output_manager_v1* output_manager = nullptr;
+     std::mutex outputsMutex;
+     std::map<uint32_t, std::shared_ptr<logical_output>> logical_outputs;
++
++    // Has the compositor drawn any of our windows since we asked? Behind dark
++    // panels, or while every window is covered, it has not. asked_ns is the
++    // time of the oldest question without an answer, 0 when there is none.
++    std::atomic<int64_t> asked_ns {0};
++    std::atomic<bool> frames_held {false};
++    // When to send a held picture although nobody answered; waits longer each
++    // time, 1 s to 32 s.
++    std::atomic<int64_t> retry_ns {0};
++    int64_t retry_wait_ns {0};
++    // The question may be lost with its window: the next picture asks anew.
++    bool ask_again = false;
+     struct wp_presentation *presentation;
+     struct wp_viewporter *viewporter;
+     struct android_wlegl *android_wlegl;

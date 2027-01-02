@@ -109,6 +109,24 @@ Back's key events follow the focus through the same queue.
 `tests/android/task-call-queue.cpp` runs the queue against both locks, with the
 direct call as its failing control.
 
+`0026` paces Android's pictures to what the compositor draws. A compositor
+copies every shm buffer when it is committed, seen or not, and before it draws;
+sent faster than it copies, pictures kept it from drawing, and the staging
+memory of those copies is given back only when it draws. The composer asks for
+a frame callback and, once the oldest question has gone unanswered for 25 ms,
+holds plain picture updates back, their fences completed. New windows and
+changed geometry always pass. When the compositor has drawn, Android draws the
+held picture anew. A lost answer cannot keep the last picture back: it is sent
+after 1 s, doubling to 32 s, and asks again. Callbacks of a destroyed surface
+are never answered; each leaves its small client object until the host
+connection ends.
+
+`0027` sends RGBA pictures in Android's own order when the compositor offers
+`ABGR8888` over wl_shm, as a plain copy. They were swapped to BGRA on the CPU,
+and swapped back by the compositor's GL driver, which for that needs a second
+texture with every picture. Opaque (RGBX) pictures, converted video and the GL
+readback path keep their order.
+
 1. `0001-prairie-native-android-window-chrome.patch`
 2. `0002-prairie-host-pointer-policy.patch`
 3. `0003-luma-appkit-content-island.patch`
