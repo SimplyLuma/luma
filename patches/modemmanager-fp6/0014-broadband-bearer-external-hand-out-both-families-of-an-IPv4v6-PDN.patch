@@ -1,0 +1,50 @@
+From 883963c40833f2f461900a688b6d8da028f9505f Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Wed, 23 Dec 2026 20:27:00 -0600
+Subject: [PATCH] broadband-bearer-external: hand out both families of an
+ IPv4v6 PDN
+
+MM_BEARER_IP_FAMILY_IPV4V6 is a flag of its own, not IPV4 | IPV6, so the
+static IPv4 change tested the wrong bits for the usual IPv4v6 request: an
+IPv6 grant (or a service that reports no type) ended in "no usable IP
+configuration", and a dual-stack grant lost its IPv6 configuration. Split
+the requested and granted types into single families before comparing them.
+---
+ src/mm-broadband-bearer-external.c | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/src/mm-broadband-bearer-external.c b/src/mm-broadband-bearer-external.c
+index 1eac0ce..1534c6a 100644
+--- a/src/mm-broadband-bearer-external.c
++++ b/src/mm-broadband-bearer-external.c
+@@ -288,6 +288,15 @@ get_ip_config_3gpp_finish (MMBroadbandBearer   *self,
+     return TRUE;
+ }
+ 
++/* MM_BEARER_IP_FAMILY_IPV4V6 is a flag of its own, not IPV4 | IPV6 */
++static MMBearerIpFamily
++single_families (MMBearerIpFamily family)
++{
++    if (family & MM_BEARER_IP_FAMILY_IPV4V6)
++        family |= MM_BEARER_IP_FAMILY_IPV4 | MM_BEARER_IP_FAMILY_IPV6;
++    return family & (MM_BEARER_IP_FAMILY_IPV4 | MM_BEARER_IP_FAMILY_IPV6);
++}
++
+ static void
+ get_ip_config_3gpp (MMBroadbandBearer   *self,
+                     MMBroadbandModem    *modem,
+@@ -308,10 +317,11 @@ get_ip_config_3gpp (MMBroadbandBearer   *self,
+ 
+     /* The network may grant a narrower PDP type than asked for (an IPv4-only
+      * subscription answers an IPv4v6 request with IPv4). */
+-    if (priv->granted != MM_BEARER_IP_FAMILY_NONE && priv->granted != MM_BEARER_IP_FAMILY_ANY)
+-        ip_family &= priv->granted;
++    ip_family = single_families (ip_family);
++    if (priv->granted != MM_BEARER_IP_FAMILY_NONE)
++        ip_family &= single_families (priv->granted);
+ 
+-    if (priv->address4) {
++    if (priv->address4 && (ip_family & MM_BEARER_IP_FAMILY_IPV4)) {
+         /* The service knows the address the network assigned */
+         ipv4 = mm_bearer_ip_config_new ();
+         mm_bearer_ip_config_set_method (ipv4, MM_BEARER_IP_METHOD_STATIC);

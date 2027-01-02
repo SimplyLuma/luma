@@ -119,6 +119,12 @@ verify_component modemmanager "$FP6_GNSS_MODEMMANAGER_VERSION" \
 [ "${PATCH_0013_BROADBAND_BEARER_EXTERNAL_STATIC_IPV4_SETTINGS_FROM_THE_EXTERNAL_DATA_SERVICE_PATCH_SHA256:-}" = \
   "$(hash "$repo_root/patches/modemmanager-fp6/0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch")" ] ||
   die 'ModemManager external static IPv4 patch hash differs'
+[ "${PATCH_0014_BROADBAND_BEARER_EXTERNAL_HAND_OUT_BOTH_FAMILIES_OF_AN_IPV4V6_PDN_PATCH_SHA256:-}" = \
+  "$(hash "$repo_root/patches/modemmanager-fp6/0014-broadband-bearer-external-hand-out-both-families-of-an-IPv4v6-PDN.patch")" ] ||
+  die 'ModemManager external IPv4v6 family patch hash differs'
+[ "${PATCH_0015_PLUGIN_MANAGER_LOAD_SHARED_UTILS_IN_NAME_ORDER_PATCH_SHA256:-}" = \
+  "$(hash "$repo_root/patches/modemmanager-fp6/0015-plugin-manager-load-shared-utils-in-name-order.patch")" ] ||
+  die 'ModemManager shared utils order patch hash differs'
 
 printf 'FP6 GNSS RPM bundle verification: PASS\n'
 printf 'packages_installed=false\ngnss_enabled=false\nphone_accessed=false\n'
