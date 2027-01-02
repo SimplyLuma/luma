@@ -1,0 +1,241 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 2 Jan 2027 06:00:00 -0600
+Subject: [PATCH] wayland: Discard the feedback of a surface when it is
+ destroyed
+
+A presentation feedback that is committed waits on its surface for the next
+paint. Since each feedback holds a reference on the surface, and what was not
+painted was discarded in dispose only, a wl_surface destroyed in between was
+never freed: the feedback stayed unanswered, and the surface and its last
+buffer stayed until the client disconnected. A client that closes its windows
+right after a last frame left one buffer per window in the compositor.
+
+Discard them when the wl_surface is destroyed, and those of a state that is
+applied later. Painted ones are on the list of their view by then and are
+still presented.
+---
+ src/tests/meson.build                         |   1 +
+ src/tests/wayland-buffer-tests.c              |  13 ++
+ src/tests/wayland-test-clients/meson.build    |   3 +
+ .../presentation-feedback-destroyed-surface.c | 124 ++++++++++++++++++
+ src/wayland/meta-wayland-surface.c            |  11 ++
+ 5 files changed, 152 insertions(+)
+ create mode 100644 src/tests/wayland-test-clients/presentation-feedback-destroyed-surface.c
+
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index fd022f4..4896286 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1024,6 +1024,7 @@ wayland_test_cases = [
+     ],
+     'depends': [
+       test_client_executables.get('buffer-transform'),
++      test_client_executables.get('presentation-feedback-destroyed-surface'),
+       test_client_executables.get('single-pixel-buffer'),
+       test_client_executables.get('ycbcr'),
+       test_client_executables.get('shm-destroy-before-release'),
+diff --git a/src/tests/wayland-buffer-tests.c b/src/tests/wayland-buffer-tests.c
+index fbfd4ee..33c4ca7 100644
+--- a/src/tests/wayland-buffer-tests.c
++++ b/src/tests/wayland-buffer-tests.c
+@@ -66,6 +66,17 @@ buffer_shm_destroy_before_release (void)
+   g_test_assert_expected_messages ();
+ }
+ 
++static void
++buffer_presentation_feedback_destroyed_surface (void)
++{
++  MetaWaylandTestClient *wayland_test_client;
++
++  wayland_test_client =
++    meta_wayland_test_client_new (test_context,
++                                  "presentation-feedback-destroyed-surface");
++  meta_wayland_test_client_finish (wayland_test_client);
++}
++
+ static void
+ init_tests (void)
+ {
+@@ -77,6 +88,8 @@ init_tests (void)
+                    buffer_ycbcr_basic);
+   g_test_add_func ("/wayland/buffer/shm-destroy-before-release",
+                    buffer_shm_destroy_before_release);
++  g_test_add_func ("/wayland/buffer/presentation-feedback-destroyed-surface",
++                   buffer_presentation_feedback_destroyed_surface);
+ }
+ 
+ int
+diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
+index 8bc6794..405a385 100644
+--- a/src/tests/wayland-test-clients/meson.build
++++ b/src/tests/wayland-test-clients/meson.build
+@@ -74,6 +74,9 @@ wayland_test_clients = [
+       wayland_cursor_dep,
+     ],
+   },
++  {
++    'name': 'presentation-feedback-destroyed-surface',
++  },
+   {
+     'name': 'repeated-preferred-scale',
+   },
+diff --git a/src/tests/wayland-test-clients/presentation-feedback-destroyed-surface.c b/src/tests/wayland-test-clients/presentation-feedback-destroyed-surface.c
+new file mode 100644
+index 0000000..d0b855c
+--- /dev/null
++++ b/src/tests/wayland-test-clients/presentation-feedback-destroyed-surface.c
+@@ -0,0 +1,124 @@
++/*
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* A feedback whose content was never painted is discarded when its surface is
++ * destroyed. Mutter kept it, the surface and the buffer until the client left.
++ */
++
++#include "config.h"
++
++#include <glib.h>
++#include <wayland-client.h>
++
++#include "wayland-test-client-utils.h"
++
++#include "presentation-time-client-protocol.h"
++
++static struct wp_presentation *presentation;
++static int n_discarded;
++
++static void
++handle_sync_output (void                            *data,
++                    struct wp_presentation_feedback *feedback,
++                    struct wl_output                *output)
++{
++}
++
++static void
++handle_presented (void                            *data,
++                  struct wp_presentation_feedback *feedback,
++                  uint32_t                         tv_sec_hi,
++                  uint32_t                         tv_sec_lo,
++                  uint32_t                         tv_nsec,
++                  uint32_t                         refresh,
++                  uint32_t                         seq_hi,
++                  uint32_t                         seq_lo,
++                  uint32_t                         flags)
++{
++  g_assert_not_reached ();
++}
++
++static void
++handle_discarded (void                            *data,
++                  struct wp_presentation_feedback *feedback)
++{
++  wp_presentation_feedback_destroy (feedback);
++  n_discarded++;
++}
++
++static const struct wp_presentation_feedback_listener feedback_listener = {
++  handle_sync_output,
++  handle_presented,
++  handle_discarded,
++};
++
++static void
++handle_registry_global (void               *data,
++                        struct wl_registry *registry,
++                        uint32_t            id,
++                        const char         *interface,
++                        uint32_t            version)
++{
++  if (g_strcmp0 (interface, wp_presentation_interface.name) == 0)
++    {
++      presentation = wl_registry_bind (registry, id,
++                                       &wp_presentation_interface, 1);
++    }
++}
++
++static void
++handle_registry_global_remove (void               *data,
++                               struct wl_registry *registry,
++                               uint32_t            name)
++{
++}
++
++static const struct wl_registry_listener registry_listener = {
++  handle_registry_global,
++  handle_registry_global_remove
++};
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_autoptr (WaylandDisplay) display = NULL;
++  struct wl_registry *registry;
++  struct wl_surface *surface;
++  struct wp_presentation_feedback *feedback;
++
++  display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_NONE);
++  registry = wl_display_get_registry (display->display);
++  wl_registry_add_listener (registry, &registry_listener, NULL);
++  wl_display_roundtrip (display->display);
++  g_assert_nonnull (presentation);
++
++  /* Applied, but without a role nothing ever paints it */
++  surface = wl_compositor_create_surface (display->compositor);
++  draw_surface (display, surface, 100, 100, 0xff00ffff);
++  feedback = wp_presentation_feedback (presentation, surface);
++  wp_presentation_feedback_add_listener (feedback, &feedback_listener, NULL);
++  wl_surface_commit (surface);
++  wl_display_roundtrip (display->display);
++  g_assert_cmpint (n_discarded, ==, 0);
++  wl_surface_destroy (surface);
++  wl_display_roundtrip (display->display);
++  g_assert_cmpint (n_discarded, ==, 1);
++
++  wp_presentation_destroy (presentation);
++  wl_registry_destroy (registry);
++
++  return EXIT_SUCCESS;
++}
+diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
+index 08f19ba..e7bd7bb 100644
+--- a/src/wayland/meta-wayland-surface.c
++++ b/src/wayland/meta-wayland-surface.c
+@@ -1060,6 +1060,10 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
+                        &state->presentation_feedback_list);
+   wl_list_init (&state->presentation_feedback_list);
+ 
++  /* A state applied after the wl_surface was destroyed never goes on screen. */
++  if (!surface->resource)
++    meta_wayland_surface_discard_presentation_feedback (surface);
++
+   if (!wl_list_empty (&surface->presentation_time.feedback_list))
+     meta_wayland_compositor_add_presentation_feedback_surface (surface->compositor,
+                                                                surface);
+@@ -1842,6 +1846,13 @@ wl_surface_destructor (struct wl_resource *resource)
+ 
+   g_clear_object (&surface->committed_state.texture);
+ 
++  /*
++   * What was not painted by now never will be. Every feedback holds a
++   * reference on its surface, so waiting for dispose would keep both, and the
++   * last buffer, until the client disconnects.
++   */
++  meta_wayland_surface_discard_presentation_feedback (surface);
++
+   /*
+    * Any transactions referencing this surface will keep it alive until they get
+    * applied/destroyed. The last reference will be dropped in
