@@ -72,6 +72,13 @@
       "potfiles": "src/luma-setup/po/POTFILES.in",
       "catalogs": ["src/luma-setup/po/*.po"],
       "baseline": "src/luma-setup/po/unmarked.txt"
+    },
+    "luma-terminal": {
+      "domain": "luma-terminal",
+      "sources": ["src/luma-terminal/luma_terminal/*.py"],
+      "potfiles": "src/luma-terminal/po/POTFILES.in",
+      "catalogs": ["src/luma-terminal/po/*.po"],
+      "baseline": "src/luma-terminal/po/unmarked.txt"
     }
   }
 }

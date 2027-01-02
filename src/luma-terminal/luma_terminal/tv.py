@@ -30,6 +30,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from luma_appkit import lumaui_tokens  # noqa: E402
 from luma_appkit.commands import Command, CommandGroup, CommandRegistry  # noqa: E402
 
+from .i18n import _  # noqa: E402
 from .model import PHONE_KEYS  # noqa: E402
 
 TV = lumaui_tokens.TV
@@ -179,15 +180,15 @@ class TerminalOnTv:
         if self.bar is not None:
             self.focus.clear("bar")
             self.stage.remove(self.bar)
-        bar = TvActionBar("Terminal")
+        bar = TvActionBar(_("Terminal"))
         session = window.model.current
         sessions = bar.add_item(session.display_name, icon=window._session_icon())
         self.focus.add(sessions, group="bar", on_activate=lambda: self._open_sessions(sessions),
                        menu=self._sessions_menu)
-        self.focus.add(bar.add_item("New session", icon="plus"), group="bar", on_activate=window.new_session)
+        self.focus.add(bar.add_item(_("New session"), icon="plus"), group="bar", on_activate=window.new_session)
         bar.add_divider()
         for key in TV_KEYS:
-            item = bar.add_item("" if key.icon else key.label, icon=key.icon, label_for=key.name, mono=not key.icon)
+            item = bar.add_item("" if key.icon else key.label, icon=key.icon, label_for=_(key.name), mono=not key.icon)
             self.focus.add(item, group="bar", on_activate=lambda k=key: window._feed(k.send))
         self.stage.place(bar, **TvActionBar.PIN)
         bar.set_visible(not self._keyboard_up)
@@ -200,12 +201,12 @@ class TerminalOnTv:
         window = self.window
         rows = tuple(
             Command(f"term.tv.session-{s.id}", s.display_name, lambda sid=s.id: window.activate_session(sid),
-                    "house" if s.display_name == "Home" else "folder",
+                    "house" if s.display_name == _("Home") else "folder",
                     checked=lambda sid=s.id: sid == window.model.current_id)
             for s in window.model.sessions)
         return CommandRegistry((
             CommandGroup(None, rows),
-            CommandGroup(None, (Command("term.tv.new", "New session", window.new_session, "plus"),)),
+            CommandGroup(None, (Command("term.tv.new", _("New session"), window.new_session, "plus"),)),
         ))
 
     def _open_sessions(self, anchor: Gtk.Widget) -> None:

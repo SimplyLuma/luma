@@ -34,6 +34,7 @@ from luma_appkit.action_center import make_control, register_item  # noqa: E402
 from luma_appkit import icons  # noqa: E402
 from luma_appkit.media_style import colour  # noqa: E402
 
+from .i18n import N_, _
 from .model import (
     PHONE_KEYS, Node, Pane, PhoneKey, Split, TerminalModel, fixture_branch, git_branch,
     history_suggestion, session_subtitle, short_path,
@@ -91,15 +92,15 @@ def _keys_strip(item: TermKeys, _size: str) -> Gtk.Widget:
             button.set_child(icons.image(key.icon))
         else:
             button.set_child(apply_type(Gtk.Label(label=key.label), "mono", weight=600))
-        button.set_tooltip_text(key.name)
-        button.update_property([Gtk.AccessibleProperty.LABEL], [key.name])
+        button.set_tooltip_text(_(key.name))
+        button.update_property([Gtk.AccessibleProperty.LABEL], [_(key.name)])
         button.connect("clicked", lambda _b, k=key: item.on_key(k))
         row.append(button)
     strip = Gtk.ScrolledWindow(hexpand=True, child=row, vscrollbar_policy=Gtk.PolicyType.NEVER,
                                hscrollbar_policy=Gtk.PolicyType.EXTERNAL, propagate_natural_height=True)
     strip.add_css_class("tm-keys")
     strip.set_name("tm-keys")
-    strip.update_property([Gtk.AccessibleProperty.LABEL], ["Keys"])
+    strip.update_property([Gtk.AccessibleProperty.LABEL], [_("Keys")])
     strip.bar_phone_wide = True  # the full span of the phone's bar, not the width of its keys
     return strip
 
@@ -115,14 +116,14 @@ def session_rows(model: TerminalModel, home: str, *, phone: bool, on_activate, o
     has none. Each row names the folder and what is in it, renames in place, and closes (unless it
     is the only one).
     """
-    rows: list[object] = [] if phone else ["Sessions"]
+    rows: list[object] = [] if phone else [_("Sessions")]
     for session in model.sessions:
         rows.append(RichMenuItem(
             session.display_name,
-            icon="house" if session.display_name == "Home" else "folder",
+            icon="house" if session.display_name == _("Home") else "folder",
             subtitle=session_subtitle(session, home),
             selected=session.id == model.current_id,
-            trail=([RowAction("x", "Close session", lambda sid=session.id: on_close(sid))]
+            trail=([RowAction("x", _("Close session"), lambda sid=session.id: on_close(sid))]
                    if len(model.sessions) > 1 else []),
             rename=True,
             on_rename=lambda name, sid=session.id: on_rename(sid, name),
@@ -130,11 +131,11 @@ def session_rows(model: TerminalModel, home: str, *, phone: bool, on_activate, o
         ))
     rows.append(None)
     if phone:
-        new = make_control(BarAction("plus", "New session", primary=True, keep_label=True,
+        new = make_control(BarAction("plus", _("New session"), primary=True, keep_label=True,
                                      on_activate=on_new))
         new.set_hexpand(True)
     else:
-        new = AddRow("New session", icon="plus", shortcut="Ctrl Shift T", on_activate=on_new)
+        new = AddRow(_("New session"), icon="plus", shortcut="Ctrl Shift T", on_activate=on_new)
     new.set_name("tm-new")
     rows.append(MenuSection(new))
     return rows
@@ -180,7 +181,7 @@ class TerminalWindow(AppWindow):
         self._bar_key: tuple | None = None
         self._selected_block_data: dict | None = None
         self.block_widgets: dict[int, Gtk.Button] = {}
-        super().__init__(application=application, app_id=APP_ID, title="Terminal", icon_name=APP_ID,
+        super().__init__(application=application, app_id=APP_ID, title=_("Terminal"), icon_name=APP_ID,
                          commands=self._commands(), default_width=960, default_height=620,
                          minimum_width=360, minimum_height=420)
         self.connect("notify::css-classes", self._refresh_vte_palettes)
@@ -248,20 +249,20 @@ class TerminalWindow(AppWindow):
     def _commands(self) -> CommandRegistry:
         return CommandRegistry((
             CommandGroup("", (
-                Command("term.new", "New session", self.new_session, "plus", shortcut=("Ctrl", "Shift", "T")),
-                Command("term.split-right", "Split right", lambda: self.split("row"), "columns-2",
+                Command("term.new", _("New session"), self.new_session, "plus", shortcut=("Ctrl", "Shift", "T")),
+                Command("term.split-right", _("Split right"), lambda: self.split("row"), "columns-2",
                         shortcut=("Ctrl", "Shift", "D")),
-                Command("term.split-down", "Split down", lambda: self.split("col"), "rows-2",
+                Command("term.split-down", _("Split down"), lambda: self.split("col"), "rows-2",
                         shortcut=("Ctrl", "Shift", "E")),
-                Command("term.find", "Find", self.find, "search", shortcut=("Ctrl", "Shift", "F")),
-                Command("term.copy", "Copy", self.copy, "copy", shortcut=("Ctrl", "Shift", "C")),
-                Command("term.paste", "Paste", self.paste, "clipboard", shortcut=("Ctrl", "Shift", "V")),
+                Command("term.find", _("Find"), self.find, "search", shortcut=("Ctrl", "Shift", "F")),
+                Command("term.copy", _("Copy"), self.copy, "copy", shortcut=("Ctrl", "Shift", "C")),
+                Command("term.paste", _("Paste"), self.paste, "clipboard", shortcut=("Ctrl", "Shift", "V")),
             )),
             CommandGroup("", (
-                Command("term.zoom-in", "Zoom in", lambda: self.zoom(1), "zoom-in", shortcut=("Ctrl", "plus")),
-                Command("term.zoom-out", "Zoom out", lambda: self.zoom(-1), "zoom-out", shortcut=("Ctrl", "minus")),
-                Command("term.about", "About Terminal", self.about, "info"),
-                Command("term.quit", "Quit Terminal", self.close, shortcut=("Ctrl", "Q")),
+                Command("term.zoom-in", _("Zoom in"), lambda: self.zoom(1), "zoom-in", shortcut=("Ctrl", "plus")),
+                Command("term.zoom-out", _("Zoom out"), lambda: self.zoom(-1), "zoom-out", shortcut=("Ctrl", "minus")),
+                Command("term.about", _("About Terminal"), self.about, "info"),
+                Command("term.quit", _("Quit Terminal"), self.close, shortcut=("Ctrl", "Q")),
             )),
         ))
 
@@ -499,12 +500,12 @@ class TerminalWindow(AppWindow):
         pane.set_child(content)
         # TODO(kit-request term-18-pane-corner-close.md): use Island's shared
         # curved corner control when it lands; this kit button keeps close usable.
-        close = Gtk.Button(tooltip_text="Close pane · Ctrl Shift W",
+        close = Gtk.Button(tooltip_text=_("Close pane · Ctrl Shift W"),
                            halign=Gtk.Align.END, valign=Gtk.Align.START)
         close.add_css_class("lumaui-corner-button")
         close.add_css_class("tm-pane-close")
         close.set_child(icons.image("x"))
-        close.update_property([Gtk.AccessibleProperty.LABEL], ["Close pane"])
+        close.update_property([Gtk.AccessibleProperty.LABEL], [_("Close pane")])
         close.connect("clicked", lambda _button: self._close_pane(pane_id))
         close.set_visible(False)
         pane.add_overlay(close)
@@ -646,9 +647,9 @@ class TerminalWindow(AppWindow):
                 return
             self._spawn_cancellables.pop(pane.id, None)
             if error is not None:
-                Toast.show(self.host, f"Session could not start: {error.message}", kind="error")
+                Toast.show(self.host, _("Session could not start: {error}").format(error=error.message), kind="error")
             elif pid <= 0:
-                Toast.show(self.host, "Session could not start", kind="error")
+                Toast.show(self.host, _("Session could not start"), kind="error")
             else:
                 self._child_pids[pane.id] = pid
                 pending = self._pending_input.pop(pane.id, None)
@@ -656,7 +657,7 @@ class TerminalWindow(AppWindow):
                     self._type_when_ready(pane.id, _vte, *pending)
 
         if self.profile and self.profile.container not in ("", "session"):
-            Toast.show(self.host, "This Ptyxis container profile needs its own launcher", kind="warning")
+            Toast.show(self.host, _("This Ptyxis container profile needs its own launcher"), kind="warning")
             return
         argv = argv_for_profile(self.profile, shell)
         envv = None
@@ -729,7 +730,7 @@ class TerminalWindow(AppWindow):
             Gio.AppInfo.launch_default_for_uri(uri, None)
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         except GLib.Error as error:
-            Toast.show(self.host, f"Link could not open: {error.message}", kind="error")
+            Toast.show(self.host, _("Link could not open: {error}").format(error=error.message), kind="error")
 
     def _show_prompt(self) -> None:
         if getattr(self, "tv", None) is not None and self.tv.active:
@@ -753,10 +754,10 @@ class TerminalWindow(AppWindow):
         self._command = None
         self.center.show_bar([
             BarMenu(session.display_name, self._open_sessions,
-                    icon=self._session_icon(), name="Sessions"),
-            BarAction("plus", on_activate=self.new_session, tooltip="New session"),
-            BarAction("columns-2", on_activate=lambda: self.split("row"), tooltip="Split right"),
-            BarAction("rows-2", on_activate=lambda: self.split("col"), tooltip="Split down"),
+                    icon=self._session_icon(), name=_("Sessions")),
+            BarAction("plus", on_activate=self.new_session, tooltip=_("New session")),
+            BarAction("columns-2", on_activate=lambda: self.split("row"), tooltip=_("Split right")),
+            BarAction("rows-2", on_activate=lambda: self.split("col"), tooltip=_("Split down")),
         ])
         children = []
         child = self.center.bar_row.get_first_child()
@@ -770,11 +771,11 @@ class TerminalWindow(AppWindow):
             self._action_widgets[name] = widget
         children[0].set_hexpand(False)
         children[0].set_halign(Gtk.Align.START)
-        children[0].set_tooltip_text("Sessions")
-        children[0].update_property([Gtk.AccessibleProperty.LABEL], ["Sessions"])
+        children[0].set_tooltip_text(_("Sessions"))
+        children[0].update_property([Gtk.AccessibleProperty.LABEL], [_("Sessions")])
 
     def _session_icon(self) -> str:
-        return "house" if self.model.current.display_name == "Home" else "folder"
+        return "house" if self.model.current.display_name == _("Home") else "folder"
 
     def _branch(self, cwd: str) -> str | None:
         return fixture_branch(cwd) if self.fixture is not None else git_branch(cwd)
@@ -794,10 +795,11 @@ class TerminalWindow(AppWindow):
                          on_change=self._command_changed, on_submit=self._run_command)
         self._command = entry
         entry.set_suggestion(self._suggestion(entry.text))
-        sessions = BarAction(self._session_icon(), tooltip=f"Sessions: {self.model.current.display_name}",
+        sessions = BarAction(self._session_icon(), tooltip=_("Sessions: {name}").format(
+                                 name=self.model.current.display_name),
                              panel=self._sessions_panel,
                              key="sessions", badge=count if count > 1 else None, badge_tone="accent")
-        run = BarAction("corner-down-left", tooltip="Run", primary=True,
+        run = BarAction("corner-down-left", tooltip=_("Run"), primary=True,
                         on_activate=lambda: self._run_command(entry.text))
         foot = Gtk.Box(valign=Gtk.Align.CENTER)
         foot.add_css_class("tm-command-row")
@@ -851,7 +853,7 @@ class TerminalWindow(AppWindow):
         rows = session_rows(self.model, self.display_home, phone=False, on_activate=self.activate_session,
                             on_close=self.close_session, on_rename=self._rename_session,
                             on_new=lambda: (menu.close(), self.new_session()))
-        menu = FloatingMenu(rows, label="Sessions", width="wide")
+        menu = FloatingMenu(rows, label=_("Sessions"), width="wide")
         menu.popup(anchor, align="start")
         self._session_menu = menu
 
@@ -859,7 +861,7 @@ class TerminalWindow(AppWindow):
         rows = session_rows(self.model, self.display_home, phone=True, on_activate=self.activate_session,
                             on_close=self.close_session, on_rename=self._rename_session,
                             on_new=self.new_session)
-        return panel_list(rows, label="Sessions")
+        return panel_list(rows, label=_("Sessions"))
 
     def _rename_session(self, session_id: int, name: str) -> None:
         self.model.rename_session(session_id, name)
@@ -910,69 +912,71 @@ class TerminalWindow(AppWindow):
         self._bar_kind, self._bar_key = "selected", None
         self._selected_block_data = block
         command = block.get("command") or ""
-        name = command or ("Welcome" if self.fixture is not None else "Selected output")
+        name = command or ("Welcome" if self.fixture is not None else _("Selected output"))
         has_command = bool(command) or self.fixture is not None
         if self._phone:
             # v71 `tmBarPhone`: the command on the line over the bar, then icon keys sharing the row.
-            actions = [BarAction("copy", tooltip="Copy output",
+            actions = [BarAction("copy", tooltip=_("Copy output"),
                                  on_activate=lambda: self._copy_block(block, "output"))]
             if has_command:
                 actions.extend((
-                    BarAction("clipboard", tooltip="Copy command",
+                    BarAction("clipboard", tooltip=_("Copy command"),
                               on_activate=lambda: self._copy_block(block, "command")),
-                    BarAction("rotate-cw", tooltip="Run again", on_activate=lambda: self._rerun_block(block)),
+                    BarAction("rotate-cw", tooltip=_("Run again"), on_activate=lambda: self._rerun_block(block)),
                 ))
             actions.extend((
-                BarAction("file-text", tooltip="Send to Notes",
-                          on_activate=lambda: self._handoff_block(block, "org.projectluma.Notes.desktop", "Notes")),
-                BarAction("sparkle", tooltip="Ask Ari",
-                          on_activate=lambda: self._handoff_block(block, "org.projectluma.Ari.desktop", "Ari")),
-                BarAction("x", tooltip="Done", on_activate=self._clear_block),
+                BarAction("file-text", tooltip=_("Send to Notes"),
+                          on_activate=lambda: self._handoff_block(block, "org.projectluma.Notes.desktop", N_("Notes"))),
+                BarAction("sparkle", tooltip=_("Ask Ari"),
+                          on_activate=lambda: self._handoff_block(block, "org.projectluma.Ari.desktop", N_("Ari"))),
+                BarAction("x", tooltip=_("Done"), on_activate=self._clear_block),
             ))
             self.center.show_bar(actions, context=BarContext("terminal", name), fill=True)
             return
         actions = [
             BarChip(name, icon="terminal"),
-            BarAction("copy", "Copy output", on_activate=lambda: self._copy_block(block, "output")),
+            BarAction("copy", _("Copy output"), on_activate=lambda: self._copy_block(block, "output")),
         ]
         if has_command:
             actions.extend((
-                BarAction("copy", "Copy command", on_activate=lambda: self._copy_block(block, "command")),
-                BarAction("rotate-cw", tooltip="Run again", on_activate=lambda: self._rerun_block(block)),
+                BarAction("copy", _("Copy command"), on_activate=lambda: self._copy_block(block, "command")),
+                BarAction("rotate-cw", tooltip=_("Run again"), on_activate=lambda: self._rerun_block(block)),
             ))
         actions.extend((
-            BarAction("file-text", tooltip="Send to Notes",
-                      on_activate=lambda: self._handoff_block(block, "org.projectluma.Notes.desktop", "Notes")),
-            BarAction("sparkle", "Ask Ari",
-                      on_activate=lambda: self._handoff_block(block, "org.projectluma.Ari.desktop", "Ari")),
+            BarAction("file-text", tooltip=_("Send to Notes"),
+                      on_activate=lambda: self._handoff_block(block, "org.projectluma.Notes.desktop", N_("Notes"))),
+            BarAction("sparkle", _("Ask Ari"),
+                      on_activate=lambda: self._handoff_block(block, "org.projectluma.Ari.desktop", N_("Ari"))),
             SPACER,
-            BarAction("", "Done", on_activate=self._clear_block, primary=True),
+            BarAction("", _("Done"), on_activate=self._clear_block, primary=True),
         ))
         self.center.show_bar(actions)
 
     def _copy_block(self, block: dict, field: str) -> None:
         text = "\n".join(block.get("output", [])) if field == "output" else block.get("command") or ""
         self.get_clipboard().set(text)
-        Toast.show(self.host, "Output copied" if field == "output" else "Command copied", kind="copied")
+        Toast.show(self.host, _("Output copied") if field == "output" else _("Command copied"), kind="copied")
 
     def _handoff_block(self, block: dict, desktop_id: str, app_name: str) -> None:
         command = block.get("command") or ""
         output = "\n".join(block.get("output", []))
         content = f"{command}\n\n{output}" if command else output
-        prompt = (f"Explain this terminal output:\n\n{content}"
+        prompt = (_("Explain this terminal output:") + f"\n\n{content}"
                   if app_name == "Ari" else content)
         self.get_clipboard().set(prompt)
         if self.fixture is None:
             app = Gio.DesktopAppInfo.new(desktop_id)
             if app is None:
-                Toast.show(self.host, f"{app_name} is not installed; output copied", kind="warning")
+                Toast.show(self.host, _("{app} is not installed; output copied").format(app=_(app_name)),
+                           kind="warning")
                 return
             try:
                 app.launch([], None)
             except GLib.Error as error:
-                Toast.show(self.host, f"Could not open {app_name}: {error.message}", kind="error")
+                Toast.show(self.host, _("Could not open {app}: {error}").format(
+                               app=_(app_name), error=error.message), kind="error")
                 return
-        Toast.show(self.host, f"Copied for {app_name}; paste it there", kind="copied")
+        Toast.show(self.host, _("Copied for {app}; paste it there").format(app=_(app_name)), kind="copied")
 
     def _rerun_block(self, block: dict) -> None:
         command = block.get("command")
@@ -1124,7 +1128,7 @@ class TerminalWindow(AppWindow):
     def rename_current(self) -> None:
         session_id = self.model.current_id
         entry = Gtk.Entry(text=self.model.current.display_name, hexpand=True)
-        entry.update_property([Gtk.AccessibleProperty.LABEL], ["Session name"])
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [_("Session name")])
 
         def save() -> None:
             self.model.rename_session(session_id, entry.get_text())
@@ -1132,8 +1136,8 @@ class TerminalWindow(AppWindow):
             self._show_prompt()
 
         entry.connect("activate", lambda _e: save())
-        self.center.set_editor(ActionEditor("Rename session", "pencil", body=entry,
-                                           primary=BarAction("check", "Done", on_activate=save)))
+        self.center.set_editor(ActionEditor(_("Rename session"), "pencil", body=entry,
+                                           primary=BarAction("check", _("Done"), on_activate=save)))
         self.center.grow()
 
     def _active_terminal(self) -> Gtk.Widget | None:
@@ -1155,12 +1159,13 @@ class TerminalWindow(AppWindow):
             terminal.set_font_scale(max(0.6, min(2.0, terminal.get_font_scale() + amount * 0.1)))
 
     def find(self) -> None:
-        entry = Gtk.Entry(hexpand=True, placeholder_text="Search output")
-        entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search output"])
+        entry = Gtk.Entry(hexpand=True, placeholder_text=_("Search output"))
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [_("Search output")])
         self._search_entry = entry
         entry.connect("activate", lambda _e: self._find_next())
-        self.center.set_editor(ActionEditor("Find", "search", body=entry,
-                                           primary=BarAction("arrow-down", "Find next", on_activate=self._find_next)))
+        self.center.set_editor(ActionEditor(_("Find"), "search", body=entry,
+                                           primary=BarAction("arrow-down", _("Find next"),
+                                                             on_activate=self._find_next)))
         self.center.grow()
 
     def _find_next(self) -> None:
@@ -1174,12 +1179,12 @@ class TerminalWindow(AppWindow):
             terminal.search_set_regex(regex, 0)
             terminal.search_set_wrap_around(True)
             if not terminal.search_find_next():
-                Toast.show(self.host, "No matches", kind="warning")
+                Toast.show(self.host, _("No matches"), kind="warning")
         except GLib.Error as error:
-            Toast.show(self.host, f"Search failed: {error.message}", kind="error")
+            Toast.show(self.host, _("Search failed: {error}").format(error=error.message), kind="error")
 
     def about(self) -> None:
-        Adw.AboutDialog(application_name="Terminal", application_icon=APP_ID,
+        Adw.AboutDialog(application_name=_("Terminal"), application_icon=APP_ID,
                         developer_name="Project Luma").present(self)
 
 
@@ -1270,13 +1275,13 @@ class TerminalApplication(Adw.Application):
     @staticmethod
     def _app_name(app_id: str) -> str:
         info = Gio.DesktopAppInfo.new(app_id + ".desktop") if app_id else None
-        return (info.get_name() if info is not None else "") or app_id or "another app"
+        return (info.get_name() if info is not None else "") or app_id or _("another app")
 
     def do_open(self, files, _count, _hint) -> None:
         # Open names no caller: an app may have chosen the folder.
         for file in files:
             path = file.get_path() if file.is_native() else None
-            self._open_path(path, run=False, opened_by="another app")
+            self._open_path(path, run=False, opened_by=_("another app"))
 
     def _open_path(self, path: str | None, *, run: bool, opened_by: str | None = None) -> None:
         program = path if path and runnable_program(path) else None
@@ -1285,13 +1290,13 @@ class TerminalApplication(Adw.Application):
             # through org.projectluma.Terminal1.RunProgram).
             self.do_activate()
             Toast.show(self.props.active_window.host,
-                       "Apps can open Terminal at a folder, but can't run programs in it", kind="error")
+                       _("Apps can open Terminal at a folder, but can't run programs in it"), kind="error")
             return
         directory = str(Path(program).parent) if program else path
         if not directory or not Path(directory).is_dir():
             self.do_activate()
             Toast.show(self.props.active_window.host,
-                       "Terminal can only open folders and programs on this computer", kind="error")
+                       _("Terminal can only open folders and programs on this computer"), kind="error")
             return
         window = self.props.active_window
         opened_by = None if program else opened_by
@@ -1305,7 +1310,8 @@ class TerminalApplication(Adw.Application):
             confirm = came_from_internet(program)
             window.run_program(program, confirm=confirm)
             if confirm:
-                Toast.show(window.host, f"{Path(program).name} came from the internet. Press Return to run it.",
+                Toast.show(window.host, _("{name} came from the internet. Press Return to run it.").format(
+                               name=Path(program).name),
                            kind="warning")
         window.present()
 

@@ -32,6 +32,8 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
+from .i18n import _
+
 FILER = "org.gnome.Nautilus"
 RUN_XML = """<node><interface name="org.projectluma.Terminal1">
   <method name="RunProgram"><arg type="s" name="uri" direction="in"/>
@@ -331,4 +333,5 @@ def printable(text: str) -> str:
 
 def opened_notice(opener: str, folder: str) -> bytes:
     """The one line a session an app opened starts with."""
-    return f"\x1b[2mOpened by {printable(opener)} in {printable(folder)}\x1b[0m\r\n".encode()
+    notice = _("Opened by {app} in {folder}").format(app=printable(opener), folder=printable(folder))
+    return f"\x1b[2m{notice}\x1b[0m\r\n".encode()

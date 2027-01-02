@@ -25,7 +25,7 @@ case "$package" in
   luma-terminal)
     title=Terminal
     extra_paths=()
-    builder_packages='vte291-gtk4 bash'
+    builder_packages='vte291-gtk4 bash gettext'
     ;;
   luma-calculator)
     title=Calculator

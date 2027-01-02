@@ -14,6 +14,7 @@ URL:            https://projectluma.org/
 Source0:        %{name}.tar.gz
 
 BuildArch:      noarch
+BuildRequires:  gettext
 BuildRequires:  python3-devel
 BuildRequires:  python3-gobject
 BuildRequires:  gtk4
@@ -73,6 +74,12 @@ grep -Fxq 'Exec=%{name} %U' org.projectluma.Terminal.desktop
 desktop-file-install --dir=%{buildroot}%{_datadir}/applications org.projectluma.Terminal.desktop
 install -D -m 0644 $app/data/dbus-1/services/org.projectluma.Terminal.service \
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Terminal.service
+for catalog in $app/po/*.po; do
+  language=$(basename "$catalog" .po)
+  install -d -m 0755 %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES
+  msgfmt --check -o %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES/%{name}.mo "$catalog"
+done
+%find_lang %{name}
 %py_byte_compile %{python3} %{buildroot}%{_datadir}/%{name}/luma_terminal
 
 %check
@@ -100,7 +107,7 @@ printf '[D-BUS Service]\nName=org.projectluma.Terminal\nExec=%{python3} %s/tests
 SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- \
   %{python3} tests/smoke_open.py
 
-%files
+%files -f %{name}.lang
 %{_libexecdir}/luma-app-launchers/%{name}
 %license MPL-2.0.txt
 %{_bindir}/%{name}

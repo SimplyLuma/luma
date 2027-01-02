@@ -2,6 +2,7 @@
 Type=Application
 Name=Terminal
 Comment=Run commands and work in a shell
+Comment[pl]=Uruchamiaj polecenia i pracuj w powłoce
 Exec=python3 -m luma_terminal %U
 Icon=org.projectluma.Terminal
 Terminal=false
