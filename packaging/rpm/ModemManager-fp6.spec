@@ -15,6 +15,18 @@ Source0: ModemManager-d776ea38d29ca472a12323c1d45002ee19a66f57.tar.gz
 Patch0: 0001-shared-qmi-unlock-AFW-gated-GNSS-engines-at-LOC-start.patch
 Patch1: 0002-shared-qmi-derive-location-from-Position-Report-indications.patch
 Patch2: 0003-netlink-preserve-completion-callback-before-transaction-removal.patch
+Patch3: 0004-broadband-modem-detect-5GNR-capability-from-C5GREG.patch
+Patch4: 0005-iface-modem-voice-optional-idle-call-list-polling.patch
+Patch5: 0006-broadband-bearer-external-packet-data-through-an-external-service.patch
+Patch6: 0007-modem-helpers-accept-MediaTek-IMS-voice-calls-in-CLCC.patch
+Patch7: 0008-broadband-modem-optional-CFUN-power-down.patch
+Patch8: 0009-broadband-modem-ignore-access-technology-from-unregistered-domains.patch
+Patch9: 0010-broadband-modem-enable-5GS-registration-reports.patch
+Patch10: 0011-broadband-modem-initial-EPS-bearer-settings-through-the-external-data-service.patch
+Patch11: 0012-iface-modem-voice-keep-calls-not-yet-started-on-call-list-reports.patch
+Patch12: 0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch
+Patch13: 0014-broadband-bearer-external-hand-out-both-families-of-an-IPv4v6-PDN.patch
+Patch14: 0015-plugin-manager-load-shared-utils-in-name-order.patch
 
 Requires: libmbim-utils
 Requires: libqmi-utils
@@ -55,6 +67,8 @@ BuildRequires: python3-dbus
 ModemManager built from a pinned upstream development commit with the two
 reviewable patches needed by the SM7635 GNSS engine, plus a narrow netlink
 transaction-lifetime repair required by repeated FP6 qmap link transitions.
+It also carries the AT modem patches that phones with a MediaTek modem need;
+what differs from upstream for such a modem is asked for by udev properties.
 
 %package devel
 Summary: Development files for ModemManager
@@ -172,6 +186,18 @@ cp -a cli/mmcli-completion %{buildroot}%{_datadir}/bash-completion/completions/m
 %{_datadir}/vala/vapi/libmm-glib.*
 
 %changelog
+* Fri Jan 01 2027 Project Luma <maintainers@projectluma.org> - 1.25.95-@RELEASE@
+- Packet data and initial EPS bearer settings through a modem service, for
+  modems whose net ports answer to another host channel (ID_MM_AT_DATA_SERVICE).
+- Incoming calls by call list polling (ID_MM_AT_VOICE_IDLE_CALL_LIST_POLL), and
+  a low power state through +CFUN (ID_MM_AT_CFUN_POWER_DOWN).
+- Calls over IMS of MediaTek modems (+CLCC mode 20) are voice calls, and a call
+  that is not dialled yet survives a call list report.
+- 5G standalone registration and access technology of AT modems.
+- Static IPv4 settings and the granted PDP type from the modem service.
+- Both families of an IPv4v6 request on single and dual stack networks.
+- The mtk, mtk-legacy and rolling plugins load in any directory order.
+
 * Fri Aug 28 2026 Project Luma <codex@project-luma.local> - 1.25.95-0.2.luma2
 - Preserve netlink completion callbacks across transaction removal
 - Decode each netlink error from its own message header

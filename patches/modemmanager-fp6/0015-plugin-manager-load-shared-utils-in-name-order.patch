@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 31 Dec 2026 23:30:00 +0000
+Subject: [PATCH] plugin-manager: load shared utils in the order of their names
+
+libmm-shared-mtk.so uses symbols of libmm-shared-fibocom.so. Read from the
+directory in another order, it does not load, and with it the mtk, mtk-legacy
+and rolling plugins are missing.
+---
+--- a/src/mm-plugin-manager.c	2026-12-31 18:08:38.773368778 -0500
++++ b/src/mm-plugin-manager.c	2026-12-31 18:08:38.782831540 -0500
+@@ -1966,7 +1966,9 @@
+             plugin_paths = g_list_prepend (plugin_paths, g_module_build_path (self->priv->plugin_dir, fname));
+     }
+ 
+-    /* Load all shared utils */
++    /* Load all shared utils, in the order of their names: "mtk" uses symbols of
++     * "fibocom", and the order of the directory is arbitrary. */
++    shared_paths = g_list_sort (shared_paths, (GCompareFunc) g_strcmp0);
+     for (l = shared_paths; l; l = g_list_next (l))
+         load_external_shared (self, (const gchar *)(l->data));
+ 
