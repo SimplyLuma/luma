@@ -128,11 +128,12 @@ def _helper(app: str, code: str, stdin: str = "") -> str:
     return lines[-1] if lines else ""
 
 
-def read(app: str) -> list[dict[str, object]]:
+def read(app: str) -> list[dict[str, object]] | None:
+    """None: its keyring didn't open, which says nothing about what is in it."""
     try:
         return json.loads(_helper(app, EXPORT) or "[]")
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-        return []
+        return None
 
 
 def write(app: str, entries: list[dict[str, object]]) -> None:
@@ -177,8 +178,23 @@ def _look_back(local, target) -> None:
     local.put("pending:sign_ins", [app for app in pending if app != target.app])
 
 
+def _name(entry: dict[str, object]) -> str:
+    return hashlib.sha256(json.dumps(entry["attributes"], sort_keys=True).encode()).hexdigest()
+
+
 def _who(entries: list[dict[str, object]]) -> set[str]:
-    return {hashlib.sha256(json.dumps(entry["attributes"], sort_keys=True).encode()).hexdigest() for entry in entries}
+    return {_name(entry) for entry in entries}
+
+
+def _merge(mine: dict, theirs: dict, had: dict[str, str]) -> dict:
+    """One entry for each sign-in, by its attributes. ``had``: each one's fingerprint when this device and the account
+    last had the same. The side that changed since counts, this device if both did; one that is gone from one side and
+    unchanged on the other was removed, and stays so."""
+    def unchanged(name: str, entry: dict) -> bool:
+        return had.get(name) == fingerprint([entry])
+    merged = {name: entry for name, entry in theirs.items() if name in mine or not unchanged(name, entry)}
+    merged.update({name: entry for name, entry in mine.items() if not unchanged(name, entry)})
+    return merged
 
 
 def kept_apart(engine, local, target) -> bool:
@@ -198,7 +214,7 @@ def kept_apart(engine, local, target) -> bool:
         local.delete(mark)                     # the app's sign-ins were deleted here: the account's come back
         return False
     if held["stamp"] != stamp:
-        entries = read(target.app)
+        entries = read(target.app) or []
         here = {fingerprint([entry]) for entry in entries}
         _version, record = engine.get(ZONE, target.keychain_name)
         theirs = {fingerprint([entry]) for entry in (record or {}).get("items") or []}
@@ -223,11 +239,13 @@ def publish(engine, local, target) -> None:
         return
     entries = read(target.app)
     state = local.get(f"portal:{target.zone}", {})
+    had = (state.get("had") or {}) if entries is not None else {}
+    entries = entries or []
     _version, record = engine.get(ZONE, target.keychain_name)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
-    merged = {fingerprint([e]): e for e in synced + entries}
+    merged = _merge({_name(e): e for e in entries}, {_name(e): e for e in synced}, had)
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
-    if items and (record or {}).get("items") != items:
+    if items != synced:
         engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
         log.info("%s: %d sign-ins published", target.app, len(items))
     # "applied" means in this device's keyring: synced items it doesn't have yet are stored now (the app is closed),
@@ -237,7 +255,12 @@ def publish(engine, local, target) -> None:
     if missing:
         write(target.app, missing)
         log.info("%s: %d sign-ins stored", target.app, len(missing))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items), "had": _agreed(had, items)})
+
+
+def _agreed(had: dict[str, str], items: list[dict[str, object]]) -> dict[str, str]:
+    """What was removed elsewhere stays noted: this device's app still has it, and it isn't new."""
+    return {**had, **{_name(entry): fingerprint([entry]) for entry in items}}
 
 
 def restore(engine, local, target) -> None:
@@ -245,6 +268,9 @@ def restore(engine, local, target) -> None:
     if engine.zone(ZONE, create=False) is not None:
         engine.fetch(ZONE)
     if kept_apart(engine, local, target):
+        return
+    if changed(engine, local, target) and uses_portal(target.app):
+        publish(engine, local, target)          # first what was made here; it stores what is missing, too
         return
     _version, record = engine.get(ZONE, target.keychain_name)
     items = (record or {}).get("items") or []
@@ -256,4 +282,4 @@ def restore(engine, local, target) -> None:
         return
     write(target.app, items)
     log.info("%s: %d sign-ins stored", target.app, len(items))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items), "had": _agreed(state.get("had") or {}, items)})
