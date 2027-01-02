@@ -1738,6 +1738,14 @@ export class Presentation {
         this._buildPageIndicators({width: this._home.width, height: this._home.height});
     }
 
+    // The session ends and the stage is taken apart in its own order: nothing
+    // here follows that any more. Not destroy(), which leaves the mode.
+    release() {
+        this._destroyed = true;
+        for (const [object, id] of this._signals) object.disconnect(id);
+        this._signals = [];
+    }
+
     destroy() {
         this._destroyed = true;
         for (const [window, ids] of this._initialWindows)
