@@ -1617,6 +1617,11 @@ service. Test: `tests/gnome-shell/power-off-in-a-call/`, with the real guard.
 question. It asked for an administrator's password during a call, because the
 session manager passes the guard's lock over. Same test.
 
+`0504-a-dark-screen-forgets-a-half-typed-password.patch`: a half-typed password
+at the sign-in or the lock screen is emptied and the eye closed when the displays
+go off; one that was sent goes on being checked. The spinner turns until the
+prompt goes, also beside a message.
+
 `0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
 The script of `--automation-script` is loaded before the start-up begins. It was
 loaded during it, and a start-up that was over first left the script waiting for
