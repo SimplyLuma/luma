@@ -1,7 +1,7 @@
 ---
 type: fix
 component: Streamy
-packages: [luma-streamy]
+packages: []
 highlight: false
 ---
 Summary: Streamy quits cleanly

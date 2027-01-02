@@ -364,15 +364,15 @@ class FirstBoot(unittest.TestCase):
         self.assertEqual(self.refs(), [])
 
     def test_update_from_a_release_that_carried_the_bundles_uses_the_old_commit(self):
-        old, new = self.folder('old', extra=sorted(handoff.RETIRED)), self.folder('new', ' newer')
+        old, new = self.folder('old', extra=sorted(handoff.RETIRED | handoff.UNBUNDLED)), self.folder('new', ' newer')
         self.install_os(self.os_commit(old, inline=True), old, inline=True)
         self.data_commit(new)
         self.install_os(self.os_commit(new), new)
         self.assertEqual(self.boot(), 'completed')
         self.assertIn('an OS commit on this disk', self.log[-1])
         self.assertNotIn(handoff.FETCH, self.started)
-        retired = [ref for ref in self.installed if ref.split('/')[1] in handoff.RETIRED]
-        self.assertEqual(retired, [])
+        gone = [ref for ref in self.installed if ref.split('/')[1] in handoff.RETIRED | handoff.UNBUNDLED]
+        self.assertEqual(gone, [])
         self.assertFalse((self.state / 'bundles').exists())
         # The old deployment stays whole for a rollback.
         self.assertTrue(bundles.carries_bundles(self.system, self.deployed[1]))

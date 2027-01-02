@@ -21,6 +21,9 @@ PREPARE,FETCH,CLEANUP=(f'luma-app-baseline-{name}.service' for name in ('bundles
 RETRY=30
 OPTIONAL={'org.projectluma.Write','org.projectluma.Grid','org.projectluma.Stage','org.projectluma.Session','org.projectluma.Reel','org.projectluma.Darkroom'}
 RETIRED={'org.projectluma.Displays'}
+# No longer part of Luma: an older release's set may still carry them. Unlike
+# RETIRED, copies already on a computer stay.
+UNBUNDLED={'org.projectluma.Imager'}
 RUNTIMES={'org.projectluma.Platform','org.projectluma.Platform.GL.default','org.projectluma.Platform.Locale'}
 # Flatpak's GTK 3 theme extension (branch 3.22) for sandboxed GTK 3 apps.
 # Baselines produced before the themes were published carry neither.
@@ -65,10 +68,10 @@ def validate(root,architecture,*,hash_bundles=True,historical=False,inventory_on
         raise ValueError('This is not a reviewed OS shipping baseline.')
     if selection.get('schema')!='org.projectluma.os-app-baseline/v1':raise ValueError('Unknown shipping selection.')
     apps=selection.get('applications')
-    # A pinned prior baseline may contain an app retired by a later OS source.
+    # A pinned prior baseline may contain an app retired or unbundled by a later OS source.
     # Only the producer's historical cache admission opts into that allowance;
-    # ordinary OS input/install admission continues to reject retired apps.
-    excluded=OPTIONAL if historical else OPTIONAL|RETIRED
+    # ordinary OS input/install admission continues to reject them.
+    excluded=OPTIONAL if historical else OPTIONAL|RETIRED|UNBUNDLED
     if not isinstance(apps,list) or not apps or any(not isinstance(app,str) for app in apps) or len(set(apps))!=len(apps) or set(apps)&excluded:
         raise ValueError('The baseline must contain a unique reviewed shipping selection.')
     if manifest.get('architecture')!=architecture or architecture not in ('x86_64','aarch64'):raise ValueError('Wrong baseline architecture.')
@@ -129,8 +132,8 @@ def handoff(root,state,architecture,installation,verify,install,progress=lambda 
         return 'already-handed-off'
     manifest=validate(root,architecture,historical=historical)
     commits={}
-    # An older release's set may still carry an application retired since.
-    rows=sorted((row for row in manifest['bundles'] if row['ref'].split('/')[1] not in RETIRED),
+    # An older release's set may still carry an application retired or unbundled since.
+    rows=sorted((row for row in manifest['bundles'] if row['ref'].split('/')[1] not in RETIRED|UNBUNDLED),
                 key=lambda row:(not row['ref'].startswith('runtime/'),row['ref']))
     # Refuse conflicting existing deployments before any initial transaction.
     existing_refs=installation()
