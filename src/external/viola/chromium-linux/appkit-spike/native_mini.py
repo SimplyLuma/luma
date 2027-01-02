@@ -34,7 +34,7 @@ class NativeMini:
         window.sidebar.footer.state = state
         prompt = state.get('permissionPrompt')
         if prompt and prompt.get('type') in BAR_PROMPTS:
-            prompt = None  # the bar grows it (native_signin.py, native_extension_prompt.py)
+            prompt = None  # the bar grows it (native_signin.py, native_extension_prompt.py, native_security_key.py)
         reconcile(self.permission, [window.sidebar.footer.card(prompt)] if prompt else [])
         self.permission.set_visible(bool(prompt))
 

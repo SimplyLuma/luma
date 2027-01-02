@@ -156,6 +156,22 @@ position without it, as a main frame's already is.
 `tests/os/gate/viola-frame-input.py` covers mouse, touch, pen, wheel, drag, drop
 and keys in nested frames at several scales; the release gate runs it.
 
+`0016-security-keys-in-the-host.patch` applies after `0015`. Chromium's passkey
+dialog is a Views window on the engine's hidden display, and the sandbox has no
+`/dev/hidraw*`. `ViolaKeyDialog` (`ui/views/viola/viola_key_dialog.cc`) takes the
+place of that window and sends each step to the host as `{type: 'security-key'}`
+on the permission channel; the host answers `shown`, then `pin`, `account`,
+`accept` or `dismiss`. Dismissing cancels the request, so the page gets WebAuthn's
+own `NotAllowedError`. A step the host does not draw within 15 seconds cancels it
+too, and a step that only reports an error ends after a minute. With
+`--viola-host-security-keys`, `ViolaHostKeyManager` (`services/device/hid/`)
+gives `FidoHidDiscovery`, and nothing else, the security keys that
+`org.projectluma.ViolaHost1` names and opens (`WatchKeys`, `OpenKey`, `EndKeys`).
+WebHID keeps the device service's list, which is empty in the sandbox. A phone by
+QR code is not offered: that needs Bluetooth and a code on the screen. Sites that
+ask are told that there is no passkey of this computer and none among autofill's
+suggestions, so they show their own button for a key.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 
@@ -258,7 +274,7 @@ git apply --check /path/to/chromium-engine/patches/0007-pulse-stream-app-name.pa
 git apply /path/to/chromium-engine/patches/0007-pulse-stream-app-name.patch
 git apply --check /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
 git apply /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
-# ... and 0009 to 0014 in order, the same way.
+# ... and 0009 to 0016 in order, the same way.
 # Set the version environment above; choose an admitted output tree and job count.
 cat /path/to/chromium-engine/profiles/common.gn /path/to/chromium-engine/profiles/arm64.gn > "$ENGINE_OUT/args.gn"
 gn gen "$ENGINE_OUT" --root-target=//chrome:chrome --root-pattern=//chrome:chrome

@@ -1,5 +1,14 @@
 # Viola Linux changes
 
+## 2027-01-02
+
+- Passkeys on a USB security key work: create one and sign in with one, with the
+  key's PIN and a choice of account. The bar shows each step of Chromium's dialog (engine
+  patch 0016) and the engine advertises WebAuthn again. ViolaHost1 lists and opens
+  only devices udev marks `ID_FIDO_TOKEN=1`, for the session in front, one handle
+  per key and request; the Flatpak needs no new permission. With an older host
+  package WebAuthn stays off.
+
 ## 2026-12-29
 
 - A command that fails in a running browser is one feature that did nothing: it

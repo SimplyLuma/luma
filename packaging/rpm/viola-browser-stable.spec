@@ -72,6 +72,8 @@ BuildRequires:  vulkan-loader
 
 Requires:       python3
 Requires:       python3-gobject
+# GUdev, for the security keys viola_host.py hands to the browser.
+Requires:       libgudev
 Requires:       gtk4
 # Chromium hidden native windows use the supported GTK3 backend.
 Requires:       gtk3

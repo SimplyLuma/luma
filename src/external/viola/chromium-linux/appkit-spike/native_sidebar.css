@@ -140,7 +140,7 @@ box.lumaui-ac-row.viola-find button:disabled { opacity: 0.38; filter: none; }
 .viola-download-progress.paused progress { background: @luma_muted; }
 
 /* A site's sign-in or an extension prompt grown from the bar (native_signin.py,
-   native_extension_prompt.py): LumaUI's panel confirm, with the primary key's
+   native_extension_prompt.py, native_security_key.py): LumaUI's panel confirm, with the primary key's
    fill on the accept action instead of the red action. */
 box.viola-signin { border-spacing: 8px; }
 button.viola-signin-action {
