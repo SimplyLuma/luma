@@ -5,3 +5,4 @@ yelp
 gnome-system-monitor
 luma-reel
 luma-darkroom
+luma-streamy

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORBIDDEN = {'gnome-disk-utility', 'gnome-calculator', 'ptyxis', 'gnome-terminal',
              'gnome-console', 'yelp', 'firefox', 'gnome-extensions-app',
              'openemu-linux', 'luma-imager', 'gnome-tour', 'gnome-system-monitor',
-             'luma-reel', 'luma-darkroom'}
+             'luma-reel', 'luma-darkroom', 'luma-streamy'}
 REPLACEMENTS = {'luma-calculator', 'luma-terminal', 'luma-disks', 'luma-tide'}
 
 
@@ -32,6 +32,11 @@ def assert_inventory(pins, removed):
 class DesktopApplicationInventoryTests(unittest.TestCase):
     def test_canonical_image_pins_and_exclusions_agree(self):
         assert_inventory(lines('config/desktop/packages.txt'), lines('config/os/removed-packages.txt'))
+
+    def test_apps_people_choose_themselves_are_not_in_the_first_boot_set(self):
+        import json
+        shipped = json.loads((ROOT / 'config/os/first-party-app-baseline.json').read_text())['applications']
+        self.assertFalse({'org.projectluma.Imager', 'org.projectluma.Streamy'} & set(shipped))
 
     def test_each_forbidden_pin_and_missing_exclusion_is_rejected(self):
         pins, removed = lines('config/desktop/packages.txt'), lines('config/os/removed-packages.txt')
@@ -59,7 +64,7 @@ class DesktopApplicationInventoryTests(unittest.TestCase):
     def test_mobile_exclusions_match_desktop_and_never_reenter_shared_roles(self):
         excluded = set(lines('config/shared/application-exclusions.txt'))
         self.assertEqual(excluded, {'gnome-tour', 'yelp', 'gnome-system-monitor',
-                                    'luma-reel', 'luma-darkroom'})
+                                    'luma-reel', 'luma-darkroom', 'luma-streamy'})
         self.assertLessEqual(excluded, set(lines('config/os/removed-packages.txt')))
         self.assertFalse(excluded & set(lines('config/shared/application-packages.txt')))
         mobile = (ROOT / 'scripts/mobile/compose-fp6-rootfs.sh').read_text()
